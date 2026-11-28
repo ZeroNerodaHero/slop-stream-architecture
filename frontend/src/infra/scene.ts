@@ -3,9 +3,10 @@ import { type AvatarLook, centeredSquare, readAvatarLook, SQUARE, squareIn } fro
 import type { Layer, Scene } from './relay.ts';
 import { readScreenCap, type ScreenCap } from './screen-cap.ts';
 import { looseBox, visibleBox } from './model-frame.ts';
-import { CHAT_LINES_MAX, type ChatSpec, cleanText, TEXT_PRESETS, type TextKind, textLabel, type TextStyle } from './text-paint.ts';
+import { CHAT_LINES_MAX, type ChatSpec, cleanText, readChatPicks, TEXT_PRESETS, type TextKind, textLabel, type TextStyle } from './text-paint.ts';
 import { CHAT_BOX, CHAT_LINES, CHAT_STYLE, CHAT_WORD } from './chat-paint.ts';
 import type { Shape } from './shape.ts';
+import type { ChatPick } from './chat-source.ts';
 
 export interface Source {
   id: string;
@@ -64,6 +65,7 @@ export function chatSource(sources: readonly Source[], shape: Shape): Source {
 export interface ChatPatch {
   lines?: number;
   style?: Partial<TextStyle>;
+  platforms?: readonly ChatPick[];
 }
 
 export function chatPatched(s: Source, patch: ChatPatch): Source {
@@ -71,7 +73,8 @@ export function chatPatched(s: Source, patch: ChatPatch): Source {
   const lines = Math.min(CHAT_LINES_MAX, Math.max(1, Math.round(patch.lines ?? s.chat?.lines ?? CHAT_LINES)));
   const style = { ...CHAT_STYLE, ...s.style, ...patch.style };
   if (patch.style && 'bg' in patch.style && !patch.style.bg) delete style.bg;
-  return { ...s, chat: { lines }, style };
+  const platforms = readChatPicks(patch.platforms ?? s.chat?.platforms ?? null);
+  return { ...s, chat: { lines, ...(platforms && { platforms }) }, style };
 }
 
 export interface TextPatch {

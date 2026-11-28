@@ -3,7 +3,20 @@ import { test } from 'node:test';
 
 import type { ChatLine } from '../src/infra/atoms/chat-atoms.ts';
 import type { SourcePart } from '../src/infra/chat-source.ts';
-import { burnablePlatforms, CHAT_BOX, CHAT_STYLE, chatLinesOf, layoutChat, type Measure, NAME_COLORS, type OverlayLine, overlayLinesOf } from '../src/infra/chat-paint.ts';
+import {
+  blockedWhy,
+  burnablePlatforms,
+  CHAT_BOX,
+  chatNote,
+  chatPicksOf,
+  CHAT_STYLE,
+  chatLinesOf,
+  layoutChat,
+  type Measure,
+  NAME_COLORS,
+  type OverlayLine,
+  overlayLinesOf
+} from '../src/infra/chat-paint.ts';
 import { arrangedAfterAdd, chatPatched, chatSource, layerOf, sceneOf, type Source } from '../src/infra/scene.ts';
 import { nameKey, readNames, sectionsOf } from '../src/infra/source-settings.ts';
 import { readStage, stagedFrom, stagedKind, stageOf, storedStage, stageChanged, type Stage } from '../src/infra/stage.ts';
@@ -182,7 +195,10 @@ test('a preset keeps the chat overlay: lines, style, box, and puts it back on lo
   assert.equal(stagedKind('ch1', stage), 'chat');
   const { sources, gaps } = stagedFrom(stage, [cam], [], newId);
   assert.deepEqual(gaps, []);
-  assert.deepEqual(sources.find((s) => s.id === 'ch1'), c);
+  assert.deepEqual(
+    sources.find((s) => s.id === 'ch1'),
+    c
+  );
   const elsewhere = stagedFrom(readStage(JSON.parse(JSON.stringify(stageOf([cam], rest))))!, [cam, c], [], newId).sources;
   assert.equal(
     elsewhere.some((s) => s.kind === 'chat'),
@@ -204,4 +220,67 @@ test('stored chat settings are cleaned on read', () => {
   assert.deepEqual(Object.keys(stage.chats), ['ch1']);
   assert.deepEqual(stage.chats.ch1, { chat: { lines: 8 }, style: { size: 0.5, color: '#ffffff' } });
   assert.deepEqual(readStage({ scene: {} })?.chats, {});
+});
+
+test('platform toggles: only the picked platforms show, and the privacy mode still wins', () => {
+  const lines = [line('1', 'ann'), twitch('2', 'tw'), kick('3', 'kk'), line('4', 'bob')];
+  const ids = (out: OverlayLine[]) => out.map((l) => l.id);
+  const all = burnablePlatforms(['twitch', 'kick'], 'everyone');
+  assert.deepEqual(ids(overlayLinesOf(lines, all, 10, undefined, ['slop', 'kick'])), ['1', '3', '4']);
+  assert.deepEqual(ids(overlayLinesOf(lines, all, 10, undefined, ['twitch'])), ['2']);
+  assert.deepEqual(ids(overlayLinesOf(lines, all, 10, undefined, [])), []);
+  assert.deepEqual(
+    ids(overlayLinesOf(lines, burnablePlatforms(['twitch', 'kick'], 'studio'), 10, undefined, ['twitch', 'kick'])),
+    [],
+    'studio mode keeps twitch and kick off even when picked'
+  );
+  assert.deepEqual(ids(overlayLinesOf(lines, burnablePlatforms(['twitch', 'kick'], 'studio'), 10, undefined, ['slop', 'twitch'])), ['1', '4']);
+  assert.deepEqual(chatPicksOf(undefined), ['slop', 'twitch', 'kick']);
+  assert.deepEqual(chatPicksOf({ lines: 8 }), ['slop', 'twitch', 'kick'], 'no list means all on');
+  assert.deepEqual(chatPicksOf({ lines: 8, platforms: [] }), []);
+});
+
+test('the platform choice rides the chat layer, cleaned like the video server checks it', () => {
+  assert.deepEqual(readChat({ lines: 8, platforms: ['kick', 'slop', 'youtube', 'kick'] }), { lines: 8, platforms: ['slop', 'kick'] });
+  assert.deepEqual(readChat({ lines: 8, platforms: ['twitch', 'kick', 'slop'] }), { lines: 8 }, 'all on is sent as no list');
+  assert.deepEqual(readChat({ lines: 8, platforms: [] }), { lines: 8, platforms: [] });
+  assert.deepEqual(readChat({ lines: 8, platforms: 'kick' }), { lines: 8 });
+  const c = chatPatched(chatSource([cam], 'bubble'), { platforms: ['slop', 'twitch'] });
+  assert.deepEqual(c.chat, { lines: 8, platforms: ['slop', 'twitch'] });
+  const layer = layerOf(c);
+  assert.ok(layer.kind === 'chat');
+  assert.deepEqual(layer.chat, { lines: 8, platforms: ['slop', 'twitch'] });
+  assert.deepEqual(chatPatched(c, { lines: 4 }).chat, { lines: 4, platforms: ['slop', 'twitch'] }, 'changing lines keeps the platforms');
+  assert.deepEqual(chatPatched(c, { platforms: ['kick', 'twitch', 'slop'] }).chat, { lines: 8 });
+  assert.deepEqual(chatPatched(c, { platforms: [] }).chat, { lines: 8, platforms: [] });
+});
+
+test('presets keep the platform choice, and old presets come back with every platform on', () => {
+  const c = chatPatched(chatSource([cam], 'soft'), { platforms: ['kick'] });
+  const stage = readStage(JSON.parse(JSON.stringify(stageOf([cam, c], rest))))!;
+  assert.deepEqual(stage.chats.ch1!.chat, { lines: 8, platforms: ['kick'] });
+  const back = stagedFrom(stage, [cam], [], newId).sources.find((s) => s.id === 'ch1');
+  assert.deepEqual(back?.chat, { lines: 8, platforms: ['kick'] });
+  const saved = storedStage(stageOf([cam, c], rest))!;
+  assert.equal(stageChanged(saved, stageOf([cam, chatPatched(c, { platforms: ['slop', 'kick'] })], rest), []), true);
+  const old = readStage({ scene: { ch1: { box: { x: 0, y: 0, w: 0.3, h: 0.5 }, shown: true } }, chats: { ch1: { chat: { lines: 6 }, style: CHAT_STYLE } } })!;
+  assert.deepEqual(old.chats.ch1!.chat, { lines: 6 });
+  assert.deepEqual(chatPicksOf(old.chats.ch1!.chat), ['slop', 'twitch', 'kick']);
+});
+
+test('the settings note and the locked toggles follow the mode and the picks', () => {
+  const everyone = { sources: ['twitch', 'kick'], external_chat: 'everyone' as const };
+  const studio = { sources: ['twitch', 'kick'], external_chat: 'studio' as const };
+  assert.equal(chatNote(['slop', 'twitch', 'kick'], everyone), 'site, twitch and kick lines go on the stream');
+  assert.equal(chatNote(['slop', 'kick'], everyone), 'site and kick lines go on the stream');
+  assert.equal(chatNote(['slop', 'twitch', 'kick'], studio), 'site lines go on the stream. twitch and kick stay off');
+  assert.equal(chatNote(['twitch'], studio), 'nothing you picked can go on the stream right now. twitch stays off');
+  assert.equal(chatNote([], everyone), 'every platform is off, so no chat goes on the stream');
+  assert.equal(chatNote(['slop', 'kick'], { sources: ['twitch'], external_chat: 'everyone' }), 'site lines go on the stream. kick stays off');
+  assert.equal(blockedWhy('slop', studio), null);
+  assert.equal(blockedWhy('twitch', everyone), null);
+  assert.match(blockedWhy('twitch', studio) ?? '', /studio only/);
+  assert.match(blockedWhy('kick', { sources: [], external_chat: 'off' }) ?? '', /off/);
+  assert.equal(blockedWhy('kick', { sources: ['twitch'], external_chat: 'everyone' }), 'kick is not connected');
+  assert.equal(blockedWhy('kick', undefined), null);
 });

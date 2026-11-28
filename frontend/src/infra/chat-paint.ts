@@ -1,9 +1,9 @@
 import type { Box } from './box.ts';
-import type { ExternalChat } from './api.ts';
+import type { ChatSources, ExternalChat } from './api.ts';
 import type { ChatLine } from './atoms/chat-atoms.ts';
-import { type ChatPick, type ChatPlatform, emoteUrlOk } from './chat-source.ts';
+import { type ChatPick, type ChatPlatform, emoteUrlOk, platformsOf } from './chat-source.ts';
 import type { Shape } from './shape.ts';
-import { CHAT_LINES_MAX, type ChatSpec, TEXT_FONT, type TextAlign, type TextStyle } from './text-paint.ts';
+import { CHAT_LINES_MAX, CHAT_PICKS, type ChatSpec, TEXT_FONT, type TextAlign, type TextStyle } from './text-paint.ts';
 
 export type OverlayPart = { text: string } | { emote: string; url: string };
 
@@ -75,9 +75,39 @@ const NAME_WEIGHT = 700;
 
 export const chatLinesOf = (spec: ChatSpec | undefined): number => Math.min(CHAT_LINES_MAX, Math.max(1, spec?.lines ?? CHAT_LINES));
 
+export const chatPicksOf = (spec: ChatSpec | undefined): readonly ChatPick[] => spec?.platforms ?? CHAT_PICKS;
+
+export function onStream(picks: readonly ChatPick[], allowed: readonly ChatPlatform[]): ChatPick[] {
+  return picks.filter((p) => p === 'slop' || allowed.includes(p));
+}
+
 export function burnablePlatforms(sources: readonly ChatPlatform[], mode: ExternalChat | null | undefined): ChatPlatform[] {
   if (mode === null || mode === undefined) return [...sources];
   return mode === 'everyone' ? [...sources] : [];
+}
+
+export const CHAT_PICK_WORDS: Record<ChatPick, string> = { slop: 'site', twitch: 'twitch', kick: 'kick' };
+
+const listOf = (picks: readonly ChatPick[]) => {
+  const words = picks.map((p) => CHAT_PICK_WORDS[p]);
+  return words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+};
+
+export function blockedWhy(pick: ChatPick, data: ChatSources | undefined): string | null {
+  if (pick === 'slop' || !data) return null;
+  const mode = data.external_chat ?? null;
+  if (mode === 'off') return `platform chat is off, so ${pick} stays off the stream`;
+  if (mode === 'studio') return `platform chat is studio only, so ${pick} stays off the stream`;
+  return platformsOf(data.sources).includes(pick) ? null : `${pick} is not connected`;
+}
+
+export function chatNote(picks: readonly ChatPick[], data: ChatSources | undefined): string {
+  if (picks.length === 0) return 'every platform is off, so no chat goes on the stream';
+  const shown = onStream(picks, burnablePlatforms(platformsOf(data?.sources), data?.external_chat));
+  const held = picks.filter((p) => !shown.includes(p));
+  const out = shown.length > 0 ? `${listOf(shown)} lines go on the stream` : 'nothing you picked can go on the stream right now';
+  if (held.length === 0) return out;
+  return `${out}. ${listOf(held)} ${held.length > 1 ? 'stay' : 'stays'} off`;
 }
 
 const nameColor = (line: ChatLine): string => (line.streamer ? NAME_COLORS.streamer : line.verified ? NAME_COLORS.verified : NAME_COLORS.anon);
@@ -90,14 +120,22 @@ function partsOf(line: ChatLine, plain: (text: string) => string): OverlayPart[]
   return text ? [{ text }] : [];
 }
 
-export function overlayLinesOf(lines: readonly ChatLine[], allowed: readonly ChatPlatform[], count: number, plain: (text: string) => string = (t) => t): OverlayLine[] {
+export function overlayLinesOf(
+  lines: readonly ChatLine[],
+  allowed: readonly ChatPlatform[],
+  count: number,
+  plain: (text: string) => string = (t) => t,
+  picks: readonly ChatPick[] = CHAT_PICKS
+): OverlayLine[] {
   const want = Math.min(CHAT_LINES_MAX, Math.max(1, Math.floor(count)));
+  const shown = onStream(picks, allowed);
+  if (shown.length === 0) return [];
   const out: OverlayLine[] = [];
   for (let i = lines.length - 1; i >= 0 && out.length < want; i--) {
     const line = lines[i]!;
     if (line.pending) continue;
     const platform: ChatPick = line.source?.platform ?? 'slop';
-    if (platform !== 'slop' && !allowed.includes(platform)) continue;
+    if (!shown.includes(platform)) continue;
     const parts = partsOf(line, plain);
     if (parts.length === 0) continue;
     const color = line.source ? (line.source.color ?? NAME_COLORS.platform) : nameColor(line);

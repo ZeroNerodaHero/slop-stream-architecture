@@ -1269,7 +1269,7 @@ function restreamFor(owner: Owner, sound: MediaStreamTrack | null) {
       avatar: () => ({ name: owner.name, version: store.get(myAvatarVersionAtom), look: store.get(avatarLookAtom) }),
       voice: micLevelReader,
       avatarUrl: (name, version) => api.avatarUrl(name, version),
-      chat: (count) => stageChatLines(owner.name, count)
+      chat: (spec) => stageChatLines(owner.name, spec)
     });
   } catch {
     stopRestream({ quiet: true });
