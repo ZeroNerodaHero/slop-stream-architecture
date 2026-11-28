@@ -28,6 +28,7 @@ const KEEP_HOURS: usize = 24 * 7;
 const KEEP_EVENTS: usize = 200;
 const KEEP_POLLS: usize = 10;
 const POLL_PATH: &str = "/api/health";
+const AGENT_PATH: &str = "/health";
 const KEEP_ERRORS: usize = 100;
 const ERRORS_PULL: usize = 50;
 const METRICS_FILE: &str = "metrics.json";
@@ -45,6 +46,7 @@ struct Target {
 
 struct Config {
     targets: Vec<Target>,
+    probes: Vec<Target>,
     webhook: Option<String>,
     check_every: Duration,
     errors_every: Duration,
@@ -64,12 +66,15 @@ struct App {
     faults: Arc<Mutex<crate::fault_log::Log>>,
     started: Instant,
     boxes: reqwest::Client,
+    reach: reqwest::Client,
     hooks: reqwest::Client,
 }
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct Store {
     targets: Vec<TargetState>,
+    probes: Vec<TargetState>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -91,10 +96,12 @@ struct TargetState {
     failures: u32,
     failing_since: Option<DateTime<Utc>>,
     checked_at: Option<DateTime<Utc>>,
+    last_ok: Option<DateTime<Utc>>,
     latency_ms: Option<u64>,
     http_status: Option<u16>,
     reason: Option<String>,
     health: Option<Value>,
+    health_path: Option<String>,
     hours: VecDeque<Hour>,
     recent: VecDeque<ApiRun>,
     events: VecDeque<Event>,
@@ -289,19 +296,66 @@ struct Probe {
     reason: Option<String>,
 }
 
-async fn probe(client: &reqwest::Client, url: &str) -> Probe {
+async fn health_at(client: &reqwest::Client, url: &str, path: &str) -> Probe {
     let t0 = Instant::now();
-    let res = client.get(format!("{url}{POLL_PATH}")).send().await;
+    let res = client.get(format!("{url}{path}")).send().await;
     let latency_ms = t0.elapsed().as_millis() as u64;
     match res {
         Err(e) => Probe { ok: false, status: None, latency_ms, body: None, reason: Some(error_text(&e)) },
         Ok(res) => {
             let status = res.status().as_u16();
             let body: Option<Value> = res.json().await.ok();
+            if path == AGENT_PATH {
+                let agent = body.as_ref().filter(|b| b.get("ok").and_then(Value::as_bool) == Some(true) && b.get("samples").is_some());
+                let ok = status == 200 && agent.is_some();
+                let body = agent.map(|b| json!({ "ok": true, "agent_up_secs": b.get("up_secs"), "agent_build": b.get("build") }));
+                let reason = (!ok).then(|| if status == 200 { format!("{status}, but not an agent's {AGENT_PATH}") } else { describe_failure(status, None) });
+                return Probe { ok, status: Some(status), latency_ms, body, reason };
+            }
             let ok = status == 200;
             let reason = (!ok).then(|| describe_failure(status, body.as_ref()));
             Probe { ok, status: Some(status), latency_ms, body, reason }
         }
+    }
+}
+
+async fn probe(client: &reqwest::Client, url: &str, first: &str) -> (Probe, &'static str) {
+    let (first, other) = if first == AGENT_PATH { (AGENT_PATH, POLL_PATH) } else { (POLL_PATH, AGENT_PATH) };
+    let p = health_at(client, url, first).await;
+    if p.status != Some(404) {
+        return (p, first);
+    }
+    let q = health_at(client, url, other).await;
+    if q.ok {
+        (q, other)
+    } else {
+        (p, first)
+    }
+}
+
+async fn reach(client: &reqwest::Client, url: &str) -> Probe {
+    let t0 = Instant::now();
+    let res = client.get(url).send().await;
+    let latency_ms = t0.elapsed().as_millis() as u64;
+    match res {
+        Ok(res) => Probe { ok: true, status: Some(res.status().as_u16()), latency_ms, body: None, reason: None },
+        Err(e) => Probe { ok: false, status: None, latency_ms, body: None, reason: Some(error_text(&e)) },
+    }
+}
+
+fn probe_timing(url: &str, p: &Probe) -> timings::Timing {
+    let us = p.latency_ms * 1000;
+    timings::Timing {
+        kind: "probe".into(),
+        method: "GET".into(),
+        name: url.to_owned(),
+        src: "monitor".into(),
+        n: 1,
+        err: (!p.ok) as u64,
+        sum_us: us,
+        max_us: us,
+        b: vec![(timings::bucket(us) as u16, 1)],
+        ..Default::default()
     }
 }
 
@@ -347,6 +401,11 @@ fn describe_failure(status: u16, body: Option<&Value>) -> String {
 }
 
 fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
+    let who = t.name.clone();
+    apply_as(t, &who, p, now, down_after)
+}
+
+fn apply_as(t: &mut TargetState, who: &str, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
     let hour = now.duration_trunc(TimeDelta::hours(1)).unwrap_or(now);
     match t.hours.back_mut() {
         Some(h) if h.start == hour => {
@@ -361,14 +420,14 @@ fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> 
 
     let mut changes: Vec<(&str, String)> = vec![];
     if let (Some(prev), Some(cur)) = (t.health.as_ref(), p.body.as_ref()) {
-        for (field, what) in [("up_secs", "api"), ("video_up_secs", "video")] {
+        for (field, what) in [("up_secs", "api"), ("video_up_secs", "video"), ("agent_up_secs", "agent")] {
             if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_u64), cur.get(field).and_then(Value::as_u64)) {
                 if b < a {
                     changes.push(("restart", format!("{what} restarted (had been up {})", human(a))));
                 }
             }
         }
-        for (field, what) in [("build", "api build"), ("video_build", "video build"), ("version", "release")] {
+        for (field, what) in [("build", "api build"), ("video_build", "video build"), ("agent_build", "agent build"), ("version", "release")] {
             if let (Some(a), Some(b)) = (prev.get(field).and_then(Value::as_str), cur.get(field).and_then(Value::as_str)) {
                 if a != b {
                     changes.push(("build", format!("{what} {a} → {b}")));
@@ -382,13 +441,14 @@ fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> 
 
     let mut alerts = vec![];
     if p.ok {
+        t.last_ok = Some(now);
         let was = t.status;
         t.failures = 0;
         t.failing_since = None;
         if was != Status::Up {
             let text = match (was, t.since) {
-                (Status::Down, Some(since)) => format!("{} UP after {}", t.name, human((now - since).num_seconds().max(0) as u64)),
-                _ => format!("{} UP", t.name),
+                (Status::Down, Some(since)) => format!("{who} UP after {}", human((now - since).num_seconds().max(0) as u64)),
+                _ => format!("{who} UP"),
             };
             push_event(t, now, "up", text.clone());
             if was == Status::Down {
@@ -403,7 +463,7 @@ fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> 
             t.failing_since = Some(now);
         }
         if t.status != Status::Down && t.failures >= down_after {
-            let text = format!("{} DOWN: {}", t.name, p.reason.clone().unwrap_or_else(|| "no answer".into()));
+            let text = format!("{who} DOWN: {}", p.reason.clone().unwrap_or_else(|| "no answer".into()));
             push_event(t, now, "down", text.clone());
             alerts.push(text);
             t.status = Status::Down;
@@ -513,7 +573,7 @@ async fn save(store: &Store, dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn load_metrics(dir: &Path, targets: &[Target]) -> HashMap<String, History> {
+async fn load_metrics(dir: &Path, names: &[String]) -> HashMap<String, History> {
     let path = dir.join(METRICS_FILE);
     let mut stored: HashMap<String, History> = match tokio::fs::read(&path).await {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -522,7 +582,7 @@ async fn load_metrics(dir: &Path, targets: &[Target]) -> HashMap<String, History
         }),
         Err(_) => HashMap::new(),
     };
-    targets.iter().map(|t| (t.name.clone(), stored.remove(&t.name).unwrap_or_default())).collect()
+    names.iter().map(|n| (n.clone(), stored.remove(n).unwrap_or_default())).collect()
 }
 
 async fn save_metrics(app: &App) {
@@ -544,23 +604,43 @@ async fn save_metrics(app: &App) {
     }
 }
 
-fn reconcile(mut stored: Store, targets: &[Target]) -> Store {
-    let mut out = Vec::with_capacity(targets.len());
-    for t in targets {
-        let mut s = match stored.targets.iter().position(|s| s.name == t.name) {
-            Some(i) => stored.targets.swap_remove(i),
+fn line_up(what: &str, mut stored: Vec<TargetState>, want: &[Target]) -> Vec<TargetState> {
+    let mut out = Vec::with_capacity(want.len());
+    for t in want {
+        let mut s = match stored.iter().position(|s| s.name == t.name) {
+            Some(i) => stored.swap_remove(i),
             None => TargetState { name: t.name.clone(), ..Default::default() },
         };
+        if s.url != t.url {
+            s.health_path = None;
+        }
         s.url = t.url.clone();
+        out.push(s);
+    }
+    for gone in &stored {
+        log::info!("{}: not in {what} any more, its history goes", gone.name);
+    }
+    out
+}
+
+fn reconcile(stored: Store, targets: &[Target], probes: &[Target]) -> Store {
+    let mut out = line_up("TARGETS", stored.targets, targets);
+    for (s, t) in out.iter_mut().zip(targets) {
         if t.token.is_none() {
             s.errors_status = Some("no OPS_TOKEN for this box".into());
         }
-        out.push(s);
     }
-    for gone in &stored.targets {
-        log::info!("{}: not in TARGETS any more, its history goes", gone.name);
+    Store { targets: out, probes: line_up("PROBES", stored.probes, probes) }
+}
+
+fn box_names(cfg: &Config) -> Vec<String> {
+    let mut names: Vec<String> = cfg.targets.iter().map(|t| t.name.clone()).collect();
+    for p in &cfg.probes {
+        if !names.contains(&p.name) {
+            names.push(p.name.clone());
+        }
     }
-    Store { targets: out }
+    names
 }
 
 async fn check_loop(app: App) {
@@ -569,19 +649,50 @@ async fn check_loop(app: App) {
     loop {
         tick.tick().await;
         let now = Utc::now();
+        let paths: Vec<Option<String>> = app.store.lock().await.targets.iter().map(|t| t.health_path.clone()).collect();
         let mut set = JoinSet::new();
         for (i, t) in app.cfg.targets.iter().enumerate() {
-            let (client, url) = (app.boxes.clone(), t.url.clone());
-            set.spawn(async move { (i, probe(&client, &url).await) });
+            let (client, url, first) = (app.boxes.clone(), t.url.clone(), paths.get(i).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
+            set.spawn(async move {
+                let (p, path) = probe(&client, &url, &first).await;
+                (i, p, Some(path))
+            });
+        }
+        let probes = app.cfg.targets.len();
+        for (i, t) in app.cfg.probes.iter().enumerate() {
+            let (client, url) = (app.reach.clone(), t.url.clone());
+            set.spawn(async move { (probes + i, reach(&client, &url).await, None) });
         }
         let mut alerts = vec![];
+        let mut reached = vec![];
         {
             let mut store = app.store.lock().await;
-            while let Some(Ok((i, p))) = set.join_next().await {
-                alerts.extend(apply(&mut store.targets[i], p, now, app.cfg.down_after));
+            while let Some(Ok((i, p, path))) = set.join_next().await {
+                if i >= probes {
+                    let t = &app.cfg.probes[i - probes];
+                    reached.push((t.name.clone(), probe_timing(&t.url, &p), p.reason.clone(), p.latency_ms));
+                    alerts.extend(apply_as(&mut store.probes[i - probes], &format!("{} probe", t.name), p, now, app.cfg.down_after));
+                    continue;
+                }
+                let t = &mut store.targets[i];
+                if p.ok {
+                    t.health_path = path.map(str::to_owned);
+                }
+                alerts.extend(apply(t, p, now, app.cfg.down_after));
             }
             if let Err(e) = save(&store, &app.cfg.data_dir).await {
                 log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
+            }
+        }
+        if !reached.is_empty() {
+            let mut m = app.metrics.lock().await;
+            let mut log = app.faults.lock().await;
+            let now_ms = now.timestamp_millis();
+            for (name, row, why, ms) in reached {
+                if let Some(why) = why {
+                    log.merge(&name, &row.key(), &[timings::Fault { at: now_ms, code: "down".into(), msg: why, ms: ms as f64 }], now_ms);
+                }
+                m.entry(name).or_default().timings.add(now.timestamp(), &[row]);
             }
         }
         for text in alerts {
@@ -673,10 +784,11 @@ async fn metrics_loop(app: App) {
             let mut store = app.store.lock().await;
             for (name, (kind, text)) in changes {
                 let Some(t) = store.targets.iter_mut().find(|t| t.name == name) else { continue };
-                push_event(t, now, kind, text.clone());
-                if t.status != Status::Down {
-                    alerts.push(text);
+                if t.status != Status::Up {
+                    continue;
                 }
+                push_event(t, now, kind, text.clone());
+                alerts.push(text);
             }
         }
         for text in alerts {
@@ -765,7 +877,7 @@ async fn icon_large() -> impl IntoResponse {
 }
 
 async fn monitor_health(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.cfg.targets.len(), "build": app.cfg.build }))
+    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.cfg.targets.len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
 }
 
 async fn state(State(app): State<App>) -> Json<Value> {
@@ -793,6 +905,7 @@ async fn state(State(app): State<App>) -> Json<Value> {
             "public": app.cfg.public,
         },
         "targets": targets,
+        "probes": store.probes.iter().map(probe_view).collect::<Vec<_>>(),
     }))
 }
 
@@ -804,13 +917,14 @@ struct SeriesQuery {
 
 fn polled(app: &App, store: &Store, target: &str) -> Option<ApiHealth> {
     let t = store.targets.iter().find(|t| t.name == target).filter(|t| !t.recent.is_empty())?;
-    Some(ApiHealth { from: "monitor".into(), path: POLL_PATH.into(), every_secs: app.cfg.check_every.as_secs(), runs: t.recent.iter().cloned().collect() })
+    Some(ApiHealth { from: "monitor".into(), path: t.health_path.clone().unwrap_or_else(|| POLL_PATH.into()), every_secs: app.cfg.check_every.as_secs(), runs: t.recent.iter().cloned().collect() })
 }
 
 fn with_poll(s: &Sample, poll: Option<ApiHealth>) -> Sample {
     let mut s = s.clone();
     if let Some(poll) = poll {
-        let i = s.containers.iter().position(|c| c.name == "api").or_else(|| s.containers.iter().position(|c| c.service.as_deref() == Some("api")));
+        let who = if poll.path == AGENT_PATH { "agent" } else { "api" };
+        let i = s.containers.iter().position(|c| c.name == who).or_else(|| s.containers.iter().position(|c| c.service.as_deref() == Some(who)));
         if let Some(c) = i.map(|i| &mut s.containers[i]) {
             c.api = Some(poll);
         }
@@ -845,16 +959,33 @@ struct TargetQuery {
     target: String,
 }
 
+fn probed(store: &Store) -> Vec<crate::architecture::Probed> {
+    store
+        .probes
+        .iter()
+        .map(|p| crate::architecture::Probed {
+            name: p.name.clone(),
+            url: p.url.clone(),
+            view: probe_view(p),
+            host: store.targets.iter().find(|t| t.name == p.name).map(|t| json!({ "name": t.name, "status": t.status, "since": t.since, "reason": t.reason, "last_ok": t.last_ok, "checked_at": t.checked_at })),
+        })
+        .collect()
+}
+
 async fn architecture(State(app): State<App>, Query(q): Query<TargetQuery>) -> Response {
-    let poll = polled(&app, &*app.store.lock().await, &q.target);
+    let (poll, probes) = {
+        let store = app.store.lock().await;
+        (polled(&app, &store, &q.target), probed(&store))
+    };
     let m = app.metrics.lock().await;
-    let Some(h) = m.get(&q.target) else {
+    let Some(h) = m.get(&q.target).filter(|_| app.cfg.targets.iter().any(|t| t.name == q.target)) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     };
     let mut out = match &h.latest {
         Some(s) => crate::architecture::graph(&with_poll(s, poll)),
         None => json!({ "at": null, "nodes": [], "edges": [], "networks": [] }),
     };
+    crate::architecture::add_probes(&mut out, &probes);
     out["target"] = json!(q.target);
     out["status"] = json!(h.status);
     out["now"] = json!(Utc::now());
@@ -888,14 +1019,14 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
     let mut totals = vec![];
     let mut all = timings::Totals::default();
     let mut dropped = serde_json::Map::new();
-    for t in app.cfg.targets.iter().filter(|t| q.target.as_ref().is_none_or(|want| *want == t.name)) {
-        if let Some(h) = m.get(&t.name) {
-            let (r, kinds) = h.timings.table(tier, now, &t.name);
+    for name in box_names(&app.cfg).iter().filter(|n| q.target.as_ref().is_none_or(|want| want == *n)) {
+        if let Some(h) = m.get(name) {
+            let (r, kinds) = h.timings.table(tier, now, name);
             rows.extend(r);
-            totals.extend(kinds.rows(Some(&t.name)));
+            totals.extend(kinds.rows(Some(name)));
             all.merge(&kinds);
             if h.timings.dropped() > 0 {
-                dropped.insert(t.name.clone(), json!(h.timings.dropped()));
+                dropped.insert(name.clone(), json!(h.timings.dropped()));
             }
         }
     }
@@ -949,15 +1080,19 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     let (Some(name), Some(key)) = (q.target.as_ref(), q.key.as_ref()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "target and key" }))).into_response();
     };
-    let Some(t) = app.cfg.targets.iter().find(|t| t.name == *name) else {
+    let target = app.cfg.targets.iter().find(|t| t.name == *name);
+    if target.is_none() && !app.cfg.probes.iter().any(|p| p.name == *name) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
-    };
+    }
     let (tier, range) = match timing_tier(&q.range) {
         Ok(t) => t,
         Err(res) => return res,
     };
     let (_, width, count) = timings::TIERS[tier];
-    let live = pull_faults(&app.boxes, t, key).await;
+    let live = match target {
+        Some(t) if !key.starts_with("monitor\u{1f}") => pull_faults(&app.boxes, t, key).await,
+        _ => Ok(json!({ "rows": [] })),
+    };
     let now = Utc::now().timestamp_millis();
     let mut log = app.faults.lock().await;
     if let Ok(v) = &live {
@@ -989,6 +1124,8 @@ fn view(t: &TargetState, public: bool) -> Value {
         "since": t.since,
         "failures": t.failures,
         "checked_at": t.checked_at,
+        "last_ok": t.last_ok,
+        "health_path": t.health_path.as_deref().unwrap_or(POLL_PATH),
         "latency_ms": t.latency_ms,
         "http_status": t.http_status,
         "reason": t.reason,
@@ -1000,6 +1137,26 @@ fn view(t: &TargetState, public: bool) -> Value {
         "errors": errors,
         "errors_status": errors_status,
         "errors_at": t.errors_at,
+    })
+}
+
+fn probe_view(t: &TargetState) -> Value {
+    json!({
+        "name": t.name,
+        "url": t.url,
+        "status": t.status,
+        "since": t.since,
+        "failures": t.failures,
+        "checked_at": t.checked_at,
+        "last_ok": t.last_ok,
+        "latency_ms": t.latency_ms,
+        "http_status": t.http_status,
+        "reason": t.reason,
+        "uptime_24h": uptime(&t.hours, 24),
+        "uptime_7d": uptime(&t.hours, KEEP_HOURS),
+        "hours": t.hours.iter().rev().take(24).collect::<Vec<_>>(),
+        "recent": t.recent,
+        "events": t.events.iter().rev().take(10).collect::<Vec<_>>(),
     })
 }
 
@@ -1021,23 +1178,40 @@ fn env_secs(key: &str, default: u64) -> Duration {
     Duration::from_secs(env::var(key).ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0).unwrap_or(default))
 }
 
-fn config() -> Config {
-    let one_token = env::var("OPS_TOKEN").ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-    let tokens = parse_pairs("OPS_TOKENS", &env::var("OPS_TOKENS").unwrap_or_default());
-    let targets = parse_pairs("TARGETS", &env::var("TARGETS").unwrap_or_default())
+fn urls(what: &str, raw: &str) -> Vec<(String, String)> {
+    let mut seen: Vec<String> = vec![];
+    parse_pairs(what, raw)
         .into_iter()
         .filter_map(|(name, url)| {
             let url = url.trim_end_matches('/').to_owned();
             if !(url.starts_with("https://") || url.starts_with("http://")) {
-                log::warn!("TARGETS: {name}={url} is not a url, skipped");
+                log::warn!("{what}: {name}={url} is not a url, skipped");
                 return None;
             }
+            if seen.contains(&name) {
+                log::warn!("{what}: {name} is listed twice, the first one counts");
+                return None;
+            }
+            seen.push(name.clone());
+            Some((name, url))
+        })
+        .collect()
+}
+
+fn config() -> Config {
+    let one_token = env::var("OPS_TOKEN").ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let tokens = parse_pairs("OPS_TOKENS", &env::var("OPS_TOKENS").unwrap_or_default());
+    let targets = urls("TARGETS", &env::var("TARGETS").unwrap_or_default())
+        .into_iter()
+        .map(|(name, url)| {
             let token = tokens.iter().find(|(n, _)| *n == name).map(|(_, t)| t.clone()).or_else(|| one_token.clone());
-            Some(Target { name, url, token })
+            Target { name, url, token }
         })
         .collect();
+    let probes = urls("PROBES", &env::var("PROBES").unwrap_or_default()).into_iter().map(|(name, url)| Target { name, url, token: None }).collect();
     Config {
         targets,
+        probes,
         webhook: env::var("ALERT_WEBHOOK").ok().map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()),
         check_every: env_secs("CHECK_EVERY_SECS", 15),
         errors_every: env_secs("ERRORS_EVERY_SECS", 60),
@@ -1059,6 +1233,9 @@ pub async fn run() -> anyhow::Result<()> {
     for t in cfg.targets.iter().filter(|t| t.token.is_none()) {
         log::info!("{}: no OPS_TOKEN, so no error reports from it", t.name);
     }
+    if !cfg.probes.is_empty() {
+        log::info!("probing every {}s, any http answer counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
+    }
     if cfg.public {
         log::warn!("PUBLIC=true: this page has no password in front of it, so error reports are left out of /api/monitor");
     }
@@ -1067,12 +1244,13 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     tokio::fs::create_dir_all(&cfg.data_dir).await?;
-    let store = reconcile(load(&cfg.data_dir).await, &cfg.targets);
+    let store = reconcile(load(&cfg.data_dir).await, &cfg.targets, &cfg.probes);
     save(&store, &cfg.data_dir).await?;
-    let metrics = load_metrics(&cfg.data_dir, &cfg.targets).await;
+    let names = box_names(&cfg);
+    let metrics = load_metrics(&cfg.data_dir, &names).await;
     let mut faults = crate::fault_log::load(&cfg.data_dir).await;
     let now_ms = Utc::now().timestamp_millis();
-    faults.keep_boxes(&cfg.targets.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), now_ms);
+    faults.keep_boxes(&names, now_ms);
     faults.prune(now_ms);
 
     let app = App {
@@ -1082,6 +1260,7 @@ pub async fn run() -> anyhow::Result<()> {
         faults: Arc::new(Mutex::new(faults)),
         started: Instant::now(),
         boxes: reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?,
+        reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
     };
     tokio::spawn(check_loop(app.clone()));
@@ -1227,12 +1406,12 @@ mod tests {
 
     #[test]
     fn reconcile_keeps_history_by_name() {
-        let stored = Store { targets: vec![TargetState { name: "prod".into(), url: "https://old".into(), failures: 2, ..Default::default() }] };
+        let stored = Store { targets: vec![TargetState { name: "prod".into(), url: "https://old".into(), failures: 2, ..Default::default() }], probes: vec![] };
         let targets = vec![
             Target { name: "dev".into(), url: "https://d".into(), token: None },
             Target { name: "prod".into(), url: "https://new".into(), token: Some("t".into()) },
         ];
-        let out = reconcile(stored, &targets);
+        let out = reconcile(stored, &targets, &[]);
         assert_eq!(out.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["dev", "prod"]);
         assert_eq!((out.targets[1].url.as_str(), out.targets[1].failures), ("https://new", 2));
         assert_eq!(out.targets[0].errors_status.as_deref(), Some("no OPS_TOKEN for this box"));
@@ -1312,6 +1491,75 @@ mod tests {
         let mut h = History::default();
         h.add(Sample { site: Some(crate::agent::Site { live: Some(3), viewers: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
         assert_eq!(h.summary()["site"], json!({ "live": 3, "viewers": 118 }));
+    }
+
+    async fn serve(router: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    fn quick(redirects: bool) -> reqwest::Client {
+        let b = reqwest::Client::builder().timeout(Duration::from_secs(2));
+        if redirects { b } else { b.redirect(reqwest::redirect::Policy::none()) }.build().unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_agent_box_is_up_on_its_own_health() {
+        let agent = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "up_secs": 9, "build": "b1", "samples": 3 })) }))).await;
+        let (p, path) = probe(&quick(true), &agent, POLL_PATH).await;
+        assert_eq!((p.ok, p.status, path), (true, Some(200), AGENT_PATH));
+        assert_eq!(p.body, Some(json!({ "ok": true, "agent_up_secs": 9, "agent_build": "b1" })));
+        let (p, path) = probe(&quick(true), &agent, AGENT_PATH).await;
+        assert_eq!((p.ok, path), (true, AGENT_PATH));
+
+        let spa = serve(Router::new().route("/health", get(|| async { "<html>the site</html>" }))).await;
+        let (p, path) = probe(&quick(true), &spa, POLL_PATH).await;
+        assert_eq!((p.ok, p.status, path), (false, Some(404), POLL_PATH), "a page at /health is not an agent");
+
+        let app = serve(Router::new().route("/api/health", get(|| async { Json(json!({ "ok": true, "up_secs": 5 })) }))).await;
+        let (p, path) = probe(&quick(true), &app, AGENT_PATH).await;
+        assert_eq!((p.ok, path), (true, POLL_PATH), "a box that was an agent and is an app again finds its way back");
+    }
+
+    #[tokio::test]
+    async fn a_probe_counts_any_answer_and_no_answer_is_down() {
+        let base = serve(
+            Router::new()
+                .route("/", get(|| async { (StatusCode::NOT_FOUND, "404 page not found") }))
+                .route("/moved", get(|| async { (StatusCode::FOUND, [(axum::http::header::LOCATION, "http://127.0.0.1:9/")], "") })),
+        )
+        .await;
+        let p = reach(&quick(false), &format!("{base}/")).await;
+        assert_eq!((p.ok, p.status, p.reason), (true, Some(404), None));
+        let p = reach(&quick(false), &format!("{base}/moved")).await;
+        assert_eq!((p.ok, p.status), (true, Some(302)), "a redirect is an answer, not followed");
+        let dead = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap()
+        };
+        let p = reach(&quick(false), &format!("http://{dead}/")).await;
+        assert!(!p.ok && p.status.is_none() && p.reason.as_deref().is_some_and(|r| r.contains("onnect")), "{:?}", p.reason);
+        let row = probe_timing("https://relay.nodentity.xyz", &p);
+        assert_eq!((row.kind.as_str(), row.src.as_str(), row.n, row.err), ("probe", "monitor", 1, 1));
+    }
+
+    #[test]
+    fn probes_keep_their_history_and_a_last_seen() {
+        let stored = Store { targets: vec![], probes: vec![TargetState { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), failures: 1, ..Default::default() }] };
+        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None }];
+        let mut out = reconcile(stored, &[], &probes);
+        assert_eq!(out.probes[0].failures, 1);
+        let t = &mut out.probes[0];
+        apply(t, Probe { ok: true, status: Some(404), latency_ms: 80, body: None, reason: None }, at(0), 3);
+        let alerts: Vec<String> = (1..=3).flat_map(|i| apply_as(t, "relay probe", Probe { ok: false, status: None, latency_ms: 5000, body: None, reason: Some("no answer in 5s".into()) }, at(i * 15), 3)).collect();
+        assert_eq!(alerts, vec!["relay probe DOWN: no answer in 5s"], "a probe and a box called relay do not both say relay DOWN");
+        let v = probe_view(t);
+        assert_eq!((v["status"].as_str(), v["http_status"].as_u64(), v["reason"].as_str()), (Some("down"), None, Some("no answer in 5s")));
+        assert_eq!(v["last_ok"], json!(at(0)));
+        let back: Store = serde_json::from_str(r#"{"targets":[]}"#).unwrap();
+        assert!(back.probes.is_empty(), "a store from before probes still reads");
     }
 
     #[test]

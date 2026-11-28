@@ -120,12 +120,12 @@ the monitor pulls `/api/metrics` from every box in its `TARGETS` every 15 s (`ME
 
 12 host numbers and 7 per container, averaged into each point. that is a few hundred kilobytes a box, kept in `/data/metrics.json` beside `monitor.json`, written every 5 minutes and when the monitor stops. after a restart it asks each agent for everything since its last point, so the last hour comes back whole even after a crash; the 24h and 7d rings lose at most the 5 minutes since the last write.
 
-a box with a token whose agent misses `DOWN_AFTER` pulls in a row (3, 45 s) gets an `agent-down` event, `<name> agent DOWN: <why>`, and an `agent-up` when it answers again; both go to `STATS_ALERT_WEBHOOK` too, unless the box is already down (its own down alert said it).
+a box with a token whose agent misses `DOWN_AFTER` pulls in a row (3, 45 s) gets an `agent-down` event, `<name> agent DOWN: <why>`, and an `agent-up` when it answers again; both go to `STATS_ALERT_WEBHOOK` too. only while the box itself is up: a box that is down or has not answered yet has its own `DOWN`, and an agent event beside it would say the same thing twice.
 
 - `GET /api/monitor` (what the page polls) carries each box's newest sample as `metrics` (its `site` counts too), or `metrics.status` saying why there is none: `no OPS_TOKEN for this box`, `401: ...` (the token is wrong), `404: that box has no OPS_TOKEN for its agent, or its Caddyfile predates /api/metrics`, `no answer in 5s`.
 - `GET /api/monitor/metrics?target=<name>&range=1h|24h|7d`: one range of one box as columns, `{ "t": [...], "host": { "cpu_pct": [...], ... }, "containers": { "api": { "cpu_pct": [...], ... } }, "latest": {...} }`.
 - `GET /api/monitor/architecture?target=<name>`: that box's containers as a graph, from its newest sample (below), with the box's `host: { cpus, mem_total }` for the page's percentages.
-- the monitor's own check of each box (`GET <url>/api/health` every `CHECK_EVERY_SECS`, the one behind up and down) keeps its last ten results, and both answers above put them on that box's `api` container as its `api`, `from: "monitor"`, `path: "/api/health"`. so the api's http health is what the monitor sees from outside, and each other service's is what its own box's agent sees inside: one box or many, each box's endpoints are its own `HEALTH_FROM`, and its api is the monitor's `STATS_TARGETS` entry.
+- the monitor's own check of each box (`GET <url>/api/health` every `CHECK_EVERY_SECS`, the one behind up and down; `GET <url>/health` for a box that runs only an agent, below) keeps its last ten results, and both answers above put them on that box's `api` container as its `api`, `from: "monitor"`, `path: "/api/health"`. so the api's http health is what the monitor sees from outside, and each other service's is what its own box's agent sees inside: one box or many, each box's endpoints are its own `HEALTH_FROM`, and its api is the monitor's `STATS_TARGETS` entry.
 
 ## the architecture
 
@@ -139,6 +139,8 @@ a box with a token whose agent misses `DOWN_AFTER` pulls in a row (3, 45 s) gets
 - `dir` on every edge: `in` carries what browsers send toward the backend (caddy to the processes, the published ports, the fake streamers), `out` what the backend sends to browsers (video and voice copying packets out to every viewer), `inter` one service to another. compose's start order is `inter`.
 - `shared` on an edge between two containers says whether they share a docker network (`over` names them). `false` is drawn red: that connection cannot work. with an agent from before this change there are no networks, `shared` is left out and the page says so.
 - `networks`: each docker network and the containers on it.
+
+- a probe (`STATS_PROBES`, below) named like a node on the box, by container or service name, adds its `probe` to that node: one node. a probe with no such node is a `remote` node of its own beside the api, in the lane `box <name>` when a box in `STATS_TARGETS` has its name (with that box's `box` status) or `another box, <host>` when not, with its tier and description from the map, an edge `api` to it (`via: "probe"`) and its map edges to the outside (`relay` to `(internet)`). `state` is `running` while the probe answers and its box, if any, is not down, `down` otherwise; the page draws a down one red and dashed with "seen <how long ago>".
 
 the edges in the map are the ones the code makes today. a new service, or one that starts talking to another, wants a line there; a container nothing names still shows, in column 2, with its compose edges.
 
@@ -338,6 +340,32 @@ a config change on two boxes, no code:
 
 removing a box is the same edit the other way; its history is forgotten.
 
+### a box seen only from outside: probes
+
+a box with no agent the monitor can reach (the relay vm, `relay.nodentity.xyz`, today) is watched by a probe instead:
+
+```
+STATS_PROBES=relay=https://relay.nodentity.xyz
+```
+
+`name=url`, comma separated. that one is the compose default (`monitor/docker-compose.yml`): unset is the relay, `STATS_PROBES=` (empty) turns probes off. it is not in `.env.example`, since an empty line there would turn the default off.
+
+- every `CHECK_EVERY_SECS` (15) the monitor sends one `GET <url>`, 5 s to answer, redirects not followed, the cert checked. **any http answer is up**, and its code is shown (the relay's mediamtx answers 404 on `/`). a connect, tls or dns error, or no answer in 5 s, is a miss; `DOWN_AFTER` (3) misses in a row are down, with the error as the reason. no token is sent.
+- it keeps what a box keeps: up or down and since when, the last ten answers, `last_ok` (shown as "last seen"), the hourly tally for 24h and 7d, events (`relay probe DOWN: <why>`, `relay probe UP after 2m`), the webhook. in `GET /api/monitor` as `probes`, beside `targets`.
+- each check is a timing row: kind `probe`, `GET`, the url, `src: "monitor"`, one call, `err` when it missed, its latency in the buckets, under the box of that name on the calls tab. a miss also goes to that row's error history (code `down`, the reason), so `/api/monitor/timings/errors?target=relay&key=…` lists them.
+- the page: a probes card on the overview for a probe no box shares a name with, the probe's line in the status card of a box that does, and the node in every box's architecture (above): red and dashed, "seen 21s" and the last error while down.
+
+when that box gets an agent of its own, add it to `STATS_TARGETS` under the same name:
+
+```
+STATS_TARGETS=test-machine=https://frontend,relay=http://10.128.0.3:4300
+STATS_TOKENS=relay=<the relay's OPS_TOKEN>
+```
+
+an agent on its own serves `/health` and `/api/metrics` and no `/api/health`, so a target whose `/api/health` answers 404 is asked `/health`, and up when that is a 200 with the agent's `{ ok: true, samples, ... }`; the path that worked is kept (`health_path`) and asked first from then on. its numbers, containers and timings come from `/api/metrics` as for any box. the probe keeps going beside it, and both are one node: the box's own tab draws its relay container with the probe on it, and every other box's graph draws one `relay` node in `box relay`, down when either the box or the probe is.
+
+a box in `STATS_TARGETS` that does not answer at all is down with the connect error as its one reason and "last seen never" (or when), one `DOWN` event, no `agent DOWN` beside it, and its tabs say there are no numbers from it yet.
+
 the monitor lives on test-machine, so it cannot tell you test-machine itself is dead: the page does not load, and the webhook (`STATS_ALERT_WEBHOOK`) cannot fire. it does tell you when the app on it is down, caddy, api or database: that is what moving it to a box of its own (below) fixes for the box too.
 
 ## the monitor and app deploys
@@ -396,7 +424,8 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_BASIC_AUTH_USER` | the stats site's user: letters, digits, `. _ @ -`. empty: the site is off |
 | `STATS_BASIC_AUTH_HASH` | the bcrypt hash of its password, from `caddy hash-password`, in single quotes. empty: off |
 | `STATS_PUBLIC` | `true`: the stats site with no password, error reports left off. anything else: the password settings decide |
-| `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend` |
+| `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend`. a url may be an agent alone (`http://10.128.0.3:4300`): its `/health` is the check |
+| `STATS_PROBES` | not in `.env.example`. boxes seen only from outside, `name=url` comma separated, any http answer is up (above). unset: `relay=https://relay.nodentity.xyz`; empty: none |
 | `STATS_TOKENS` | `name=token` for boxes whose `OPS_TOKEN` is not this box's |
 | `STATS_ALERT_WEBHOOK` | where the monitor posts down and up (discord or slack style). empty: the page and the log only |
 | `STATS_HTTPS_PORT` | empty: the page only through the app's caddy. a port (8443): the monitor's own caddy on it too, for an origin rule (above) |

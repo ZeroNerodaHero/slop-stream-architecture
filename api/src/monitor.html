@@ -253,7 +253,7 @@
   .share { position: relative; display: inline-block; width: 40px; height: 6px; background: var(--bg); border: 1px solid var(--stroke); margin-right: 6px; vertical-align: 1px; }
   .share i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--blue); }
   .k-http { color: var(--blue); } .k-ws, .k-session-ws { color: var(--violet); } .k-db { color: var(--up); } .k-redis { color: var(--down); }
-  .k-s3, .k-video, .k-voice, .k-api, .k-dest { color: var(--warn); } .k-session-webrtc, .k-session-rtmp, .k-setup { color: rgb(110 200 220); }
+  .k-s3, .k-video, .k-voice, .k-api, .k-dest, .k-probe { color: var(--warn); } .k-session-webrtc, .k-session-rtmp, .k-setup { color: rgb(110 200 220); }
   .st-running { color: var(--up); } .st-exited, .st-dead { color: var(--down); } .st-restarting, .st-paused, .st-created { color: var(--warn); }
   .archv { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 10px; }
   .archl { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
@@ -296,6 +296,10 @@
   .arch .s-bad rect.box { stroke: var(--down); } .arch .s-bad rect.st { fill: var(--down); }
   .arch .s-done rect.box { stroke: var(--t3); stroke-dasharray: 3 3; } .arch .s-done rect.st { fill: var(--t3); } .arch .s-done text { fill: var(--t2); }
   .arch .s-outside rect.box { stroke: var(--blue); fill: var(--bg2); } .arch .s-outside rect.st { fill: var(--blue); }
+  .arch .remote.s-bad rect.box { stroke-dasharray: 5 3; stroke-width: 1.5; } .arch .remote.s-bad text.sub { fill: var(--down); }
+  .probes { display: grid; gap: 8px; font-size: 12px; }
+  .probe { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .probe .pname { font-weight: 600; }
   .arch .edge path { fill: none; stroke: var(--t3); stroke-width: 1.25; }
   .arch .edge.d-in path { stroke: var(--blue); }
   .arch .edge.d-out path { stroke: var(--violet); }
@@ -375,10 +379,10 @@
   const DIRS = [['in', 'client → backend'], ['out', 'backend → client'], ['inter', 'between services']];
   const DIR_NAME = Object.fromEntries(DIRS);
   const ENDPOINT_KINDS = ['http', 'ws', 'session', 'setup'];
-  const KIND_LABEL = { http: 'http', db: 'postgres', redis: 'redis', s3: 's3', emote: 'emotes', video: 'video', voice: 'voice', api: 'api', dest: 'destinations', ws: 'ws upgrade', setup: 'webrtc setup', session: 'stream', 'session-ws': 'websocket', 'session-webrtc': 'webrtc', 'session-rtmp': 'rtmp push' };
-  const CARD_ORDER = ['http', 'ws', 'session-ws', 'session-webrtc', 'session-rtmp', 'setup', 'db', 'redis', 's3', 'video', 'voice', 'api', 'dest', 'emote'];
+  const KIND_LABEL = { http: 'http', db: 'postgres', redis: 'redis', s3: 's3', emote: 'emotes', video: 'video', voice: 'voice', api: 'api', dest: 'destinations', ws: 'ws upgrade', setup: 'webrtc setup', session: 'stream', 'session-ws': 'websocket', 'session-webrtc': 'webrtc', 'session-rtmp': 'rtmp push', probe: 'probes' };
+  const CARD_ORDER = ['http', 'ws', 'session-ws', 'session-webrtc', 'session-rtmp', 'setup', 'db', 'redis', 's3', 'video', 'voice', 'api', 'dest', 'probe', 'emote'];
   const ALWAYS_CARDS = ['inter|emote'];
-  const LIMITS = { http: [100, 500], ws: [100, 500], setup: [500, 2000], db: [10, 100], redis: [2, 20], s3: [100, 1000], video: [100, 1000], voice: [100, 1000], api: [100, 1000], dest: [500, 2000] };
+  const LIMITS = { http: [100, 500], ws: [100, 500], setup: [500, 2000], db: [10, 100], redis: [2, 20], s3: [100, 1000], video: [100, 1000], voice: [100, 1000], api: [100, 1000], dest: [500, 2000], probe: [500, 2000] };
   const DEFAULT_SORT = 'sum_ms';
   const LIMIT = 250;
   const ARCH_EVERY = 15000;
@@ -456,6 +460,7 @@
     return d;
   };
   const ms = (v) => (!has(v) ? '—' : v === 0 ? '0' : v < 1 ? `${Math.max(1, Math.round(v * 1000))} µs` : v < 10 ? `${v.toFixed(2)} ms` : v < 1000 ? `${v.toFixed(v < 100 ? 1 : 0)} ms` : `${(v / 1000).toFixed(2)} s`);
+  const ping = (v) => (v === 0 ? '<1 ms' : ms(v));
   const spent = (v) => (!has(v) ? '—' : v < 1000 ? ms(v) : v < 60000 ? `${(v / 1000).toFixed(1)} s` : v < 3600000 ? `${(v / 60000).toFixed(1)} min` : `${(v / 3600000).toFixed(1)} h`);
   const count = (v) => (!has(v) ? '—' : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k` : String(v));
   const rate = (v) => (!has(v) ? '—' : v === 0 ? '0' : v < 0.01 ? '<0.01' : v < 10 ? v.toFixed(2) : String(Math.round(v)));
@@ -472,6 +477,7 @@
     ...d,
     monitor: obj(d.monitor),
     targets: list(d.targets).filter((t) => t && typeof t === 'object' && t.name).map((t) => ({ ...t, events: list(t.events), errors: list(t.errors) })),
+    probes: list(d.probes).filter((p) => p && typeof p === 'object' && p.name).map((p) => ({ ...p, recent: list(p.recent), hours: list(p.hours), events: list(p.events) })),
   });
   const TIMING_NUMS = ['mean', 'p50', 'p95', 'p99', 'max', 'rate'];
   const normTimingRow = (r) => {
@@ -952,7 +958,14 @@
     if (has(t.latency_ms)) top.append(el('span', 'dim mono', `${t.latency_ms} ms`));
     if (t.status === 'up' && t.failures > 0) top.append(el('span', 'note', `${t.failures} missed check${t.failures > 1 ? 's' : ''}: ${t.reason || ''}`));
     if (t.status === 'down' && t.reason) top.append(el('span', 'no', t.reason));
+    if (t.status === 'down') top.append(el('span', 'muted', `last seen ${agoWord(agoSecs(now, t.last_ok))}`));
     card.append(top);
+    const own = state.probes.find((p) => p.name === t.name);
+    if (own) {
+      const pl = el('div', 'probes');
+      pl.append(probeLine(own, now, false));
+      card.append(pl);
+    }
 
     const bar = el('div', 'bar');
     const hours = (t.hours || []).slice().reverse();
@@ -1049,6 +1062,7 @@
       card.className = t.status;
       return card;
     }));
+    if (looseProbes().length) side.append(guard('probes', () => probesCard(looseProbes(), now)));
     wrap.append(scroller, side);
     if (!H) {
       const m = el('div', 'meta');
@@ -1159,6 +1173,49 @@
       runs: runs.map((r) => ({ ok: r.ok, text: `${agoWord(agoSecs(now, r.at))} · ${r.ok ? r.status || 'ok' : r.error || r.status || 'failed'} · ${ms(r.ms)}` })),
     };
   }
+  function probeHealth(p, now) {
+    if (!p || !p.checked_at) return { g: 'none', word: 'not yet', tip: 'the monitor has not probed it yet', sum: `GET ${p ? p.url : ''}, any http answer counts as up`, runs: [] };
+    const runs = list(p.recent), last = runs[0];
+    const down = p.status === 'down' || (last && !last.ok);
+    const g = down ? 'bad' : p.failures > 0 ? 'warn' : 'ok';
+    const word = down ? (p.status === 'down' ? 'down' : 'missed') : has(p.http_status) ? String(p.http_status) : 'up';
+    const facts = down
+      ? [p.reason, `last seen ${agoWord(agoSecs(now, p.last_ok))}`, `checked ${agoWord(agoSecs(now, p.checked_at))}`]
+      : [`answered ${p.http_status} in ${ping(p.latency_ms)}`, p.failures ? `${p.failures} missed in a row` : '', `checked ${agoWord(agoSecs(now, p.checked_at))}`];
+    const sum = [...facts.filter(Boolean), `the monitor GETs ${p.url}; any http answer counts as up, no redirect is followed`].join(' · ');
+    return {
+      g, word, sum, tip: `${word} · ${sum}`,
+      runs: runs.map((r) => ({ ok: r.ok, text: `${agoWord(agoSecs(now, r.at))} · ${r.ok ? r.status || 'answered' : r.error || 'no answer'} · ${ms(r.ms)}` })),
+    };
+  }
+  function boxHealth(b, now) {
+    if (!b) return null;
+    const g = b.status === 'up' ? 'ok' : b.status === 'down' ? 'bad' : 'none';
+    const sum = [b.status === 'down' && b.reason, b.status === 'down' ? `last seen ${agoWord(agoSecs(now, b.last_ok))}` : '', `its box ${b.name} in STATS_TARGETS, checked ${agoWord(agoSecs(now, b.checked_at))}`].filter(Boolean).join(' · ');
+    return { g, word: b.status, sum, tip: `${b.status} · ${sum}`, runs: [] };
+  }
+  function probeLine(p, now, named) {
+    const h = probeHealth(p, now);
+    const row = el('div', 'probe');
+    row.append(el('span', `pill ${p.status}`, p.status));
+    if (named) row.append(el('span', 'pname', p.name));
+    row.append(el('span', 'mono dim', p.url));
+    if (p.status !== 'down' && has(p.http_status)) row.append(el('span', 'mono', `${p.http_status} · ${ping(p.latency_ms)}`));
+    if (p.status === 'down' || h.g === 'bad') row.append(el('span', 'no', `${p.reason || 'no answer'} · last seen ${agoWord(agoSecs(now, p.last_ok))}`));
+    else if (p.failures > 0) row.append(el('span', 'note', `${p.failures} missed: ${p.reason || ''}`));
+    row.append(el('span', 'dim', `24h ${pct(p.uptime_24h)} · checked ${ago(p.checked_at, now)}`));
+    row.title = h.sum;
+    return row;
+  }
+  function probesCard(ps, now) {
+    const card = el('section', 'target');
+    card.append(el('h3', null, 'probes from the monitor'));
+    const box = el('div', 'probes');
+    for (const p of ps) box.append(probeLine(p, now, true));
+    card.append(box);
+    return card;
+  }
+  const looseProbes = () => state.probes.filter((p) => !state.targets.some((t) => t.name === p.name));
   function healthDot(label, h) {
     const d = el('span', `hd h-${h.g} tipped`);
     d.dataset.k = label;
@@ -1167,9 +1224,9 @@
     d.setAttribute('aria-label', `${label}: ${h.tip}`);
     return d;
   }
-  function healthBlock(dh, ah) {
+  function healthBlock(rows) {
     const box = el('div', 'hrows');
-    for (const [label, h] of [['docker', dh], ['http', ah]]) {
+    for (const [label, h] of rows.filter((r) => r[1])) {
       const row = el('div', 'hrow');
       const head = el('div', 'hhead');
       head.append(el('span', `hd h-${h.g}`), el('b', null, label), el('span', `ht-${h.g}`, h.word));
@@ -1325,7 +1382,7 @@
     const title = el('div', 'row');
     title.append(el('h2', null, `${c.name}${multi ? ` · ${picked.box}` : ''}`), el('span', c.state === 'running' ? 'st-running' : `st-${c.state}`, c.state));
     const head = el('div', 'ctitle');
-    head.append(title, healthBlock(picked.dh, picked.ah));
+    head.append(title, healthBlock([['docker', picked.dh], ['http', picked.ah]]));
     right.append(head);
     requestAnimationFrame(() => { if (hintAt && !hintAt.isConnected) hideHint(); });
     const src = s;
@@ -1342,6 +1399,7 @@
 
   const nodeState = (n, at) => {
     if (n.outside) return 'outside';
+    if (n.remote) return n.state === 'running' ? 'ok' : n.probe && n.probe.status === 'unknown' && !(n.box && n.box.status === 'down') ? 'none' : 'bad';
     if (n.state === 'running') return dockerHealth(n, at, at).g;
     if (n.state === 'exited' && n.exit_code === 0) return 'done';
     return ['restarting', 'created', 'paused'].includes(n.state) ? 'warn' : 'bad';
@@ -1368,7 +1426,7 @@
       bar.append(...built.barParts);
       return built.shell;
     }
-    const containers = data.nodes.filter((n) => !n.outside).length;
+    const containers = data.nodes.filter((n) => !n.outside && !n.remote).length;
     const caption = el('h2', null, `Architecture (${containers} containers, ${data.edges.length} connections)`);
     const left = el('div', 'archl');
     const error = el('p', 'note');
@@ -1414,7 +1472,7 @@
     };
     key2.append(
       sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'),
-      sample('cut', 'no shared network'), el('span', 'ht-ok', '■ healthy'), el('span', 'ht-warn', '■ starting, failing or stale'), el('span', 'ht-bad', '■ unhealthy or stopped'), el('span', 'ht-none', '■ no healthcheck'), el('span', 'dim', '▫ exit 0')
+      sample('cut', 'no shared network'), ...(data.nodes.some((n) => n.remote) ? [el('span', 'ht-bad', '┅ another box, not answering')] : []), el('span', 'ht-ok', '■ healthy'), el('span', 'ht-warn', '■ starting, failing or stale'), el('span', 'ht-bad', '■ unhealthy or stopped'), el('span', 'ht-none', '■ no healthcheck'), el('span', 'dim', '▫ exit 0')
     );
     left.append(key2);
     shell.append(left, side);
@@ -1488,16 +1546,20 @@
       const head = el('div', 'np-head');
       const st = nodeState(n, Date.parse(data.at));
       head.append(el('span', 'name', n.name));
-      head.append(el('span', `pill ${st}`, n.outside ? 'outside' : n.state === 'running' ? (n.health || 'running') : n.state));
+      head.append(el('span', `pill ${st}`, n.outside ? 'outside' : n.remote ? (n.state === 'running' ? 'up' : 'down') : n.state === 'running' ? (n.health || 'running') : n.state));
       if (n.up_since && n.state === 'running') head.append(el('span', 'muted', `up ${human(secsSince(n.up_since, when))}`));
+      if (n.remote && n.state !== 'running') head.append(el('span', 'muted', `last seen ${agoWord(agoSecs(when, n.probe && n.probe.last_ok))}`));
       const close = button('dim', '✕', () => { pinned.set(t.name, null); graph.pin(null); panel(when); });
       close.style.cssText = 'margin-left: auto; background: none; border: 0;';
       close.setAttribute('aria-label', 'close');
       head.append(close);
       side.append(head);
       if (n.description) side.append(el('p', 'desc', n.description));
-      if (!n.outside) {
-        side.append(el('h3', null, 'health'), healthBlock(dockerHealth(n, Date.parse(data.at), when), apiHealth(n, Date.parse(data.at), when, Date.parse(data.now))));
+      if (n.remote) {
+        side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}: its containers, numbers and timings are under that box` : `on another box (${n.lane.replace(/^another box, /, '')}), seen only from outside: no docker numbers or timings until an agent runs there and its box is in STATS_TARGETS`));
+        side.append(el('h3', null, 'health'), healthBlock([['probe', probeHealth(n.probe, when)], ['box', boxHealth(n.box, when)]]));
+      } else if (!n.outside) {
+        side.append(el('h3', null, 'health'), healthBlock([['docker', dockerHealth(n, Date.parse(data.at), when)], ['http', apiHealth(n, Date.parse(data.at), when, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, when) : null]]));
         side.append(el('h3', null, 'usage'));
         if (n.state === 'running') {
           const cpus = data.host.cpus, total = data.host.mem_total;
@@ -1564,7 +1626,8 @@
     const at = Date.parse(data.at);
     const tiers = [...new Set(data.nodes.map((n) => n.tier))].sort((a, b) => a - b);
     const col = new Map(tiers.map((tier, i) => [tier, i]));
-    const laneOf = (n) => (n.outside ? '' : n.project || '(no compose project)');
+    const laneOf = (n) => (n.outside ? '' : n.remote ? n.lane : n.project || '(no compose project)');
+    const remoteLane = (l) => data.nodes.some((n) => n.remote && n.lane === l);
     const laneNames = [...new Set(data.nodes.map(laneOf))];
     const laneSize = (l) => data.nodes.filter((n) => laneOf(n) === l).length;
     laneNames.sort((a, b) => (a === '' ? -1 : b === '' ? 1 : laneSize(b) - laneSize(a) || a.localeCompare(b)));
@@ -1621,6 +1684,12 @@
       ];
     };
     const segColor = (i) => (i < 6 ? COLORS.green : i < 8 ? COLORS.yellow : COLORS.red);
+    const remoteSub = (n) => {
+      const p = n.probe || {};
+      if (n.state === 'running') return `${p.http_status || 'up'} · ${ping(p.latency_ms)}`;
+      if (n.box && n.box.status === 'down' && p.status !== 'down') return `box down · seen ${shortAge(agoSecs(now, n.box.last_ok))}`;
+      return p.status === 'unknown' ? 'not probed yet' : `down · seen ${shortAge(agoSecs(now, p.last_ok))}`;
+    };
     const nameLines = (name, room) => {
       if (name.length <= room) return [name];
       const cut = Math.max(name.lastIndexOf('-', room), name.lastIndexOf('_', room));
@@ -1642,7 +1711,7 @@
       svg.append(defs);
       for (const l of L.lanes) {
         svg.append(sv('rect', { class: 'lane-box', x: 4.5, y: l.y + 0.5, width: W - 9, height: l.h }));
-        svg.append(sv('text', { class: 'lane-label', x: 12, y: l.y + 15 }, l.name === '' ? 'outside docker' : `compose project ${l.name}`));
+        svg.append(sv('text', { class: 'lane-label', x: 12, y: l.y + 15 }, l.name === '' ? 'outside docker' : remoteLane(l.name) ? l.name : `compose project ${l.name}`));
       }
       const edgeLayer = sv('g');
       const nodeLayer = sv('g');
@@ -1692,17 +1761,20 @@
       }
       for (const n of L.nodes) {
         const s = nodeState(n, at);
-        const g = sv('g', { class: `node s-${s}${pinned.get(t.name) === n.id ? ' pinned' : ''}`, transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.name}, ${n.outside ? 'outside docker' : n.state}` });
+        const g = sv('g', { class: `node s-${s}${n.remote ? ' remote' : ''}${pinned.get(t.name) === n.id ? ' pinned' : ''}`, transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.name}, ${n.outside ? 'outside docker' : n.remote ? `on another box, ${n.state === 'running' ? 'up' : 'down'}` : n.state}` });
         g.append(sv('rect', { class: 'box', x: 0.5, y: 0.5, width: NODEW, height: NODEH }));
-        const wide = m === 'rich' && !n.outside;
-        if (n.outside) {
+        const wide = m === 'rich' && !n.outside && !n.remote;
+        if (n.remote) {
+          g.append(sv('rect', { class: `hd h-${probeHealth(n.probe, now).g}`, x: 8, y: 10, width: 6, height: 6 }));
+          if (n.box) g.append(sv('rect', { class: `hd h-${boxHealth(n.box, now).g}`, x: 16, y: 10, width: 6, height: 6 }));
+        } else if (n.outside) {
           g.append(sv('rect', { class: 'st', x: 8, y: 10, width: 7, height: 7 }));
         } else if (!wide) {
           g.append(sv('rect', { class: `hd h-${dockerHealth(n, at, now).g}`, x: 8, y: 10, width: 6, height: 6 }));
           g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 16, y: 10, width: 6, height: 6 }));
         }
         if (!wide) g.append(sv('text', { x: 28, y: 17 }, n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name));
-        const sub = n.outside ? (n.id === '(internet)' ? 'published ports' : 'socket') : n.state === 'running' ? `${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state;
+        const sub = n.remote ? remoteSub(n) : n.outside ? (n.id === '(internet)' ? 'published ports' : 'socket') : n.state === 'running' ? `${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state;
         if (wide) {
           const LEFT = 102, LAB = 30, SEG_W = 4, SEG_GAP = 1;
           g.append(sv('line', { class: 'divide', x1: LEFT - 4.5, y1: 6, x2: LEFT - 4.5, y2: NODEH - 6 }));
@@ -1759,7 +1831,7 @@
 
     const showTip = (n, g) => {
       tipBox.replaceChildren(el('b', null, n.name));
-      const line = n.outside ? (n.id === '(internet)' ? 'published ports' : 'docker socket') : n.state === 'running' ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · cpu ${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state;
+      const line = n.remote ? `${probeHealth(n.probe, now).tip}${n.box ? ` · box ${boxHealth(n.box, now).tip}` : ''}` : n.outside ? (n.id === '(internet)' ? 'published ports' : 'docker socket') : n.probe ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · probe ${probeHealth(n.probe, now).word}` : n.state === 'running' ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · cpu ${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state;
       tipBox.append(el('span', 'muted', line));
       tipBox.hidden = false;
       const wr = wrap.getBoundingClientRect(), gr = g.getBoundingClientRect();
@@ -2947,6 +3019,7 @@
       const pane = el('div', 'pane grow overview');
       pane.dataset.scroll = 'overview';
       pane.append(...state.targets.map((t) => guard(t.name, () => statusCard(t, now, true))));
+      if (looseProbes().length) pane.append(guard('probes', () => probesCard(looseProbes(), now)));
       mount([pane]);
     } else {
       const t = state.targets.find((x) => x.name === shown);
