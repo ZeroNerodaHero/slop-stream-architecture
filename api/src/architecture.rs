@@ -151,6 +151,68 @@ pub(crate) fn graph(s: &Sample) -> Value {
     })
 }
 
+pub(crate) struct Probed {
+    pub(crate) name: String,
+    pub(crate) url: String,
+    pub(crate) view: Value,
+    pub(crate) host: Option<Value>,
+}
+
+fn host_of(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| url.to_owned())
+}
+
+pub(crate) fn add_probes(g: &mut Value, probes: &[Probed]) {
+    let map: &Map = &STATIC;
+    for p in probes {
+        let Some(nodes) = g["nodes"].as_array_mut() else { return };
+        let here = nodes.iter_mut().find(|n| n["outside"] != true && n["remote"] != true && (n["id"] == p.name.as_str() || n["service"] == p.name.as_str()));
+        if let Some(n) = here {
+            n["probe"] = p.view.clone();
+            continue;
+        }
+        let Some(api) = nodes.iter().find(|n| n["outside"] != true && (n["service"] == "api" || n["id"] == "api")).and_then(|n| n["id"].as_str()).map(str::to_owned) else { continue };
+        if nodes.iter().any(|n| n["id"] == p.name.as_str()) {
+            continue;
+        }
+        let known = map.services.get(&p.name);
+        let probe_up = p.view["status"] == "up";
+        let host_down = p.host.as_ref().is_some_and(|h| h["status"] == "down");
+        let lane = match &p.host {
+            Some(h) => format!("box {}", h["name"].as_str().unwrap_or(&p.name)),
+            None => format!("another box, {}", host_of(&p.url)),
+        };
+        nodes.push(json!({
+            "id": p.name, "name": p.name, "remote": true, "lane": lane, "url": p.url,
+            "state": if probe_up && !host_down { "running" } else { "down" },
+            "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
+            "networks": [], "ports": [], "outside": false, "probe": p.view, "box": p.host,
+        }));
+        let mut add: Vec<Edge> = vec![Edge {
+            from: api,
+            to: p.name.clone(),
+            port: None,
+            proto: None,
+            what: format!("{} on another box, which the monitor probes", host_of(&p.url)),
+            via: "probe",
+            dir: Dir::Out,
+            shared: None,
+            over: vec![],
+        }];
+        for e in map.edges.iter().filter(|e| e.from == p.name && outside(&e.to)) {
+            add.push(Edge { from: p.name.clone(), to: e.to.clone(), port: e.port, proto: e.proto.clone(), what: e.what.clone(), via: "map", dir: e.dir, shared: None, over: vec![] });
+            if !nodes.iter().any(|n| n["id"] == e.to.as_str()) {
+                let o = map.services.get(&e.to);
+                let name = if e.to == INTERNET { "internet" } else { "docker engine" };
+                nodes.push(json!({ "id": e.to, "name": name, "tier": o.map(|k| k.tier).unwrap_or(0), "description": o.map(|k| k.description.as_str()), "outside": true }));
+            }
+        }
+        if let Some(edges) = g["edges"].as_array_mut() {
+            edges.extend(add.iter().map(|e| serde_json::to_value(e).unwrap_or(Value::Null)));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +300,53 @@ mod tests {
         }
         let relay = on["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
         assert_eq!(relay["tier"], 3);
+    }
+
+    fn probed(status: &str, host: Option<&str>) -> Probed {
+        Probed {
+            name: "relay".into(),
+            url: "https://relay.nodentity.xyz".into(),
+            view: json!({ "name": "relay", "status": status, "http_status": 404 }),
+            host: host.map(|s| json!({ "name": "relay", "status": s })),
+        }
+    }
+
+    #[test]
+    fn a_probe_is_one_relay_node_beside_the_api_or_on_its_own_container() {
+        let ids = |g: &Value| g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let pairs = |g: &Value| g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned(), e["via"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
+        let main = || graph(&Sample { containers: vec![c("api", "api", &["stream_default"], &[])], ..Default::default() });
+
+        let mut g = main();
+        add_probes(&mut g, &[probed("up", None)]);
+        assert_eq!(ids(&g).iter().filter(|i| *i == "relay").count(), 1);
+        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
+        assert_eq!((relay["remote"].as_bool(), relay["state"].as_str(), relay["tier"].as_u64()), (Some(true), Some("running"), Some(3)));
+        assert_eq!(relay["lane"], "another box, relay.nodentity.xyz");
+        assert_eq!(relay["probe"]["http_status"], 404);
+        assert!(pairs(&g).contains(&("api".into(), "relay".into(), "probe".into())));
+        assert!(pairs(&g).contains(&("relay".into(), "(internet)".into(), "map".into())));
+        assert!(ids(&g).contains(&"(internet)".to_owned()));
+
+        let mut g = main();
+        add_probes(&mut g, &[probed("down", None)]);
+        assert_eq!(g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap()["state"], "down", "a failed probe keeps the node, down");
+
+        let mut g = main();
+        add_probes(&mut g, &[probed("up", Some("down"))]);
+        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
+        assert_eq!((relay["state"].as_str(), relay["lane"].as_str(), relay["box"]["status"].as_str()), (Some("down"), Some("box relay"), Some("down")));
+
+        let mut g = graph(&Sample { containers: vec![c("relay", "relay", &["relay_default"], &[]), c("agent", "agent", &["relay_default"], &[])], ..Default::default() });
+        add_probes(&mut g, &[probed("up", Some("up"))]);
+        assert_eq!(ids(&g).iter().filter(|i| *i == "relay").count(), 1, "the box's own relay container takes the probe, no second node");
+        let relay = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "relay").unwrap();
+        assert_eq!((relay["probe"]["status"].as_str(), relay["remote"].as_bool()), (Some("up"), None));
+        assert!(!pairs(&g).iter().any(|(_, _, via)| via == "probe"));
+
+        let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() });
+        add_probes(&mut g, &[probed("up", None)]);
+        assert!(!ids(&g).contains(&"relay".to_owned()), "no api on the box, nothing to hang the relay off");
     }
 
     #[test]
