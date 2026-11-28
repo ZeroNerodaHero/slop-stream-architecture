@@ -12,7 +12,7 @@ import { cn } from '@/utils/cn';
 
 const ICONS = { twitch: RiTwitchFill, kick: RiKickFill } as const;
 const TINTS: Record<ChatPlatform, string> = { twitch: 'text-[#9146ff]', kick: 'text-[#53fc18]' };
-const SLOP_LOGO = '/icon-192.png?v=3';
+export const SLOP_LOGO = '/icon-192.png?v=3';
 const SOURCES_POLL_MS = 60_000;
 
 const storedPickAtom = atomWithStorage<unknown>('settings.chatSource', null, undefined, { getOnInit: true });

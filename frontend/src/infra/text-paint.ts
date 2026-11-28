@@ -1,6 +1,7 @@
 import type { Box } from './box.ts';
 import { AVATAR_SHAPES, type AvatarShape } from './avatar-look.ts';
 import type { Shape } from './shape.ts';
+import type { ChatPick } from './chat-source.ts';
 
 export type TextAlign = 'left' | 'center' | 'right';
 
@@ -22,6 +23,15 @@ export interface TimerSpec {
 
 export interface ChatSpec {
   lines: number;
+  platforms?: ChatPick[];
+}
+
+export const CHAT_PICKS: readonly ChatPick[] = ['slop', 'twitch', 'kick'];
+
+export function readChatPicks(raw: unknown): ChatPick[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const picks = CHAT_PICKS.filter((p) => raw.includes(p));
+  return picks.length === CHAT_PICKS.length ? undefined : picks;
 }
 
 export type TextKind = 'title' | 'lower third' | 'label';
@@ -102,7 +112,9 @@ export function readTimer(raw: unknown): TimerSpec | null {
 
 export function readChat(raw: unknown): ChatSpec | null {
   const c = record(raw);
-  return c && typeof c.lines === 'number' && Number.isInteger(c.lines) && c.lines >= 1 && c.lines <= CHAT_LINES_MAX ? { lines: c.lines } : null;
+  if (!c || typeof c.lines !== 'number' || !Number.isInteger(c.lines) || c.lines < 1 || c.lines > CHAT_LINES_MAX) return null;
+  const platforms = readChatPicks(c.platforms);
+  return { lines: c.lines, ...(platforms && { platforms }) };
 }
 
 export const textStyleOf = (style: TextStyle | undefined): TextStyle => style ?? TEXT_PRESETS['lower third'].style;

@@ -395,11 +395,16 @@ impl TimerSpec {
 #[derive(Clone, Serialize, Deserialize)]
 struct ChatSpec {
     lines: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platforms: Option<Vec<String>>,
 }
 
 impl ChatSpec {
     fn well_formed(&self) -> bool {
-        (1..=MAX_CHAT_LINES).contains(&self.lines)
+        let platforms = self.platforms.as_ref().is_none_or(|list| {
+            list.len() <= 3 && list.iter().enumerate().all(|(i, p)| matches!(p.as_str(), "slop" | "twitch" | "kick") && !list[..i].contains(p))
+        });
+        (1..=MAX_CHAT_LINES).contains(&self.lines) && platforms
     }
 }
 
@@ -2031,6 +2036,20 @@ mod tests {
         assert!(!scene(r#"{"id":"ch","kind":"chat","timer":{"mode":"clock"},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0), "only a timer has a timer");
         assert!(!scene(r#"{"id":"c1","kind":"timer","timer":{"mode":"clock"},"chat":{"lines":3},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0), "only chat has chat settings");
         assert!(!scene(r#"{"id":"x1","kind":"poll","x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0), "an unknown kind is still refused");
+    }
+
+    #[test]
+    fn chat_platforms_pass_through_and_are_checked() {
+        let scene = |layer: &str| serde_json::from_str::<Scene>(&format!(r#"{{"layers":[{layer}]}}"#)).expect("a scene");
+        let picked = scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":["slop","kick"]},"x":0,"y":0,"w":0.3,"h":0.5}"#);
+        assert!(picked.well_formed(0));
+        assert_eq!(serde_json::to_value(&picked).unwrap()["layers"][0]["chat"], serde_json::json!({ "lines": 8, "platforms": ["slop", "kick"] }), "the picked platforms reach viewers");
+        assert!(scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":[]},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0), "all off is allowed");
+        let all = scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8},"x":0,"y":0,"w":0.3,"h":0.5}"#);
+        assert!(all.well_formed(0));
+        assert!(!serde_json::to_string(&all).unwrap().contains("platforms"), "no list is not sent");
+        assert!(!scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":["youtube"]},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0));
+        assert!(!scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":["kick","kick"]},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0));
     }
 
     fn ip(last: u8) -> IpAddr {
