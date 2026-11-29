@@ -101,7 +101,7 @@ export interface ChatLineShapeProps extends Place {
 }
 
 const ACTIONS_HIDDEN =
-  'pointer-events-none opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:hover)]:group-hover/line:pointer-events-auto [@media(hover:hover)]:group-hover/line:opacity-100 [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!pointer-events-none [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!opacity-0';
+  'pointer-events-none opacity-0 transition-opacity duration-150 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/line:pointer-events-auto group-hover/line:opacity-100 [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!pointer-events-none [@media(hover:hover)]:[:has([data-mention]:hover)_&]:!opacity-0';
 const ACTIONS_SHOWN = 'pointer-events-auto opacity-100';
 const LONG_PRESS_MS = 450;
 const PRESS_SLOP_PX = 10;
@@ -359,6 +359,8 @@ function Tail({ tail }: { tail?: ReactNode }) {
   return <span className="flex shrink-0 self-start pt-0.5">{tail}</span>;
 }
 
+const FLASH_FADE_MS = 700;
+
 export function ChatLineShape({
   shape,
   mine,
@@ -388,6 +390,17 @@ export function ChatLineShape({
   const title = at ? stamp(at) : undefined;
   const press = useLongPress();
   const [nook, setNook] = useState<Nook | null>(null);
+  const [flashed, setFlashed] = useState(flash);
+  const [fading, setFading] = useState(false);
+  if (flashed !== flash) {
+    setFlashed(flash);
+    setFading(!flash);
+  }
+  useEffect(() => {
+    if (!fading) return;
+    const t = setTimeout(() => setFading(false), FLASH_FADE_MS);
+    return () => clearTimeout(t);
+  }, [fading]);
   const hug = shape === 'bubbles' && !!mark;
   const nestle = () => {
     const line = press.ref.current;
@@ -406,8 +419,9 @@ export function ChatLineShape({
   const nestles = !!actions && shape === 'bubbles';
   const corner = <Corner mark={hug ? undefined : mark} actions={actions} open={press.open} firstInList={firstInList} nook={nestles ? nook : null} />;
   const lineBox = cn(
-    'group/line relative transition-colors duration-700',
-    actions && '[-webkit-touch-callout:none] [@media(hover:hover)]:hover:bg-primaryStroke/10 [@media(hover:none)]:select-none',
+    'group/line relative transition-colors duration-100',
+    fading && 'duration-700',
+    actions && '[-webkit-touch-callout:none] hover:bg-primaryStroke/10 [@media(hover:none)]:select-none',
     mark && !hug && 'pr-8',
     pending === 'sending' && 'opacity-50',
     pending === 'failed' && 'opacity-70',

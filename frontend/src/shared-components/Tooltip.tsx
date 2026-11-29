@@ -9,7 +9,10 @@ const GAP = 8;
 const EDGE = 4;
 const OPPOSITE: Record<TooltipAt, TooltipAt> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const TIP_CARD = 'overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary px-2 py-1 text-xs font-semibold text-textPrimary';
-const TIP = `pointer-events-none fixed left-0 top-0 z-[70] whitespace-nowrap ${TIP_CARD}`;
+const TIP = `pointer-events-none fixed left-0 top-0 z-[70] whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150 motion-safe:[@starting-style]:opacity-0 ${TIP_CARD}`;
+const TIP_DELAY_MS = 400;
+const TIP_SKIP_MS = 300;
+const warm = { until: 0 };
 
 interface TooltipProps {
   content: ReactNode;
@@ -52,6 +55,38 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
   const press = useRef<'idle' | 'down' | 'after'>('idle');
   const [pressed, setPressed] = useState<'idle' | 'down' | 'after'>('idle');
   const shown = (hover || focus) && pressed === 'idle' && !!content;
+  const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hold = () => {
+    if (wait.current) clearTimeout(wait.current);
+    wait.current = null;
+  };
+
+  const later = (show: () => void) => {
+    hold();
+    if (performance.now() < warm.until) {
+      show();
+      return;
+    }
+    wait.current = setTimeout(() => {
+      wait.current = null;
+      show();
+    }, TIP_DELAY_MS);
+  };
+
+  useEffect(
+    () => () => {
+      if (wait.current) clearTimeout(wait.current);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!shown) return;
+    return () => {
+      warm.until = performance.now() + TIP_SKIP_MS;
+    };
+  }, [shown]);
 
   useEffect(() => {
     press.current = pressed;
@@ -126,26 +161,36 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
         onPointerEnter={(e) => {
           if (e.pointerType === 'touch' || press.current !== 'idle') return;
           setHost(hostOf(e.currentTarget));
-          setHover(true);
+          later(() => setHover(true));
         }}
         onPointerDown={
           hideOnPress
             ? () => {
                 press.current = 'down';
                 setPressed('down');
+                hold();
                 setHover(false);
                 setFocus(false);
               }
             : undefined
         }
-        onPointerLeave={() => setHover(false)}
+        onPointerLeave={() => {
+          hold();
+          if (shown) warm.until = performance.now() + TIP_SKIP_MS;
+          setHover(false);
+        }}
         onFocus={(e) => {
           setHost(hostOf(e.currentTarget));
-          setFocus(e.target instanceof Element && e.target.matches(':focus-visible'));
+          if (e.target instanceof Element && e.target.matches(':focus-visible')) later(() => setFocus(true));
+          else setFocus(false);
         }}
-        onBlur={() => setFocus(false)}
+        onBlur={() => {
+          hold();
+          setFocus(false);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
+            hold();
             setHover(false);
             setFocus(false);
           }

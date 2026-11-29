@@ -9,7 +9,7 @@ export const CHIP =
   'flex h-8 items-center rounded-control border border-white/10 bg-black/70 text-sm font-semibold text-white backdrop-blur-sm transition-colors duration-150';
 export const CHIP_BUTTON = cn(CHIP, 'hover:border-primaryBlue hover:bg-black/90 hover:text-primaryBlue');
 const TIP =
-  'pointer-events-none absolute whitespace-nowrap rounded-card border border-white/10 bg-black/90 px-2 py-1 text-xs font-semibold text-white opacity-0 transition-opacity duration-150 group-hover/control:opacity-100 group-focus-visible/control:opacity-100';
+  'pointer-events-none absolute whitespace-nowrap rounded-card border border-white/10 bg-black/90 px-2 py-1 text-xs font-semibold text-white opacity-0 transition-opacity duration-150 group-hover/control:opacity-100 group-hover/control:delay-300 group-focus-visible/control:opacity-100 group-focus-visible/control:delay-0';
 const TIP_AT = {
   'above-left': 'bottom-full left-0 mb-2',
   'above-right': 'bottom-full right-0 mb-2',

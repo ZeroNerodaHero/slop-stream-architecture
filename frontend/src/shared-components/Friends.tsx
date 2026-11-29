@@ -23,6 +23,7 @@ import {
 } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
+import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { FACE_COLUMN_W, FollowingSkeleton, INSET, MIN_GAP, RAIL_FACE, TOP_EXTRA_PX } from '@/shared-components/FriendsSkeleton';
@@ -67,7 +68,7 @@ function sizesOf(rem: number, mobile: boolean): Sizes {
 }
 
 const SCROLL = 'overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
-const SLIDE = 'duration-150 ease-out motion-reduce:transition-none';
+const SLIDE = `duration-150 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 const LIST = cn('flex shrink-0 snap-y snap-mandatory flex-col transition-[height,gap]', SLIDE, SCROLL);
 
 type GapName = string;

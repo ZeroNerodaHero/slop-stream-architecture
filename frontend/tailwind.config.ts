@@ -1,8 +1,13 @@
 import type { Config } from 'tailwindcss';
 import plugin from 'tailwindcss/plugin';
 
+import { EASE_MOVE, EASE_OUT } from './src/infra/motion';
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  future: {
+    hoverOnlyWhenSupported: true
+  },
   theme: {
     borderRadius: {
       none: '0px',
@@ -31,6 +36,14 @@ export default {
         increaseHover: 'color-mix(in srgb, rgb(var(--increase)) 85%, black)',
         decrease: 'rgb(var(--decrease) / <alpha-value>)',
         caution: 'rgb(var(--caution) / <alpha-value>)'
+      },
+      transitionTimingFunction: {
+        DEFAULT: EASE_OUT,
+        out: EASE_OUT,
+        move: EASE_MOVE
+      },
+      transitionDuration: {
+        DEFAULT: '150ms'
       },
       fontFamily: {
         sans: ['"Geist Variable"', 'system-ui', 'sans-serif']
