@@ -359,12 +359,12 @@ const SECOND = { x: 0.02, y: 0.631, w: 0.333, h: 0.333 };
     return 'the camera big, screen 2 a tile';
   });
 
-  await step('stop: the watcher sees ended; the button goes, the faders and the sources stay, and the camera fills the frame again', async () => {
+  await step('stop: the watcher sees ended; the button goes, the faders and the sources stay, the screen stays as a click to share spot, and the camera keeps the frame', async () => {
     await pub.click('#stop');
     await waitStatus(w, /ended/);
     expect((await pub.$('#gain-mic')) !== null, 'the mic fader went with the stream');
     expect((await pub.$('#share-screen')) === null, 'the share button shows after stop');
-    expect((await pub.$('#source-s2')) === null, 'the screen row stays after stop');
+    expect((await pub.$('#source-s2')) !== null, 'the screen row went with the stream');
     expect((await pub.$('#source-cam')) !== null, 'the camera row went with the stream');
     await waitBox(pub, 'cam', FULL, 2000);
     expect((await trackId(pub, '#preview')) === track.pubCamera, 'the preview is not the camera after stop');
