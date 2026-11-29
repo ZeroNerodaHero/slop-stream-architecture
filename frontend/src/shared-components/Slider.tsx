@@ -2,7 +2,7 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState
 
 import { cn } from '@/utils/cn';
 
-export type SliderTone = 'page' | 'player';
+export type SliderTone = 'page' | 'player' | 'thin';
 
 interface SliderProps {
   id?: string;
@@ -125,6 +125,8 @@ export function Slider({
   };
 
   const player = tone === 'player';
+  const thin = tone === 'thin';
+  const edge = ratio > 0 && ratio < 1;
 
   return (
     <div
@@ -150,8 +152,10 @@ export function Slider({
         'group/slider relative flex min-w-0 touch-none select-none items-center font-sans outline-none',
         player
           ? 'h-8'
-          : 'h-[22px] overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary text-xs tabular-nums transition-colors duration-150 focus-visible:border-primaryBlue',
-        !player && !disabled && 'hover:border-primaryBlue/50 data-[dragging]:border-primaryBlue/50 focus-visible:hover:border-primaryBlue',
+          : thin
+            ? 'h-3'
+            : 'h-[22px] overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary text-xs tabular-nums transition-colors duration-150 focus-visible:border-primaryBlue',
+        !player && !thin && !disabled && 'hover:border-primaryBlue/50 data-[dragging]:border-primaryBlue/50 focus-visible:hover:border-primaryBlue',
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
         className
       )}
@@ -161,12 +165,23 @@ export function Slider({
           <span className="relative block h-1.5 w-full overflow-hidden rounded-control bg-white/30 outline-1 outline-offset-2 outline-primaryBlue group-focus-visible/slider:outline">
             <span className="absolute inset-y-0 left-0 bg-white" style={{ width: `${percent}%` }} />
           </span>
-          <span className="absolute inset-y-0 w-0.5 bg-white" style={{ left: `calc((100% - 2px) * ${ratio})` }} />
+          {edge && <span className="absolute inset-y-0 w-0.5 bg-white" style={{ left: `calc((100% - 2px) * ${ratio})` }} />}
+        </span>
+      ) : thin ? (
+        <span
+          aria-hidden
+          className={cn(
+            'relative block h-2 w-full overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary transition-colors duration-150 group-focus-visible/slider:border-primaryBlue',
+            !disabled && 'group-hover/slider:border-primaryBlue/50 group-data-[dragging]/slider:border-primaryBlue/50'
+          )}
+        >
+          <span className="absolute inset-y-0 left-0 bg-primaryBlue/40 group-data-[dragging]/slider:bg-primaryBlue/55" style={{ width: `${percent}%` }} />
+          {edge && <span className="absolute inset-y-0 w-0.5 bg-primaryBlue" style={{ left: `calc((100% - 2px) * ${ratio})` }} />}
         </span>
       ) : (
         <>
           <span aria-hidden className="absolute inset-y-0 left-0 bg-primaryBlue/20 group-data-[dragging]/slider:bg-primaryBlue/30" style={{ width: `${percent}%` }} />
-          <span aria-hidden className="absolute inset-y-0 w-0.5 bg-primaryBlue" style={{ left: `calc((100% - 2px) * ${ratio})` }} />
+          {edge && <span aria-hidden className="absolute inset-y-0 w-0.5 bg-primaryBlue" style={{ left: `calc((100% - 2px) * ${ratio})` }} />}
           {label && <span className="relative min-w-0 truncate pl-2 text-textSecondary">{label}</span>}
           <span
             id={valueId}
