@@ -11,7 +11,7 @@ import {
 } from '@remixicon/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 
 import {
   type DestinationRow,
@@ -21,10 +21,13 @@ import {
   setDestinationHidden,
   setRevealHiddenDestinations
 } from '@/infra/atoms/settings-atoms';
-import { api, ApiError, type Destination, type DestinationPlatform, type Destinations, destinationStartUrl, type ExternalChat, type RelayStatus } from '@/infra/api';
+import { api, ApiError, type Destination, type DestinationPlatform, type Destinations, type ExternalChat, type RelayStatus } from '@/infra/api';
+import { connectingAtom, connectWordsAtom, listenForConnect, openConnect } from '@/infra/destination-connect';
+import { wordsOf } from '@/infra/destination-handback';
 import { openRailAt } from '@/infra/live-dock';
 import { directStatusAtom, restreamAtom, restreamMessageAtom } from '@/infra/restream';
 import { restreamBlock } from '@/infra/restream-block';
+import { store } from '@/infra/store';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -77,7 +80,7 @@ function readBack(): string {
   q.delete('destination_error');
   const rest = q.toString();
   history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
-  back = bad ?? `${ok} connected`;
+  back = wordsOf({ ok, error: bad });
   return back;
 }
 
@@ -316,6 +319,7 @@ function Connected({ d, hidden, blocked, onStatus }: { d: Destination; hidden: b
 
 function Unconnected({ row, open, hidden, onStatus }: { row: DestinationRow; open: boolean; hidden: boolean; onStatus: (words: string) => void }) {
   const [adding, setAdding] = useState(false);
+  const connecting = useAtomValue(connectingAtom) === row;
   const custom = row === 'custom';
   const words = custom ? 'add server' : `connect ${WORDS[row]}`;
   return (
@@ -329,12 +333,13 @@ function Unconnected({ row, open, hidden, onStatus }: { row: DestinationRow; ope
               id: `destination-connect-${row}`,
               label: words,
               expanded: custom ? adding : undefined,
-              run: () => (custom ? setAdding((a) => !a) : location.assign(destinationStartUrl(row)))
+              busy: connecting,
+              run: () => (row === 'custom' ? setAdding((a) => !a) : openConnect(row))
             }
           : undefined
       }
     >
-      <RowText row={row} title={WORDS[row]} sub={open ? (custom ? 'no server yet' : 'not connected') : 'not on here yet'} />
+      <RowText row={row} title={WORDS[row]} sub={open ? (custom ? 'no server yet' : connecting ? 'connecting in a new tab' : 'not connected') : 'not on here yet'} />
       <Eye row={row} hidden={hidden} />
     </RowShell>
   );
@@ -473,6 +478,13 @@ export function DestinationsModule({ strip = false }: { strip?: boolean }) {
   const reveal = useAtomValue(revealHiddenDestinationsAtom);
   const hidden = useAtomValue(hiddenDestinationsAtom).length;
   const [status, setStatus] = useState(readBack);
+  useEffect(() => {
+    listenForConnect();
+    return store.sub(connectWordsAtom, () => {
+      const handed = store.get(connectWordsAtom);
+      if (handed) setStatus(handed.words);
+    });
+  }, []);
   if (!data) return null;
   const count = data.destinations.length;
   const platformChat = data.destinations.some((d) => d.platform === 'twitch' || d.platform === 'kick');
