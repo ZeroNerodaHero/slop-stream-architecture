@@ -297,11 +297,13 @@ const SECOND = { x: 0.02, y: 0.631, w: 0.333, h: 0.333 };
   });
 
   await step("the mic's fader at 0 flattens the master; back at 1 it moves; the mute flattens it too", async () => {
-    await pub.fill('#gain-mic', '0');
+    await pub.focus('#gain-mic');
+    await pub.keyboard.press('Home');
     await sleep(600);
     const quiet = await meter(pub, '#level-master', 1000);
     expect(quiet.peak <= 2, `the master still moves with the mic fader at 0: ${JSON.stringify(quiet)}`);
-    await pub.fill('#gain-mic', '1');
+    await pub.focus('#gain-mic');
+    await pub.keyboard.press('End');
     const loud = await meter(pub, '#level-master');
     expect(loud.peak > 0 && loud.distinct > 3, `the master does not move with the fader back at 1: ${JSON.stringify(loud)}`);
     await pub.click('#mute-mic');

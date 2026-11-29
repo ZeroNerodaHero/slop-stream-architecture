@@ -1,6 +1,6 @@
 import { RiFilter3Line, RiMicLine, RiVoiceprintLine, RiVolumeMuteLine, RiVolumeUpLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   faderMasterAtom,
@@ -42,90 +42,120 @@ function decibels(level: number): string {
   return db > -0.05 ? '0 dB' : `${db.toFixed(0)} dB`;
 }
 
-function Meter({ id, clip }: { id: string; clip?: boolean }) {
+const SEGMENTS = 16;
+const AMBER_FROM = 11;
+const CLIP_TIP = 'too loud: it clips, and the limiter is holding it down';
+
+function segmentTone(i: number): string {
+  if (i === SEGMENTS - 1) return 'data-[lit]:bg-decrease';
+  if (i >= AMBER_FROM) return 'data-[lit]:bg-caution';
+  return 'data-[lit]:bg-increase';
+}
+
+function Meter({ id, label, muted, clip }: { id: string; label: string; muted: boolean; clip?: boolean }) {
   const root = useRef<HTMLSpanElement | null>(null);
-  const fill = useRef<HTMLSpanElement | null>(null);
-  const light = useRef<HTMLSpanElement | null>(null);
+  const off = useRef(muted);
+  const [clipping, setClipping] = useState(false);
+  useEffect(() => {
+    off.current = muted;
+  }, [muted]);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    const segments = Array.from(el.children) as HTMLElement[];
     const win = el.ownerDocument.defaultView ?? window;
     let frame = 0;
     let shown = -1;
+    let lit = -1;
+    let hot = false;
+    if (clip) el.dataset.clipping = 'false';
     const paint = (now: number) => {
-      const level = readMixLevel(id, now);
-      if (fill.current) fill.current.style.width = `${Math.round(level * 1000) / 10}%`;
+      const level = off.current ? 0 : readMixLevel(id, now);
       const pct = Math.round(level * 100);
       if (pct !== shown) {
         shown = pct;
         el.setAttribute('aria-valuenow', String(pct));
       }
-      if (clip && light.current) light.current.dataset.clipping = mixClipping(now) ? 'true' : 'false';
+      const count = Math.round(level * SEGMENTS);
+      const clipped = clip === true && !off.current && mixClipping(now);
+      if (count !== lit || clipped !== hot) {
+        lit = count;
+        segments.forEach((seg, i) => {
+          const on = i < count || (clipped && i === SEGMENTS - 1);
+          if (on) seg.dataset.lit = '';
+          else delete seg.dataset.lit;
+        });
+      }
+      if (clipped !== hot) {
+        hot = clipped;
+        el.dataset.clipping = clipped ? 'true' : 'false';
+        setClipping(clipped);
+      }
       frame = win.requestAnimationFrame(paint);
     };
     frame = win.requestAnimationFrame(paint);
     return () => win.cancelAnimationFrame(frame);
   }, [id, clip]);
-  return (
-    <span className="flex items-center gap-1.5">
-      <span
-        ref={root}
-        id={`level-${id}`}
-        role="meter"
-        aria-label={`${id} level`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={0}
-        className="block h-1 w-full min-w-16 flex-1 bg-backgroundTertiary"
-      >
-        <span ref={fill} className="block h-full w-0 bg-increase" />
-      </span>
-      {clip && (
-        <Tooltip content="too loud: it clips, and the limiter is holding it down">
-          <span ref={light} id="clip" data-clipping="false" aria-hidden className="block h-2 w-2 bg-backgroundTertiary data-[clipping=true]:bg-decrease" />
-        </Tooltip>
-      )}
+  const meter = (
+    <span
+      ref={root}
+      id={`level-${id}`}
+      role="meter"
+      aria-label={`${label} level`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={0}
+      className="flex h-2 min-w-0 flex-1 items-stretch gap-0.5"
+    >
+      {Array.from({ length: SEGMENTS }, (_, i) => (
+        <span key={i} id={clip && i === SEGMENTS - 1 ? 'clip' : undefined} className={cn('block min-w-0 flex-1 bg-backgroundTertiary', segmentTone(i))} />
+      ))}
     </span>
   );
+  if (!clip) return meter;
+  return <Tooltip content={clipping ? CLIP_TIP : null}>{meter}</Tooltip>;
 }
 
+const LINE_WORD = 'text-[10px] leading-none text-textTertiary';
+
 function Row({ row, master = false, extra }: { row: MixRow; master?: boolean; extra?: ReactNode }) {
-  const mute = (
-    <Tooltip content={row.muted ? 'muted. click to unmute' : 'mute'}>
-      <button
-        id={`mute-${row.id}`}
-        type="button"
-        aria-pressed={row.muted}
-        aria-label={row.muted ? `unmute ${row.label}` : `mute ${row.label}`}
-        onClick={() => setMixMuted(row.id, !row.muted)}
-        className={cn(ICON_BUTTON, row.muted && 'border-decrease text-decrease hover:border-decrease hover:text-decrease')}
-      >
-        {row.muted ? <RiVolumeMuteLine aria-hidden size={16} /> : <RiVolumeUpLine aria-hidden size={16} />}
-      </button>
-    </Tooltip>
-  );
+  const value = row.muted ? 'muted' : decibels(row.level);
   return (
-    <li id={`mix-${row.id}`} className={cn('grid grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-3 px-3 py-2', master && 'border-t-2 border-primaryStroke')}>
-      <span className="flex min-w-0 flex-col gap-1.5">
-        <span className={cn('truncate text-sm leading-none', master ? 'text-textPrimary' : 'text-textSecondary')}>{row.label}</span>
-        <Meter id={row.id} clip={master} />
-      </span>
-      {extra ? (
-        <span className="flex items-center gap-1">
-          {extra}
-          {mute}
+    <li id={`mix-${row.id}`} className={cn('flex items-center gap-2.5 px-3 py-1', master && 'border-t-2 border-primaryStroke')}>
+      <Tooltip content={row.muted ? 'muted. click to unmute' : 'mute'}>
+        <button
+          id={`mute-${row.id}`}
+          type="button"
+          aria-pressed={row.muted}
+          aria-label={row.muted ? `unmute ${row.label}` : `mute ${row.label}`}
+          onClick={() => setMixMuted(row.id, !row.muted)}
+          className={cn(ICON_BUTTON, row.muted && 'border-decrease text-decrease hover:border-decrease hover:text-decrease')}
+        >
+          {row.muted ? <RiVolumeMuteLine aria-hidden size={16} /> : <RiVolumeUpLine aria-hidden size={16} />}
+        </button>
+      </Tooltip>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className={cn('min-w-0 flex-1 truncate text-sm leading-4', master ? 'text-textPrimary' : 'text-textSecondary')}>{row.label}</span>
+          <span id={`gain-${row.id}-value`} className={cn('shrink-0 text-xs leading-4 tabular-nums', row.muted ? 'text-decrease' : 'text-textTertiary')}>
+            {value}
+          </span>
         </span>
-      ) : (
-        mute
-      )}
-      <Slider
-        id={`gain-${row.id}`}
-        ariaLabel={`${row.label} level`}
-        value={row.level}
-        format={decibels}
-        onChange={(level) => setMixLevel(row.id, level)}
-        className="w-full"
-      />
+        <span className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+          <span className={LINE_WORD}>volume</span>
+          <Slider
+            id={`gain-${row.id}`}
+            tone="thin"
+            ariaLabel={`${row.label} volume`}
+            value={row.level}
+            format={decibels}
+            onChange={(level) => setMixLevel(row.id, level)}
+          />
+          <span className={LINE_WORD}>level</span>
+          <Meter id={row.id} label={row.label} muted={row.muted} clip={master} />
+        </span>
+      </span>
+      {extra && <span className="flex shrink-0 items-center gap-1">{extra}</span>}
     </li>
   );
 }
