@@ -15,7 +15,8 @@ viewers of a streamer with twitch or kick switched on see those lines without th
 
 the gate runs on the server: the legacy `/chat/<name>` socket, the `rt` chat topic, history and the
 since-replay all drop platform lines for someone who should not see them. the streamer flips it with the
-chat toggle on the destinations header (`show platform chat to viewers`): on is `everyone`, off is `studio`.
+chat toggle on the destinations header (`show platform chat to viewers`): on is `everyone` and reads `all`,
+off is `studio` and reads `you`.
 
 ## where it comes from
 
