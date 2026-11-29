@@ -11,11 +11,11 @@ viewers of a streamer with twitch or kick switched on see those lines without th
 
 - `everyone`: every viewer gets the lines
 - `studio`: only the streamer, in the studio
-- `off`: nothing is read at all
+- `off`: an old value, read as `studio`. the streamer always sees platform chat in the studio
 
 the gate runs on the server: the legacy `/chat/<name>` socket, the `rt` chat topic, history and the
-since-replay all drop platform lines for someone who should not see them. the streamer flips it in the
-studio's destinations fold (`platform chat`).
+since-replay all drop platform lines for someone who should not see them. the streamer flips it with the
+chat toggle on the destinations header (`show platform chat to viewers`): on is `everyone`, off is `studio`.
 
 ## where it comes from
 
@@ -68,7 +68,7 @@ platform's logo.
 | --- | --- |
 | `POST /api/hooks/kick` | kick's webhook. signed, no login. its own rate limit tier (6000 a minute per ip) |
 | `GET /api/streamers/{name}/chat-sources` | `{ sources: ["twitch", "kick"], external_chat }`, the mode only for the owner |
-| `PUT /api/destinations/external-chat` | `{ mode }`: `off`, `studio` or `everyone` |
+| `PUT /api/destinations/external-chat` | `{ mode }`: `studio` or `everyone`; `off` is saved as `studio` |
 
 ## setting it up
 

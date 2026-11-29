@@ -32,6 +32,14 @@ use crate::{ApiError, ApiResult, AppState, Name};
 
 pub(crate) const MODES: [&str; 3] = ["off", "studio", "everyone"];
 pub(crate) const DEFAULT_MODE: &str = "everyone";
+
+pub(crate) fn mode_from(raw: &str) -> &'static str {
+    if raw == "everyone" {
+        "everyone"
+    } else {
+        "studio"
+    }
+}
 const SEEN_SECS: u64 = 900;
 const SEEN_LOCAL: usize = 4096;
 const LOCK_SECS: u64 = 45;
@@ -396,11 +404,11 @@ async fn rule(db: &PgPool, room: &str) -> Arc<Rule> {
     }
     let row: Result<Option<(Uuid, String)>, sqlx::Error> = sqlx::query_as("SELECT id, external_chat FROM streamers WHERE name = $1").bind(room).fetch_optional(db).await;
     let r = Arc::new(match row {
-        Ok(Some((owner, mode))) => Rule { owner: Some(owner), mode },
+        Ok(Some((owner, mode))) => Rule { owner: Some(owner), mode: mode_from(&mode).to_owned() },
         Ok(None) => Rule { owner: None, mode: DEFAULT_MODE.to_owned() },
         Err(e) => {
             log::warn!("{room}: cannot read who sees platform chat: {e}");
-            return Arc::new(Rule { owner: None, mode: "off".into() });
+            return Arc::new(Rule { owner: None, mode: "studio".into() });
         }
     });
     let mut map = rules().lock().expect("rules");
@@ -455,7 +463,7 @@ impl Gate {
 
 pub(crate) async fn mode_of(db: &PgPool, user: Uuid) -> Result<String, sqlx::Error> {
     let mode: Option<String> = sqlx::query_scalar("SELECT external_chat FROM streamers WHERE id = $1").bind(user).fetch_optional(db).await?;
-    Ok(mode.unwrap_or_else(|| DEFAULT_MODE.to_owned()))
+    Ok(mode.map_or(DEFAULT_MODE, |m| mode_from(&m)).to_owned())
 }
 
 #[derive(Deserialize)]
@@ -474,21 +482,21 @@ pub(crate) async fn put_mode(State(s): State<AppState>, Me(me): Me, body: Result
     }
     let mode: String = sqlx::query_scalar("UPDATE streamers SET external_chat = $2, updated_at = now() WHERE id = $1 RETURNING external_chat")
         .bind(me.id)
-        .bind(&body.mode)
+        .bind(mode_from(&body.mode))
         .fetch_one(&s.db)
         .await?;
     forget_rule(&me.name);
-    if mode != "off" && crate::relay::restreaming(&s, me.id).await.unwrap_or(false) {
+    if crate::relay::restreaming(&s, me.id).await.unwrap_or(false) {
         wake(&s, me.id, &me.name);
     }
     Ok(Json(json!({ "external_chat": mode })))
 }
 
 pub(crate) fn sources_for(mode: &str, owner: bool, platforms: Vec<&'static str>) -> Vec<&'static str> {
-    match mode {
-        "everyone" => platforms,
-        "studio" if owner => platforms,
-        _ => Vec::new(),
+    if owner || mode_from(mode) == "everyone" {
+        platforms
+    } else {
+        Vec::new()
     }
 }
 
@@ -508,7 +516,7 @@ async fn chat_sources_route(State(s): State<AppState>, Name(name): Name, Me(me):
     platforms.sort_by_key(|p| if *p == "twitch" { 0 } else { 1 });
     let mine = me.as_ref().is_some_and(|m| m.id == owner);
     let sources = sources_for(&mode, mine, platforms);
-    Ok(Json(json!({ "sources": sources, "external_chat": if mine { Some(mode) } else { None } })))
+    Ok(Json(json!({ "sources": sources, "external_chat": if mine { Some(mode_from(&mode)) } else { None } })))
 }
 
 fn status_key(user: Uuid) -> String {
@@ -630,12 +638,7 @@ async fn run(s: AppState, user: Uuid, name: String) {
             }
             _ => idle = None,
         }
-        let mode = mode_of(&s.db, user).await;
-        let wanted: Option<Vec<ChatSource>> = match mode.as_deref() {
-            Ok("off") => Some(Vec::new()),
-            Ok(_) => crate::destinations::chat_sources(&s.destinations, &s.db, user).await.ok(),
-            Err(_) => None,
-        };
+        let wanted: Option<Vec<ChatSource>> = crate::destinations::chat_sources(&s.destinations, &s.db, user).await.ok();
         if let Some(wanted) = wanted {
             let ids: HashSet<Uuid> = wanted.iter().map(|w| w.id).collect();
             sources.retain(|id, src| {
@@ -1251,17 +1254,23 @@ mod tests {
         let owner = Uuid::from_u128(42);
         let everyone = Rule { owner: Some(owner), mode: "everyone".into() };
         let studio = Rule { owner: Some(owner), mode: "studio".into() };
-        let off = Rule { owner: Some(owner), mode: "off".into() };
+        let off = Rule { owner: Some(owner), mode: mode_from("off").into() };
         assert!(visible(&everyone, false, None));
         assert!(!visible(&studio, false, None));
         assert!(!visible(&studio, false, Some(Uuid::from_u128(7))));
         assert!(visible(&studio, false, Some(owner)));
         assert!(visible(&studio, true, None));
         assert!(!visible(&off, false, None));
+        assert!(visible(&off, true, None));
+        assert!(visible(&off, false, Some(owner)));
+        assert_eq!(mode_from("off"), "studio");
+        assert_eq!(mode_from("studio"), "studio");
+        assert_eq!(mode_from("everyone"), "everyone");
         assert_eq!(sources_for("everyone", false, vec!["twitch", "kick"]), vec!["twitch", "kick"]);
         assert!(sources_for("studio", false, vec!["twitch"]).is_empty());
         assert_eq!(sources_for("studio", true, vec!["kick"]), vec!["kick"]);
-        assert!(sources_for("off", true, vec!["kick"]).is_empty());
+        assert_eq!(sources_for("off", true, vec!["kick"]), vec!["kick"]);
+        assert!(sources_for("off", false, vec!["kick"]).is_empty());
     }
 
     #[test]

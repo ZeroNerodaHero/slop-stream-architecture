@@ -280,7 +280,7 @@ test('the settings note and the locked toggles follow the mode and the picks', (
   assert.equal(blockedWhy('slop', studio), null);
   assert.equal(blockedWhy('twitch', everyone), null);
   assert.match(blockedWhy('twitch', studio) ?? '', /studio only/);
-  assert.match(blockedWhy('kick', { sources: [], external_chat: 'off' }) ?? '', /off/);
+  assert.match(blockedWhy('kick', { sources: ['kick'], external_chat: 'off' }) ?? '', /studio only/);
   assert.equal(blockedWhy('kick', { sources: ['twitch'], external_chat: 'everyone' }), 'kick is not connected');
   assert.equal(blockedWhy('kick', undefined), null);
 });
