@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Navigate, Outlet, createBrowserRouter, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
@@ -14,6 +14,7 @@ import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
+import { connectLanding } from '@/infra/destination-connect';
 import { loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -191,6 +192,7 @@ const WatchPage = lazy(() => loadWatchPage().then((m) => ({ default: m.WatchPage
 const ExplorePage = lazy(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const ServerPage = lazy(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
 const LivePage = lazy(() => import('@/app/live/LivePage').then((m) => ({ default: m.LivePage })));
+const ConnectDone = lazy(() => import('@/app/live/ConnectDone').then((m) => ({ default: m.ConnectDone })));
 const AuthPage = lazy(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
 const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
 const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
@@ -208,6 +210,11 @@ function ServerRoute() {
   return <ServerPage key={server} />;
 }
 
+function LiveRoute() {
+  const [landing] = useState(connectLanding);
+  return landing ? <ConnectDone landing={landing} /> : <LivePage />;
+}
+
 export const router = createBrowserRouter([
   {
     element: <Shell />,
@@ -220,7 +227,7 @@ export const router = createBrowserRouter([
       { path: '/explore', element: <Navigate to="/groups" replace /> },
       { path: '/explore/:server', element: <ExploreRedirect /> },
       { path: '/explore/:server/:channel', element: <ExploreRedirect /> },
-      { path: '/live', element: <LivePage /> },
+      { path: '/live', element: <LiveRoute /> },
       { path: '/watch/:name', element: <WatchRoute /> },
       { path: '/login', element: <AuthPage mode="login" /> },
       { path: '/signup', element: <AuthPage mode="signup" /> },
