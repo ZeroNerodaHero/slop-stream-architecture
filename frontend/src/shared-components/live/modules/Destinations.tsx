@@ -1,20 +1,17 @@
 import {
   RiBroadcastLine,
   RiChat3Line,
-  RiChatOffLine,
   RiEyeLine,
   RiEyeOffLine,
-  RiGroupLine,
   RiKickLine,
   type RemixiconComponentType,
   RiServerLine,
   RiTwitchLine,
-  RiUserLine,
   RiYoutubeLine
 } from '@remixicon/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import {
   type DestinationRow,
@@ -108,39 +105,24 @@ export function chatStateOf(c: RelayStatus | undefined): string | null {
   return null;
 }
 
-const CHAT_MODES: readonly (readonly [ExternalChat, RemixiconComponentType, string, string])[] = [
-  ['everyone', RiGroupLine, 'everyone', 'everyone: twitch and kick chat show for everyone on your page'],
-  ['studio', RiUserLine, 'just me', 'just me: twitch and kick chat only show in your studio'],
-  ['off', RiChatOffLine, 'off', 'off: twitch and kick chat are not read']
-];
-
-const CHAT_KEYS: Record<string, (i: number, n: number) => number> = {
-  ArrowLeft: (i, n) => (i - 1 + n) % n,
-  ArrowUp: (i, n) => (i - 1 + n) % n,
-  ArrowRight: (i, n) => (i + 1) % n,
-  ArrowDown: (i, n) => (i + 1) % n,
-  Home: () => 0,
-  End: (_, n) => n - 1
-};
+const CHAT_WORDS = { on: 'platform chat shown to viewers', off: 'platform chat hidden from viewers' };
 
 const CHAT_BUTTON =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border transition-colors duration-150 focus-visible:border-primaryBlue focus-visible:outline-none max-md:min-h-0';
 
-function ChatMode({ data, onStatus }: { data: Destinations; onStatus: (words: string) => void }) {
+const viewersSeeChat = (mode: ExternalChat | null | undefined) => (mode ?? 'everyone') === 'everyone';
+
+function ChatToggle({ data, onStatus }: { data: Destinations; onStatus: (words: string) => void }) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const mode = data.external_chat ?? 'everyone';
-  const index = Math.max(
-    0,
-    CHAT_MODES.findIndex(([m]) => m === mode)
-  );
-  const pick = async (next: ExternalChat) => {
-    if (next === mode || busy) return;
+  const on = viewersSeeChat(data.external_chat);
+  const words = on ? CHAT_WORDS.on : CHAT_WORDS.off;
+  const flip = async () => {
+    if (busy) return;
     setBusy(true);
     try {
-      await api.setExternalChat(next);
-      onStatus(CHAT_MODES.find(([m]) => m === next)?.[3] ?? '');
+      await api.setExternalChat(on ? 'studio' : 'everyone');
+      onStatus(on ? CHAT_WORDS.off : CHAT_WORDS.on);
       await client.invalidateQueries({ queryKey: KEY });
       await client.invalidateQueries({ queryKey: ['chat-sources'] });
     } catch (e) {
@@ -149,55 +131,25 @@ function ChatMode({ data, onStatus }: { data: Destinations; onStatus: (words: st
       setBusy(false);
     }
   };
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const move = CHAT_KEYS[e.key];
-    if (!move || busy) return;
-    e.preventDefault();
-    const next = move(index, CHAT_MODES.length);
-    const option = CHAT_MODES[next];
-    if (!option) return;
-    refs.current[next]?.focus();
-    void pick(option[0]);
-  };
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <Tooltip content="platform chat">
-        <span role="img" aria-label="platform chat" className="flex h-7 w-5 shrink-0 items-center justify-center text-textTertiary">
-          <RiChat3Line aria-hidden size={14} />
-        </span>
-      </Tooltip>
-      <div id="destination-chat-mode" role="radiogroup" aria-label="platform chat" onKeyDown={onKeyDown} className="flex items-center gap-1">
-        {CHAT_MODES.map(([m, Icon, label, tip], i) => {
-          const on = m === mode;
-          return (
-            <Tooltip key={m} content={tip}>
-              <button
-                ref={(el) => {
-                  refs.current[i] = el;
-                }}
-                id={`destination-chat-${m}`}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={label}
-                tabIndex={on ? 0 : -1}
-                data-mode={m}
-                aria-disabled={busy || undefined}
-                onClick={() => void pick(m)}
-                className={cn(
-                  CHAT_BUTTON,
-                  on
-                    ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue'
-                    : 'border-primaryStroke bg-backgroundSecondary text-textTertiary hover:border-primaryBlue hover:text-primaryBlue'
-                )}
-              >
-                <Icon aria-hidden size={14} />
-              </button>
-            </Tooltip>
-          );
-        })}
-      </div>
-    </div>
+    <Tooltip content={words}>
+      <button
+        id="destination-chat-toggle"
+        type="button"
+        aria-label="show platform chat to viewers"
+        aria-pressed={on}
+        aria-disabled={busy || undefined}
+        onClick={() => void flip()}
+        className={cn(
+          CHAT_BUTTON,
+          on
+            ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue'
+            : 'border-primaryStroke bg-backgroundSecondary text-textTertiary hover:border-primaryBlue hover:text-primaryBlue'
+        )}
+      >
+        <RiChat3Line aria-hidden size={14} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -475,9 +427,8 @@ function ShowHidden({ count, showing, onToggle }: { count: number; showing: bool
   );
 }
 
-function DestinationsBody({ reveal }: { reveal: boolean }) {
+function DestinationsBody({ reveal, status, onStatus: setStatus }: { reveal: boolean; status: string; onStatus: (words: string) => void }) {
   const { data } = useDestinations();
-  const [status, setStatus] = useState(readBack);
   const hidden = useAtomValue(hiddenDestinationsAtom);
   const relayWords = useAtomValue(restreamMessageAtom);
   const directOn = useAtomValue(restreamDirectAtom);
@@ -500,7 +451,6 @@ function DestinationsBody({ reveal }: { reveal: boolean }) {
           })}
         </ul>
       )}
-      {data.destinations.some((d) => d.platform === 'twitch' || d.platform === 'kick') && <ChatMode data={data} onStatus={setStatus} />}
       <span id="destination-status" className="min-w-0 break-words text-xs text-textSecondary empty:-mt-2" aria-live="polite">
         {status}
       </span>
@@ -522,8 +472,10 @@ export function DestinationsModule({ strip = false }: { strip?: boolean }) {
   const { data } = useDestinations();
   const reveal = useAtomValue(revealHiddenDestinationsAtom);
   const hidden = useAtomValue(hiddenDestinationsAtom).length;
+  const [status, setStatus] = useState(readBack);
   if (!data) return null;
   const count = data.destinations.length;
+  const platformChat = data.destinations.some((d) => d.platform === 'twitch' || d.platform === 'kick');
   if (strip) {
     const words = `open the destinations, ${count} connected`;
     return (
@@ -547,11 +499,18 @@ export function DestinationsModule({ strip = false }: { strip?: boolean }) {
       section="destinations"
       id="live-destinations"
       title="destinations"
-      aside={hidden > 0 && <ShowHidden count={hidden} showing={reveal} onToggle={() => setRevealHiddenDestinations(!reveal)} />}
+      aside={
+        (hidden > 0 || platformChat) && (
+          <>
+            {hidden > 0 && <ShowHidden count={hidden} showing={reveal} onToggle={() => setRevealHiddenDestinations(!reveal)} />}
+            {platformChat && <ChatToggle data={data} onStatus={setStatus} />}
+          </>
+        )
+      }
       className="border-b border-primaryStroke px-3 py-2.5"
       bodyClassName="pt-2"
     >
-      <DestinationsBody reveal={reveal} />
+      <DestinationsBody reveal={reveal} status={status} onStatus={setStatus} />
     </RailSection>
   );
 }
