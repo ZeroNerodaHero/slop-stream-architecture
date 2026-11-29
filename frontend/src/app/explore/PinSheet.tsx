@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { messageOf, type PinnedLine } from '@/infra/api';
 import { loadChannelPins, serverChat } from '@/infra/atoms/chat-atoms';
 import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
+import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/shared-components/ChatPanel';
 import { clock } from '@/shared-components/ChatLine';
@@ -19,7 +20,7 @@ import { cn } from '@/utils/cn';
 
 const LOCK_PX = 10;
 const DIM = 0.6;
-const SLIDE = 'duration-200 ease-out motion-reduce:transition-none';
+const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
 const ACTION =
   "relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-control border before:absolute before:-inset-x-[3px] before:-inset-y-2.5 before:content-[''] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue";

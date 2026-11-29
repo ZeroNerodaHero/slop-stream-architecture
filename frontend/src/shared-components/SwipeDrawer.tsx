@@ -2,6 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { EASE_OUT_CLASS } from '@/infra/motion';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -13,7 +14,7 @@ const SNAP = 0.4;
 const FLICK = 0.5;
 const DIM = 0.6;
 const SLIDE_MS = 200;
-const SLIDE = 'duration-200 ease-out motion-reduce:transition-none';
+const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
 interface SwipeDrawerProps {
   side: DrawerSide;

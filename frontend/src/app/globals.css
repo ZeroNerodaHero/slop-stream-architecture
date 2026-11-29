@@ -120,7 +120,7 @@ html:has([data-sheet-open]) {
 }
 @media (max-width: 767.98px) and (prefers-reduced-motion: no-preference) {
   dialog[data-sheet][open] {
-    animation: sheet-up 200ms ease-out;
+    animation: sheet-up 200ms theme('transitionTimingFunction.out');
   }
 }
 

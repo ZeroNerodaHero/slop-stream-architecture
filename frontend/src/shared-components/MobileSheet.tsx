@@ -1,6 +1,7 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
+import { EASE_OUT } from '@/infra/motion';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -94,7 +95,7 @@ export function SheetGrab({ onDismiss, tall = false, className }: { onDismiss: (
     const flicked = h.speed > SHEET_FLICK && (!tall || (pulled > 0 && !h.wasTall));
     const gone = !cancelled && (flicked || pulled > (tall ? h.low : h.sheet.getBoundingClientRect().height) * SHEET_SNAP);
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    h.sheet.style.transition = still ? 'none' : `transform ${SHEET_MS}ms ease-out, height ${SHEET_MS}ms ease-out`;
+    h.sheet.style.transition = still ? 'none' : `transform ${SHEET_MS}ms ${EASE_OUT}, height ${SHEET_MS}ms ${EASE_OUT}`;
     h.sheet.style.transform = gone ? 'translateY(100%)' : '';
     if (gone) {
       timer.current = window.setTimeout(onDismiss, still ? 0 : SHEET_MS);

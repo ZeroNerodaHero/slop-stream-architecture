@@ -18,6 +18,7 @@ import { callBarSlotAtom, hideVoicePip, pipCallKey, voicePipAtAtom, voicePipColl
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { briefPhase, callStatus } from '@/infra/dm-call';
 import { useIsMobile } from '@/infra/mobile';
+import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
 import {
   bigFit,
@@ -497,7 +498,7 @@ const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matche
 
 function settle(panel: HTMLElement, on: boolean) {
   panel.getBoundingClientRect();
-  panel.style.transition = still() ? 'none' : `transform ${SHEET_MS}ms ease-out`;
+  panel.style.transition = still() ? 'none' : `transform ${SHEET_MS}ms ${EASE_OUT}`;
   panel.style.transform = on ? 'translateY(0)' : 'translateY(-100%)';
 }
 

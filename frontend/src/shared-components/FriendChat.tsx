@@ -54,6 +54,7 @@ import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/
 import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { useIsMobile } from '@/infra/mobile';
+import { EASE_OUT_CLASS } from '@/infra/motion';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
@@ -383,7 +384,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
 const SHEET = 0.8;
 const SHEET_GAP = 24;
 const SHEET_MIN = 200;
-const SHEET_SLIDE = 'duration-200 ease-out motion-reduce:transition-none';
+const SHEET_SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 const SHEET_DIM = 0.6;
 
 type SheetGrip = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;

@@ -8,7 +8,7 @@ alwaysApply: false
 
 Every clickable action is a box: the shared `Button` (or `buttonClassName` on a router `Link`) from `shared-components/Button.tsx`. A bare word like "change name" or "delete" reads as a link, so it never stands alone as an action. This is every screen, including ones already shipped.
 
-`Button` draws a 1px border and a fill, and a hover that changes a colour or the border: no shadow, no press movement (no-box-shadow.mdc).
+`Button` draws a 1px border and a fill, and a hover that changes a colour or the border: no shadow (no-box-shadow.mdc), and the only press movement is the shared `active:scale-[0.97]` (held still under reduced motion).
 
 - **A commit** (make it, go live, log in, the yes on a dialog): `variant="primary"`, the default size.
 - **A small action in a row** (rename, add, kick, save, cancel, the no on a confirm): `size="sm"`. It is `px-3 py-1.5 text-sm`, a `primaryStroke` border that hovers to a lifted fill and a stronger stroke, a `primaryBlue` focus outline, `opacity-50` and no hover when disabled, and `max-md:min-h-11` so it stays a thumb's height on a phone. Pick the variant:

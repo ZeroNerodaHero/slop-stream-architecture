@@ -53,6 +53,7 @@ export function Slider({
 }: SliderProps) {
   const [dragging, setDragging] = useState(false);
   const held = useRef(false);
+  const pointer = useRef<number | null>(null);
   const span = max - min;
   const shown = Math.min(max, Math.max(min, value));
   const ratio = span > 0 ? (shown - min) / span : 0;
@@ -77,19 +78,21 @@ export function Slider({
   };
 
   const press = (e: PointerEvent<HTMLDivElement>) => {
-    if (disabled || e.button !== 0) return;
+    if (disabled || e.button !== 0 || held.current) return;
     e.preventDefault();
     e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     held.current = true;
+    pointer.current = e.pointerId;
     setDragging(true);
     onStart?.();
     fromPointer(e);
   };
 
   const release = (e: PointerEvent<HTMLDivElement>) => {
-    if (!held.current) return;
+    if (!held.current || e.pointerId !== pointer.current) return;
     held.current = false;
+    pointer.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     setDragging(false);
     onEnd?.();
@@ -137,7 +140,7 @@ export function Slider({
       aria-orientation="horizontal"
       data-dragging={dragging || undefined}
       onPointerDown={press}
-      onPointerMove={(e) => held.current && fromPointer(e)}
+      onPointerMove={(e) => held.current && e.pointerId === pointer.current && fromPointer(e)}
       onPointerUp={release}
       onPointerCancel={release}
       onLostPointerCapture={release}

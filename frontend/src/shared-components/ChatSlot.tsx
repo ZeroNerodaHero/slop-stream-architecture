@@ -184,6 +184,15 @@ function ChatWidthHandle({ side, fallback, dialog }: { side: 'left' | 'right'; f
     setWidth(w ?? fallback);
   };
 
+  const jump = (w: number) => {
+    const el = grid();
+    el?.style.setProperty('transition', 'none');
+    commit(w);
+    if (!el || drag.current) return;
+    el.getBoundingClientRect();
+    el.style.removeProperty('transition');
+  };
+
   const finish = () => {
     const d = drag.current;
     if (!d) return;
@@ -245,7 +254,7 @@ function ChatWidthHandle({ side, fallback, dialog }: { side: 'left' | 'right'; f
           else if (e.key === 'End') w = max;
           if (w === null) return;
           e.preventDefault();
-          commit(fitChatWidth(w));
+          jump(fitChatWidth(w));
         }}
         className={cn(
           'group/resize absolute inset-y-0 hidden w-1.5 cursor-col-resize touch-none outline-none beside:block',
