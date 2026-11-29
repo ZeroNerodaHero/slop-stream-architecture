@@ -1,4 +1,4 @@
-import { RiMusic2Line, RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine, RiVolumeUpLine } from '@remixicon/react';
+import { RiMusic2Line, RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
@@ -37,6 +37,7 @@ import type { Source } from '@/infra/scene';
 import { capOf, SCREEN_CAP_WORDS, SCREEN_CAPS, type ScreenCap } from '@/infra/screen-cap';
 import { INPUT_WORDS, inputKindOf, SOURCE_NAME_MAX, type SoundSource, sectionsOf } from '@/infra/source-settings';
 import { Button } from '@/shared-components/Button';
+import { Slider } from '@/shared-components/Slider';
 import { AvatarLookSettings } from '@/shared-components/live/AvatarLookSettings';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { INPUT } from '@/shared-components/input';
@@ -370,24 +371,14 @@ function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead |
           </Button>
         </Tooltip>
       </div>
-      <div className="flex min-w-0 items-center gap-2 text-sm">
-        <RiVolumeUpLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
-        <Tooltip content={`${percent}%`}>
-          <input
-            id="sound-volume"
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={sound.volume}
-            aria-label="volume"
-            aria-valuetext={`${percent}%`}
-            onChange={(e) => setSoundVolume(sound.id, e.target.valueAsNumber)}
-            className="h-1 min-w-0 flex-1 accent-primaryBlue"
-          />
-        </Tooltip>
-        <span className="w-9 shrink-0 text-right text-xs tabular-nums text-textTertiary">{percent}%</span>
-      </div>
+      <Slider
+        id="sound-volume"
+        label="volume"
+        ariaLabel="volume"
+        value={sound.volume}
+        format={() => `${percent}%`}
+        onChange={(volume) => setSoundVolume(sound.id, volume)}
+      />
       <p id="sound-note" className="flex items-center gap-1.5 text-xs text-textTertiary">
         <RiMusic2Line aria-hidden size={12} className="shrink-0" />
         {publishing ? 'it plays into the stream, with its own fader under sound' : 'it goes into the stream once you are live'}

@@ -1,6 +1,6 @@
 import { RiPlayLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   customSoundNamesAtom,
@@ -16,6 +16,7 @@ import { BELLS, type SoundChoice, type SoundEvent } from '@/infra/sound-logic';
 import { checkCustomFile, previewSound } from '@/infra/sounds';
 import { Button } from '@/shared-components/Button';
 import { Select, type SelectOption } from '@/shared-components/Select';
+import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { HERE } from '@/infra/here';
@@ -115,28 +116,19 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor={`sound-${id}-volume`} className="text-sm font-semibold text-textSecondary">
-            volume
-          </label>
-          <span id={`sound-${id}-volume-value`} className="text-sm tabular-nums text-textTertiary">
-            {volume}%
-          </span>
-        </div>
-        <input
-          id={`sound-${id}-volume`}
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={volume}
-          disabled={choice === 'none'}
-          onChange={(e) => setSoundVolume(event, e.target.valueAsNumber)}
-          className="range-box w-full disabled:opacity-40"
-          style={{ '--pct': `${volume}%` } as CSSProperties}
-        />
-      </div>
+      <Slider
+        id={`sound-${id}-volume`}
+        label="volume"
+        ariaLabel={`${label} volume`}
+        min={0}
+        max={100}
+        step={1}
+        value={volume}
+        format={(v) => `${v}%`}
+        valueId={`sound-${id}-volume-value`}
+        disabled={choice === 'none'}
+        onChange={(next) => setSoundVolume(event, next)}
+      />
 
       {choice === 'custom' && (
         <div className="flex flex-col gap-1">

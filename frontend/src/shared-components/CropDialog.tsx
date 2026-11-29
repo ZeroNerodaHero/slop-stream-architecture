@@ -1,6 +1,6 @@
 import { RiAddLine, RiClockwiseLine, RiRefreshLine, RiSubtractLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
@@ -25,6 +25,7 @@ import {
   zoomOf
 } from '@/infra/picture';
 import { Button } from '@/shared-components/Button';
+import { Slider } from '@/shared-components/Slider';
 import { INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -305,7 +306,6 @@ function CropBox({ request }: { request: CropRequest }) {
   const ready = Boolean(loaded && rect);
   const atFit = !ready || zoom <= 1.0005;
   const atMost = !ready || zoom >= zoomMost * 0.9995;
-  const filled = zoomMost > 1 ? (zoom - 1) / (zoomMost - 1) : 0;
 
   return (
     <dialog
@@ -385,6 +385,28 @@ function CropBox({ request }: { request: CropRequest }) {
             <RiRefreshLine aria-hidden size={16} />
           </Button>
         </Tooltip>
+        <Slider
+          id="crop-zoom"
+          label="zoom"
+          ariaLabel="zoom"
+          min={1}
+          max={zoomMost}
+          step={0.01}
+          value={zoom}
+          format={(v) => `${v.toFixed(1)}x`}
+          valueText={`${zoom.toFixed(1)} times`}
+          valueId="crop-zoom-value"
+          disabled={!ready}
+          onChange={zoomTo}
+          onKeyDown={(e) => {
+            const factor = ZOOM_KEYS[e.key];
+            if (factor === undefined && e.key !== 'Home' && e.key !== 'End') return;
+            e.preventDefault();
+            if (factor !== undefined) scaleBy(factor);
+            else zoomTo(e.key === 'Home' ? 1 : zoomMost);
+          }}
+          className="flex-1"
+        />
         <Tooltip content="zoom out">
           <Button
             id="crop-zoom-out"
@@ -397,27 +419,6 @@ function CropBox({ request }: { request: CropRequest }) {
             <RiSubtractLine aria-hidden size={16} />
           </Button>
         </Tooltip>
-        <input
-          id="crop-zoom"
-          type="range"
-          min={1}
-          max={zoomMost}
-          step={0.01}
-          value={zoom}
-          disabled={!ready}
-          aria-label="zoom"
-          aria-valuetext={`${zoom.toFixed(1)} times`}
-          onChange={(e) => zoomTo(e.target.valueAsNumber)}
-          onKeyDown={(e) => {
-            const factor = ZOOM_KEYS[e.key];
-            if (factor === undefined && e.key !== 'Home' && e.key !== 'End') return;
-            e.preventDefault();
-            if (factor !== undefined) scaleBy(factor);
-            else zoomTo(e.key === 'Home' ? 1 : zoomMost);
-          }}
-          style={{ '--pct': `calc(8px + (100% - 16px) * ${filled})` } as CSSProperties}
-          className="range-box range-thin min-w-0 flex-1"
-        />
         <Tooltip content="zoom in">
           <Button
             id="crop-zoom-in"
@@ -430,9 +431,6 @@ function CropBox({ request }: { request: CropRequest }) {
             <RiAddLine aria-hidden size={16} />
           </Button>
         </Tooltip>
-        <span id="crop-zoom-value" aria-hidden className="w-9 shrink-0 text-right text-sm tabular-nums text-textSecondary">
-          {`${zoom.toFixed(1)}×`}
-        </span>
         <Tooltip content="rotate">
           <Button id="crop-rotate" size="sm" aria-label="rotate" aria-disabled={!ready || busy} onClick={rotate} className={ZOOM_BUTTON}>
             <RiClockwiseLine aria-hidden size={16} />

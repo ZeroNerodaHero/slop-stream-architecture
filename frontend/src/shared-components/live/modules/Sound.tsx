@@ -26,6 +26,7 @@ import {
 import type { Place } from '@/infra/live-dock';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
+import { Slider } from '@/shared-components/Slider';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { DevicePick } from '@/shared-components/live/DevicePick';
 import { DockPanel } from '@/shared-components/live/Dock';
@@ -117,19 +118,14 @@ function Row({ row, master = false, extra }: { row: MixRow; master?: boolean; ex
       ) : (
         mute
       )}
-      <Tooltip content={decibels(row.level)}>
-        <input
-          id={`gain-${row.id}`}
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={row.level}
-          aria-label={`${row.label} level`}
-          onChange={(e) => setMixLevel(row.id, e.target.valueAsNumber)}
-          className="h-1 w-full accent-primaryBlue"
-        />
-      </Tooltip>
+      <Slider
+        id={`gain-${row.id}`}
+        ariaLabel={`${row.label} level`}
+        value={row.level}
+        format={decibels}
+        onChange={(level) => setMixLevel(row.id, level)}
+        className="w-full"
+      />
     </li>
   );
 }
