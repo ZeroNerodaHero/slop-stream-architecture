@@ -288,7 +288,7 @@ export function CornerPlayer({
     const el = root.current;
     if (e.button !== 0 || stop.current || !el) return;
     dragged.current = false;
-    if ((e.target as Element).closest('input, [data-video-stats]')) return;
+    if ((e.target as Element).closest('input, [role="slider"], [data-video-stats]')) return;
     const g: Gesture = {
       kind,
       sx,

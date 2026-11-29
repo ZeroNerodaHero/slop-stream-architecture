@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai';
 import { type ButtonHTMLAttributes, type ReactNode, type RefObject, useRef } from 'react';
 
 import { dialAtom, muteVideo, mutedAtom, setVolume, settleDial, unmuteVideo } from '@/infra/atoms/watch-atoms';
+import { Slider } from '@/shared-components/Slider';
 import { cn } from '@/utils/cn';
 
 export const CHIP =
@@ -119,13 +120,6 @@ function SpeakerIcon({ muted, level }: { muted: boolean; level: number }) {
   );
 }
 
-const DIAL = cn(
-  'h-1 cursor-pointer appearance-none rounded-control bg-white/30',
-  '[&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-avatar [&::-webkit-slider-thumb]:bg-white',
-  '[&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:rounded-avatar [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white',
-  '[&:focus-visible::-webkit-slider-thumb]:bg-primaryBlue [&:focus-visible::-moz-range-thumb]:bg-primaryBlue'
-);
-
 interface SoundControlProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   buttonId: string;
@@ -133,7 +127,7 @@ interface SoundControlProps {
   dialClassName?: string;
 }
 
-export function SoundControl({ videoRef, buttonId, dialId, dialClassName = 'w-24' }: SoundControlProps) {
+export function SoundControl({ videoRef, buttonId, dialId, dialClassName = 'w-20' }: SoundControlProps) {
   const muted = useAtomValue(mutedAtom);
   const dial = useAtomValue(dialAtom);
   const grabbed = useRef(dial);
@@ -152,25 +146,19 @@ export function SoundControl({ videoRef, buttonId, dialId, dialClassName = 'w-24
           {muted ? 'unmute' : 'mute'}
         </span>
       </button>
-      <input
+      <Slider
         id={dialId}
-        type="range"
-        min={0}
-        max={1}
-        step={0.01}
+        tone="player"
+        ariaLabel="volume"
         value={dial}
-        aria-label="volume"
-        title={`volume ${Math.round(dial * 100)}%`}
-        onChange={(e) => setVolume(videoRef.current, e.target.valueAsNumber)}
-        onPointerDown={() => (grabbed.current = dial)}
-        onPointerUp={() => settleDial(grabbed.current)}
-        onKeyDown={(e) => {
-          if (!e.repeat) grabbed.current = dial;
-        }}
-        onKeyUp={() => settleDial(grabbed.current)}
-        className={cn(DIAL, dialClassName)}
-        style={{ background: `linear-gradient(to right, rgb(255 255 255) ${dial * 100}%, rgb(255 255 255 / 0.3) ${dial * 100}%)` }}
-      />
+        format={(v) => `${Math.round(v * 100)}%`}
+        onChange={(v) => setVolume(videoRef.current, v)}
+        onStart={() => (grabbed.current = dial)}
+        onEnd={() => settleDial(grabbed.current)}
+        className={cn('group/control', dialClassName)}
+      >
+        <ControlTip at="above-left">{`volume ${Math.round(dial * 100)}%`}</ControlTip>
+      </Slider>
     </div>
   );
 }

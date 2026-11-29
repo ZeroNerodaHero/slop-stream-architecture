@@ -5,10 +5,10 @@ import { AVATAR_SHAPES, type AvatarShape } from '@/infra/avatar-look';
 import type { Source } from '@/infra/scene';
 import { alignOf, kindOfStyle, TEXT_ALIGNS, TEXT_BG, TEXT_COLOR, TEXT_KINDS, TEXT_MAX, type TextAlign, textStyleOf } from '@/infra/text-paint';
 import { Button } from '@/shared-components/Button';
+import { Slider } from '@/shared-components/Slider';
 import { ColorChip, ColorPick } from '@/shared-components/about/ColorPick';
 import { INPUT } from '@/shared-components/input';
 import { Segmented } from '@/shared-components/Segmented';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const ALIGN_OPTIONS = TEXT_ALIGNS.map((value) => ({ value, label: value }));
@@ -60,24 +60,18 @@ export function TextSettings({ source }: { source: Source }) {
           </Button>
         ))}
       </div>
-      <div className="flex min-w-0 items-center gap-2 text-sm">
-        <span className="w-9 shrink-0 text-xs text-textSecondary">size</span>
-        <Tooltip content={`${percent}% of the frame height`}>
-          <input
-            id="text-size"
-            type="range"
-            min={SIZE_MIN}
-            max={SIZE_MAX}
-            step={0.005}
-            value={Math.min(SIZE_MAX, Math.max(SIZE_MIN, style.size))}
-            aria-label="text size"
-            aria-valuetext={`${percent}%`}
-            onChange={(e) => setText(source.id, { style: { size: e.target.valueAsNumber } })}
-            className="h-1 min-w-0 flex-1 accent-primaryBlue"
-          />
-        </Tooltip>
-        <span className="w-9 shrink-0 text-right text-xs tabular-nums text-textTertiary">{percent}%</span>
-      </div>
+      <Slider
+        id="text-size"
+        label="size"
+        ariaLabel="text size"
+        min={SIZE_MIN}
+        max={SIZE_MAX}
+        step={0.005}
+        value={style.size}
+        format={() => `${percent}%`}
+        valueText={`${percent}% of the frame height`}
+        onChange={(size) => setText(source.id, { style: { size } })}
+      />
       <Segmented<TextAlign>
         id="text-align"
         label="text alignment"
