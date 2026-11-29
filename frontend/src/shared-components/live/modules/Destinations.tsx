@@ -105,10 +105,10 @@ export function chatStateOf(c: RelayStatus | undefined): string | null {
   return null;
 }
 
-const CHAT_WORDS = { on: 'platform chat shown to viewers', off: 'platform chat hidden from viewers' };
+const CHAT_WORDS = { on: 'platform chat shows for everyone', off: 'platform chat only shows for you' };
 
 const CHAT_BUTTON =
-  'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border transition-colors duration-150 focus-visible:border-primaryBlue focus-visible:outline-none max-md:min-h-0';
+  'flex h-7 shrink-0 items-center justify-center gap-1 rounded-control border px-1.5 transition-colors duration-150 focus-visible:border-primaryBlue focus-visible:outline-none max-md:min-h-0';
 
 const viewersSeeChat = (mode: ExternalChat | null | undefined) => (mode ?? 'everyone') === 'everyone';
 
@@ -148,6 +148,10 @@ function ChatToggle({ data, onStatus }: { data: Destinations; onStatus: (words: 
         )}
       >
         <RiChat3Line aria-hidden size={14} />
+        <span aria-hidden className="grid text-[10px] font-medium normal-case leading-none tracking-normal">
+          <span className={cn('col-start-1 row-start-1', !on && 'invisible')}>all</span>
+          <span className={cn('col-start-1 row-start-1', on && 'invisible')}>you</span>
+        </span>
       </button>
     </Tooltip>
   );
