@@ -63,6 +63,7 @@ import {
   type KeptScene,
   keptOf,
   movedBox,
+  parkedScreens,
   presetOf,
   ratioOf,
   readKept,
@@ -2009,10 +2010,7 @@ export function stopLive(message = 'stopped', phase: PublishPhase = 'stopped', {
   }
   store.set(screensAtom, []);
   const sources = store.get(sourcesAtom);
-  if (sources.some((s) => s.kind === 'screen')) {
-    store.set(sourcesAtom, arrangedAfterRemove(sources.filter((s) => s.kind !== 'screen')));
-    if (store.get(selectedSourceAtom)?.startsWith('s')) store.set(selectedSourceAtom, null);
-  }
+  if (sources.some((s) => s.kind === 'screen' && !s.waiting)) store.set(sourcesAtom, parkedScreens(sources));
   cameraCap = SINGLE_BITRATE;
   cameraSender = null;
   copySender = null;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { readPreset, readPresets } from '../src/infra/live-dock.ts';
-import { arrivedFrom, keptOf, type Source } from '../src/infra/scene.ts';
+import { arrivedFrom, keptOf, parkedScreens, type Source } from '../src/infra/scene.ts';
 import { readSounds } from '../src/infra/source-settings.ts';
 import { blankStage, gapWords, readStage, sameStage, type Stage, stageChanged, stagedFrom, stagedKind, stageOf, storedStage, withGoneScreens } from '../src/infra/stage.ts';
 
@@ -318,4 +318,46 @@ test('stored text is cleaned on read: capped words, a clamped style, and junk dr
   assert.equal(stage.texts.t1!.text.length, 120);
   assert.deepEqual(stage.texts.t1!.style, { size: 0.5, color: '#ffffff' });
   assert.equal(stagedKind('t2', stage), 'screen');
+});
+
+test('stopping the stream parks the shared screens where they were, so the saved preset still matches and a save keeps them', () => {
+  const stage = saved([screen, cam, logo]);
+  const live: Source[] = [{ ...screen, label: 'window', cap: '1080p' }, cam, logo];
+  const stopped = parkedScreens(live);
+  assert.deepEqual(
+    stopped.map((s) => [s.id, s.waiting === true]),
+    [
+      ['s1', true],
+      ['cam', false],
+      ['i1', false]
+    ]
+  );
+  assert.deepEqual(stopped[0]?.box, screen.box);
+  assert.equal(stopped[0]?.cap, '1080p');
+  assert.deepEqual(stopped[1]?.box, cam.box);
+  const now = stageOf(stopped, rest);
+  assert.equal(stageChanged(stage, now, ['s1', 'cam', 'i1']), false);
+  const kept = withGoneScreens(stage, now, ['s1', 'cam', 'i1']);
+  assert.deepEqual(kept.scene.s1?.box, screen.box);
+  assert.deepEqual(kept.scene.cam?.box, cam.box);
+});
+
+test('after a stop and a reload the preset puts the screen back as a click to share placeholder in its box and the camera in its own', () => {
+  const stage = saved(parkedScreens([screen, cam]));
+  const reloaded = readPresets(JSON.parse(JSON.stringify({ list: [{ id: 'default', stage }], active: 'default' })));
+  const back = reloaded.list[0]?.stage;
+  assert.ok(back);
+  const camNow: Source = { ...cam, box: { x: 0, y: 0, w: 1, h: 1 } };
+  const { sources, gaps } = stagedFrom(back, [camNow], [], newId);
+  assert.deepEqual(gaps, []);
+  const s1 = sources.find((s) => s.id === 's1');
+  assert.equal(s1?.waiting, true);
+  assert.deepEqual(s1?.box, screen.box);
+  assert.deepEqual(sources.find((s) => s.id === 'cam')?.box, cam.box);
+});
+
+test('parking leaves sources without a live screen as they were', () => {
+  const waiting: Source = { ...screen, id: 's2', slot: 2, waiting: true };
+  const sources = [cam, logo, waiting];
+  assert.deepEqual(parkedScreens(sources), sources);
 });

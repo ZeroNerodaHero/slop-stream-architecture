@@ -245,6 +245,10 @@ export function arrangedAfterRemove(sources: readonly Source[]): Source[] {
   return sources.map((s) => (videos.includes(s) ? { ...s, box: fullFor(s) } : s));
 }
 
+export function parkedScreens(sources: readonly Source[]): Source[] {
+  return sources.map((s) => (s.kind === 'screen' && !s.waiting ? { ...s, label: 'screen', waiting: true } : s));
+}
+
 export function soloed(sources: readonly Source[]): Source[] {
   const face = sources.find((s) => roleOf(s, sources) === 'camera');
   if (!face) return [...sources];
