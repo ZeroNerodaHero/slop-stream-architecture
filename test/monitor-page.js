@@ -15,8 +15,85 @@ const rewrite = (change) => async (route) => {
   }
 };
 
+const STATS_USER = process.env.STATS_USER || 'test';
+const STATS_PASSWORD = process.env.STATS_PASSWORD || 'test';
+
+async function signIn(context, MON, user = STATS_USER, password = STATS_PASSWORD) {
+  const res = await (context.request || context).post(`${MON}/api/monitor/login`, { data: { user, password } });
+  expect(res.status() === 204, `sign-in as ${user} answered ${res.status()}`);
+  const value = ((res.headers()['set-cookie'] || '').match(/stats_session=([^;]+)/) || [])[1];
+  expect(value, 'sign-in set no stats_session cookie');
+  if (context.addCookies) await context.addCookies([{ name: 'stats_session', value, url: MON }]);
+  return `stats_session=${value}`;
+}
+
+async function signedIn(browser, MON, opts = {}) {
+  const context = await browser.newContext(opts);
+  await signIn(context, MON);
+  return context;
+}
+
+async function loginGate(browser, MON) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const asked = [];
+  page.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) asked.push(`${r.method()} ${u.pathname}`); });
+  try {
+    await page.goto(`${MON}/#box=all&tab=host`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#login', { timeout: 10000 });
+    await page.waitForTimeout(6000);
+    expect(!asked.length, `before signing in the page asked ${asked.join(', ')}`);
+    expect(!(await page.$('#app')), 'the dashboard is in the page before signing in');
+    const html = await page.content();
+    expect(!/\/api\/monitor\/metrics|uptime_24h/.test(html), 'the login page carries the dashboard');
+    for (const path of ['/api/monitor', '/api/monitor/metrics?target=x&range=1h', '/api/monitor/timings?range=1h', '/api/monitor/timings/series?target=x&range=1h&key=k', '/api/monitor/timings/errors?target=x&key=k', '/api/monitor/architecture?target=x']) {
+      const st = (await context.request.get(`${MON}${path}`)).status();
+      expect(st === 401, `${path} answered ${st} without a session`);
+    }
+
+    await page.fill('#user', STATS_USER);
+    await page.fill('#password', `${STATS_PASSWORD}-wrong`);
+    await page.click('#go');
+    await page.waitForFunction(() => document.getElementById('why').textContent.length > 0, null, { timeout: 5000 });
+    const said = await page.textContent('#why');
+    expect(/wrong/.test(said), `a wrong password said "${said}"`);
+    expect(!asked.some((a) => a !== 'POST /api/monitor/login'), `a wrong password let it ask ${asked.join(', ')}`);
+
+    await page.fill('#password', STATS_PASSWORD);
+    await page.click('#go');
+    await page.waitForSelector('#app .target', { timeout: 20000 });
+    expect(/box=all&tab=host/.test(page.url()), `signing in lost the url: ${page.url()}`);
+    const cookie = (await context.cookies(MON)).find((c) => c.name === 'stats_session');
+    expect(cookie && cookie.httpOnly && cookie.sameSite === 'Strict', `the session cookie: ${JSON.stringify(cookie)}`);
+    const polls = asked.filter((a) => a === 'GET /api/monitor').length;
+    await page.waitForTimeout(6000);
+    expect(asked.filter((a) => a === 'GET /api/monitor').length > polls, 'signed in, the page does not poll');
+
+    await context.clearCookies();
+    await page.waitForSelector('#login', { timeout: 15000 });
+    expect(!(await page.$('#app')), 'after the session went, the dashboard stayed');
+
+    await page.fill('#user', STATS_USER);
+    await page.fill('#password', STATS_PASSWORD);
+    await page.click('#go');
+    await page.waitForSelector('#signout', { timeout: 20000 });
+    const old = (await context.cookies(MON)).find((c) => c.name === 'stats_session');
+    await page.click('#signout');
+    await page.waitForSelector('#login', { timeout: 10000 });
+    const after = await context.request.get(`${MON}/api/monitor`, { headers: { cookie: `stats_session=${old.value}` } });
+    expect(after.status() === 401, `a signed-out session still answers ${after.status()}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'login form only, 401s, wrong password, sign in keeps the url and polls, an expired session and sign out go back to the form';
+  } finally {
+    await context.close();
+  }
+}
+
 async function pageSurvivesOddAnswers(browser, MON) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   let flip = false;
@@ -64,11 +141,11 @@ async function pageSurvivesOddAnswers(browser, MON) {
     expect(loads === before + 1, `the page reloaded ${loads - before} times for one new build`);
     return 'missing spark and fields, a broken graph answer and a new build: the page keeps drawing, reloads once';
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
-module.exports = { pageSurvivesOddAnswers };
+module.exports = { pageSurvivesOddAnswers, loginGate, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -76,10 +153,14 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      console.log(`PASS  ${await pageSurvivesOddAnswers(browser, MON)}`);
-    } catch (e) {
-      console.log(`FAIL  ${e.message}`);
-      process.exitCode = 1;
+      for (const t of [loginGate, pageSurvivesOddAnswers]) {
+        try {
+          console.log(`PASS  ${await t(browser, MON)}`);
+        } catch (e) {
+          console.log(`FAIL  ${t.name}: ${e.message}`);
+          process.exitCode = 1;
+        }
+      }
     } finally {
       await browser.close();
     }
