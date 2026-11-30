@@ -9,5 +9,5 @@
     "react/exhaustive-deps": "off",
     "react/react-in-jsx-scope": "off"
   },
-  "ignorePatterns": ["dist", "node_modules"]
+  "ignorePatterns": ["dist", "node_modules", "inochi"]
 }

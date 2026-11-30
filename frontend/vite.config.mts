@@ -247,7 +247,11 @@ export default defineConfig(({ mode }) => {
       __BUILD__: JSON.stringify(build)
     },
     resolve: {
-      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
+      alias: [
+        { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+        { find: /^inochi-wasm$/, replacement: fileURLToPath(new URL('./inochi/pkg/inochi.js', import.meta.url)) },
+        { find: /^inochi-wasm\//, replacement: fileURLToPath(new URL('./inochi/pkg/', import.meta.url)) }
+      ]
     },
     server: {
       port: 42069,

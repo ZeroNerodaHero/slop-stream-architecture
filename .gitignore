@@ -11,3 +11,4 @@ frontend/dist/
 .seeded-groups
 
 desktop/src-tauri/gen/
+frontend/inochi/pkg/

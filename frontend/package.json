@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && tsc --noEmit && vite build && node scripts/precompress.mjs",
+    "dev": "node scripts/inochi.mjs --dev && vite",
+    "build": "node scripts/inochi.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && tsc --noEmit && vite build && node scripts/precompress.mjs",
     "preview": "vite preview",
+    "inochi": "node scripts/inochi.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "lint": "sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && oxlint --quiet",
