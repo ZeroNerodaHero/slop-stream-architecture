@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>stats · sign in</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+<link rel="icon" type="image/png" sizes="180x180" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+  :root { --bg: rgb(15 17 21); --bg2: rgb(24 27 34); --t1: rgb(242 243 245); --t2: rgb(154 163 178); --t3: rgb(110 118 132); --blue: rgb(79 139 255); --stroke: rgb(42 47 58); --down: rgb(248 81 73); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: grid; place-items: center; background: var(--bg); color: var(--t1); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  form { width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 22px; background: var(--bg2); border: 1px solid var(--stroke); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+  .brand img { display: block; width: 22px; height: 22px; border-radius: 3px; }
+  label { display: flex; flex-direction: column; gap: 4px; color: var(--t2); font-size: 12px; }
+  input { font: inherit; font-size: 14px; color: var(--t1); background: var(--bg); border: 1px solid var(--stroke); padding: 7px 9px; }
+  input:focus { outline: none; border-color: var(--blue); }
+  button { font: inherit; font-weight: 500; color: var(--t1); background: var(--bg); border: 1px solid var(--blue); padding: 7px 10px; cursor: pointer; }
+  button:hover { background: rgb(79 139 255 / 0.12); }
+  button:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+  button:disabled { cursor: progress; color: var(--t2); border-color: var(--stroke); }
+  #why { min-height: 1.45em; margin: 0; color: var(--down); font-size: 13px; }
+</style>
+</head>
+<body>
+<form id="login" autocomplete="on">
+  <span class="brand"><img src="/icon.png" alt="" width="22" height="22">stats</span>
+  <label>user<input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+  <label>password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+  <button id="go" type="submit">sign in</button>
+  <p id="why" role="alert"></p>
+</form>
+<script>
+(() => {
+  const form = document.getElementById('login');
+  const go = document.getElementById('go');
+  const why = document.getElementById('why');
+  document.getElementById('user').focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    why.textContent = '';
+    try {
+      const res = await fetch('/api/monitor/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ user: form.username.value, password: form.password.value }),
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        location.reload();
+        return;
+      }
+      let said = '';
+      try { said = (await res.json()).error || ''; } catch (err) { said = ''; }
+      why.textContent = said || `could not sign in (${res.status})`;
+      form.password.select();
+    } catch (err) {
+      why.textContent = 'could not reach the monitor';
+    }
+    go.disabled = false;
+  });
+})();
+</script>
+</body>
+</html>
