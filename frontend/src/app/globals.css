@@ -195,6 +195,10 @@ body {
   border-color: rgb(255 255 255 / 0.12);
   backdrop-filter: blur(8px);
 }
+#chat-modal.chat-clear #chat-latest:not([data-count='0']) {
+  border-color: rgb(var(--primary-color));
+  color: color-mix(in srgb, rgb(var(--primary-color)) 60%, white);
+}
 #chat-modal.chat-clear [data-scroll-fade] {
   display: none;
 }
