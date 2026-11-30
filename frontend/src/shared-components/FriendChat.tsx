@@ -68,6 +68,7 @@ import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
+import { ChatPausedBar, isEndKey, smoothResume } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { Face } from '@/shared-components/Face';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
@@ -641,6 +642,10 @@ export function FriendChat() {
   const log = useRef<HTMLDivElement | null>(null);
   const stop = useRef<(() => void) | null>(null);
   const stuck = useRef(true);
+  const settling = useRef(false);
+  const shownLength = useRef(0);
+  const [paused, setPaused] = useState(false);
+  const [fresh, setFresh] = useState(0);
   const hold = useRef(0);
   const prepending = useRef(false);
   const sentJump = useRef<string | null>(null);
@@ -747,14 +752,20 @@ export function FriendChat() {
       sentJump.current = null;
       el.scrollTop = el.scrollHeight;
       stuck.current = true;
+      unpause();
     } else if (prepending.current || older) {
       el.scrollTop += el.scrollHeight - hold.current;
       prepending.current = false;
     } else if (stuck.current || shownThread.current !== name) {
       el.scrollTop = el.scrollHeight;
       stuck.current = true;
+      unpause();
+    } else if (lines.length > shownLength.current) {
+      const added = lines.length - shownLength.current;
+      setFresh((n) => n + added);
     }
     hold.current = el.scrollHeight;
+    shownLength.current = lines.length;
     shownThread.current = name;
     oldestShown.current = oldest;
   }, [lines.length, name, open]);
@@ -767,6 +778,8 @@ export function FriendChat() {
     jumped.current = jump.n;
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - node.offsetHeight) / 2;
     stuck.current = false;
+    settling.current = false;
+    setPaused(true);
   }, [jump, name]);
 
   useEffect(() => {
@@ -865,9 +878,30 @@ export function FriendChat() {
     input.current?.focus();
   }
 
+  function unpause() {
+    setPaused(false);
+    setFresh(0);
+  }
+
+  function resume() {
+    const el = log.current;
+    if (!el) return;
+    const smooth = smoothResume(el);
+    stuck.current = true;
+    settling.current = smooth;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    unpause();
+  }
+
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
+    if (settling.current) {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= STUCK_PX) settling.current = false;
+      return;
+    }
     stuck.current = stuckAfterScroll(el, stuck.current, STUCK_PX);
+    if (stuck.current) unpause();
+    else setPaused(true);
     if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
       prepending.current = true;
       hold.current = el.scrollHeight;
@@ -1037,6 +1071,17 @@ export function FriendChat() {
                 id="friend-chat-log"
                 ref={log}
                 onScroll={onScroll}
+                onWheel={() => {
+                  settling.current = false;
+                }}
+                onTouchStart={() => {
+                  settling.current = false;
+                }}
+                onKeyDown={(e) => {
+                  if (!paused || !isEndKey(e)) return;
+                  e.preventDefault();
+                  resume();
+                }}
                 role="log"
                 aria-live="polite"
                 data-style={shape}
@@ -1074,7 +1119,8 @@ export function FriendChat() {
                   );
                 })}
               </div>
-              <ScrollFades target={log} off={!!hits} />
+              <ScrollFades target={log} off={!!hits} bottom={!paused} />
+              <ChatPausedBar id="friend-chat-latest" paused={paused && !hits} count={fresh} onResume={resume} className={cn(mobile && 'h-11')} />
               {hits && (
                 <SearchResults
                   id="friend-chat-results"

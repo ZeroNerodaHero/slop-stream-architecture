@@ -54,7 +54,7 @@ export function useScrollEdges(target: RefObject<HTMLElement | null>): Edges | n
   return edges;
 }
 
-export function ScrollFades({ target, off = false }: { target: RefObject<HTMLElement | null>; off?: boolean }) {
+export function ScrollFades({ target, off = false, bottom = true }: { target: RefObject<HTMLElement | null>; off?: boolean; bottom?: boolean }) {
   const edges = useScrollEdges(target);
   if (!edges || off) return null;
   return (
@@ -68,7 +68,7 @@ export function ScrollFades({ target, off = false }: { target: RefObject<HTMLEle
       <div
         aria-hidden
         data-scroll-fade="bottom"
-        className={cn(FADE, edges.atBottom && 'opacity-0')}
+        className={cn(FADE, (edges.atBottom || !bottom) && 'opacity-0')}
         style={{ top: edges.bottom - FADE_PX, backgroundImage: `linear-gradient(to top, ${SOLID}, ${CLEAR})` }}
       />
     </>
