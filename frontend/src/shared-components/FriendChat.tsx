@@ -68,7 +68,7 @@ import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
-import { ChatPausedBar, isEndKey, smoothResume } from '@/shared-components/ChatPausedBar';
+import { ChatLatestButton, ChatPausedBar, isEndKey, MOBILE_BOTTOM_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { Face } from '@/shared-components/Face';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
@@ -788,6 +788,36 @@ export function FriendChat() {
 
   useBottomPin(log, stuck, `${name}:${open}`);
 
+  const nearPx = mobile ? MOBILE_BOTTOM_PX : STUCK_PX;
+  const logGap = useCallback(() => {
+    const el = log.current;
+    return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
+  }, []);
+  const settled = useSettledPause(paused, logGap, mobile);
+
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!mobile || !view) return;
+    let frame = 0;
+    const again = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const el = log.current;
+        if (!el || settling.current) return;
+        if (!stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > MOBILE_BOTTOM_PX) return;
+        stuck.current = true;
+        el.scrollTop = el.scrollHeight;
+        setPaused(false);
+        setFresh(0);
+      });
+    };
+    view.addEventListener('resize', again);
+    return () => {
+      cancelAnimationFrame(frame);
+      view.removeEventListener('resize', again);
+    };
+  }, [mobile]);
+
   useEffect(() => () => stop.current?.(), []);
 
   useEffect(() => {
@@ -886,7 +916,7 @@ export function FriendChat() {
   function resume() {
     const el = log.current;
     if (!el) return;
-    const smooth = smoothResume(el);
+    const smooth = mobile ? smoothOnPhone() : smoothResume(el);
     stuck.current = true;
     settling.current = smooth;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
@@ -896,10 +926,10 @@ export function FriendChat() {
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (settling.current) {
-      if (el.scrollHeight - el.scrollTop - el.clientHeight <= STUCK_PX) settling.current = false;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= nearPx) settling.current = false;
       return;
     }
-    stuck.current = stuckAfterScroll(el, stuck.current, STUCK_PX);
+    stuck.current = stuckAfterScroll(el, stuck.current, nearPx);
     if (stuck.current) unpause();
     else setPaused(true);
     if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
@@ -1119,8 +1149,12 @@ export function FriendChat() {
                   );
                 })}
               </div>
-              <ScrollFades target={log} off={!!hits} bottom={!paused} />
-              <ChatPausedBar id="friend-chat-latest" paused={paused && !hits} count={fresh} onResume={resume} className={cn(mobile && 'h-11')} />
+              <ScrollFades target={log} off={!!hits} bottom={mobile || !paused} />
+              {mobile ? (
+                <ChatLatestButton id="friend-chat-latest" shown={settled && !hits} count={fresh} onResume={resume} />
+              ) : (
+                <ChatPausedBar id="friend-chat-latest" paused={paused && !hits} count={fresh} onResume={resume} />
+              )}
               {hits && (
                 <SearchResults
                   id="friend-chat-results"

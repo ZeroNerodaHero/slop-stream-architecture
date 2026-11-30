@@ -36,8 +36,9 @@ import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker
 import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
-import { ChatPausedBar, isEndKey, smoothResume } from '@/shared-components/ChatPausedBar';
+import { ChatLatestButton, ChatPausedBar, isEndKey, MOBILE_BOTTOM_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
+import { useIsMobile } from '@/infra/mobile';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { ChatVideoPlayer, MediaGoneNote } from '@/shared-components/ChatVideoPlayer';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
@@ -875,6 +876,7 @@ function ChatLog({
   const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unhook = useRef<(() => void) | null>(null);
   const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  const mobile = useIsMobile();
 
   const firstId = lines[0]?.id;
   const [pre, setPre] = useState({ firstId, restore: false });
@@ -906,6 +908,33 @@ function ChatLog({
     return () => cancelAnimationFrame(frame);
   }, [toBottom]);
 
+  const settle = useCallback(() => {
+    const el = scroller.current;
+    if (!mobile || !el || following.current || gliding.current) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > MOBILE_BOTTOM_PX) return;
+    following.current = true;
+    room.setFollowing(true);
+    toBottom();
+  }, [mobile, room, toBottom]);
+
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!mobile || !view) return;
+    let frame = 0;
+    const again = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        repin();
+        settle();
+      });
+    };
+    view.addEventListener('resize', again);
+    return () => {
+      cancelAnimationFrame(frame);
+      view.removeEventListener('resize', again);
+    };
+  }, [mobile, repin, settle]);
+
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
       scroller.current = el;
@@ -913,7 +942,10 @@ function ChatLog({
       unhook.current?.();
       unhook.current = null;
       if (!el) return;
-      resizer.current = new ResizeObserver(() => repin());
+      resizer.current = new ResizeObserver(() => {
+        repin();
+        settle();
+      });
       resizer.current.observe(el);
       const grab = () => {
         if (!gliding.current) return;
@@ -930,7 +962,7 @@ function ChatLog({
         el.removeEventListener('pointerdown', grab);
       };
     },
-    [repin, stopGlide, room]
+    [repin, settle, stopGlide, room]
   );
 
   const onScroll = useCallback(
@@ -1015,6 +1047,7 @@ function ChatLog({
       firstItemIndex={FIRST_INDEX}
       initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={(atBottom) => (atBottom ? 'auto' : false)}
+      {...(mobile ? { atBottomThreshold: MOBILE_BOTTOM_PX } : {})}
       atBottomStateChange={(atBottom) => {
         if (gliding.current && !atBottom) return;
         stopGlide();
@@ -1088,6 +1121,13 @@ export function ChatPanel({
   const results = useAtomValue(room.resultsAtom);
   const resultsFor = useAtomValue(room.resultsForAtom);
   const paused = useAtomValue(room.pausedAtom);
+  const pinned = useAtomValue(room.pinnedAtom);
+  const mobile = useIsMobile();
+  const linesGap = useCallback(() => {
+    const el = linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+    return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
+  }, []);
+  const settled = useSettledPause(paused && !pinned, linesGap, mobile);
   const behind = useAtomValue(room.behindAtom);
   const scrollTick = useAtomValue(room.scrollAtom);
   const tier = useAtomValue(room.tierAtom);
@@ -1120,7 +1160,7 @@ export function ChatPanel({
   }, [room, channel]);
 
   const open = () => room.open();
-  const resume = () => room.resume(smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
+  const resume = () => room.resume(mobile ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
   const showNotice = useCallback((words: string) => room.showNotice(words, 5000), [room]);
   const recorder = useVoiceRecorder(showNotice);
   const recording = recorder.phase !== 'idle';
@@ -1264,8 +1304,12 @@ export function ChatPanel({
               />
             )}
           </div>
-          <ScrollFades target={linesRef} bottom={!paused} />
-          <ChatPausedBar id="chat-latest" paused={paused && !results} count={behind} onResume={resume} />
+          <ScrollFades target={linesRef} bottom={mobile || !paused} />
+          {mobile ? (
+            <ChatLatestButton id="chat-latest" shown={(settled || pinned) && !results} count={behind} onResume={resume} />
+          ) : (
+            <ChatPausedBar id="chat-latest" paused={paused && !results} count={behind} onResume={resume} />
+          )}
         </div>
 
         {results && (
