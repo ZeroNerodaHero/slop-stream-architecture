@@ -64,6 +64,8 @@ flowchart LR
 
 ## the demo models
 
+one is built into the page: **arch-chan**, an [inochi2d](#inochi2d-puppets) puppet (`frontend/src/assets/models/arch-chan.inp`, 4.1 mb, its picture `arch-chan.jpg` beside it). it is always first on the shelf, with or without the api: it comes with the page's own files (`/assets/`, hashed, `immutable`), so it needs no bucket and no route. its card's picture is the only part of it fetched before it is picked. by ravioli mavioli, cc0 1.0, taken from [speykious/arch-chan](https://github.com/Speykious/arch-chan), where ravioli's repository is kept, with its tga textures written again as png (10.5 mb to 4.1 mb; caddy does not squeeze an octet-stream, and every pixel drawn is the same). its credit and inox2d's licence are at `/licences/inochi2d.txt` (`frontend/public/licences/`). a demo of the same id in the bucket gives way to it.
+
 `random-media/vrms`: four models to try it with, about 50 mb together. each `.vrm` has a 256×256 `.jpg` beside it, its thumbnail in the picker.
 
 | file                  | what                                                                                                                  | from                                                           | its own meta says                                                                       |
@@ -124,6 +126,20 @@ what these cannot have: hair and clothes that swing (a vrm's spring bones), eyes
 what an fbx often lacks: its look. a model made for unity is drawn there by a shader, and the fbx carries the mesh, the bones, the shapes and a picture for each material's colour, not what the shader did with them. a `.glb` out of blender keeps more than an `.fbx` out of blender does.
 
 the picker names a few places that have models (`#model-places`): vroid hub, booth and open source avatars for a `.vrm`, sketchfab for a `.glb`, mixamo for an `.fbx`, and vroid studio to make one. each was open in november 2026. they are links and nothing more: the page asks none of them for anything.
+
+## inochi2d puppets
+
+[inochi2d](https://github.com/Inochi2D/inochi2d) is the open 2d kind: a picture cut into parts on meshes, bent by parameters (head x and y, an eye open, a mouth open and its shape), with its own physics for hair. a puppet is one file, `.inp` (or `.inx`, the same with a little more). it is what the page has instead of live2d (`not here`, below).
+
+- **drawn by [inox2d](https://github.com/Inochi2D/inox2d)**, inochi2d's renderer in rust (bsd-2-clause), built to webassembly (`frontend/inochi/`, pinned to a commit) with a small rust wrapper of our own: a puppet from the bytes, a parameter set by name, a frame drawn with a camera. 485 kb, 156 kb as brotli. it draws with webgl2 on the worker's `OffscreenCanvas`, where three draws a vrm: everything after the drawing (the frame, the background, the track, the fit, the rest face) is the vrm's path unchanged.
+- **only a puppet fetches it.** `infra/inochi-draw.ts` is in the worker's bundle (a build's worker is one classic script, and cannot import a piece later), but that is about 30 kb of glue: the `.wasm` itself is asked for the first time a puppet is drawn. a vrm, a glb or an fbx never asks for it, and nor does the page that never has a model.
+- **read at the door** (`infra/inochi-file.ts`, in the page and the worker): the `TRNSRTS` header, the puppet's json, its textures and its extra sections. refused, in words, before anything is kept: a file cut short, bc7 textures (a gpu format a browser does not take this way), a mesh group, and a composite used as a mask (inox2d has neither yet, and the second would stop the worker dead). the name, the author and the licence come from the puppet's meta; the picture on its card is the thumbnail the puppet has inside it, if it has one, or a letter.
+- **the face, by the puppet's own bindings** (`infra/inochi-rig.ts`). a puppet saved by inochi session carries how its maker wanted a face to move it: which tracker value moves which parameter, over what range, and whether it is turned round. the page reads those and feeds them from its own reader: the 52 arkit names, the `ft…` values facetrack-d makes of them (`ftEyeXLeft`, `ftMouthOpen`, `ftMouthEmotion`, ...), and the head's turn, nod and tilt in degrees. a binding may be an expression (`clamp(0.8 - BLEND("ftEyeBlinkLeft"), 0, 1)`): `infra/inochi-expr.ts` reads them with a small parser of its own: numbers, `+ - * / % ^`, and session's functions (`clamp`, `lerp`, `sin`, `usin`, `abs`, `min`, `max`, `time()`, ...). no lua and no eval; an expression it does not know is left off, and that parameter falls back to the names.
+- **without bindings, the names.** a puppet with none is matched by its parameters' names: head or angle x, y, z; an eye open or blink, each side; a mouth open, its form or smile, its x; brows; breath. hair, physics and anything else are left to the puppet.
+- **the page says what of it a face moves**, as for a vrm: `shapes` with the parts it found, and the expressions switch on a puppet with brows or a smile. with no face in view it blinks and breathes on its own, and settles to rest.
+- **framed by what it draws.** a puppet is measured once as it loads (drawn small, its pixels read back): a tall one is shown from the top of its head to a little past its shoulders, any other whole. the fit to the model's width is the same as a vrm's.
+
+what it cannot do yet: a puppet whose hair is drawn by a mesh group or masked by a composite (refused), some older puppets (the first arch-chan, `Arch Chan Model0.inx`, which inox2d will not read: the picker says `that puppet would not load` and inox2d's own words), and session's lua and its `simplex` noise in an expression. inox2d draws some puppets with a part missing: aka, seagetch's sample puppet (cc by 4.0, not shipped here), has the back of her hair gone between her ears.
 
 ## kept in the browser
 
@@ -277,7 +293,7 @@ what it gives up:
 
 ## pages
 
-go live, the `+`: `#add-model`. the picker, `live/ModelDialog.tsx`: `#model-dialog`, `#model-demos` with a card a model (`#model-demo-<id>`: the thumbnail, the name, the author, the licence, and its size or `downloaded`; its `li` has `data-kept`), `#model-demos-none` when the bucket has none, `#model-kept` (`#model-kept-<id>`, `#model-forget-<id>`), `#model-file` behind `#model-file-pick` (it takes `.vrm`, `.glb` and `.fbx`), `#model-places` (a few other sites that have models, each a link `#model-place-<id>` that opens in a tab of its own), `#model-status` for how far along a pick is or why it did not come, `#model-dialog-close`. the card that is loading wears `#model-card-loading` (`data-step`). a pick that works closes the picker.
+go live, the `+`: `#add-model`. the picker, `live/ModelDialog.tsx`: `#model-dialog`, `#model-demos` with a card a model (`#model-demo-<id>`: the thumbnail, the name, the author, the licence, and its size or `downloaded`; its `li` has `data-kept`), `#model-demos-none` when there are none (never, with a puppet built in), `#model-kept` (`#model-kept-<id>`, `#model-forget-<id>`), `#model-file` behind `#model-file-pick` (it takes `.vrm`, `.glb`, `.fbx`, `.inp` and `.inx`), `#model-places` (a few other sites that have models, each a link `#model-place-<id>` that opens in a tab of its own), `#model-status` for how far along a pick is or why it did not come, `#model-dialog-close`. the card that is loading wears `#model-card-loading` (`data-step`). a pick that works closes the picker.
 
 over the preview while a model loads, `live/ModelLoading.tsx`: `#model-loading` (`data-step` is `file`, `model` or `reader`), `#model-loading-name`, `#model-loading-words`.
 
@@ -307,7 +323,10 @@ the watch page: nothing.
 - **the one rule**, with every track a sender or a `<video>` is given written down from before the page's own code runs: the camera's goes to no sender, and once the model is on, to no `<video>` but the rigging's. on a pick, on a reload with a model kept, and when the worker is killed mid-stream (mic only on both sides).
 - `use the camera` asks first; `no` leaves the model, `yes` shows the watcher the camera.
 - chrome's fake camera has no face in it, which is the `no face in view` path: the light must be red and say `no face`. `FACE_CLIP=<a .mjpeg or .y4m of a face>` feeds it one, and then the head and the mouth it reads must move, and the light be green with no words. no clip of a face is in the repo.
-- with no demo models in the bucket it wears `random-media/vrms/orion.vrm` as a file and says the shelf is empty.
+- with no demo models in the bucket it wears `random-media/vrms/orion.vrm` as a file. the shelf is never empty: arch-chan is built in, and first.
+- **the built-in puppet**: nothing of it but its card's picture, and none of inochi2d's webassembly, is asked for by the picker, a vrm, a glb or an fbx. picked, both come; it is worn as `arch-chan`, the page says its face moves `blink`, `mouth` and `brows` among the rest, and its picture changes over 4 seconds (it blinks and breathes with no face too). `INOCHI_FILE=<a downloaded .inp or .inx>` wears one from the computer as well, and forgets it from its `×`.
+
+`frontend/tests/inochi.test.ts` (`npm test`): the expression parser against arch-chan's own expressions, and what it refuses; the demo puppet read, and a cut-short and a bc7 one refused; its bindings fed a pose (a blink shuts the one eye, the jaw opens the mouth, a turn, a nod and a tilt each move the head the way its bindings say, and the way a vrm turns); a puppet with no bindings matched by its names, hair and physics left alone; the expressions switch.
 
 `cargo test -p api models::` covers the glb reader, the folder, and the three routes against a stand-in bucket.
 
@@ -320,6 +339,10 @@ the watch page: nothing.
 | `api/src/models.rs`, `api/src/main.rs`, `api/src/s3.rs`                          | the three routes, `api models <dir>`, the glb reader, a longer wait for a big file                              |
 | `frontend/package.json`                                                          | `three`, `@pixiv/three-vrm`, `@types/three`, `@mediapipe/tasks-vision` (pinned)                                 |
 | `frontend/src/assets/face_landmarker.task`                                       | the reader's weights                                                                                            |
+| `frontend/inochi/`, `frontend/scripts/inochi.mjs`                                | inox2d and our wrapper, to webassembly; `npm run inochi` (build runs it, and skips it when nothing changed)     |
+| `frontend/src/assets/models/`, `src/infra/built-in-models.ts`                    | arch-chan and its picture; the shelf with it first, its file and picture out of the page's own assets           |
+| `src/infra/inochi-file.ts`, `inochi-expr.ts`, `inochi-rig.ts`                    | a puppet at the door; session's expressions; its parameters fed from a pose, by its bindings or its names       |
+| `src/infra/inochi-draw.ts`, `frontend/public/licences/inochi2d.txt`              | the puppet in the worker: drawn, measured, framed, eased; inox2d's licence and arch-chan's credit               |
 | `src/infra/model-file.ts`                                                        | a file at the door: which kind it is by its first bytes, whether a model can be made of it, what its card says  |
 | `src/infra/vrm.ts`, `src/infra/fbx.ts`                                           | a glb read (is it a vrm, nothing outside it, its name, author, licence and thumbnail); an fbx read              |
 | `src/infra/model-bones.ts`                                                       | a model's bones by their names: the head, the neck, the back, the arms, which side is which                     |
@@ -420,7 +443,7 @@ what was worked out for it, so it is not worked out twice:
 - a model that is more than one file: an `.fbx` with its pictures beside it, which is how most models made for vrchat come, and a `.pmx`, mmd's own, which is always a folder (and three dropped its loader in r172). one file is picked and one file is kept. a folder or a zip picked, and kept as one thing, is what both would take.
 - a model as vrchat or vseeface keeps it (`.vrca`, `.vsfavatar`): a unity bundle, which only unity reads.
 - a `.glb` packed with draco or meshopt, or with ktx2 pictures: refused in words, as for a vrm.
-- live2d, the 2d kind vtube studio uses. its licence comes before its code: an app where people load their own models signs a contract with live2d inc. before release, a share of revenue included.
+- live2d, the 2d kind vtube studio uses. its licence comes before its code: an app where people load their own models signs a contract with live2d inc. before release, a share of revenue included. inochi2d is the 2d kind that is here.
 - hands, arms, a body that follows. a second and a third network to run in the reader.
 - a phone as the face reader (arkit, ifacialmocap).
 - sad, afraid or disgusted read off the face, the tongue, the cheeks. this reader does not give them.

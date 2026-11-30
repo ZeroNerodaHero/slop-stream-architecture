@@ -135,10 +135,12 @@ class OneEuro {
   private x = 0;
   private dx = 0;
   private at = -1;
-  constructor(
-    private readonly minCutoff: number,
-    private readonly beta: number
-  ) {}
+  private readonly minCutoff: number;
+  private readonly beta: number;
+  constructor(minCutoff: number, beta: number) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+  }
   private static alpha(cutoff: number, dt: number): number {
     const tau = 1 / (2 * Math.PI * cutoff);
     return 1 / (1 + tau / dt);

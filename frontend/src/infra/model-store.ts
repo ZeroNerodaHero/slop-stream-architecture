@@ -1,4 +1,4 @@
-export type ModelFormat = '.vrm' | '.glb' | '.fbx';
+export type ModelFormat = '.vrm' | '.glb' | '.fbx' | '.inp' | '.inx';
 
 export interface KeptModel {
   id: number;
@@ -14,7 +14,7 @@ export type Keeping = { kept: KeptModel } | { failed: string };
 
 export const formatOf = (name: string): ModelFormat => {
   const ext = /\.[^.]+$/.exec(name.toLowerCase())?.[0];
-  return ext === '.glb' || ext === '.fbx' ? ext : '.vrm';
+  return ext === '.glb' || ext === '.fbx' || ext === '.inp' || ext === '.inx' ? ext : '.vrm';
 };
 const withFormat = (row: Omit<KeptModel, 'format'> & { format?: ModelFormat }): KeptModel => ({ ...row, format: row.format ?? '.vrm' });
 

@@ -2,7 +2,7 @@ import { RiAddLine, RiBox3Line, RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { api, type DemoModel } from '@/infra/api';
+import type { DemoModel } from '@/infra/api';
 import {
   demoModelsAtom,
   forgetKeptModel,
@@ -17,6 +17,7 @@ import {
   pickKeptModel,
   pickModelFile
 } from '@/infra/atoms/publish-atoms';
+import { demoPictureUrl } from '@/infra/built-in-models';
 import { type KeptModel, MAX_KEPT } from '@/infra/model-store';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { LoadBar, loadFraction, loadWords, loadWordsShort } from '@/shared-components/live/ModelLoading';
@@ -180,7 +181,7 @@ function AddTile({ disabled, full, onPick }: { disabled: boolean; full: boolean;
             <RiAddLine size={16} />
           </span>
           <span className="text-sm font-semibold text-textSecondary">add model</span>
-          <span className="text-xs text-textTertiary">.vrm · .glb · .fbx</span>
+          <span className="text-xs text-textTertiary">.vrm · .glb · .fbx · .inp</span>
         </span>
       </button>
     </Tooltip>
@@ -267,7 +268,7 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
                     {...demoDetail(model, keptDemos.get(model.id) === model.v)}
                     picture={
                       model.thumb ? (
-                        <img src={api.demoModelThumbUrl(model)} alt="" draggable={false} loading="lazy" className="block h-full w-full object-cover" />
+                        <img src={demoPictureUrl(model)} alt="" draggable={false} loading="lazy" className="block h-full w-full object-cover" />
                       ) : (
                         <LetterTile name={model.name} />
                       )
@@ -322,12 +323,12 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
               <AddTile disabled={loading} full={kept.length >= MAX_KEPT} onPick={() => fileRef.current?.click()} />
             </li>
           </ul>
-          {kept.length === 0 && <p className="mt-2 text-sm text-textTertiary">a .vrm, .glb or .fbx from your computer.</p>}
+          {kept.length === 0 && <p className="mt-2 text-sm text-textTertiary">a .vrm, .glb, .fbx or .inp from your computer.</p>}
           <input
             ref={fileRef}
             id="model-file"
             type="file"
-            accept=".vrm,.glb,.fbx,model/gltf-binary"
+            accept=".vrm,.glb,.fbx,.inp,.inx,model/gltf-binary"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

@@ -1,8 +1,8 @@
 import { useAtomValue } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
 
-import { api } from '@/infra/api';
 import { keptModelsAtom, type ModelChoice } from '@/infra/atoms/publish-atoms';
+import { demoPictureUrl } from '@/infra/built-in-models';
 import { colorOf } from '@/shared-components/GeneratedAvatar';
 
 export function LetterTile({ name }: { name: string }) {
@@ -26,7 +26,7 @@ export function ModelPicture({ choice }: { choice: ModelChoice }) {
   const kept = useAtomValue(keptModelsAtom);
   const [missing, setMissing] = useState(false);
   if (choice.kind === 'demo' && !missing) {
-    return <img src={api.demoModelThumbUrl(choice)} alt="" draggable={false} onError={() => setMissing(true)} className="block h-full w-full object-cover" />;
+    return <img src={demoPictureUrl(choice)} alt="" draggable={false} onError={() => setMissing(true)} className="block h-full w-full object-cover" />;
   }
   const thumb = choice.kind === 'kept' ? kept.find((model) => model.id === choice.id)?.thumb : null;
   return thumb ? <KeptPicture picture={thumb} /> : <LetterTile name={choice.name} />;

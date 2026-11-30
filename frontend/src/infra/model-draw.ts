@@ -6,6 +6,8 @@ import { loadModel } from '@/infra/model-load';
 import { buildRig } from '@/infra/model-rig';
 import { type Pose, SHAPE_COUNT } from '@/infra/pose';
 import { HERE } from '@/infra/here';
+import { createInochiScene } from '@/infra/inochi-draw';
+import { isInochi } from '@/infra/inochi-file';
 import { isSeeThrough } from '@/infra/model-backing';
 import { frameSizeOf, type ModelFrame, modelWidthAspect, WIDE_FRAME } from '@/infra/model-frame';
 
@@ -59,6 +61,7 @@ function halfWidthSeen(renderer: WebGLRenderer, width: number, height: number): 
 }
 
 export async function createModelScene(canvas: OffscreenCanvas, file: ArrayBuffer, background: string, frame: ModelFrame): Promise<ModelScene> {
+  if (isInochi(file)) return createInochiScene(canvas, file, background, frame);
   const { vrm, targets } = await loadModel(file);
   const rig = buildRig(vrm, targets);
   VRMUtils.combineMorphs(vrm);

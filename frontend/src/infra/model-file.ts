@@ -1,8 +1,9 @@
 import { isFbx, readFbx } from '@/infra/fbx';
+import { isInochi, readInochi } from '@/infra/inochi-file';
 import { hasHead, NO_HEAD } from '@/infra/model-bones';
 import { isGlb, readGlb } from '@/infra/vrm';
 
-export type ModelFormat = 'vrm' | 'glb' | 'fbx';
+export type ModelFormat = 'vrm' | 'glb' | 'fbx' | 'inochi';
 
 export interface ModelInfo {
   format: ModelFormat;
@@ -14,10 +15,10 @@ export interface ModelInfo {
 }
 
 const MAX_MODEL_BYTES = 150 * 1024 * 1024;
-export const NOT_A_MODEL = 'not a .vrm, .glb or .fbx file';
+export const NOT_A_MODEL = 'not a .vrm, .glb, .fbx or .inp file';
 
-export function containerOf(file: ArrayBuffer): 'glb' | 'fbx' | null {
-  return isGlb(file) ? 'glb' : isFbx(file) ? 'fbx' : null;
+export function containerOf(file: ArrayBuffer): 'glb' | 'fbx' | 'inochi' | null {
+  return isGlb(file) ? 'glb' : isFbx(file) ? 'fbx' : isInochi(file) ? 'inochi' : null;
 }
 
 export function readModel(file: ArrayBuffer): ModelInfo {
@@ -35,6 +36,10 @@ export function readModel(file: ArrayBuffer): ModelInfo {
     if (fbx.pictures > 0 && fbx.inside === 0)
       throw new Error('that fbx keeps its pictures in other files, and only this one was picked. save it with its pictures inside it (embed media), or as a .glb');
     return { format: 'fbx', name: '', author: '', licence: '', wearer: '', thumbnail: null };
+  }
+  if (container === 'inochi') {
+    const { name, author, licence, thumbnail } = readInochi(file);
+    return { format: 'inochi', name, author, licence, wearer: '', thumbnail };
   }
   throw new Error(NOT_A_MODEL);
 }

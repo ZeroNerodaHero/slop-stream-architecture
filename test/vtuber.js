@@ -14,6 +14,9 @@ const ARGS = [
 ];
 if (FACE_CLIP) ARGS.push(`--use-file-for-fake-video-capture=${FACE_CLIP}`);
 const OWN_FILE = path.join(__dirname, '..', 'random-media', 'vrms', 'orion.vrm');
+const INOCHI_FILE = process.env.INOCHI_FILE ? path.resolve(process.env.INOCHI_FILE) : '';
+const BUILT_IN = ['arch-chan'];
+const isInochiAsk = (r) => /inochi_bg[^/]*\.wasm$|\.inp$/.test(new URL(r.url).pathname) && !new URL(r.url).search.includes('import');
 const PUPPET = {
   glb: path.join(__dirname, 'fixtures', 'puppet.glb'),
   fbx: path.join(__dirname, 'fixtures', 'puppet.fbx'),
@@ -292,18 +295,18 @@ function glb(json) {
       }
     });
     await openPicker();
-    if (!demos.length) {
-      await pub.waitForSelector('#model-demos-none', { timeout: 5000 });
-      return `camera "${camera.label}"; the picker says there are no demo models here`;
-    }
     await pub.waitForSelector('#model-demos li', { timeout: 5000 });
+    expect((await pub.$('#model-demos-none')) === null, 'the picker says there are no demo models, with the built-in ones on it');
     const cards = await pub.$$eval('#model-demos button', (els) =>
       els.map((el) => ({ id: el.id.replace('model-demo-', ''), name: el.querySelector('span span')?.textContent.trim(), picture: !!el.querySelector('img'), kept: el.closest('li').dataset.kept }))
     );
-    expect(cards.length === demos.length && demos.every((m) => cards.some((c) => c.id === m.id && c.name === m.name && c.picture === m.thumb)), `the cards are ${JSON.stringify(cards)}`);
+    expect(cards.slice(0, BUILT_IN.length).map((c) => c.id).join() === BUILT_IN.join(), `the built-in puppets are not first: ${JSON.stringify(cards)}`);
+    const listed = cards.slice(BUILT_IN.length);
+    expect(listed.length === demos.length && demos.every((m) => listed.some((c) => c.id === m.id && c.name === m.name && c.picture === m.thumb)), `the cards are ${JSON.stringify(cards)}`);
     expect(cards.every((c) => c.kept === 'false'), `a new browser has a demo model downloaded already: ${JSON.stringify(cards)}`);
     await pub.waitForFunction(() => [...document.querySelectorAll('#model-demos img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 15000 });
-    return `camera "${camera.label}"; ${cards.length} cards, their thumbnails drawn`;
+    expect(!asked.some(isInochiAsk), 'the picker fetched a puppet or the inochi2d webassembly before one was picked');
+    return `camera "${camera.label}"; ${BUILT_IN.length} built in and ${listed.length} from the api, their thumbnails drawn`;
   });
 
   await step('the picker names a few other sites that have models to download, each a link that opens in a tab of its own and is asked for nothing until it is clicked', async () => {
@@ -552,6 +555,62 @@ function glb(json) {
       await closePicker();
       expect((await pub.$('#model-controls')) !== null, 'forgetting the file took the model off');
       return said.join(' · ');
+    })
+  );
+
+  await step(
+    'the built-in inochi2d puppet: nothing of it but its picture comes before it is picked, then it is worn, the page says a face moves its eyes and mouth, and its picture moves',
+    drawn(async () => {
+      expect(!asked.some(isInochiAsk), `a vrm, a glb and an fbx asked for ${asked.filter(isInochiAsk).map((r) => r.url).join(', ')}`);
+      const was = await trackOf(pub, '#preview');
+      await openPicker();
+      await pub.click('#model-demo-arch-chan');
+      await waitWorn();
+      await pub.waitForFunction((id) => document.querySelector('#preview')?.srcObject?.getVideoTracks()[0]?.id !== id, was.id, { timeout: 15000 });
+      expect((await pub.textContent('#model-name')).trim() === 'arch-chan', `the model is called "${await pub.textContent('#model-name')}"`);
+      const rig = await pub.$eval('#model-rig', (el) => ({ kind: el.dataset.kind, parts: el.dataset.parts.split(' ').filter(Boolean) }));
+      expect(rig.kind === 'shapes' && ['blink', 'mouth', 'brows'].every((part) => rig.parts.includes(part)), `the page says its face is ${JSON.stringify(rig)}`);
+      expect(asked.some((r) => /inochi_bg[^/]*\.wasm$/.test(new URL(r.url).pathname)) && asked.some((r) => /arch-chan[^/]*\.inp$/.test(new URL(r.url).pathname)), 'the puppet or its webassembly never came');
+      const px = await waitPicture(pub, '#preview', DARK);
+      const looks = new Set();
+      for (let i = 0; i < 16; i++) {
+        looks.add(
+          await pub.$eval('#preview', (v) => {
+            const c = document.createElement('canvas');
+            c.width = 128;
+            c.height = 72;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(v, 0, 0, 128, 72);
+            return Array.from(ctx.getImageData(32, 0, 64, 40).data).join();
+          })
+        );
+        await sleep(250);
+      }
+      expect(looks.size >= 3, `the puppet's picture did not move in 4 s: ${looks.size} looks`);
+      return `${rig.parts.join(' ')} · ${fmtPx(px)} · ${looks.size} looks in 4 s · ${await framesFlow(pub, '#preview')}`;
+    })
+  );
+
+  await step(
+    INOCHI_FILE ? `a downloaded inochi2d puppet, ${path.basename(INOCHI_FILE)}: read here, worn, kept, and forgotten again from its ×` : 'a downloaded inochi2d puppet (INOCHI_FILE= a .inp or .inx to try one)',
+    drawn(async () => {
+      if (!INOCHI_FILE) return { skip: 'no INOCHI_FILE' };
+      const was = await trackOf(pub, '#preview');
+      await openPicker();
+      await pub.setInputFiles('#model-file', INOCHI_FILE);
+      await waitWorn();
+      await pub.waitForFunction((id) => document.querySelector('#preview')?.srcObject?.getVideoTracks()[0]?.id !== id, was.id, { timeout: 15000 });
+      const name = (await pub.textContent('#model-name')).trim();
+      const rig = await pub.$eval('#model-rig', (el) => ({ kind: el.dataset.kind, parts: el.dataset.parts }));
+      const px = await waitPicture(pub, '#preview', DARK);
+      await openPicker();
+      const kept = await pub.$$eval('#model-kept button[id^="model-kept-"]', (els) => els.map((el) => el.id.replace('model-kept-', '')));
+      expect(kept.length === 1, `the shelf has ${kept.length} files, not the puppet`);
+      await pub.hover(`#model-kept-${kept[0]}`);
+      await pub.click(`#model-forget-${kept[0]}`);
+      await pub.waitForSelector(`#model-kept-${kept[0]}`, { state: 'detached', timeout: 5000 });
+      await closePicker();
+      return `${name}: ${rig.kind} ${rig.parts} · ${fmtPx(px)}`;
     })
   );
 

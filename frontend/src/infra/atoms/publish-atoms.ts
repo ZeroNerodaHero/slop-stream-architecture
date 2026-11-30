@@ -28,6 +28,7 @@ import { faderMaster, faderRows, keepLevel, keptLevel } from '@/infra/mix-levels
 import { startRestream, stopRestream } from '@/infra/restream';
 import { shapeAtom } from '@/infra/atoms/settings-atoms';
 import { stageChatLines } from '@/infra/chat-overlay';
+import { demoFileUrl, withBuiltIns } from '@/infra/built-in-models';
 import { readModel } from '@/infra/model-file';
 import {
   forgetKept,
@@ -705,7 +706,7 @@ const DOWNLOAD_TELL_MS = 80;
 async function downloadDemo(choice: ModelChoice & { kind: 'demo' }, bytes: number): Promise<ArrayBuffer> {
   let res: Response;
   try {
-    res = await fetch(api.demoModelUrl(choice));
+    res = await fetch(demoFileUrl(choice));
   } catch {
     throw new Error('could not reach the server for that model');
   }
@@ -1000,10 +1001,9 @@ export async function loadModelLibrary(): Promise<void> {
   void refreshKeptDemos();
   let models: DemoModel[];
   try {
-    models = (await api.demoModels()).models ?? [];
+    models = withBuiltIns((await api.demoModels()).models ?? []);
   } catch {
-    store.set(demoModelsAtom, []);
-    return;
+    models = withBuiltIns([]);
   }
   store.set(demoModelsAtom, models);
   const worn = validModelChoice(store.get(storedModelAtom));
