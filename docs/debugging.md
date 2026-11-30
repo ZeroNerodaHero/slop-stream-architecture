@@ -37,7 +37,7 @@ flowchart LR
   monitor -->|"same"| dapi
   monitor -->|"webhook on down and up"| you[you]
   you -->|"ssh -L 3002 · http://localhost:3002"| monitor
-  you -->|"https://stats.nodentity.xyz · basic auth"| pstats
+  you -->|"https://stats.nodentity.xyz · sign-in cookie"| pstats
   you -->|"https://prod-ip/admin · login cookie"| papi
 ```
 
@@ -158,7 +158,7 @@ cp .env.example .env
 docker compose --profile tls pull && docker compose --profile tls up -d --no-build
 ```
 
-with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE` and `STATS_PUBLIC=true` or the `STATS_BASIC_AUTH_*` pair in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off test-machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
+with `STATS_TARGETS=prod=https://1.2.3.4,dev=https://5.6.7.8`, `STATS_TOKENS=prod=…,dev=…`, `STATS_ALERT_WEBHOOK=…`, `MONITOR_IMAGE`, `STATS_USER` and `STATS_PASSWORD` in that `.env`. the page is then `https://<its name>` through its caddy, or `ssh -L 3002:127.0.0.1:3002` and http://localhost:3002 without the `tls` profile. moving it off test-machine, step by step: `docs/metrics.md`, "the monitor on a box of its own".
 
 - **stop it**: `docker compose -p monitor stop` (on test-machine, from the repo). `docker compose -p monitor down` removes the containers and keeps the history volume. never with `-v` unless the history should go.
 - **logs**: `docker logs -f monitor`. a box going down is a `warn` line with the reason; the monitor itself carries on.
@@ -182,9 +182,9 @@ per box in `STATS_TARGETS`:
 
 ## the stats site
 
-https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`stream_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block puts basic auth in front of all of it and `Cache-Control: private, no-store` on every answer. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
+https://stats.nodentity.xyz is the monitor beside the stack on test-machine: compose project `monitor`, on the app's `stats` network (`stream_stats`) that only caddy shares, its port on loopback only. caddy's `https://stats.nodentity.xyz` block proxies all of it with `Cache-Control: private, no-store` on every answer, and the monitor asks for its own sign-in: a form at `/` until the browser holds a session, a 401 from every `/api/monitor*` data route without one. it watches `STATS_TARGETS` (empty: this box alone, as `https://frontend`) with `STATS_TOKENS` or this box's `OPS_TOKEN`, and posts down and up to `STATS_ALERT_WEBHOOK`. every box runs an `agent` for its numbers, reached at `/api/metrics` with that box's `OPS_TOKEN`.
 
-- **the password**: `docker compose exec frontend caddy hash-password`, then in `.env` `STATS_BASIC_AUTH_USER=<name>` and `STATS_BASIC_AUTH_HASH='<the hash>'` (single quotes: the hash is full of `$`), then `./scripts/deploy.sh stats`. either one empty or missing and the site answers 503 to everyone. the one way to serve it without the password is the explicit `STATS_PUBLIC=true` in `.env` (`docs/metrics.md`), which also leaves the error reports off the page.
+- **the login**: `STATS_USER=<name>` and `STATS_PASSWORD='<password>'` in `.env`, then `./scripts/deploy.sh stats`. unset, it is the demo login `test` / `test`, and the monitor's log says so at start. a session lasts 7 days, in the monitor's memory: a restart of the monitor signs everyone out. 10 wrong passwords from one address lock it out for 10 minutes (`docs/metrics.md`, "sign in").
 - **another vm**: deploy the stack on it with an `OPS_TOKEN` in its `.env`; on test-machine add it to `STATS_TARGETS` (`test-machine=https://frontend,vm2=https://<its ip>`) and its token to `STATS_TOKENS` (`vm2=<token>`); `./scripts/deploy.sh stats`.
 - the stats site cannot report test-machine itself down: it is on it. it does report the app on it down (caddy, api, database), since app deploys and outages leave it running. `monitor/` on a box of its own also sees the box die.
 - the page goes through the app's caddy, so it is away for the seconds caddy is recreated, unless `STATS_HTTPS_PORT` and a cloudflare origin rule send it to the monitor's own caddy (`docs/metrics.md`, "the page while the app's caddy restarts").

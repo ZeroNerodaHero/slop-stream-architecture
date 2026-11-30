@@ -1,6 +1,6 @@
 # metrics
 
-cpu, memory, disk and network for every container and every box, and the latency and error count of every api route, sql statement, redis command and s3, video and voice call, in our own code, on a page at https://stats.nodentity.xyz, behind a password or, with an explicit `STATS_PUBLIC=true`, open to anyone. built: the agent, the endpoint timings, the monitor's history, the page, the stats site, the deploy target. not built yet: alerts on the numbers, `/admin`'s "this box now" panel, video's per-room numbers (end of this page).
+cpu, memory, disk and network for every container and every box, and the latency and error count of every api route, sql statement, redis command and s3, video and voice call, in our own code, on a page at https://stats.nodentity.xyz, behind its own sign-in (`STATS_USER`, `STATS_PASSWORD`). built: the agent, the endpoint timings, the monitor's history, the page, the stats site, the deploy target. not built yet: alerts on the numbers, `/admin`'s "this box now" panel, video's per-room numbers (end of this page).
 
 ## the shape
 
@@ -259,7 +259,7 @@ the path:
 - the process: `GET :9300/timings/errors?kind=&method=&name=&dir=` (inside docker only, like `/timings`): `{ started, kept, rows }`, newest first. the two rings above, in memory, empty again after a restart.
 - the agent: `GET /api/metrics?errors=<line key>` with the box's `OPS_TOKEN`. the same path caddy already sends to the agent, so no caddy change. the key's first part names the process, which must be one of `TIMINGS_FROM`; the agent asks that process and answers what it says.
 - the monitor keeps them (`api/src/fault_log.rs`). after every 15 s pull, for each box, the lines whose samples since the last pull have an `err` or a `4xx` (the 24 with the most, `PULL_PER_ROUND`) are asked for their rings, all at once, and the new rows are added to that line's log: a row newer than the newest kept, or as new and not kept yet, so asking again adds nothing twice. a line keeps its newest 500 (`KEEP_PER_LINE`), a box 20,000 in all (`KEEP_PER_BOX`, the oldest of the box go first past that, about 8 MB), nothing older than 7 days (`KEEP_MS`). kept in `/data/errors.json` beside `metrics.json`, written with it every 5 minutes and when the monitor stops; a file it cannot read is moved to `errors.json.bad`, never written over. a box no longer in `TARGETS` is let go. a box's `since` is when the monitor began keeping it.
-- the page: `GET /api/monitor/timings/errors?target=<box>&key=<line key>&range=1h|24h|7d` asks the box's ring once more (so the panel is current to the second), adds it to the log, and answers the log's rows inside the range: `{ rows, kept, cap, since, from, box_kept, box_cap, started, target, key, range }`, newest first. when the box does not answer, the kept rows still come, with `live_error`; a 502 with what went wrong (`that box's agent keeps no error history yet`, `api keeps no error history yet`: a build from before it) only when nothing is kept. public with the rest of `/api/monitor*` when `STATS_PUBLIC=true`, which is why the messages are only the ones above, scrubbed.
+- the page: `GET /api/monitor/timings/errors?target=<box>&key=<line key>&range=1h|24h|7d` asks the box's ring once more (so the panel is current to the second), adds it to the log, and answers the log's rows inside the range: `{ rows, kept, cap, since, from, box_kept, box_cap, started, target, key, range }`, newest first. when the box does not answer, the kept rows still come, with `live_error`; a 502 with what went wrong (`that box's agent keeps no error history yet`, `api keeps no error history yet`: a build from before it) only when nothing is kept. behind the sign-in with the rest of `/api/monitor*`; the messages are still only the ones above, scrubbed.
 
 the panel's line says how much of the range it holds: `all 849 kept` when it has every error the counts saw, `newest 500 kept, 500 a line at most` at the cap, `… kept, keeping since <time>` when the monitor began keeping after the range starts. a process restart loses nothing kept; more than 100 errors (or 4xx) on one line inside one 15 s pull are more than the process ring holds, and only its newest 100 are kept.
 
@@ -267,8 +267,7 @@ the panel's line says how much of the range it holds: `all 849 kept` when it has
 
 dns: a proxied cloudflare cname to `nodentity.xyz`, ssl mode full. the request reaches test-machine's caddy like every other, and caddy's `https://stats.nodentity.xyz` block (`frontend/Caddyfile`) takes it:
 
-- **behind a password**, unless `STATS_PUBLIC=true` (below). `basic_auth` with the user and bcrypt hash from `.env` (`STATS_BASIC_AUTH_USER`, `STATS_BASIC_AUTH_HASH`), passed to caddy by compose. never in the repo.
-- **fails closed.** `STATS_PUBLIC` anything but `true` and either password value empty or missing: every request is a 503 "stats is off", nothing is proxied, and caddy and the main site still start. compose hands caddy `statsoff` for a blank value (caddy's `{$VAR:default}` only covers an unset variable, and an empty user or hash would stop caddy parsing the whole file), and the block's `@off` matcher treats empty and `statsoff` alike.
+- **behind the monitor's own sign-in.** caddy passes everything to the monitor (`reverse_proxy stats:3002`, no `basic_auth`, so one prompt only), and the monitor decides (`api/src/monitor_gate.rs`). below.
 - **`Cache-Control: private, no-store` on every answer**, the 401s and 503s included; the monitor's own header is dropped so there is one. cloudflare's cache rules respect the origin's header (`docs/cloudflare-cache-rules.md`), so nothing behind the password is kept at the edge. also `X-Robots-Tag: noindex`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
 - **the cert** is the one every other route uses, `/certs/cert.pem` from the `certs` container: self-signed, `CN=stream <PUBLIC_IP>`. the `*.nodentity.xyz` let's encrypt cert a browser sees is cloudflare's edge cert, not the origin's; there is no acme on the box (`auto_https off`), and none is needed: "full" accepts a self-signed origin. to make it strict later, put a cloudflare origin ca cert for `nodentity.xyz, *.nodentity.xyz` in the certs volume and switch the zone to full (strict); that covers the stats host with no change here.
 
@@ -276,58 +275,41 @@ dns: a proxied cloudflare cname to `nodentity.xyz`, ssl mode full. the request r
 
 | | how | without the password or token |
 |---|---|---|
-| the page and `/api/monitor*` | `https://stats.nodentity.xyz`, and `https://stats.nodentity.xyz:8443` with `STATS_HTTPS_PORT=8443`. the `monitor` container publishes `:3002` on the box's loopback only (`MONITOR_PORT`), and shares one network with the app, `stream_stats`, on which only caddy is: not the api, not the database | 401 (or 503 while off); anyone, with `STATS_PUBLIC=true` |
+| the page and `/api/monitor*` | `https://stats.nodentity.xyz`, and `https://stats.nodentity.xyz:8443` with `STATS_HTTPS_PORT=8443`. the `monitor` container publishes `:3002` on the box's loopback only (`MONITOR_PORT`), and shares one network with the app, `stream_stats`, on which only caddy is: not the api, not the database | the sign-in form at `/`; 401 from every `/api/monitor*` data route |
 | the agent's numbers | `https://<any host>/api/metrics` on the main site. the agent publishes no port | 404 with no `OPS_TOKEN` on the box, 401 with a wrong one |
 | the agent and the monitor's `/health`, each api process's `:9300/timings` | inside docker only | — |
 
-on another box the `https://stats.nodentity.xyz` block exists too but dns does not point there; with no `STATS_BASIC_AUTH_*` in its `.env` it answers 503 anyway.
+on another box the `https://stats.nodentity.xyz` block exists too but dns does not point there, and no monitor runs there to answer it (a 502).
 
-a wrong password costs caddy one bcrypt check (cost 14, most of a second of cpu); a right one is cached. if anyone hammers the login, a cloudflare rate-limiting rule on `http.host eq "stats.nodentity.xyz"` (say 30 requests per 10 s per ip) stops it at the edge. the page itself makes about one request every 5 s.
+### sign in
 
-### public, no password (`STATS_PUBLIC=true`)
+the monitor answers `/` with a sign-in form until the browser has a session, and with the dashboard after. the form is a page of its own (`api/src/monitor-login.html`): no dashboard script, no box names, no numbers in it, and it asks for nothing but `POST /api/monitor/login`. so no polling and no data until signed in.
 
-an explicit opt-in for while the numbers are fine for anyone to see. in `.env` on test-machine:
+- **every data route wants the session.** `GET /api/monitor`, `/api/monitor/metrics`, `/api/monitor/timings`, `/api/monitor/timings/series`, `/api/monitor/timings/errors` and `/api/monitor/architecture` answer `401 {"error":"sign in first"}` without a valid `stats_session` cookie. open without one: `/` (the form), `POST /api/monitor/login`, `POST /api/monitor/logout`, the icons, and `GET /health` (`{ ok, up_secs, targets, probes, build }`, for the healthcheck).
+- **the login**: `STATS_USER` and `STATS_PASSWORD` in `.env`, handed to the monitor by `monitor/docker-compose.yml`. unset or empty, both are `test`: a demo login, which the monitor's log, `deploy.sh stats` and its summary all call out. never put the real one in the repo. a password with a `$` goes in single quotes (`STATS_PASSWORD='a$b'`), or compose reads the `$` as a variable; `deploy.sh` refuses one without.
+- **the check**: `POST /api/monitor/login` with json `{ "user": "...", "password": "..." }`. the user and the password are both compared as sha-256 digests, byte for byte without stopping early, so the time taken says nothing about how close a guess was. `204` and the cookie when right, `401 {"error":"wrong user or password"}` when not, `400` for anything but that json.
+- **the session**: 32 random bytes from the os, as 64 hex characters, in `stats_session=<token>; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Strict`: 7 days, out of reach of the page's script, sent only over https (and to `localhost`, which browsers treat as secure, for `ssh -L`), and never on a request from another site. the monitor keeps only the token's sha-256 and its expiry, in memory, 1000 at most (the oldest go first): a restart of the monitor signs everyone out.
+- **sign out**: the button at the right of the header, `POST /api/monitor/logout`: the session is forgotten on the server and the cookie cleared.
+- **an expired session**: the next poll's 401 reloads the page, which is the form again; signing in puts the browser back on the same tab, since the url's `#` part is kept.
+- **wrong passwords**: 10 from one address in 10 minutes and that address gets `429` with `Retry-After` for the rest of the 10 minutes, the right password too. a right one clears its count. the address is the one caddy resolved from cloudflare's `CF-Connecting-IP`. on top, the monitor's per-ip limit (120 requests a minute) covers every route.
+- **`STATS_PUBLIC` and `STATS_BASIC_AUTH_*` are gone.** an old `.env` with them still deploys: `deploy.sh stats` notes the lines are not read any more, and the monitor logs that `PUBLIC=true` is ignored. error reports now always show on the page, since nobody sees it signed out.
 
-```
-STATS_PUBLIC=true
-```
+### set the login
 
-then `./scripts/deploy.sh stats`. caddy is recreated (a second or two), and the monitor is brought up to date.
-
-- exactly `true`, lowercase. anything else (`TRUE`, `yes`, `1`) is not public: the site goes by the password settings as before, and with those blank it is still a 503. `deploy.sh` warns about any other value.
-- what goes public: the page, `GET /api/monitor`, `GET /api/monitor/metrics` and `GET /api/monitor/timings*`. they only read; any other method is a 405. the box names, their urls in `STATS_TARGETS`, builds, uptimes, events, the host and container numbers, and every route template and sql statement (values taken out) with its timings are on it.
-- what does not: the error reports. a report names the visitor's ip, login and user agent and the page they were on (`docs/debugging.md`), so with `STATS_PUBLIC=true` the monitor (which gets the same value as `PUBLIC`) leaves them out of `/api/monitor` and the page says how many are stored. they show again behind the password.
-- unchanged: the agent's `/api/metrics` on every box still wants the box's `OPS_TOKEN`; the docker socket is still read-only and `GET` only; `Cache-Control: private, no-store` is on every answer, so cloudflare keeps nothing; the monitor's own per-ip rate limit counts each visitor by the ip caddy resolved from cloudflare.
-- `STATS_BASIC_AUTH_*` are ignored while it is on, and keep working the moment it is off: empty `STATS_PUBLIC` (or set it to `false`) and `./scripts/deploy.sh stats`.
-
-### set the password
-
-on test-machine, in the repo:
+in `.env` on test-machine (or `monitor/.env` on a monitor box of its own):
 
 ```
-docker compose exec frontend caddy hash-password
+STATS_USER=billy
+STATS_PASSWORD='<a long random one, openssl rand -base64 24>'
 ```
 
-it asks for the password twice and prints a bcrypt hash, `$2a$14$...`. in `.env`, the hash **in single quotes** (compose would read every `$` in it as a variable otherwise; `deploy.sh` refuses a hash without them, so it cannot be half-read):
-
-```
-STATS_BASIC_AUTH_USER=billy
-STATS_BASIC_AUTH_HASH='$2a$14$...'
-```
-
-then:
-
-```
-./scripts/deploy.sh stats
-```
-
-caddy is recreated with the new values (a second or two where the main site does not answer either; open websockets reconnect, live video keeps flowing), the agent too, and the monitor is brought up to date. a new password is the same three steps. to turn the site off: empty both values, `./scripts/deploy.sh stats` (it answers 503), and `docker compose -p monitor stop`.
+then `./scripts/deploy.sh --pull stats` (or `./scripts/deploy.sh stats` with the code already there). the monitor is recreated with the new login, which signs everyone out, then caddy and the agent are brought up to date. the page answers again within a few seconds.
 
 ### add a vm
 
 a config change on two boxes, no code:
 
-1. on the new box: the stack as usual (`git clone`, `./scripts/deploy.sh`), with an `OPS_TOKEN` in its `.env` (`openssl rand -hex 32`, 16 characters at least). its `agent` comes up with everything else and answers at `https://<its ip>/api/metrics` with that token. leave its `STATS_BASIC_AUTH_*` empty.
+1. on the new box: the stack as usual (`git clone`, `./scripts/deploy.sh`), with an `OPS_TOKEN` in its `.env` (`openssl rand -hex 32`, 16 characters at least). its `agent` comes up with everything else and answers at `https://<its ip>/api/metrics` with that token. it needs no `STATS_USER` or `STATS_PASSWORD`: only the box that runs the monitor reads them.
 2. on test-machine, in `.env`, list every box, this one included, and the new box's token:
 
    ```
@@ -386,7 +368,7 @@ tested on a copy of the stack: the monitor's start time, restart count and conta
 
 `https://stats.nodentity.xyz` comes in through the app's caddy, so a caddy recreate (a deploy of `frontend` or `stats`, a full deploy that changed the Caddyfile) or `docker compose down` takes the page away for that long; the monitor keeps watching and keeps its history, the page is just not reachable. to close that gap the monitor has a caddy of its own, `monitor-caddy`, off until you give it a port:
 
-1. in `.env` on test-machine: `STATS_HTTPS_PORT=8443`, then `./scripts/deploy.sh stats`. `https://stats.nodentity.xyz:8443` now answers from the monitor's project, with the same password or `STATS_PUBLIC`, the same headers and `Cache-Control: private, no-store` (`monitor/Caddyfile`), and a cert of its own (`tls internal`, which cloudflare's "full" accepts).
+1. in `.env` on test-machine: `STATS_HTTPS_PORT=8443`, then `./scripts/deploy.sh stats`. `https://stats.nodentity.xyz:8443` now answers from the monitor's project, with the same sign-in (it is the monitor's), the same headers and `Cache-Control: private, no-store` (`monitor/Caddyfile`), and a cert of its own (`tls internal`, which cloudflare's "full" accepts).
 2. gcp: a firewall rule for tcp 8443 to test-machine, from cloudflare's ranges only (https://www.cloudflare.com/ips/) or from anywhere.
 3. cloudflare, nodentity.xyz, rules, origin rules: when hostname equals `stats.nodentity.xyz`, destination port 8443. the dns record stays as it is.
 
@@ -402,16 +384,17 @@ it runs on test-machine for now. to move it to a small box that rarely changes (
    STATS_TARGETS=test-machine=https://<test-machine's internal ip>,vm2=https://<vm2's internal ip>
    STATS_TOKENS=test-machine=<its OPS_TOKEN>,vm2=<its OPS_TOKEN>
    STATS_ALERT_WEBHOOK=<the webhook, if any>
-   STATS_PUBLIC=true
+   STATS_USER=<the user>
+   STATS_PASSWORD='<the password>'
    MONITOR_IMAGE=ghcr.io/<owner>/stream-api:<tag>
    ```
 
-   or `STATS_BASIC_AUTH_USER` and `STATS_BASIC_AUTH_HASH` (single quotes) instead of `STATS_PUBLIC`. `STATS_HTTPS_PORT` defaults to 443, `STATS_TLS` to `internal` (an email there gets a let's encrypt cert, for a host not behind cloudflare).
+   `STATS_HTTPS_PORT` defaults to 443, `STATS_TLS` to `internal` (an email there gets a let's encrypt cert, for a host not behind cloudflare).
 2. `docker compose --profile tls pull && docker compose --profile tls up -d --no-build` (or `up -d --build` to compile the image there instead, `CARGO_BUILD_JOBS=1`, slow on a small box). it checks `/api/health` on every target, pulls each agent's `/api/metrics`, `/api/errors` and timings with its token, and keeps the up/down history in its own volume.
 3. firewall: tcp 443 in on the new box; each vm's 443 from the new box (internal ips keep the tokens off the internet).
 4. history, if wanted: on test-machine `docker compose -p monitor stop`, copy the volume `monitor_monitor-data` across (`docker run --rm -v monitor_monitor-data:/d alpine tar -C /d -c . > history.tar`, the other way on the new box), before step 2.
 5. cloudflare: point the `stats` cname at the new box (proxied, ssl full), and drop the origin rule if one was made.
-6. on test-machine: `docker compose -p monitor down` (keeps its volume) and empty `STATS_BASIC_AUTH_*` and `STATS_PUBLIC` there, so its `stats.nodentity.xyz` block answers 503.
+6. on test-machine: `docker compose -p monitor down` (keeps its volume) so its `stats.nodentity.xyz` block has nothing behind it (a 502) until dns points at the new box.
 
 the box then watches test-machine from outside: a dead test-machine is a down event and a webhook post. to update it: `git pull`, set the new tag in `MONITOR_IMAGE`, the two commands of step 2.
 
@@ -421,9 +404,8 @@ in the root `.env` (`.env.example` has them all, empty):
 
 | variable | what it is |
 |---|---|
-| `STATS_BASIC_AUTH_USER` | the stats site's user: letters, digits, `. _ @ -`. empty: the site is off |
-| `STATS_BASIC_AUTH_HASH` | the bcrypt hash of its password, from `caddy hash-password`, in single quotes. empty: off |
-| `STATS_PUBLIC` | `true`: the stats site with no password, error reports left off. anything else: the password settings decide |
+| `STATS_USER` | the stats page's user. empty: `test` |
+| `STATS_PASSWORD` | its password, in single quotes when it has a `$`. empty: `test`, the demo login, which deploy and the monitor's log warn about |
 | `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend`. a url may be an agent alone (`http://10.128.0.3:4300`): its `/health` is the check |
 | `STATS_PROBES` | not in `.env.example`. boxes seen only from outside, `name=url` comma separated, any http answer is up (above). unset: `relay=https://relay.nodentity.xyz`; empty: none |
 | `STATS_TOKENS` | `name=token` for boxes whose `OPS_TOKEN` is not this box's |
