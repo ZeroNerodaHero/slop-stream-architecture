@@ -38,6 +38,8 @@
   .dot { display: inline-block; width: 8px; height: 8px; flex: none; background: var(--t3); }
   .dot.up, .dot.ok { background: var(--up); } .dot.down, .dot.bad { background: var(--down); }
   #status { width: 10px; height: 10px; }
+  .signout { flex: none; background: none; border: 1px solid var(--stroke); padding: 2px 8px; font-size: 12px; color: var(--t2); white-space: nowrap; }
+  .signout:hover { color: var(--t1); border-color: var(--t3); }
   .seg { display: flex; border: 1px solid var(--stroke); }
   .seg button { background: var(--bg2); border: 0; border-left: 1px solid var(--stroke); padding: 3px 10px; color: var(--t2); font-size: 13px; }
   .seg button:first-child { border-left: 0; }
@@ -352,6 +354,7 @@
     <div id="ranges" class="seg" role="group" aria-label="range"></div>
     <input id="q" type="search" placeholder="search" spellcheck="false" autocomplete="off" aria-label="search this tab; every word must match; press / to focus">
     <span id="status" class="dot" role="status" aria-label="refresh status"></span>
+    <button id="signout" type="button" class="signout">sign out</button>
   </header>
   <main id="main" role="tabpanel"></main>
 </div>
@@ -364,6 +367,7 @@
   const $q = document.getElementById('q');
   const $status = document.getElementById('status');
   const $main = document.getElementById('main');
+  const $signout = document.getElementById('signout');
 
   const RANGES = { '1h': { secs: 3600, every: 15000 }, '24h': { secs: 86400, every: 60000 }, '7d': { secs: 604800, every: 300000 } };
   const ALL = '';
@@ -2958,7 +2962,7 @@
     $status.className = `dot ${ok ? 'ok' : state || stateError ? 'bad' : ''}`;
     $status.dataset.ok = String(ok);
     const m = (state && state.monitor) || {};
-    const about = state ? `build ${m.build} · up ${human(m.up_secs || 0)} · every ${m.check_every_secs}s · down after ${m.down_after} misses · ${m.webhook ? 'webhook on' : 'no webhook'}${m.public ? ' · public' : ''}` : 'loading';
+    const about = state ? `build ${m.build} · up ${human(m.up_secs || 0)} · every ${m.check_every_secs}s · down after ${m.down_after} misses · ${m.webhook ? 'webhook on' : 'no webhook'}${m.user ? ` · signed in as ${m.user}` : ''}` : 'loading';
     $status.title = ok ? `refreshed · ${about}` : `${errs.join('\n') || 'loading'}\n${about}`;
     $status.setAttribute('aria-label', ok ? 'refreshed' : `refresh problem: ${errs.join('; ')}`);
   }
@@ -3033,8 +3037,19 @@
     });
   }
 
+  let leaving = false;
+  function signedOut() {
+    if (leaving) return;
+    leaving = true;
+    location.reload();
+  }
+
   async function getJson(url) {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+    if (res.status === 401) {
+      signedOut();
+      throw new Error('signed out');
+    }
     if (!res.ok) {
       let why = '';
       try { why = (await res.json()).error || ''; } catch (e) { why = ''; }
@@ -3169,6 +3184,11 @@
     await loadVisible(false);
   }
 
+  $signout.addEventListener('click', async () => {
+    $signout.disabled = true;
+    try { await fetch('/api/monitor/logout', { method: 'POST', cache: 'no-store', credentials: 'same-origin' }); } catch (e) { $signout.disabled = false; }
+    signedOut();
+  });
   readHash();
   renderStatus();
   window.addEventListener('hashchange', () => { readHash(); render(); loadVisible(true); });

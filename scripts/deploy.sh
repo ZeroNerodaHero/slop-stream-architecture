@@ -846,40 +846,25 @@ env_file_raw() {
   sed -n "s/^[[:space:]]*$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r'
 }
 
-stats_public() { [ "$(env_file_value STATS_PUBLIC)" = "true" ]; }
+stats_user() { local u; u="$(env_file_value STATS_USER)"; echo "${u:-test}"; }
 
-stats_on() { stats_public || { [ -n "$(env_file_value STATS_BASIC_AUTH_USER)" ] && [ -n "$(env_file_value STATS_BASIC_AUTH_HASH)" ]; }; }
+stats_demo() { local p; p="$(env_file_value STATS_PASSWORD)"; [ -z "$p" ] || [ "$p" = test ]; }
 
 check_stats_env() {
-  local user hash raw re
-  user="$(env_file_value STATS_BASIC_AUTH_USER)"
-  hash="$(env_file_value STATS_BASIC_AUTH_HASH)"
-  raw="$(env_file_raw STATS_BASIC_AUTH_HASH)"
-  case "$(env_file_value STATS_PUBLIC)" in
-    true)
-      warn "STATS_PUBLIC=true in $ENV_FILE: https://$STATS_HOST is public, no password. the agent's /api/metrics keeps its token; error reports are left off the page"
-      [ -z "$user$hash" ] || note "STATS_BASIC_AUTH_USER and STATS_BASIC_AUTH_HASH are ignored while STATS_PUBLIC=true"
-      return 0 ;;
-    ""|false) ;;
-    *) warn "STATS_PUBLIC=$(env_file_value STATS_PUBLIC) in $ENV_FILE: only true makes https://$STATS_HOST public. going by the password settings" ;;
-  esac
-  if [ -z "$user" ] && [ -z "$hash" ]; then
-    note "https://$STATS_HOST is off: no STATS_BASIC_AUTH_USER and STATS_BASIC_AUTH_HASH (or STATS_PUBLIC=true) in $ENV_FILE, so it answers 503 (docs/metrics.md)"
-    return 0
+  local k raw
+  for k in STATS_PUBLIC STATS_BASIC_AUTH_USER STATS_BASIC_AUTH_HASH; do
+    [ -z "$(env_file_value "$k")" ] || note "$k in $ENV_FILE is not read any more: https://$STATS_HOST has its own sign-in page (STATS_USER, STATS_PASSWORD). the line can go"
+  done
+  for k in STATS_USER STATS_PASSWORD; do
+    raw="$(env_file_raw "$k")"
+    if [[ "$raw" == *'$'* ]] && ! [[ "$raw" =~ ^\'.*\'$ ]]; then
+      die "$k in $ENV_FILE has a \$ in it: put the value in single quotes, $k='...', or docker compose reads each \$ as a variable. nothing was changed"
+    fi
+  done
+  if stats_demo; then
+    warn "no STATS_PASSWORD in $ENV_FILE: https://$STATS_HOST signs in with the demo login $(stats_user) / test. set STATS_USER and STATS_PASSWORD there, then ./scripts/deploy.sh stats"
   fi
-  if [ -z "$user" ] || [ -z "$hash" ]; then
-    warn "only one of STATS_BASIC_AUTH_USER and STATS_BASIC_AUTH_HASH is set in $ENV_FILE. https://$STATS_HOST stays off (503) until both are"
-    return 0
-  fi
-  [[ "$(env_file_raw STATS_BASIC_AUTH_USER)" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] \
-    || die "STATS_BASIC_AUTH_USER in $ENV_FILE: 1 to 64 of letters, digits and . _ @ -, no quotes. nothing was changed"
-  re="^'[\$]2[aby][\$][0-9]{2}[\$][./A-Za-z0-9]{53}'\$"
-  if ! [[ "$raw" =~ $re ]]; then
-    die "STATS_BASIC_AUTH_HASH in $ENV_FILE must be a bcrypt hash in single quotes, like
-    STATS_BASIC_AUTH_HASH='\$2a\$14\$...'
-  without the quotes docker compose reads each \$ as a variable and caddy gets a broken hash.
-  make one:  ${DOCKER[*]} compose exec frontend caddy hash-password   (docs/metrics.md). nothing was changed"
-  fi
+  return 0
 }
 
 MONITOR_PROJECT="monitor"
@@ -932,22 +917,18 @@ wait_monitor() {
 }
 
 deploy_monitor() {
-  if ! stats_on; then
-    note "stats is off (no STATS_BASIC_AUTH_USER and STATS_BASIC_AUTH_HASH, and no STATS_PUBLIC=true, in $ENV_FILE), so the monitor is not started or changed"
-    return 0
-  fi
   "${DOCKER[@]}" network inspect "$APP_STATS_NETWORK" >/dev/null 2>&1 \
     || die "no docker network $APP_STATS_NETWORK, which caddy reaches the monitor over: the app stack has never been up on this box. ./scripts/deploy.sh first"
   move_old_stats
   local port; port="$(env_file_value STATS_HTTPS_PORT)"
-  say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, $(if stats_public; then echo "public"; else echo "behind the password"; fi)$([ -z "$port" ] || echo "; its own caddy on port $port"))"
+  say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, sign-in as $(stats_user)$(! stats_demo || echo ", the demo password")$([ -z "$port" ] || echo "; its own caddy on port $port"))"
   monitor_compose up -d --no-build
   wait_monitor
   [ -z "$port" ] || note "https://$STATS_HOST:$port answers without the app's caddy. cloudflare reaches it with an origin rule for $STATS_HOST to port $port, and the firewall needs tcp $port open (docs/metrics.md)"
 }
 
 redeploy_stats() {
-  say "applying the stats settings from $ENV_FILE: caddy (recreated when its password or STATS_PUBLIC changed) and the agent"
+  say "applying the stats settings from $ENV_FILE: caddy and the agent"
   "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} frontend agent
   sync_caddy
 }
@@ -960,7 +941,7 @@ redeploy_targets() {
       api|video) redeploy_service "$t" ;;
       dummy) redeploy_dummy ;;
       voice) ! voice_on || build_one video ;;
-      stats) build_one api; redeploy_stats; deploy_monitor ;;
+      stats) build_one api; deploy_monitor; redeploy_stats ;;
       caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy ;;
       compose) say "docker-compose.yml changed, applying it"; "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} ;;
     esac
@@ -1100,10 +1081,10 @@ ${B}what to deploy${N}
   ${B}frontend api video dummy voice${N}
                             just these: get (or build) their image, swap their containers (chat, events,
                             home and agent move with api), then check them: running and healthy, or exit non-zero
-  ${B}stats${N}                     the monitor's deploy, and the only one that touches it: apply STATS_* from .env to caddy
-                            (recreated when its password or STATS_PUBLIC changed; open websockets drop, browsers
-                            reconnect) and the agent, then bring the monitor (compose project monitor) to the api
-                            image. https://stats.nodentity.xyz (docs/metrics.md)
+  ${B}stats${N}                     the monitor's deploy, and the only one that touches it: bring the monitor (compose
+                            project monitor) to the api image and STATS_* from .env, then caddy and the agent
+                            (open websockets drop when caddy is recreated, browsers reconnect).
+                            https://stats.nodentity.xyz (docs/metrics.md)
   ${B}PUBLIC_IP${N}                 use this ip (full deploy only). otherwise: \$PUBLIC_IP > .env > auto-detect
 
 ${B}where the images come from${N}
@@ -1141,11 +1122,10 @@ ${B}notes${N}
   voice = the voice channels: the video image under the compose profile voice, media on udp 7883. on only
   with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. whenever video is redeployed (a
   full deploy, video, a changed docker-compose.yml) voice is brought to the same image, which drops every voice call.
-  stats = https://stats.nodentity.xyz, the monitor page behind caddy's basic auth: the api image as its own compose
-  project, monitor (monitor/docker-compose.yml + monitor/beside-app.yml). on only with STATS_BASIC_AUTH_USER and
-  STATS_BASIC_AUTH_HASH in .env, or with STATS_PUBLIC=true (no password: the page and /api/monitor are public,
-  /api/metrics keeps its token); without them the site answers 503. the agent (the box's own numbers,
-  /api/metrics) runs on every box.
+  stats = https://stats.nodentity.xyz, the monitor page behind its own sign-in (STATS_USER and STATS_PASSWORD in
+  .env; unset is the demo login test / test): the api image as its own compose project, monitor
+  (monitor/docker-compose.yml + monitor/beside-app.yml). every /api/monitor* answer needs the session cookie.
+  the agent (the box's own numbers, /api/metrics) runs on every box.
   $MONITOR_RULE.
   new knobs from .env.example are appended to .env with their defaults on every run
   (also a --pull that finds nothing to redeploy). passwd touches nothing.
@@ -1324,7 +1304,7 @@ show_result() {
 
   Watch logs:   ${DOCKER[*]} compose logs -f video api
   Health:       https://${PUBLIC_IP}/api/health     errors from the pages: https://${PUBLIC_IP}/admin  (ADMIN_NAMES in .env)
-  Stats:        $(if stats_public; then echo "https://$STATS_HOST   PUBLIC, no password (STATS_PUBLIC=true in .env)"; elif stats_on; then echo "https://$STATS_HOST   (user $(env_file_value STATS_BASIC_AUTH_USER); STATS_BASIC_AUTH_* in .env)"; else echo "off: https://$STATS_HOST answers 503 until STATS_BASIC_AUTH_USER and STATS_BASIC_AUTH_HASH are in .env (docs/metrics.md)"; fi)
+  Stats:        https://$STATS_HOST   sign-in as $(stats_user)$(if stats_demo; then echo ", the DEMO password test: set STATS_USER and STATS_PASSWORD in .env"; else echo " (STATS_USER, STATS_PASSWORD in .env)"; fi)
   Env name:     ${ENV_NAME:-unnamed}       (ENV_NAME in .env; in every health answer and stored error)   release: ${RELEASE:-none}   build: ${BUILD:-dev}
   Accounts:     optional, https://${PUBLIC_IP}/signup     forgot one: ./scripts/deploy.sh passwd <name>
   Monitor:      $(monitor_line)

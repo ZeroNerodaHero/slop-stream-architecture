@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, DurationRound, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,11 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 use crate::agent::{round, ApiHealth, ApiRun, Container, Sample};
+use crate::monitor_gate::Gate;
 use crate::timings;
 
 const PAGE: &str = include_str!("monitor.html");
+const LOGIN: &str = include_str!("monitor-login.html");
 const ICON_32: &[u8] = include_bytes!("stats-icon-32.png");
 const ICON_180: &[u8] = include_bytes!("stats-icon-180.png");
 const STORE_FILE: &str = "monitor.json";
@@ -55,7 +57,6 @@ struct Config {
     data_dir: PathBuf,
     port: u16,
     build: String,
-    public: bool,
 }
 
 #[derive(Clone)]
@@ -68,6 +69,7 @@ struct App {
     boxes: reqwest::Client,
     reach: reqwest::Client,
     hooks: reqwest::Client,
+    gate: Arc<Gate>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -864,8 +866,9 @@ async fn alert(app: &App, text: &str) {
     }
 }
 
-async fn page() -> Html<&'static str> {
-    Html(PAGE)
+async fn page(State(app): State<App>, headers: axum::http::HeaderMap) -> Response {
+    let html = if app.gate.signed_in(&headers) { PAGE } else { LOGIN };
+    ([(axum::http::header::VARY, "Cookie")], Html(html)).into_response()
 }
 
 async fn icon_small() -> impl IntoResponse {
@@ -887,7 +890,7 @@ async fn state(State(app): State<App>) -> Json<Value> {
         .targets
         .iter()
         .map(|t| {
-            let mut v = view(t, app.cfg.public);
+            let mut v = view(t);
             v["metrics"] = metrics.get(&t.name).map(History::summary).unwrap_or(Value::Null);
             v
         })
@@ -902,7 +905,7 @@ async fn state(State(app): State<App>) -> Json<Value> {
             "metrics_every_secs": app.cfg.metrics_every.as_secs(),
             "down_after": app.cfg.down_after,
             "webhook": app.cfg.webhook.is_some(),
-            "public": app.cfg.public,
+            "user": app.gate.user(),
         },
         "targets": targets,
         "probes": store.probes.iter().map(probe_view).collect::<Vec<_>>(),
@@ -1111,12 +1114,7 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     Json(out).into_response()
 }
 
-fn view(t: &TargetState, public: bool) -> Value {
-    let (errors, errors_status) = if public {
-        (Vec::new(), Some(format!("{} stored, hidden: this page is public (STATS_PUBLIC), and a report names the visitor's ip and login", t.errors.len())))
-    } else {
-        (t.errors.iter().take(ERRORS_PULL).collect::<Vec<_>>(), t.errors_status.clone())
-    };
+fn view(t: &TargetState) -> Value {
     json!({
         "name": t.name,
         "url": t.url,
@@ -1134,8 +1132,8 @@ fn view(t: &TargetState, public: bool) -> Value {
         "uptime_7d": uptime(&t.hours, KEEP_HOURS),
         "hours": t.hours.iter().rev().take(24).collect::<Vec<_>>(),
         "events": t.events.iter().rev().take(30).collect::<Vec<_>>(),
-        "errors": errors,
-        "errors_status": errors_status,
+        "errors": t.errors.iter().take(ERRORS_PULL).collect::<Vec<_>>(),
+        "errors_status": t.errors_status,
         "errors_at": t.errors_at,
     })
 }
@@ -1220,7 +1218,6 @@ fn config() -> Config {
         data_dir: PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "/data".into())),
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
-        public: env::var("PUBLIC").is_ok_and(|p| p.trim() == "true"),
     }
 }
 
@@ -1236,8 +1233,12 @@ pub async fn run() -> anyhow::Result<()> {
     if !cfg.probes.is_empty() {
         log::info!("probing every {}s, any http answer counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
-    if cfg.public {
-        log::warn!("PUBLIC=true: this page has no password in front of it, so error reports are left out of /api/monitor");
+    let gate = Arc::new(Gate::from_env());
+    if gate.is_demo() {
+        log::warn!("STATS_PASSWORD is the demo password: anyone can sign in to this page as {} / test. set STATS_USER and STATS_PASSWORD in .env", gate.user());
+    }
+    if env::var("PUBLIC").is_ok_and(|p| p.trim() == "true") {
+        log::warn!("PUBLIC=true is ignored: the page always asks for STATS_USER and STATS_PASSWORD");
     }
     if cfg.webhook.is_none() {
         log::info!("no ALERT_WEBHOOK: down and up are logged here and shown on the page, nothing is posted");
@@ -1262,26 +1263,13 @@ pub async fn run() -> anyhow::Result<()> {
         boxes: reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?,
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
+        gate,
     };
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
 
-    let router = Router::new()
-        .route("/", get(page))
-        .route("/favicon.ico", get(icon_small))
-        .route("/icon-32.png", get(icon_small))
-        .route("/icon.png", get(icon_large))
-        .route("/health", get(monitor_health))
-        .route("/api/monitor", get(state))
-        .route("/api/monitor/metrics", get(series))
-        .route("/api/monitor/timings", get(timing_table))
-        .route("/api/monitor/timings/series", get(timing_series))
-        .route("/api/monitor/timings/errors", get(timing_faults))
-        .route("/api/monitor/architecture", get(architecture))
-        .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
-        .layer(axum::middleware::map_response(crate::agent::no_store))
-        .with_state(app.clone());
+    let router = router(app.clone());
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     log::info!("monitor on {addr}, store {}", cfg.data_dir.join(STORE_FILE).display());
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -1289,6 +1277,32 @@ pub async fn run() -> anyhow::Result<()> {
     save_metrics(&app).await;
     save_faults(&app).await;
     Ok(())
+}
+
+fn router(app: App) -> Router {
+    let data = Router::new()
+        .route("/api/monitor", get(state))
+        .route("/api/monitor/metrics", get(series))
+        .route("/api/monitor/timings", get(timing_table))
+        .route("/api/monitor/timings/series", get(timing_series))
+        .route("/api/monitor/timings/errors", get(timing_faults))
+        .route("/api/monitor/architecture", get(architecture))
+        .route_layer(axum::middleware::from_fn_with_state(app.gate.clone(), crate::monitor_gate::require));
+    let doors = Router::new()
+        .route("/api/monitor/login", post(crate::monitor_gate::login))
+        .route("/api/monitor/logout", post(crate::monitor_gate::logout))
+        .with_state(app.gate.clone());
+    Router::new()
+        .route("/", get(page))
+        .route("/favicon.ico", get(icon_small))
+        .route("/icon-32.png", get(icon_small))
+        .route("/icon.png", get(icon_large))
+        .route("/health", get(monitor_health))
+        .merge(data)
+        .with_state(app)
+        .merge(doors)
+        .route_layer(axum::middleware::from_fn_with_state(crate::ratelimit::Local::default(), crate::ratelimit::local))
+        .layer(axum::middleware::map_response(crate::agent::no_store))
 }
 
 #[cfg(test)]
@@ -1393,15 +1407,119 @@ mod tests {
         assert_eq!(ids, vec![3, 2, 1]);
     }
 
-    #[test]
-    fn a_public_page_shows_no_error_reports() {
-        let mut t = TargetState::default();
+    fn gated(gate: Gate) -> App {
+        let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None };
+        let mut t = TargetState { name: "prod".into(), url: target.url.clone(), ..Default::default() };
         merge_errors(&mut t, vec![json!({ "id": 1, "ip": "203.0.113.9", "name": "billy" })]);
-        assert_eq!(view(&t, false)["errors"][0]["ip"], "203.0.113.9");
-        let public = view(&t, true);
-        assert_eq!(public["errors"], json!([]));
-        assert!(public["errors_status"].as_str().unwrap().starts_with("1 stored, hidden"));
-        assert!(!public.to_string().contains("203.0.113.9"));
+        App {
+            cfg: Arc::new(Config {
+                targets: vec![target],
+                probes: vec![],
+                webhook: None,
+                check_every: Duration::from_secs(15),
+                errors_every: Duration::from_secs(60),
+                metrics_every: Duration::from_secs(15),
+                down_after: 3,
+                data_dir: std::env::temp_dir(),
+                port: 0,
+                build: "b1".into(),
+            }),
+            store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
+            metrics: Arc::default(),
+            faults: Arc::default(),
+            started: Instant::now(),
+            boxes: quick(false),
+            reach: quick(false),
+            hooks: quick(false),
+            gate: Arc::new(gate),
+        }
+    }
+
+    const DATA: [&str; 6] = [
+        "/api/monitor",
+        "/api/monitor/metrics?target=prod&range=1h",
+        "/api/monitor/timings?range=1h",
+        "/api/monitor/timings/series?target=prod&range=1h&key=x",
+        "/api/monitor/timings/errors?target=prod&key=x",
+        "/api/monitor/architecture?target=prod",
+    ];
+
+    async fn sign_in(c: &reqwest::Client, base: &str, user: &str, password: &str) -> reqwest::Response {
+        c.post(format!("{base}/api/monitor/login")).json(&json!({ "user": user, "password": password })).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_page_is_a_login_form_and_every_data_route_is_401_until_signed_in() {
+        let base = serve(router(gated(Gate::new("billy", "hunter2")))).await;
+        let c = quick(false);
+
+        let login = c.get(format!("{base}/")).send().await.unwrap();
+        assert_eq!(login.status(), 200);
+        assert!(login.headers()["cache-control"].to_str().unwrap().contains("no-store"));
+        let html = login.text().await.unwrap();
+        assert!(html.contains(r#"id="login""#) && html.contains("/api/monitor/login"));
+        for leak in ["prod", "203.0.113.9", "/api/monitor/metrics", "setInterval"] {
+            assert!(!html.contains(leak), "the login page has {leak} in it");
+        }
+        assert_eq!(c.get(format!("{base}/health")).send().await.unwrap().status(), 200);
+
+        for path in DATA {
+            for cookie in [None, Some("stats_session=nope")] {
+                let mut req = c.get(format!("{base}{path}"));
+                if let Some(cookie) = cookie {
+                    req = req.header("cookie", cookie);
+                }
+                let res = req.send().await.unwrap();
+                assert_eq!(res.status(), 401, "{path} with {cookie:?}");
+                assert!(!res.text().await.unwrap().contains("203.0.113.9"));
+            }
+        }
+
+        assert_eq!(sign_in(&c, &base, "billy", "hunter").await.status(), 401);
+        assert_eq!(sign_in(&c, &base, "billy ", "hunter2").await.status(), 401);
+        let bad = c.post(format!("{base}/api/monitor/login")).body("user=billy&password=hunter2").send().await.unwrap();
+        assert_eq!(bad.status(), 400);
+
+        let ok = sign_in(&c, &base, "billy", "hunter2").await;
+        assert_eq!(ok.status(), 204);
+        let set = ok.headers()["set-cookie"].to_str().unwrap().to_owned();
+        for part in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=604800"] {
+            assert!(set.contains(part), "{set} has no {part}");
+        }
+        let cookie = set.split(';').next().unwrap().to_owned();
+
+        let page = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+        assert!(page.contains("/api/monitor/metrics") && !page.contains(r#"id="login""#), "signed in, / is the dashboard");
+        let st = c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(st.status(), 200);
+        let st: Value = st.json().await.unwrap();
+        assert_eq!(st["targets"][0]["errors"][0]["ip"], "203.0.113.9", "signed in, the reports are there");
+        assert_eq!(st["monitor"]["user"], "billy");
+        for path in DATA {
+            let res = c.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap();
+            assert_ne!(res.status(), 401, "{path} signed in");
+        }
+
+        let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(out.status(), 204);
+        assert!(out.headers()["set-cookie"].to_str().unwrap().contains("Max-Age=0"));
+        assert_eq!(c.get(format!("{base}/api/monitor")).header("cookie", &cookie).send().await.unwrap().status(), 401);
+        let again = c.get(format!("{base}/")).header("cookie", &cookie).send().await.unwrap().text().await.unwrap();
+        assert!(again.contains(r#"id="login""#), "signed out, / is the form again");
+    }
+
+    #[tokio::test]
+    async fn ten_wrong_passwords_lock_the_door_for_that_address() {
+        let base = serve(router(gated(Gate::new("billy", "hunter2")))).await;
+        let c = quick(false);
+        for _ in 0..crate::monitor_gate::FAILS_ALLOWED {
+            assert_eq!(sign_in(&c, &base, "billy", "guess").await.status(), 401);
+        }
+        let locked = sign_in(&c, &base, "billy", "hunter2").await;
+        assert_eq!(locked.status(), 429, "the right password is refused too while locked");
+        assert!(locked.headers().contains_key("retry-after"));
+        let other = c.post(format!("{base}/api/monitor/login")).header("x-forwarded-for", "198.51.100.7").json(&json!({ "user": "billy", "password": "hunter2" })).send().await.unwrap();
+        assert_eq!(other.status(), 204, "another address still gets in");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -15,7 +15,8 @@ const ENV = {
   STATS_TARGETS: 'local=https://frontend,dead=https://127.0.0.1:9',
   STATS_TOKENS: OPS_TOKEN ? `local=${OPS_TOKEN}` : '',
   STATS_ALERT_WEBHOOK: '',
-  STATS_PUBLIC: '',
+  STATS_USER: process.env.STATS_USER || 'test',
+  STATS_PASSWORD: process.env.STATS_PASSWORD || 'test',
   CHECK_EVERY_SECS: '2',
   ERRORS_EVERY_SECS: '3',
   METRICS_EVERY_SECS: '2',
@@ -67,8 +68,19 @@ async function stateWhen(api, ready, what, ms = 40000) {
 }
 
 (async () => {
-  const api = await request.newContext({ ignoreHTTPSErrors: true });
+  let api = await request.newContext({ ignoreHTTPSErrors: true });
   let cleanup = false;
+  const signInApi = async () => {
+    const until = Date.now() + 20000;
+    let cookie = '';
+    while (!cookie && Date.now() < until) {
+      try { cookie = await signIn(api, MON, ENV.STATS_USER, ENV.STATS_PASSWORD); } catch { await sleep(500); }
+    }
+    expect(cookie, 'could not sign in to the monitor');
+    await api.dispose();
+    api = await request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie } });
+  };
+  const signedPage = async (browser) => (await signedIn(browser, MON)).newPage();
 
   await step('the monitor starts from the stream-api image already here, on the stack network', async () => {
     try { compose('down -v --remove-orphans'); } catch {}
@@ -84,6 +96,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
       throw new Error(`docker network connect ${STACK_NETWORK}: ${String(e.stderr || e.message).trim().split('\n').pop()} (is the stack up?)`);
     }
     compose('start');
+    await signInApi();
     const s = await stateWhen(api, (st) => st.targets.length === 2, 'GET /api/monitor with both targets', 20000);
     return `build ${s.monitor.build}, every ${s.monitor.check_every_secs}s, down after ${s.monitor.down_after}`;
   });
@@ -164,7 +177,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     expect(detail.t.length >= 1 && detail.p95.length === detail.t.length, `detail: ${JSON.stringify(detail).slice(0, 200)}`);
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
-      const page = await browser.newPage();
+      const page = await signedPage(browser);
       await page.goto(`${MON}/#box=local&tab=endpoints&q=streamers`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
       await page.locator('table.eps th', { hasText: 'p99' }).first().click();
@@ -196,7 +209,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     expect((await api.get(`${MON}/api/monitor/architecture?target=nobody`)).status() === 404, 'an unknown box is not a 404');
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
-      const page = await browser.newPage();
+      const page = await signedPage(browser);
       await page.goto(`${MON}/#box=local&tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('svg g.node', { timeout: 20000 });
       const nodes = await page.locator('svg g.node').count();
@@ -210,7 +223,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   await step('the page shows both boxes with their status', async () => {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
-      const page = await browser.newPage();
+      const page = await signedPage(browser);
       await page.goto(MON, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('[data-name="local"] .pill', { timeout: 15000 });
       const up = (await page.textContent('[data-name="local"] .pill')).trim();
@@ -235,6 +248,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     }
   });
 
+  await step('the page is a sign-in form, every data route is 401 without a session, and sign-in, expiry and sign-out work', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await loginGate(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
   await step('the page keeps drawing through odd answers and reloads once for a new build', async () => {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
@@ -247,6 +269,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   await step('a restart of the monitor keeps what it knew', async () => {
     const before = known().targets.find((t) => t.name === 'dead').events.find((e) => e.kind === 'down');
     compose('restart monitor');
+    await signInApi();
     const s = await stateWhen(api, (st) => st.targets.length === 2 && st.targets.find((t) => t.name === 'dead').events.length > 0, 'the monitor back with its memory', 20000);
     const after = s.targets.find((t) => t.name === 'dead').events.find((e) => e.kind === 'down' && e.at === before.at);
     expect(after, `the down event from ${before.at} is gone after the restart`);

@@ -30,6 +30,7 @@ mod schema;
 mod models;
 mod moderate;
 mod monitor;
+mod monitor_gate;
 mod notify;
 mod og;
 mod oauth;

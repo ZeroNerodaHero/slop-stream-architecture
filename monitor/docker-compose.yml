@@ -28,7 +28,8 @@ services:
       OPS_TOKENS: ${STATS_TOKENS:-${OPS_TOKENS:-}}
       OPS_TOKEN: ${OPS_TOKEN:-}
       ALERT_WEBHOOK: ${STATS_ALERT_WEBHOOK:-${ALERT_WEBHOOK:-}}
-      PUBLIC: ${STATS_PUBLIC:-}
+      STATS_USER: ${STATS_USER:-test}
+      STATS_PASSWORD: ${STATS_PASSWORD:-test}
       RATE_LIMITS: ${RATE_LIMITS:-}
       CHECK_EVERY_SECS: ${CHECK_EVERY_SECS:-15}
       ERRORS_EVERY_SECS: ${ERRORS_EVERY_SECS:-60}
@@ -57,9 +58,6 @@ services:
     environment:
       STATS_HOST: ${STATS_HOST:-stats.nodentity.xyz}
       STATS_TLS: ${STATS_TLS:-internal}
-      STATS_BASIC_AUTH_USER: ${STATS_BASIC_AUTH_USER:-statsoff}
-      STATS_BASIC_AUTH_HASH: ${STATS_BASIC_AUTH_HASH:-statsoff}
-      STATS_PUBLIC: ${STATS_PUBLIC:-}
     ports:
       - "${STATS_HTTPS_PORT:-443}:443"
     volumes:
