@@ -36,6 +36,7 @@ import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker
 import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
+import { ChatPausedBar, isEndKey, smoothResume } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { ChatVideoPlayer, MediaGoneNote } from '@/shared-components/ChatVideoPlayer';
@@ -61,6 +62,7 @@ import { keepFocus } from '@/infra/keyboard';
 import { cn } from '@/utils/cn';
 
 const PEEK_MS = 300;
+const GLIDE_MS = 900;
 const LINES_GUESS = 16;
 const LINE_SHAPES: readonly (readonly [name: string, words: string])[] = [
   ['w-16', 'w-1/2'],
@@ -869,6 +871,9 @@ function ChatLog({
   const scroller = useRef<HTMLElement | null>(null);
   const resizer = useRef<ResizeObserver | null>(null);
   const following = useRef(true);
+  const gliding = useRef(false);
+  const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unhook = useRef<(() => void) | null>(null);
   const anchorRef = useRef<{ id: string; top: number } | null>(null);
 
   const firstId = lines[0]?.id;
@@ -880,12 +885,18 @@ function ChatLog({
 
   const components = useMemo(() => (hasHeader ? { Header: () => <>{header}</> } : {}), [hasHeader, header]);
 
-  const toBottom = useCallback((behavior?: 'smooth') => {
-    vref.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior });
+  const toBottom = useCallback(() => {
+    vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+  }, []);
+
+  const stopGlide = useCallback(() => {
+    gliding.current = false;
+    if (glideTimer.current) clearTimeout(glideTimer.current);
+    glideTimer.current = null;
   }, []);
 
   const repin = useCallback(() => {
-    if (!following.current) return;
+    if (!following.current || gliding.current) return;
     let frame = 0;
     const pass = (left: number) => {
       toBottom();
@@ -899,11 +910,27 @@ function ChatLog({
     (el: HTMLElement | null) => {
       scroller.current = el;
       resizer.current?.disconnect();
+      unhook.current?.();
+      unhook.current = null;
       if (!el) return;
       resizer.current = new ResizeObserver(() => repin());
       resizer.current.observe(el);
+      const grab = () => {
+        if (!gliding.current) return;
+        stopGlide();
+        following.current = false;
+        room.setFollowing(false);
+      };
+      el.addEventListener('wheel', grab, { passive: true });
+      el.addEventListener('touchstart', grab, { passive: true });
+      el.addEventListener('pointerdown', grab);
+      unhook.current = () => {
+        el.removeEventListener('wheel', grab);
+        el.removeEventListener('touchstart', grab);
+        el.removeEventListener('pointerdown', grab);
+      };
     },
-    [repin]
+    [repin, stopGlide, room]
   );
 
   const onScroll = useCallback(
@@ -951,6 +978,16 @@ function ChatLog({
     if (plan === 'bottom') {
       following.current = true;
       requestAnimationFrame(() => toBottom());
+    } else if (plan === 'smooth') {
+      following.current = true;
+      stopGlide();
+      gliding.current = true;
+      glideTimer.current = setTimeout(() => {
+        stopGlide();
+        if (following.current) toBottom();
+      }, GLIDE_MS);
+      const el = scroller.current;
+      requestAnimationFrame(() => el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }));
     } else if (typeof plan === 'object') {
       const idx = lines.findIndex((l) => l.id === plan.id);
       if (idx >= 0) {
@@ -958,9 +995,16 @@ function ChatLog({
         v.scrollToIndex({ index: idx, align: 'center' });
       }
     }
-  }, [room, lines, scrollTick, toBottom]);
+  }, [room, lines, scrollTick, toBottom, stopGlide]);
 
-  useEffect(() => () => resizer.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      resizer.current?.disconnect();
+      unhook.current?.();
+      stopGlide();
+    },
+    [stopGlide]
+  );
 
   return (
     <Virtuoso
@@ -972,6 +1016,8 @@ function ChatLog({
       initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
       followOutput={(atBottom) => (atBottom ? 'auto' : false)}
       atBottomStateChange={(atBottom) => {
+        if (gliding.current && !atBottom) return;
+        stopGlide();
         following.current = atBottom;
         room.setFollowing(atBottom);
       }}
@@ -1041,7 +1087,7 @@ export function ChatPanel({
   const me = useAtomValue(meAtom);
   const results = useAtomValue(room.resultsAtom);
   const resultsFor = useAtomValue(room.resultsForAtom);
-  const pinned = useAtomValue(room.pinnedAtom);
+  const paused = useAtomValue(room.pausedAtom);
   const behind = useAtomValue(room.behindAtom);
   const scrollTick = useAtomValue(room.scrollAtom);
   const tier = useAtomValue(room.tierAtom);
@@ -1074,6 +1120,7 @@ export function ChatPanel({
   }, [room, channel]);
 
   const open = () => room.open();
+  const resume = () => room.resume(smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
   const showNotice = useCallback((words: string) => room.showNotice(words, 5000), [room]);
   const recorder = useVoiceRecorder(showNotice);
   const recording = recorder.phase !== 'idle';
@@ -1180,23 +1227,17 @@ export function ChatPanel({
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div className={cn('relative flex min-h-0 flex-1 flex-col', results && 'invisible')}>
-          {pinned && (
-            <button
-              id="chat-latest"
-              type="button"
-              onClick={() => room.backToLatest()}
-              className="w-full shrink-0 border-b border-primaryStroke px-3 py-1 text-sm font-semibold text-primaryBlue"
-            >
-              latest{behind > 0 ? ` · ${behind} new` : ''}
-            </button>
-          )}
-
           <div
             id="chat-lines"
             ref={linesRef}
             role="log"
             aria-live="polite"
             data-style={shape}
+            onKeyDown={(e) => {
+              if (!paused || !isEndKey(e)) return;
+              e.preventDefault();
+              resume();
+            }}
             className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm', shape === 'bubbles' ? 'leading-tight' : 'leading-snug', !waiting && lines.length === 0 && 'flex flex-col')}
           >
             {waiting && <ChatSkeleton shape={shape} />}
@@ -1223,7 +1264,8 @@ export function ChatPanel({
               />
             )}
           </div>
-          <ScrollFades target={linesRef} />
+          <ScrollFades target={linesRef} bottom={!paused} />
+          <ChatPausedBar id="chat-latest" paused={paused && !results} count={behind} onResume={resume} />
         </div>
 
         {results && (

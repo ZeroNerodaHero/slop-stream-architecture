@@ -153,7 +153,7 @@ const REACT_WORDS: Record<string, string> = {
 };
 const FLASH_MS = 1600;
 
-type ScrollPlan = 'bottom' | 'keep' | { id: string } | null;
+type ScrollPlan = 'bottom' | 'smooth' | 'keep' | { id: string } | null;
 
 type Wire = {
   type?: string;
@@ -279,6 +279,7 @@ export class ChatRoom {
   readonly resultsForAtom: PrimitiveAtom<string> = atom('');
   readonly pinnedAtom: PrimitiveAtom<boolean> = atom(false);
   readonly behindAtom: PrimitiveAtom<number> = atom(0);
+  readonly pausedAtom: PrimitiveAtom<boolean> = atom(false);
   readonly scrollAtom: PrimitiveAtom<number> = atom(0);
   readonly guestAtom: PrimitiveAtom<boolean> = atom(false);
   readonly readerAtom: PrimitiveAtom<boolean> = atom(false);
@@ -1235,13 +1236,31 @@ export class ChatRoom {
     this.noMoreOlder = false;
     this.olderPaused = false;
     this.olderBusy = false;
-    this.following = true;
     store.set(this.pinnedAtom, false);
+    store.set(this.behindAtom, 0);
+    this.follow(true);
+  }
+
+  private follow(on: boolean) {
+    this.following = on;
+    store.set(this.pausedAtom, this.pinned || !on);
+    if (!on || this.pinned || this.behind === 0) return;
+    this.behind = 0;
     store.set(this.behindAtom, 0);
   }
 
   setFollowing(on: boolean) {
-    this.following = on;
+    this.follow(on);
+  }
+
+  resume(smooth: boolean) {
+    if (this.pinned) {
+      this.backToLatest();
+      return;
+    }
+    this.follow(true);
+    this.scrollPlan = smooth ? 'smooth' : 'bottom';
+    store.set(this.scrollAtom, store.get(this.scrollAtom) + 1);
   }
 
   noteScroll(scrollTop: number) {
@@ -1332,8 +1351,8 @@ export class ChatRoom {
       }
       if (!this.pinned) this.savedTail = store.get(this.linesAtom).slice();
       this.pinned = true;
-      this.following = false;
       store.set(this.pinnedAtom, true);
+      this.follow(false);
       this.scrollPlan = { id };
       store.set(this.linesAtom, lines);
       return true;
@@ -1348,10 +1367,10 @@ export class ChatRoom {
     this.savedTail = null;
     this.pinned = false;
     this.behind = 0;
-    this.following = true;
     this.noMoreOlder = false;
     store.set(this.pinnedAtom, false);
     store.set(this.behindAtom, 0);
+    this.follow(true);
     this.scrollPlan = 'bottom';
     if (tail) store.set(this.linesAtom, tail);
     else store.set(this.scrollAtom, store.get(this.scrollAtom) + 1);
@@ -1362,7 +1381,7 @@ export class ChatRoom {
       this.backToLatest();
       return;
     }
-    this.following = true;
+    this.follow(true);
     this.scrollPlan = 'bottom';
     store.set(this.scrollAtom, store.get(this.scrollAtom) + 1);
   }
@@ -1383,6 +1402,9 @@ export class ChatRoom {
     if (next.length < lines.length) this.noMoreOlder = false;
     next.push(line);
     store.set(this.linesAtom, next);
+    if (this.following) return;
+    this.behind += 1;
+    store.set(this.behindAtom, this.behind);
   }
 }
 
