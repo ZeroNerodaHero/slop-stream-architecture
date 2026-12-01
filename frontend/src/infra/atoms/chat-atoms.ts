@@ -690,6 +690,23 @@ export class ChatRoom {
     });
   }
 
+  deleteOwn(line: ChatLine) {
+    const channel = this.server ? (line.channel ?? this.channel) : null;
+    const lines = store.get(this.linesAtom);
+    const at = lines.findIndex((l) => l.id === line.id);
+    const results = store.get(this.resultsAtom);
+    const hit = results?.findIndex((l) => l.id === line.id) ?? -1;
+    this.removeLine(line.id, channel);
+    const asked = this.server && channel ? api.deleteGroupMessage(this.server, channel, line.id) : api.deleteChatLine(this.key, line.id);
+    asked.catch((err: unknown) => {
+      const now = store.get(this.linesAtom);
+      if (at >= 0 && !now.some((l) => l.id === line.id)) store.set(this.linesAtom, [...now.slice(0, at), line, ...now.slice(at)]);
+      const found = store.get(this.resultsAtom);
+      if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), line, ...found.slice(hit)]);
+      this.showNotice(`could not delete it: ${messageOf(err)}`);
+    });
+  }
+
   removeLine(id: string, channel: string | null = null) {
     const drop = (lines: ChatLine[]) => (lines.some((l) => l.id === id) ? lines.filter((l) => l.id !== id) : lines);
     if (channel !== null && channel !== this.channel) {

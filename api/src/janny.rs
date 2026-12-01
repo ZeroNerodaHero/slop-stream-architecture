@@ -185,29 +185,36 @@ async fn log_action(db: &PgPool, stream: &Stream, actor: &Account, action: &str,
     Ok(())
 }
 
+fn said_by(speaker: Option<Uuid>, streamer: bool, owner: Option<Uuid>, me: Uuid) -> bool {
+    speaker == Some(me) || (streamer && owner == Some(me))
+}
+
 async fn delete_line(State(s): State<AppState>, Path((name, id)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let stream = the_stream(&s.db, &name).await?;
-    let (me, rank) = moderator(&s, me, &stream).await?;
-    paced(&s, &me).await?;
+    let me = me.ok_or_else(login)?;
     let mut r = s.redis.clone();
     let Some(line) = crate::history::line_at(&s.db, &mut r, &stream.name, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE));
     };
     let speaker = line.user_id.filter(|_| line.verified);
-    let own = speaker == Some(me.id) || (line.streamer && stream.owner == Some(me.id));
-    let target = if own {
-        Rank::Nobody
-    } else if line.streamer {
-        Rank::Owner
-    } else {
-        match speaker {
-            Some(user) => rank_on(&s.db, &admin_ids(&s), &stream, user).await?,
-            None => Rank::Nobody,
+    if !said_by(speaker, line.streamer, stream.owner, me.id) {
+        let rank = rank_on(&s.db, &admin_ids(&s), &stream, me.id).await?;
+        if !rank.moderates() {
+            return Err(no_power());
         }
-    };
-    if !may_act(rank, target) {
-        return Err(outranked(target));
+        let target = if line.streamer {
+            Rank::Owner
+        } else {
+            match speaker {
+                Some(user) => rank_on(&s.db, &admin_ids(&s), &stream, user).await?,
+                None => Rank::Nobody,
+            }
+        };
+        if !may_act(rank, target) {
+            return Err(outranked(target));
+        }
     }
+    paced(&s, &me).await?;
     let snapshot = serde_json::to_value(&line).ok();
     log_action(&s.db, &stream, &me, "delete", (line.user_id.filter(|_| line.verified), line.guest.as_deref()), &line.from, Some(&line.id), snapshot).await?;
     crate::chat::remove_line(&s.db, &mut r, &stream.name, &line.id).await?;
@@ -763,6 +770,16 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_its_speakers_to_delete_or_the_streamers_when_said_as_the_stream() {
+        let (me, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert!(said_by(Some(me), false, Some(other), me));
+        assert!(!said_by(Some(other), false, Some(me), me), "a viewer's line in my chat is still theirs");
+        assert!(!said_by(None, false, Some(other), me), "a guest's line is nobody's to take back");
+        assert!(said_by(None, true, Some(me), me));
+        assert!(!said_by(None, true, Some(other), me));
+    }
 
     #[test]
     fn a_reason_is_cleaned_and_capped() {
