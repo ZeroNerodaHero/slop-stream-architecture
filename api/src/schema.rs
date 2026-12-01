@@ -46,6 +46,39 @@ pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(crate) const WAIT_FOR_MIGRATIONS: std::time::Duration = std::time::Duration::from_secs(60);
+const WAIT_STEP: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn missing(done: &[String]) -> Vec<&'static str> {
+    MIGRATIONS.iter().map(|(name, _)| *name).filter(|name| !done.iter().any(|d| d == name)).collect()
+}
+
+pub(crate) async fn wait_for_migrations(db: &PgPool, limit: std::time::Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut told = false;
+    loop {
+        let left = match sqlx::query_scalar::<_, String>("SELECT name FROM schema_migrations").fetch_all(db).await {
+            Ok(done) => missing(&done),
+            Err(_) => MIGRATIONS.iter().map(|(name, _)| *name).collect(),
+        };
+        if left.is_empty() {
+            if told {
+                log::info!("every migration this build knows is applied");
+            }
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            log::warn!("starting anyway after {}s: the database is still missing migration(s) {}. an api on this build applies them", limit.as_secs(), left.join(", "));
+            return false;
+        }
+        if !told {
+            log::info!("waiting up to {}s for an api to apply migration(s) {}", limit.as_secs(), left.join(", "));
+            told = true;
+        }
+        tokio::time::sleep(WAIT_STEP).await;
+    }
+}
+
 async fn apply(conn: &mut sqlx::PgConnection) -> anyhow::Result<()> {
     let there: bool =
         sqlx::query_scalar("SELECT to_regclass('public.streamers') IS NOT NULL").fetch_one(&mut *conn).await?;
@@ -80,6 +113,27 @@ mod tests {
     #[test]
     fn the_schema_makes_the_table_it_is_checked_by() {
         assert!(SCHEMA.contains("CREATE TABLE streamers ("));
+    }
+
+    #[test]
+    fn missing_names_what_the_database_has_not_applied() {
+        let all: Vec<String> = MIGRATIONS.iter().map(|(n, _)| (*n).to_owned()).collect();
+        assert!(missing(&all).is_empty());
+        let mut extra = all.clone();
+        extra.push("9999-from-a-newer-build".into());
+        assert!(missing(&extra).is_empty(), "a migration this build doesn't know is no reason to wait");
+        let last = MIGRATIONS.last().unwrap().0;
+        assert_eq!(missing(&all[..all.len() - 1]), vec![last]);
+        assert_eq!(missing(&[]).len(), MIGRATIONS.len());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_migrated_database_is_waited_for_not_at_all() {
+        let pool = crate::auth::tests::test_db().await;
+        let started = std::time::Instant::now();
+        assert!(wait_for_migrations(&pool, std::time::Duration::from_secs(5)).await);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

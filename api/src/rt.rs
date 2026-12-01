@@ -1004,7 +1004,7 @@ impl Conn {
         self.s.gateway.retell(&self.seat).await;
         for room in self.rooms.keys() {
             let topic = chat_topic(room);
-            self.out.put(frame_of(&RtOut::Count { topic: &topic, count: self.s.rooms_viewers(room) }));
+            self.out.put(frame_of(&RtOut::Count { topic: &topic, count: self.s.room_count(room) }));
         }
     }
 
@@ -1066,7 +1066,7 @@ impl Conn {
         };
         self.speak(&r).await?;
         let Some(sp) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
-        if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room) {
+        if let Err(wait) = self.s.limiter.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
         chat::accept(&self.s, &r.room, r.server.as_deref(), &sp.who, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref()).await.map_err(|why| why.parts())
@@ -1080,7 +1080,7 @@ impl Conn {
         let Some(emoji) = crate::reactions::shaped(emoji) else { return Err((crate::reactions::NOT_A_REACTION, None)) };
         self.speak(&r).await?;
         let Some(sp) = self.speaking.get(&r.room) else { return Err((BUSY, None)) };
-        if let Err(wait) = self.s.reacts.take(&sp.speaker, &r.room) {
+        if let Err(wait) = self.s.reacts.take(&sp.speaker, &r.room).await {
             return Err((chat::SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
         }
         chat::react(&self.s, &r.room, r.server.as_deref(), &sp.who, id, &emoji, on).await.map_err(|why| (why, None))

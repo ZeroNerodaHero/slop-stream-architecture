@@ -49,6 +49,7 @@ mod reactions;
 mod relay;
 mod replica;
 mod release;
+mod room_count;
 mod rt;
 mod s3;
 mod socket;
@@ -1031,6 +1032,10 @@ async fn main() {
         .unwrap_or(4000);
 
     let db = connect_postgres(&database_url).await;
+
+    if matches!(env::args().nth(1).as_deref(), Some("chat" | "events" | "home")) {
+        schema::wait_for_migrations(&db, schema::WAIT_FOR_MIGRATIONS).await;
+    }
 
     if env::args().nth(1).as_deref() == Some("chat") {
         let port = env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(4100);
