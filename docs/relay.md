@@ -39,7 +39,8 @@ Nothing changes until both are set on the api:
 | `RELAY_PUBLIC_IP` | relay | public ipv4 that ICE should advertise (falls back to `PUBLIC_IP`) |
 | `RELAY_API_URL` | relay | only when the relay runs on another machine: a private address of the prod api, since the public site does not serve `/internal/relay/*`. A fleet node ignores it and uses its own api |
 | `RELAY_UPSTREAM` | frontend | where the hub's caddy sends `relay.nodentity.xyz`. Unset: `relay:8889`, routed by fleet to a node's relay first |
-| `RELAY_PUBLIC_IP`, `RELAY_BIND_IP` | node | on a fleet node, set with `slop-node --relay-public-ip` and `--relay-bind-ip`, kept in `/etc/slop-node/node.env` |
+| `RELAY_PUBLIC_IP`, `RELAY_BIND_IP` | node | on a fleet node: via the hub, the hub's public ip and the node's tunnel address (`slop-node --relay-via-hub`); direct, set with `--relay-public-ip` and `--relay-bind-ip`. Kept in `/etc/slop-node/node.env` |
+| `WEBRTC_IPS_FROM_INTERFACES` | relay | `false` offers only `PUBLIC_IP` in ICE, not the container's own addresses. A node via the hub sets it; unset is `true`, as before |
 
 The relay service is in the `relay` compose profile, so `scripts/deploy.sh` never builds or starts it.
 
@@ -74,11 +75,29 @@ Steps (each needs Billy's OK):
 5. On prod: the internal relay routes must be reachable from the relay box only, e.g. a WireGuard or VPC link, or a Caddy site on prod that serves `/internal/relay/*` only to the relay box's ip.
 6. On prod `.env`: `RELAY_URL=https://relay.nodentity.xyz` and the same `RELAY_SECRET`, then restart the api.
 
-**Alternative: a trusted fleet node (the home machine).** No VM of its own: the relay runs on a paired machine at home, the streamer's media goes straight to the home connection, and every ffmpeg push leaves from the home upload, so no restream byte is GCP egress. The whip requests still go through the hub's caddy, so the home needs no tls, no port 443 and no dns of its own.
+**Alternative: a trusted fleet node (the home machine).** No VM of its own: the relay runs on a paired machine at home and every ffmpeg push leaves from the home upload. The whip requests go through the hub's caddy, so the home needs no tls, no port 443 and no dns of its own. The media comes in one of two ways.
+
+**Via the hub (the default, no router port forward).** The streamer's media goes to the hub's public ip and the hub passes it to the node over WireGuard:
+
+```
+browser --whip https--> cloudflare --> hub caddy relay.nodentity.xyz --wg--> node 10.66.0.x:8889
+browser --ice udp----> 35.255.232.228:8189 --dnat, snat 10.66.0.1, wg0--> node 10.66.0.x:8189 --> mediamtx
+node ffmpeg --rtmps, home upload--> twitch, kick, youtube
+```
+
+- `slop-fleet-hub relay-forward <node>` (trusted nodes only) writes the node's name to `/etc/slop-fleet/relay-forward` and adds three rules: `nat SLOP-FLEET-RELAY` (from `PREROUTING`) DNATs udp 8189 arriving on any interface but `wg0` for a local address to `<node ip>:8189`; `nat SLOP-FLEET-RELAY-POST` (from `POSTROUTING`) SNATs it to `10.66.0.1`, so the node answers into the tunnel (its WireGuard peer only accepts the hub's address anyway) and the hub's conntrack turns the answers back into `35.255.232.228:8189`; `filter SLOP-FLEET-RELAY` (first in `FORWARD`, ahead of Docker's chains) accepts the forwarded packets and their replies. `slop-fleet-hub firewall` re-applies them from that file, and wg-quick runs it on every up (`PostUp`), so they survive a reboot like the `SLOP-FLEET-*` rules; `firewall-down` takes them away without forgetting the node. `relay-forward` alone shows the holder and `live=yes|no`; `relay-forward off` drops the file, the rules and the chains; removing or revoking the node does too. Running it again never adds a rule twice.
+- Kernel DNAT rather than a udp proxy container: WebRTC keeps one 5-tuple per streamer and ICE consent checks run on it, which conntrack keeps for free; a userspace proxy would need a socket per client to keep the streams apart, adds a copy per packet and goes away on every restart.
+- fleet reads `relay-forward` too: while a node holds it, `relay.nodentity.xyz` goes to that node's relay only (first, whatever its priority), then the hub's `relay:8889`, so the whip request and the media land on the same machine. Other routes don't change, and with no file nothing changes at all.
+- On the node, `--relay-via-hub` binds 8189/udp on the tunnel address and gives MediaMTX `PUBLIC_IP=<hub ip>` with `WEBRTC_IPS_FROM_INTERFACES=false`, so the answer's only candidate is `35.255.232.228 8189 typ host`. MediaMTX also sends its own checks to the browser's candidates; `pair.sh --firewall` adds `DOCKER-USER -p udp --sport 8189 ! -o wg-slop -j DROP` in this mode so those never leave from the home address. The browser's checks through the hub succeed and the session runs on the peer-reflexive `10.66.0.1` pair. Streamers never see the home ip, and it may change.
+- MTU: browsers keep WebRTC packets near 1200 bytes. With WireGuard's 60 to 80 bytes on top that is well under GCP's 1460 and a home 1492 or 1500, and `pair-test.sh` sends 1300 byte datagrams through the forward.
+- Costs: the media now crosses the hub, about 4.7 Mbps in and the same back out over the tunnel per streamer (GCP egress), but nothing per destination: the ffmpeg pushes still leave from home.
+- The GCP firewall must allow udp 8189 in to the hub, which the main VM doesn't by default.
+
+**Direct (a router port forward).**
 
 How the pieces line up:
 
-- `relay.nodentity.xyz` points at the hub (35.255.232.228), **proxied** by Cloudflare: the hub's cert is self-signed, so a DNS-only record would fail tls in the browser. Only the whip http rides on this name; the media never does.
+- `relay.nodentity.xyz` points at the hub (35.255.232.228), **proxied** by Cloudflare: the hub's cert is self-signed, so a DNS-only record would fail tls in the browser. Only the whip http rides on this name; the media never does, in either mode: the ICE candidate is an ip, not a name.
 - `frontend/Caddyfile` has a `relay.nodentity.xyz` site whose upstream is `{$RELAY_UPSTREAM:relay:8889}`. Unset, the dial is `relay:8889`, which fleet manages like `api:4000`: every healthy trusted node that registered `relay` goes first (by priority), the hub's own `relay:8889` last. `RELAY_UPSTREAM=<ip>:8889` pins one upstream by hand, and then fleet leaves that route alone. Setting it means recreating `frontend` (it is an environment variable of the container); a Caddyfile reload alone keeps the default.
 - Caddy's active check for relay asks `/health` on port 9300 (the relay's health port), not the whip port. fleet checks the same port every 2 s.
 - On the node, `fleet/node.yml` publishes whip `8889` and health `9300` on the node's WireGuard address (only the hub reaches them), and the media port `8189/udp` on `RELAY_BIND_IP`, the machine's lan address the router forwards to. Nothing is published on `0.0.0.0` (Red Team F18). `PUBLIC_IP` is `RELAY_PUBLIC_IP`, the home's public ipv4, which MediaMTX puts in its ICE answer.
@@ -92,7 +111,15 @@ What it costs and what to know:
 - The home ip can change. `./scripts/slop-node` shows a warning line when the public ipv4 (asked from `https://api.ipify.org` at most every 5 minutes, `SLOP_IP_CHECK_URL` overrides) isn't `RELAY_PUBLIC_IP`, with the command that fixes it, and `./scripts/slop-node --check-ip` exits 1 and logs a warning to syslog (`logger -t slop-node`) for a cron line. The hub's GCP rule `slop-fleet-wg` may allow only the old ip, which cuts the tunnel too.
 - When the node is off, fleet drops it from the route within about 6 s and the whip requests fall back to the hub's `relay:8889`. If the hub doesn't run the relay profile, they get a 502 and web restreaming is off until the node is back. The stream on nodentity keeps going either way, and the desktop app's direct restream doesn't use the relay.
 
-Steps (each needs Billy's OK where marked):
+Steps via the hub (each needs Billy's OK where marked):
+
+1. GCP (Billy): allow udp 8189 in to the hub, e.g. `gcloud compute firewall-rules create slop-relay-udp --project <project> --network <the VM's network> --direction INGRESS --allow udp:8189 --target-tags slop-relay --source-ranges 0.0.0.0/0` and `gcloud compute instances add-tags <vm> --zone <zone> --tags slop-relay`.
+2. Hub: `install -m 0755 scripts/fleet/hub.sh /usr/local/sbin/slop-fleet-hub`, then `slop-fleet-hub relay-forward <node>`, and `fleet` on an `api` image with this change (`docker compose up -d --no-deps fleet`). Leave `RELAY_UPSTREAM` unset.
+3. Node, as root: `./scripts/slop-node --relay-via-hub` (or `--relay-via-hub <hub ip>` when `HUB_ENDPOINT` is a name), `./scripts/pair.sh --firewall`, then `./scripts/slop-node --services <what it runs>,api,relay`.
+4. Cloudflare (Billy): `relay.nodentity.xyz` to the hub's ip, proxied.
+5. Undo: `slop-fleet-hub relay-forward off` on the hub, `--services` without relay on the node, and the DNS record back.
+
+Steps direct (each needs Billy's OK where marked):
 
 1. Node, as root in a checkout with this change: `./scripts/slop-node --relay-public-ip auto` (or the ip), `./scripts/slop-node --relay-bind-ip <the machine's lan ipv4>`, then tick relay next to api in the picker (`p`) or `./scripts/slop-node --services agent,agent-docker,node-ctl,ctl-docker,api,relay`. It fetches the relay's secrets from the hub, starts `relay-<node>` and registers it with fleet.
 2. The hub's `slop-fleet-hub` must be the version that hands out relay secrets: copy `scripts/fleet/hub.sh` to `/usr/local/sbin/slop-fleet-hub` (`pair.sh --invite` does this too).

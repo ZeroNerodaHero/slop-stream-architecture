@@ -40,6 +40,7 @@ struct Env {
     http_port: u16,
     udp_port: u16,
     public_ip: Option<String>,
+    ips_from_interfaces: bool,
     allow_origin: String,
     audio_bitrate: String,
 }
@@ -67,6 +68,7 @@ impl Env {
             http_port: port("WHIP_PORT", 8889),
             udp_port: port("WEBRTC_UDP_PORT", 8189),
             public_ip: var("PUBLIC_IP"),
+            ips_from_interfaces: !matches!(var("WEBRTC_IPS_FROM_INTERFACES").as_deref(), Some("0" | "false" | "no" | "off")),
             allow_origin: var("ALLOW_ORIGIN").unwrap_or_else(|| "*".into()),
             audio_bitrate: var("AUDIO_BITRATE").unwrap_or_else(|| "160k".into()),
         })
@@ -101,6 +103,7 @@ webrtc: true
 webrtcAddress: :{http}
 webrtcAllowOrigins: [{origin}]
 webrtcLocalUDPAddress: :{udp}
+webrtcIPsFromInterfaces: {ifs}
 webrtcAdditionalHosts: {hosts}
 paths:
   \"~^[0-9a-f]{{32}}$\": {{}}
@@ -111,6 +114,7 @@ paths:
             http = self.http_port,
             origin = quote(&self.allow_origin),
             udp = self.udp_port,
+            ifs = self.ips_from_interfaces || self.public_ip.is_none(),
         )
     }
 }
@@ -627,6 +631,7 @@ mod tests {
             http_port: 8889,
             udp_port: 8189,
             public_ip: Some("203.0.113.7".into()),
+            ips_from_interfaces: true,
             allow_origin: "https://nodentity.xyz".into(),
             audio_bitrate: "160k".into(),
         }
@@ -642,5 +647,18 @@ mod tests {
         assert!(c.contains("webrtcAllowOrigins: [\"https://nodentity.xyz\"]"));
         assert!(c.contains("\"~^[0-9a-f]{32}$\": {}"));
         assert!(c.contains("rtmp: false"));
+        assert!(c.contains("webrtcIPsFromInterfaces: true"));
+    }
+
+    #[test]
+    fn behind_the_hub_only_the_hub_address_is_offered() {
+        let mut e = test_env();
+        e.public_ip = Some("35.255.232.228".into());
+        e.ips_from_interfaces = false;
+        let c = e.mediamtx_config();
+        assert!(c.contains("webrtcIPsFromInterfaces: false"));
+        assert!(c.contains("webrtcAdditionalHosts: [\"35.255.232.228\"]"));
+        e.public_ip = None;
+        assert!(e.mediamtx_config().contains("webrtcIPsFromInterfaces: true"), "with no address to offer the interfaces stay on, or there would be no candidate at all");
     }
 }
