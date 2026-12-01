@@ -798,7 +798,7 @@ def manager(node, allow_primary):
                 scr.addnstr(y, 0, f"{mark} {r['svc']:<18} {r['container']:<36} {state_text}", w - 1, attr)
                 y += 1
             scr.addnstr(h - 2, 0, state["msg"], w - 1)
-            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  h: hub  q: quit", w - 1)
+            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  h: hub  v: local stats  q: quit", w - 1)
             k = scr.getch()
             if k == -1:
                 continue
@@ -814,6 +814,12 @@ def manager(node, allow_primary):
                 state["msg"] = "asked the hub"
             elif k == ord("d"):
                 state["msg"] = outside(scr, node.ask_dummy) or node.dummy_line()
+            elif k == ord("v"):
+                import stats
+
+                scr.timeout(-1)
+                stats.screen(scr)
+                scr.timeout(2000)
             elif not row:
                 continue
             elif k in (10, 13, curses.KEY_ENTER, ord("l")):

@@ -20,6 +20,7 @@ every part has a container test under `test/fleet/` that never touches a real VM
 | `fleet-test.sh` | routing: signing, health, Caddy upstreams, nodes before the hub and failover to it |
 | `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
 | `node-test.sh` | the node manager with a fake docker: images from ghcr and never built, `--start`, `--tag`, docker problems, rows, the hub view, restart (runs on the host, no engine) |
+| `stats-test.sh` | `slop-stats`, the local view, with fake docker, wg and endpoints: the hub, the internet, the tunnel and docker down, secrets masked, docker only read (runs on the host, no engine) |
 | `ctl-test.sh` | node-ctl and both socket proxies, no shell in a socket holder (`DOCKER_SOCK=` a podman or docker socket) |
 | `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets` and the monitor reading it, the audit log, no shell into a socket proxy |
 | `dbpass-test.sh` | `deploy.sh` making and migrating the database password |
@@ -208,6 +209,7 @@ Redis:
 ## 6. stats integration (PR e)
 
 - Pull, not push: the monitor polls each node's `agent` every 15 s, same as today.
+- A node's status card: up and down come from its agent. The overview (release, build, env, api up) comes from that node's own `GET /api/health` on `http://<node ip>:4000`, the same address fleet routes to, no token. Video, live, postgres, redis and debug db are the hub's (the node's api uses them over the tunnel), so the card marks them `· hub`. A node's error reports land in the hub's debug db, so its card shows the hub's rows with its machine name instead of asking the node. A box with only an agent shows `n/a`.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
 - Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view, and a monitor reading an older fleet without them shows them as unknown. Static `STATS_TARGETS` stays and keeps working (`test-machine`, `relay`).
 - The token: `STATS_TARGETS_TOKEN` in `.env` (the containers see it as `TARGETS_TOKEN`, next to `TARGETS_URL`). fleet's `/stats-targets` and the monitor both need it, and both refuse it when it is empty or the same as `OPS_TOKEN`, because the list hands out every node's ops token. Make one with `openssl rand -hex 24`. `/stats-targets` is only on the WireGuard address.
