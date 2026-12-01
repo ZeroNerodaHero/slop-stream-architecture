@@ -93,11 +93,12 @@ curl -b "$J" -I "$BASE/api/streamers/redteam-a/avatar?v=<version>"
 
 ## About-page html sanitizer — the client showcase
 
-`sanitizeHtml(raw)` (`frontend/src/infra/about.ts`) runs in the browser and `sanitize_html`
-(`api/src/about_page.rs`) on the api. Test both:
+An about block's markdown is turned into html on the api (`about_md::render` in `api/src/about_md.rs`),
+then cleaned by `sanitize_html` (`api/src/about_page.rs`). Test both:
 
-- On the api: `PUT /api/streamers/<a name you own>/about-page` with a text block, then read the
-  object back and see what was kept.
+- On the api: `PUT /api/streamers/<a name you own>/about-blocks` with a text block
+  (`{"blocks":[{"kind":"text","md":"<payload>"}]}`), `POST .../about-blocks/publish`, then
+  `GET .../about-blocks` and see what was kept in the block's `html`.
 - In the browser: devtools on a page that imports `about.ts`, or a tiny `/tmp/redteam/html.html`
   with the same logic; feed candidate payloads and inspect the returned string and what renders.
 - Payload families (goal: markup that survives AND loads, runs, or escapes the block):
