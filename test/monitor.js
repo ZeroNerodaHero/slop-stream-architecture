@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineListAndSidebar, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -21,6 +21,7 @@ const ENV = {
   ERRORS_EVERY_SECS: '3',
   METRICS_EVERY_SECS: '2',
   DOWN_AFTER: '2',
+  RATE_LIMITS: 'off',
   MONITOR_PORT: String(PORT),
   MONITOR_CONTAINER: CONTAINER
 };
@@ -225,16 +226,20 @@ async function stateWhen(api, ready, what, ms = 40000) {
     try {
       const page = await signedPage(browser);
       await page.goto(MON, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('[data-name="local"] .pill', { timeout: 15000 });
-      const up = (await page.textContent('[data-name="local"] .pill')).trim();
-      const down = (await page.textContent('[data-name="dead"] .pill')).trim();
-      const cards = await page.locator('.target[data-name]').count();
+      await page.waitForSelector('.mcard[data-box="local"] .pill', { timeout: 15000 });
+      const up = (await page.textContent('.mcard[data-box="local"] .pill')).trim();
+      const down = (await page.textContent('.mcard[data-box="dead"] .pill')).trim();
+      const cards = await page.locator('.mcard[data-box]').count();
       const meta = ((await page.getAttribute('#status', 'title')) || '').trim();
       expect(up === 'up' && down === 'down', `pills: local "${up}", dead "${down}"`);
       expect(cards === 2, `${cards} cards`);
       expect(/build/.test(meta), `status dot: "${meta}"`);
+      await page.click('.mcard[data-box="dead"]');
+      await page.waitForSelector('[data-name="dead"] ul', { timeout: 10000 });
       const events = (await page.textContent('[data-name="dead"] ul')).trim();
       expect(/dead DOWN/.test(events), `dead's events on the page: "${events}"`);
+      await page.click('#back');
+      await page.waitForSelector('.mcard[data-box="local"]', { timeout: 10000 });
       await page.click('#box > button');
       await page.click('#box li[data-box="local"]');
       expect(/box=local/.test(page.url()), `the url does not name the box: ${page.url()}`);
@@ -252,6 +257,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await loginGate(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('the page lands on the machine list, opens a box, goes back, and the host sidebar resizes and keeps its width', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await machineListAndSidebar(browser, MON);
     } finally {
       await browser.close();
     }

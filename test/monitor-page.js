@@ -63,7 +63,7 @@ async function loginGate(browser, MON) {
 
     await page.fill('#password', STATS_PASSWORD);
     await page.click('#go');
-    await page.waitForSelector('#app .target', { timeout: 20000 });
+    await page.waitForSelector('#app .mcard, #app .target', { timeout: 20000 });
     expect(/box=all&tab=host/.test(page.url()), `signing in lost the url: ${page.url()}`);
     const cookie = (await context.cookies(MON)).find((c) => c.name === 'stats_session');
     expect(cookie && cookie.httpOnly && cookie.sameSite === 'Strict', `the session cookie: ${JSON.stringify(cookie)}`);
@@ -126,7 +126,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('svg g.node', { timeout: 10000 });
     await page.goto(`${MON}/#tab=host`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.target', { timeout: 10000 });
+    await page.waitForSelector('.mcard, .target', { timeout: 10000 });
     await page.waitForTimeout(6000);
     const ok = await page.getAttribute('#status', 'data-ok');
     const said = (await page.getAttribute('#status', 'title')) || '';
@@ -145,7 +145,94 @@ async function pageSurvivesOddAnswers(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, signIn, signedIn };
+async function machineListAndSidebar(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const sideWidth = () => page.evaluate(() => Math.round(document.querySelector('.host > aside.side').getBoundingClientRect().width));
+  const chartWidth = () => page.evaluate(() => { const c = document.querySelector('.host .tile canvas'); return c ? c.width : 0; });
+  const saved = () => page.evaluate(() => localStorage.getItem('stats.sideWidth'));
+  const drag = async (dx) => {
+    const g = await page.$('.host > .grip');
+    const b = await g.boundingBox();
+    const x = b.x + b.width / 2, y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) await page.mouse.move(x + (dx * i) / 8, y);
+    await page.mouse.up();
+  };
+  try {
+    const state = await (await context.request.get(`${MON}/api/monitor`)).json();
+    const names = state.targets.map((t) => t.name);
+    expect(names.length > 0, 'the monitor watches no box');
+    await page.goto(MON, { waitUntil: 'domcontentloaded' });
+    if (names.length === 1) {
+      await page.waitForSelector('.host > .grip', { timeout: 20000 });
+      expect(await page.isVisible('#back'), 'one box opens straight to it, but there is no back button');
+      await page.click('#back');
+    }
+    await page.waitForSelector('#app .machines .mcard', { timeout: 20000 });
+    const cards = await page.$$eval('.mcard[data-box]', (as) => as.map((a) => a.dataset.box));
+    expect(cards.length === names.length && names.every((n) => cards.includes(n)), `cards ${cards.join(',')} for boxes ${names.join(',')}`);
+    expect(!(await page.isVisible('#back')), 'the list shows a back button');
+    const pick = (state.targets.find((t) => t.status === 'up') || state.targets[0]).name;
+
+    await page.click(`.mcard[data-box="${pick}"]`);
+    await page.waitForSelector('.host > .grip', { timeout: 10000 });
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `opening ${pick} gave ${page.url()}`);
+    expect(await page.isVisible('#back'), 'a box shows no back button');
+    await page.click('#back');
+    await page.waitForSelector('.machines .mcard', { timeout: 10000 });
+    await page.goBack();
+    await page.waitForSelector('.host > .grip', { timeout: 10000 });
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `browser back went to ${page.url()}`);
+    await page.goBack();
+    await page.waitForSelector('.machines .mcard', { timeout: 10000 });
+    await page.goForward();
+    await page.waitForSelector('.host > .grip', { timeout: 10000 });
+
+    const start = await sideWidth();
+    expect(Math.abs(start - 360) <= 1, `the sidebar starts at ${start}px`);
+    const wide = await chartWidth();
+    await drag(-120);
+    const grown = await sideWidth();
+    expect(Math.abs(grown - 480) <= 2, `dragging 120px left made the sidebar ${grown}px`);
+    if (wide) {
+      await page.waitForTimeout(300);
+      const narrow = await chartWidth();
+      expect(narrow < wide, `the graphs did not redraw narrower: ${wide} to ${narrow}`);
+    }
+    await drag(-600);
+    expect((await sideWidth()) === 600, `the sidebar went past 600px: ${await sideWidth()}`);
+    await drag(500);
+    expect((await sideWidth()) === 180, `the sidebar went under 180px: ${await sideWidth()}`);
+    await drag(120);
+    await drag(-120);
+    const kept = await sideWidth();
+    expect(Number(await saved()) === kept, `localStorage has ${await saved()} for a ${kept}px sidebar`);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.host > .grip', { timeout: 20000 });
+    expect((await sideWidth()) === kept, `after a reload the sidebar is ${await sideWidth()}px, was ${kept}px`);
+    await page.waitForTimeout(6000);
+    expect((await sideWidth()) === kept, `a poll moved the sidebar to ${await sideWidth()}px`);
+
+    await page.dblclick('.host > .grip');
+    expect(Math.abs((await sideWidth()) - 360) <= 1, `double-click left the sidebar at ${await sideWidth()}px`);
+    expect((await saved()) === null, `double-click left ${await saved()} in localStorage`);
+
+    await page.setViewportSize({ width: 600, height: 900 });
+    await page.waitForTimeout(200);
+    expect(!(await page.isVisible('.host > .grip')), 'the grip shows on a narrow screen');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${names.length} machine cards, open ${pick}, back button and browser back, drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
+  } finally {
+    await context.close();
+  }
+}
+
+module.exports = { pageSurvivesOddAnswers, loginGate, machineListAndSidebar, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -153,7 +240,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineListAndSidebar, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

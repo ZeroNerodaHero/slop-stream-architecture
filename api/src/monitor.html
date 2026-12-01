@@ -95,8 +95,6 @@
   tr.err { cursor: pointer; } tr.err:hover td { background: var(--bg3); }
   pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 8px; padding: 8px; background: var(--bg); border: 1px solid var(--stroke); color: var(--t2); }
   .empty { color: var(--t3); padding: 6px 0; }
-  .summary { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 8px; color: var(--t2); }
-  .summary b { color: var(--t1); font-weight: 600; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
   .tile { position: relative; background: var(--bg3); border: 1px solid var(--stroke); padding: 6px 10px; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .tile.wide { grid-column: 1 / -1; }
@@ -112,17 +110,35 @@
   .ctip b { display: block; font-weight: 500; color: var(--t2); margin-bottom: 2px; }
   .ctip i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; }
   .ctip span { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
-  .host { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 10px; }
+  .host { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w, 360px); gap: 10px; }
+  .host > .grip { left: auto; right: calc(var(--side-w, 360px) - 0.5px); }
   .host .hcharts { container: hcharts / inline-size; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
   .host .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; min-width: 0; }
-  @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } }
+  @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
+  .back { flex: none; display: flex; align-items: center; gap: 5px; height: 27px; padding: 0 10px 0 8px; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t1); font-size: 13px; white-space: nowrap; }
+  .back:hover { border-color: var(--blue); }
+  .back b { font-weight: 400; color: var(--t2); }
+  .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
+  .mcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); }
+  .mcard:hover, .mcard:focus-visible { border-color: var(--blue); text-decoration: none; outline: none; }
+  .mcard.down { border-color: rgb(248 81 73 / .55); }
+  .mcard.off { opacity: .7; }
+  .mtop { display: flex; align-items: center; gap: 10px; }
+  .mname { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msub { font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msub .no { color: var(--down); }
+  .mnums { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: 5px 10px; font-size: 12px; color: var(--t3); }
+  .mnums b { font-weight: 500; color: var(--t1); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .meter { height: 4px; background: var(--bg3); }
+  .meter i { display: block; height: 100%; background: var(--blue); }
+  .meter i.hot { background: var(--warn); } .meter i.full { background: var(--down); }
   @container hcharts (max-width: 699px) { .host .charts { grid-template-columns: minmax(0, 1fr); } }
   .host .charts > .meta { grid-column: 1 / -1; }
   .host .charts > .tile { aspect-ratio: 2 / 1; overflow: hidden; }
   .host .charts > .tile .head { flex-wrap: wrap; row-gap: 0; }
   .host .charts > .tile .label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; }
-  .overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 10px; align-content: start; }
+  .overview { display: flex; flex-direction: column; gap: 10px; }
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 10px; }
   .cstack { display: grid; grid-template-rows: auto repeat(5, minmax(0, 1fr)); gap: 8px; min-height: 0; }
   .ctrs td { white-space: nowrap; }
@@ -346,6 +362,7 @@
 <body>
 <div id="app">
   <header class="top">
+    <button id="back" type="button" class="back" hidden>← <b>machines</b></button>
     <span class="brand"><img src="/icon.png" alt="" width="20" height="20">stats</span>
     <nav id="views" class="views" role="tablist" aria-label="what to show"></nav>
     <span class="spacer"></span>
@@ -368,6 +385,7 @@
   const $status = document.getElementById('status');
   const $main = document.getElementById('main');
   const $signout = document.getElementById('signout');
+  const $back = document.getElementById('back');
 
   const RANGES = { '1h': { secs: 3600, every: 15000 }, '24h': { secs: 86400, every: 60000 }, '7d': { secs: 604800, every: 300000 } };
   const ALL = '';
@@ -561,6 +579,18 @@
     console.warn('drawer width', e);
   }
 
+  const SIDE_KEY = 'stats.sideWidth';
+  const SIDE_MIN = 180;
+  const SIDE_MAX = 600;
+  const SIDE_DEFAULT = 360;
+  let sidePx = null, sideGrip = null;
+  try {
+    const n = Number(localStorage.getItem(SIDE_KEY));
+    if (Number.isFinite(n) && n > 0) sidePx = n;
+  } catch (e) {
+    console.warn('sidebar width', e);
+  }
+
   const HEALTH_KEY = 'stats.hideHealth';
   const HEALTH_ROUTE = /^(health|healthz|healthcheck|health-check|health_check|livez|readyz|liveness|readiness|ping)$/i;
   let hideHealth = false;
@@ -653,7 +683,7 @@
     }
     syncSearch();
   }
-  function writeHash() {
+  function writeHash(push) {
     const p = new URLSearchParams();
     if (sel.box !== null) p.set('box', sel.box);
     if (sel.tab !== 'host') p.set('tab', sel.tab);
@@ -672,13 +702,14 @@
         p.set('row', row);
       }
     }
-    history.replaceState(null, '', p.toString() ? `#${p}` : location.pathname);
+    history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => !(sel.tab === 'containers' && sel.cview === 'arch');
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     const known = (b) => state.targets.some((t) => t.name === b);
     if (sel.box !== null && known(sel.box)) return sel.box;
+    if (sel.box === ALL && allAllowed()) return ALL;
     if (state.targets.length === 1) return state.targets[0].name;
     if (allAllowed()) return ALL;
     return (state.targets.find((t) => t.status === 'up') || state.targets[0]).name;
@@ -688,8 +719,9 @@
     return shown === ALL ? state.targets.map((t) => t.name) : [shown];
   }
   function choose(change) {
+    const push = 'box' in change && change.box !== sel.box;
     Object.assign(sel, change);
-    writeHash();
+    writeHash(push);
     syncSearch();
     render();
     loadVisible(true);
@@ -945,17 +977,64 @@
     return tile;
   }
 
-  function statusCard(t, now, overview) {
+  const meter = (frac) => {
+    const m = el('span', 'meter');
+    const f = has(frac) ? Math.max(0, Math.min(1, frac)) : 0;
+    const i = el('i', f >= 0.9 ? 'full' : f >= 0.7 ? 'hot' : null);
+    i.style.width = `${(f * 100).toFixed(1)}%`;
+    m.append(i);
+    return m;
+  };
+
+  function machineCard(t, now) {
+    const a = el('a', `mcard ${t.status}`);
+    a.href = `#${new URLSearchParams({ box: t.name })}`;
+    a.dataset.box = t.name;
+    a.title = `open ${t.name}`;
+    a.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      choose({ box: t.name, tab: 'host' });
+    });
+    const top = el('div', 'mtop');
+    top.append(el('span', 'mname', t.name), el('span', `pill ${t.status}`, t.status));
+    const sub = el('div', 'msub');
+    if (t.status === 'down') {
+      sub.textContent = `last seen ${agoWord(agoSecs(now, t.last_ok))}`;
+    } else if (t.status === 'off') {
+      sub.textContent = 'switched off on purpose, not checked';
+    } else if (t.status === 'up') {
+      sub.textContent = `for ${human(secsSince(t.since, now))} · 24h ${pct(t.uptime_24h)}`;
+    } else {
+      sub.textContent = 'not checked yet';
+    }
+    sub.title = sub.textContent;
+    a.append(top, sub);
+    const m = t.metrics || {};
+    const h = m.host;
+    if (t.status === 'down' || t.status === 'off') {
+      if (t.status === 'down') {
+        const why = el('div', 'msub no', t.reason || 'no answer');
+        why.title = why.textContent;
+        a.append(why);
+      }
+    } else if (h) {
+      const nums = el('div', 'mnums');
+      nums.append(el('span', null, 'cpu'), meter(has(h.cpu_pct) ? h.cpu_pct / 100 : null), el('b', null, pct1(h.cpu_pct)));
+      nums.append(el('span', null, 'mem'), meter(h.mem_total ? h.mem_used / h.mem_total : null), el('b', null, h.mem_total ? `${bytes(h.mem_used)} / ${bytes(h.mem_total)}` : '—'));
+      nums.append(el('span', null, 'load'), meter(h.cpus && has(h.load1) ? h.load1 / h.cpus : null), el('b', null, num(h.load1)));
+      a.append(nums);
+    } else {
+      a.append(el('div', 'msub', m.status ? `no numbers: ${m.status}` : 'no numbers yet'));
+    }
+    return a;
+  }
+
+  function statusCard(t, now) {
     const card = el('section', `target ${t.status}`);
     card.dataset.name = t.name;
     const top = el('div', 'top');
-    if (overview) {
-      const b = button('name', t.name, () => choose({ box: t.name }));
-      b.title = `graphs for ${t.name}`;
-      top.append(b);
-    } else {
-      top.append(el('span', 'name', t.name));
-    }
+    top.append(el('span', 'name', t.name));
     top.append(el('span', `pill ${t.status}`, t.status));
     if (t.since && t.status !== 'unknown') top.append(el('span', 'muted', `for ${human(secsSince(t.since, now))}`));
     top.append(el('span', 'mono dim', t.url));
@@ -983,19 +1062,6 @@
     card.append(bar, el('div', 'dim', `24h ${pct(t.uptime_24h)} · 7d ${pct(t.uptime_7d)} · checked ${ago(t.checked_at, now)}`));
 
     const m = t.metrics || {};
-    const host = m.host;
-    if (host && overview) {
-      const sum = el('div', 'summary');
-      const disk = (host.disk || [])[0];
-      const part = (k, v) => { const s = el('span'); s.append(document.createTextNode(`${k} `), el('b', null, v)); sum.append(s); };
-      part('cpu', pct1(host.cpu_pct));
-      part('load', num(host.load1));
-      part('mem', host.mem_total ? `${bytes(host.mem_used)} / ${bytes(host.mem_total)}` : '—');
-      part('disk free', disk ? bytes(disk.avail) : '—');
-      part('net out', host.net ? bps(host.net.tx_bps) : '—');
-      part('containers', has(m.containers) ? m.containers : '—');
-      card.append(sum);
-    }
     if (m.status) card.append(el('div', 'note', `host numbers: ${m.status}`));
 
     const h = t.health || {};
@@ -1014,7 +1080,7 @@
     if (!t.events.length) card.append(el('div', 'empty', 'none yet'));
     else {
       const ul = el('ul');
-      for (const e of overview ? t.events.slice(0, 6) : t.events) {
+      for (const e of t.events) {
         const li = el('li', `ev-${e.kind}`);
         li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
         ul.append(li);
@@ -1027,7 +1093,7 @@
     else if (!t.errors.length) card.append(el('div', 'empty', `none stored · checked ${ago(t.errors_at, now)}`));
     else {
       const table = el('table');
-      for (const r of overview ? t.errors.slice(0, 6) : t.errors) {
+      for (const r of t.errors) {
         const tr = el('tr', 'err');
         const where = r.page + (r.stream ? ` [${r.stream}${r.phase ? ' · ' + r.phase : ''}]` : '');
         tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.machine || r.env || t.name), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
@@ -1051,6 +1117,73 @@
     return c && c.data && c.data.range === sel.range ? c.data : null;
   }
 
+  function clampSide(px) {
+    const room = Math.max(SIDE_MIN, Math.min(SIDE_MAX, innerWidth - 360));
+    return Math.round(Math.max(SIDE_MIN, Math.min(room, px)));
+  }
+
+  function applySideWidth() {
+    const w = sidePx === null ? SIDE_DEFAULT : clampSide(sidePx);
+    const root = document.documentElement.style;
+    if (sidePx === null) root.removeProperty('--side-w');
+    else if (root.getPropertyValue('--side-w') !== `${w}px`) root.setProperty('--side-w', `${w}px`);
+    if (sideGrip) sideGrip.setAttribute('aria-valuenow', String(w));
+  }
+
+  function saveSideWidth() {
+    try {
+      if (sidePx === null) localStorage.removeItem(SIDE_KEY);
+      else localStorage.setItem(SIDE_KEY, String(sidePx));
+    } catch (e) {
+      console.warn('sidebar width', e);
+    }
+  }
+
+  function sideGripEl() {
+    if (sideGrip) return sideGrip;
+    const g = el('div', 'grip');
+    g.tabIndex = 0;
+    g.setAttribute('role', 'separator');
+    g.setAttribute('aria-orientation', 'vertical');
+    g.setAttribute('aria-label', 'sidebar width');
+    g.setAttribute('aria-valuemin', String(SIDE_MIN));
+    g.setAttribute('aria-valuemax', String(SIDE_MAX));
+    g.title = 'drag to resize, double-click to reset';
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !g.parentElement) return;
+      e.preventDefault();
+      const right = g.parentElement.getBoundingClientRect().right;
+      let x = e.clientX, frame = 0;
+      const set = () => { frame = 0; sidePx = clampSide(right - x - 5); applySideWidth(); };
+      const move = (ev) => { x = ev.clientX; if (!frame) frame = requestAnimationFrame(set); };
+      const up = () => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        removeEventListener('pointercancel', up);
+        if (frame) { cancelAnimationFrame(frame); set(); }
+        document.body.classList.remove('resizing');
+        g.classList.remove('drag');
+        saveSideWidth();
+      };
+      document.body.classList.add('resizing');
+      g.classList.add('drag');
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+      addEventListener('pointercancel', up);
+    });
+    g.addEventListener('dblclick', () => { sidePx = null; applySideWidth(); saveSideWidth(); });
+    g.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      sidePx = clampSide((sidePx === null ? SIDE_DEFAULT : clampSide(sidePx)) + (e.key === 'ArrowLeft' ? 16 : -16));
+      applySideWidth();
+      saveSideWidth();
+    });
+    sideGrip = g;
+    applySideWidth();
+    return g;
+  }
+
   function hostTab(t, now) {
     const wrap = el('div', 'host grow');
     const scroller = el('div', 'hcharts');
@@ -1063,12 +1196,12 @@
     const side = el('aside', 'side');
     side.dataset.scroll = `host-side-${t.name}`;
     side.append(guard(`status · ${t.name}`, () => {
-      const card = statusCard(t, now, false);
+      const card = statusCard(t, now);
       card.className = t.status;
       return card;
     }));
     if (looseProbes().length) side.append(guard('probes', () => probesCard(looseProbes(), now)));
-    wrap.append(scroller, side);
+    wrap.append(scroller, sideGripEl(), side);
     if (!H) {
       const m = el('div', 'meta');
       m.append(el('p', status ? 'note' : 'empty', status ? `no numbers from this box yet: ${status}` : 'waiting for the first numbers from this box'));
@@ -2860,7 +2993,7 @@
       return;
     }
     $box.hidden = false;
-    const items = [...(allAllowed() ? [{ id: ALL, label: 'all boxes', note: `${targets.filter((t) => t.status === 'up').length}/${targets.length} up` }] : []), ...targets.map((t) => ({ id: t.name, label: t.name, status: t.status }))];
+    const items = [...(allAllowed() ? [{ id: ALL, label: 'all machines', note: `${targets.filter((t) => t.status === 'up').length}/${targets.length} up` }] : []), ...targets.map((t) => ({ id: t.name, label: t.name, status: t.status }))];
     const sig = `${items.map((i) => `${i.id}:${i.status || i.note}`).join('|')}|${shown}`;
     if ($box.dataset.sig === sig && $box.firstChild) return;
     $box.dataset.sig = sig;
@@ -2911,6 +3044,7 @@
   function renderNav(shown) {
     renderSite(shown);
     renderPicker(shown);
+    $back.hidden = shown === ALL;
     $ranges.hidden = sel.tab === 'containers' && sel.cview === 'arch';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
@@ -3026,7 +3160,9 @@
     } else if (shown === ALL) {
       const pane = el('div', 'pane grow overview');
       pane.dataset.scroll = 'overview';
-      pane.append(...state.targets.map((t) => guard(t.name, () => statusCard(t, now, true))));
+      const list = el('div', 'machines');
+      list.append(...state.targets.map((t) => guard(t.name, () => machineCard(t, now))));
+      pane.append(list);
       if (looseProbes().length) pane.append(guard('probes', () => probesCard(looseProbes(), now)));
       mount([pane]);
     } else {
@@ -3188,6 +3324,8 @@
     await loadVisible(false);
   }
 
+  $back.title = 'back to the list of machines';
+  $back.addEventListener('click', () => choose({ box: ALL, tab: 'host' }));
   $signout.addEventListener('click', async () => {
     $signout.disabled = true;
     try { await fetch('/api/monitor/logout', { method: 'POST', cache: 'no-store', credentials: 'same-origin' }); } catch (e) { $signout.disabled = false; }
@@ -3197,8 +3335,10 @@
   renderStatus();
   window.addEventListener('hashchange', () => { readHash(); render(); loadVisible(true); });
   let resizeTimer = null;
+  applySideWidth();
   window.addEventListener('resize', () => {
     applyDrawerWidth();
+    applySideWidth();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { for (const c of charts) draw(c); for (const c of tcharts) draw(c); }, 100);
   });
