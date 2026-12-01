@@ -24,7 +24,7 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
 is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
-has() { printf '%s' "$2" | grep -qF -- "$3" && ok "$1" || bad "$1 (no '$3' in: $(printf '%s' "$2" | tail -n 12 | tr '\n' '|'))"; }
+has() { grep -qF -- "$3" <<<"$2" && ok "$1" || bad "$1 (no '$3' in: $(printf '%s' "$2" | tail -n 12 | tr '\n' '|'))"; }
 
 cleanup() {
   e rm -f -t 1 pd-deps pd-hub pd-node pd-other >/dev/null 2>&1 || true
