@@ -125,7 +125,7 @@ export function NameEdit({ id, name, onSave, onCancel, label = 'source name', cl
             finish(false);
           }
         }}
-        className={cn(INPUT, 'h-7 min-w-0 flex-1 px-2 py-0 text-sm max-md:h-9 max-md:text-[length:max(1rem,16px)]', className)}
+        className={cn(INPUT, 'h-7 min-w-0 flex-1 px-2 py-0 text-sm', className)}
       />
     </>
   );

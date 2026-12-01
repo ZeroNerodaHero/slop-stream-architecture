@@ -33,7 +33,7 @@ import { usePeek } from '@/shared-components/peek';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { StreamStill } from '@/shared-components/StreamStill';
-import { INPUT } from '@/shared-components/input';
+import { FIELD_TAP, INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { HERE } from '@/infra/here';
@@ -687,7 +687,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
           <label htmlFor="friends-search" className="sr-only">
             find someone or a group
           </label>
-          <div className={cn('relative', open ? 'w-full' : FACE_COLUMN_W, mirrored && 'ml-auto')}>
+          <label className={cn('relative block', open ? 'w-full' : FACE_COLUMN_W, mirrored && 'ml-auto', FIELD_TAP)}>
             <RiSearchLine
               aria-hidden
               size={18}
@@ -705,11 +705,11 @@ export function Friends({ open, side, onPick }: FriendsProps) {
               spellCheck={false}
               className={cn(
                 INPUT,
-                'h-8 text-sm max-md:h-10',
+                'h-8 text-sm',
                 open ? (mirrored ? 'pl-3 pr-10 max-md:pr-12' : 'pl-10 pr-3 max-md:pl-12') : 'px-0 text-transparent placeholder:text-transparent'
               )}
             />
-          </div>
+          </label>
         </div>
         {searching ? (
           <Results side={side} open={open} onPick={onPick} gap={fit.gap} />

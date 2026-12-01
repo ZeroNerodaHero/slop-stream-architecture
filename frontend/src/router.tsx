@@ -143,7 +143,7 @@ function Shell() {
       <UpdateBanner />
       <div
         className={cn(
-          'flex min-h-[calc(100vh-var(--banner-h,0px))] items-start pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]',
+          'flex min-h-[calc(100vh-var(--banner-h,0px))] items-start max-md:min-h-[calc(100dvh-var(--banner-h,0px))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]',
           side === 'right' && 'flex-row-reverse'
         )}
       >

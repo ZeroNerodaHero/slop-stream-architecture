@@ -53,7 +53,7 @@ import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
-import { useIsMobile, useTouchChat } from '@/infra/mobile';
+import { COMPOSER_BOTTOM, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
@@ -83,7 +83,7 @@ import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
-import { IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -1190,7 +1190,7 @@ export function FriendChat() {
               onDragOver={dragFiles}
               onDrop={(e) => dropFiles(e, pickFiles)}
               onPaste={(e) => pasteFiles(e, pickFiles)}
-              className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && 'shrink-0', mobile && !sheet.raised && 'pb-[calc(0.5rem+env(safe-area-inset-bottom))]')}
+              className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && 'shrink-0', mobile && !sheet.raised && COMPOSER_BOTTOM)}
             >
               {replyTo && (
                 <div id="friend-chat-replying" data-reply-to={replyTo.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
@@ -1238,7 +1238,8 @@ export function FriendChat() {
                     className={cn(
                       'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue',
                       IN_PILL,
-                      mobile && 'h-11 w-11'
+                      FIELD_BUTTON,
+                      FIELD_BUTTON_SQUARE
                     )}
                     onImage={() => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
                     onVoice={recorder.start}
@@ -1257,7 +1258,7 @@ export function FriendChat() {
                   <VoiceBar
                     recorder={recorder}
                     idPrefix="friend-chat"
-                    sendClassName={cn(INPUT_BUTTON, 'shrink-0 px-0 py-0', mobile ? 'h-11 w-11' : 'h-8 w-8 text-sm')}
+                    sendClassName={cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
                     onSend={(clip) => {
                       if (!name) return;
                       dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
@@ -1268,29 +1269,31 @@ export function FriendChat() {
                   <>
                   {emotes.list}
                   {mentions.list}
-                  <input
-                    ref={input}
-                    id="friend-chat-text"
-                    value={draft}
-                    {...mentions.box}
-                    onChange={(e) => {
-                      setDraft(e.target.value);
-                      mentions.box.onSelect(e);
-                    }}
-                    onKeyDown={(e) => {
-                      if (mentions.box.onKeyDown(e)) return;
-                      if (e.key === 'Escape') {
-                        e.stopPropagation();
-                        if (replyTo) setReply(null);
-                        else hideDms();
-                      }
-                    }}
-                    placeholder="message"
-                    aria-label={`message ${name}`}
-                    maxLength={MAX_CHARS + 50}
-                    autoComplete="off"
-                    className={cn(INPUT, IN_PILL, mobile ? 'h-11 min-w-0 flex-1 py-0' : 'h-8 text-sm')}
-                  />
+                  <label className={cn('flex min-w-0 flex-1 md:contents', FIELD_TAP)}>
+                    <input
+                      ref={input}
+                      id="friend-chat-text"
+                      value={draft}
+                      {...mentions.box}
+                      onChange={(e) => {
+                        setDraft(e.target.value);
+                        mentions.box.onSelect(e);
+                      }}
+                      onKeyDown={(e) => {
+                        if (mentions.box.onKeyDown(e)) return;
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          if (replyTo) setReply(null);
+                          else hideDms();
+                        }
+                      }}
+                      placeholder="message"
+                      aria-label={`message ${name}`}
+                      maxLength={MAX_CHARS + 50}
+                      autoComplete="off"
+                      className={cn(INPUT, IN_PILL, mobile ? 'min-w-0 flex-1 py-0' : 'h-8 text-sm')}
+                    />
+                  </label>
                   <Tooltip content="send">
                     <Button
                       id="friend-chat-send"
@@ -1298,7 +1301,7 @@ export function FriendChat() {
                       aria-label="send"
                       onPointerDown={keepFocus}
                       variant="primary"
-                      className={cn(INPUT_BUTTON, 'shrink-0 px-0 py-0', mobile ? 'h-11 w-11' : 'h-8 w-8 text-sm')}
+                      className={cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
                       disabled={(!draft.trim() && pictures.length === 0 && !video && !voice) || left < 0 || sending}
                       aria-busy={sending || undefined}
                     >
