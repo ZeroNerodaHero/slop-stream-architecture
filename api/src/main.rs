@@ -424,7 +424,7 @@ async fn video_health(s: &AppState) -> Option<VideoHealth> {
 pub(crate) const OPTIONAL_PROBE: Duration = Duration::from_millis(1500);
 
 async fn health(State(s): State<AppState>) -> Response {
-    let (deploy, redis, debug_db, video, errors_dropped, s3_ok, emotes) = tokio::join!(
+    let (deploy, redis, debug_db, video, errors_dropped, s3_ok, emotes, pages) = tokio::join!(
         release::current(&s.db),
         async { redis::cmd("PING").query_async::<String>(&mut s.redis.clone()).await.is_ok() },
         async {
@@ -437,6 +437,7 @@ async fn health(State(s): State<AppState>) -> Response {
         debug::dropped(&s),
         async { tokio::time::timeout(OPTIONAL_PROBE, s3::ready(&s.s3)).await.unwrap_or(false) },
         async { tokio::time::timeout(OPTIONAL_PROBE, emotes::total(&s.db)).await.ok().flatten() },
+        profile::pages_published(),
     );
     let postgres = deploy.is_ok();
     let deploy = deploy.ok().flatten();
@@ -460,9 +461,15 @@ async fn health(State(s): State<AppState>) -> Response {
         "s3_endpoint": s.s3.endpoint,
         "errors_dropped": errors_dropped,
         "emotes": emotes,
+        "pages": pages,
     });
     let status = if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(body)).into_response()
+}
+
+pub(crate) async fn build_health() -> Json<Value> {
+    let build = env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into());
+    Json(json!({ "ok": true, "build": build }))
 }
 
 const MAX_BIO_CHARS: usize = 200;

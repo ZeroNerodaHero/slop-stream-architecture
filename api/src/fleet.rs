@@ -59,7 +59,7 @@ pub(crate) struct Node {
     pub(crate) priority: u16,
 }
 
-pub(crate) const NODE_PRIORITY: u16 = 10;
+pub(crate) const NODE_PRIORITY: u16 = 200;
 pub(crate) const HUB_PRIORITY: u16 = 100;
 pub(crate) const MAX_PRIORITY: u16 = 999;
 pub(crate) const HUB_UPSTREAM: &str = "@hub";
@@ -95,6 +95,30 @@ pub(crate) struct Check {
     pub(crate) passes: u32,
     pub(crate) last_ok: Option<i64>,
     pub(crate) since: Option<i64>,
+    pub(crate) build: Option<String>,
+}
+
+pub(crate) struct Probe {
+    pub(crate) ok: bool,
+    pub(crate) build: Option<String>,
+}
+
+pub(crate) fn read_probe(status: u16, body: &str) -> Probe {
+    let v: Option<Value> = serde_json::from_str(body).ok();
+    let field = |k: &str| v.as_ref().and_then(|v| v.get(k));
+    let not_false = |k: &str| field(k).and_then(Value::as_bool) != Some(false);
+    let build = field("build").and_then(Value::as_str).filter(|b| !b.is_empty() && b.len() <= 64).map(str::to_owned);
+    Probe { ok: (200..300).contains(&status) && not_false("ok") && not_false("pages"), build }
+}
+
+pub(crate) fn stale_builds(info: &NodeInfo, hub_build: &str) -> BTreeMap<String, String> {
+    if hub_build.is_empty() || hub_build == "dev" {
+        return BTreeMap::new();
+    }
+    std::iter::once(("agent", &info.agent))
+        .chain(info.checks.iter().map(|(k, c)| (k.as_str(), c)))
+        .filter_map(|(k, c)| c.build.as_deref().filter(|b| *b != hub_build).map(|b| (k.to_owned(), b.to_owned())))
+        .collect()
 }
 
 impl Check {
@@ -209,6 +233,7 @@ pub(crate) struct Config {
     pub(crate) targets_token: Option<String>,
     pub(crate) pages: PathBuf,
     pub(crate) ctl_port: u16,
+    pub(crate) build: String,
 }
 
 #[derive(Clone)]
@@ -461,18 +486,26 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
         .iter()
         .map(|n| {
             let info = f.nodes.get(&n.name).cloned().unwrap_or_default();
-            json!({ "name": n.name, "ip": n.ip, "trusted": n.trusted, "state": f.state(&n.name), "services": info.services, "checks": info.checks })
+            let stale = stale_builds(&info, &app.cfg.build);
+            json!({ "name": n.name, "ip": n.ip, "trusted": n.trusted, "priority": n.priority, "behind_hub": n.priority > HUB_PRIORITY, "state": f.state(&n.name), "services": info.services, "checks": info.checks, "agent_build": info.agent.build, "stale": !stale.is_empty(), "stale_builds": stale })
         })
         .collect();
-    Json(json!({ "nodes": nodes, "relay_forward": forward, "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
+    Json(json!({ "build": app.cfg.build, "nodes": nodes, "relay_forward": forward, "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
 }
 
-async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> bool {
+async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe {
     let mut req = http.get(url);
     if let Some(t) = token {
         req = req.bearer_auth(t);
     }
-    matches!(req.send().await, Ok(r) if r.status().is_success())
+    match req.send().await {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let body = r.text().await.unwrap_or_default();
+            read_probe(status, &body)
+        }
+        Err(_) => Probe { ok: false, build: None },
+    }
 }
 
 async fn check_once(app: &App) {
@@ -498,16 +531,22 @@ async fn check_once(app: &App) {
     for (node, what, url, token) in jobs {
         let http = app.http.clone();
         set.spawn(async move {
-            let ok = probe(&http, &url, token.as_deref()).await;
-            (node, what, ok)
+            let p = probe(&http, &url, token.as_deref()).await;
+            (node, what, p)
         });
     }
     let mut changed = false;
     let t = now();
-    while let Some(Ok((node, what, ok))) = set.join_next().await {
+    while let Some(Ok((node, what, p))) = set.join_next().await {
+        let ok = p.ok;
         let mut f = app.fleet.lock().await;
         let Some(info) = f.nodes.get_mut(&node) else { continue };
-        let flipped = if what == "@agent" { info.agent.observe(ok, t) } else { info.checks.entry(what.clone()).or_default().observe(ok, t) };
+        let check = if what == "@agent" { &mut info.agent } else { info.checks.entry(what.clone()).or_default() };
+        if p.build.is_some() && p.build != check.build {
+            check.build = p.build;
+            changed = true;
+        }
+        let flipped = check.observe(ok, t);
         if flipped {
             changed = true;
             log::info!("{node} {what} {}", if ok { "up" } else { "down" });
@@ -626,8 +665,8 @@ async fn sync_loop(app: App) {
     }
 }
 
-async fn own_health() -> Response {
-    Json(json!({ "ok": true })).into_response()
+async fn own_health(State(app): State<App>) -> Response {
+    Json(json!({ "ok": true, "build": app.cfg.build })).into_response()
 }
 
 fn config() -> Config {
@@ -643,6 +682,7 @@ fn config() -> Config {
         targets_token: get("TARGETS_TOKEN"),
         pages: PathBuf::from(get("PAGES_DIR").unwrap_or_else(|| "/pages".into())),
         ctl_port: get("CTL_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::fleet_ui::CTL_PORT),
+        build: get("BUILD").unwrap_or_else(|| "dev".into()),
     }
 }
 
@@ -741,8 +781,10 @@ pub async fn run() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    const AHEAD: u16 = 10;
+
     fn node(name: &str, ip: &str, trusted: bool) -> Node {
-        Node { name: name.into(), ip: ip.into(), trusted, priority: NODE_PRIORITY }
+        Node { name: name.into(), ip: ip.into(), trusted, priority: AHEAD }
     }
 
     #[test]
@@ -760,7 +802,8 @@ mod tests {
     #[test]
     fn registry_lines() {
         let r = parse_registry("pc1\t10.66.0.2\tKEY=\tyes\t1\npc2\t10.66.0.3\tKEY2=\tno\t2\n\nbad\n");
-        assert_eq!(r, vec![node("pc1", "10.66.0.2", true), node("pc2", "10.66.0.3", false)]);
+        let behind = |n: Node| Node { priority: NODE_PRIORITY, ..n };
+        assert_eq!(r, vec![behind(node("pc1", "10.66.0.2", true)), behind(node("pc2", "10.66.0.3", false))]);
     }
 
     #[test]
@@ -918,7 +961,50 @@ mod tests {
     }
 
     #[test]
-    fn registry_priority_defaults_to_before_the_hub() {
+    fn a_new_node_waits_behind_the_hub_until_promoted() {
+        let reg = parse_registry("fresh\t10.66.0.3\tK=\tyes\t1\nold\t10.66.0.4\tK=\tyes\t1\tno\nmade\t10.66.0.5\tK=\tyes\t1\tno\t200\n");
+        assert!(reg.iter().all(|n| n.priority > HUB_PRIORITY));
+        let mut f = Fleet::default();
+        for n in &reg {
+            let mut i = NodeInfo { services: ["api", "home"].map(String::from).into(), ..Default::default() };
+            i.checks.insert("api".into(), healthy());
+            i.checks.insert("home".into(), healthy());
+            f.nodes.insert(n.name.clone(), i);
+        }
+        let up = f.upstreams(&reg, false, None);
+        assert_eq!(up["api"].first().map(String::as_str), Some(HUB_UPSTREAM), "a healthy new node must not get traffic ahead of the hub");
+        assert_eq!(up["home"].first().map(String::as_str), Some(HUB_UPSTREAM));
+        let mut promoted = reg.clone();
+        promoted[0].priority = AHEAD;
+        assert_eq!(f.upstreams(&promoted, false, None)["api"][0], "10.66.0.3:4000");
+    }
+
+    #[test]
+    fn an_api_without_published_pages_is_not_ready() {
+        assert!(read_probe(200, r#"{"ok":true,"pages":true,"build":"a3f8c53"}"#).ok);
+        assert!(!read_probe(200, r#"{"ok":true,"pages":false,"build":"c1223e4"}"#).ok, "the node answered /watch with 503 pages not published yet");
+        assert!(!read_probe(200, r#"{"ok":false,"pages":true}"#).ok);
+        assert!(!read_probe(503, "").ok);
+        assert!(read_probe(200, "ok").ok, "plain text health from an older image still counts");
+        assert_eq!(read_probe(200, r#"{"ok":true,"build":"c1223e4"}"#).build.as_deref(), Some("c1223e4"));
+    }
+
+    #[test]
+    fn a_node_on_an_older_image_than_the_hub_is_flagged() {
+        let mut info = NodeInfo { agent: Check { build: Some("c1223e4".into()), ..healthy() }, ..Default::default() };
+        info.checks.insert("api".into(), Check { build: Some("a3f8c53".into()), ..healthy() });
+        info.checks.insert("home".into(), Check { build: Some("c1223e4".into()), ..healthy() });
+        let stale = stale_builds(&info, "a3f8c53");
+        assert_eq!(stale.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "home"]);
+        assert_eq!(stale["home"], "c1223e4");
+        assert!(stale_builds(&info, "dev").is_empty());
+        info.agent.build = Some("a3f8c53".into());
+        info.checks.get_mut("home").unwrap().build = Some("a3f8c53".into());
+        assert!(stale_builds(&info, "a3f8c53").is_empty());
+    }
+
+    #[test]
+    fn registry_priority_defaults_to_behind_the_hub() {
         let r = parse_registry("a\t10.66.0.2\tK=\tyes\t1\nb\t10.66.0.3\tK=\tyes\t1\tno\t3\nc\t10.66.0.4\tK=\tyes\t1\tno\t100\nd\t10.66.0.5\tK=\tyes\t1\tno\tx\ne\t10.66.0.6\tK=\tyes\t1\tno\t150\n");
         assert_eq!(r.iter().map(|n| n.priority).collect::<Vec<_>>(), [NODE_PRIORITY, 3, NODE_PRIORITY, NODE_PRIORITY, 150]);
     }

@@ -77,7 +77,7 @@ PIDS+=($!)
 "${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
 for _ in $(seq 1 20); do sudo test -S "$D/caddy/admin.sock" && break; sleep 0.5; done
-sudo env RUST_LOG=warn FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
+sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
 PIDS+=($!)
 for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 0.5; done
 
@@ -102,8 +102,8 @@ sudo rm -f "$D/fleet/relay-forward"
 echo "== routing"
 wait_for "after 2 passing checks caddy sends api traffic to pc1" "127.0.0.1:4000 api:4000"
 got=""
-for _ in $(seq 1 20); do got="$(curl -s "http://127.0.0.1:$CADDY_PORT/api/health" || true)"; [ "$got" = node-api ] && break; sleep 0.5; done
-is "a request through caddy lands on pc1" "$got" node-api
+for _ in $(seq 1 20); do got="$(curl -s "http://127.0.0.1:$CADDY_PORT/api/health" || true)"; [ "$got" = hub-api ] && break; sleep 0.5; done
+is "a request through caddy still lands on the hub, which a new pc1 sits behind" "$got" hub-api
 touch "$D/down"
 wait_for "3 failed checks take pc1 out" "api:4000"
 rm -f "$D/down"
@@ -116,9 +116,15 @@ is "off is accepted" "$(sign /node/off pc1 "$S1" '{}')" 200
 is "off drops it too" "$(upstreams)" "api:4000"
 is "and the state says offline-expected" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; print(json.load(sys.stdin)["nodes"][0]["state"])')" offline-expected
 
-echo "== the node goes first, the hub is the fallback"
+echo "== a new node waits behind the hub until it is promoted"
 sign /node/register pc1 "$S1" '{"services":["api"]}' >/dev/null
-wait_order "pc1 is ahead of the hub, picked first" "127.0.0.1:4000 api:4000 first"
+wait_order "pc1 joined without a priority, so it sits behind the hub" "api:4000 127.0.0.1:4000 first"
+lands "and the hub keeps the traffic" hub-api
+is "/routes says pc1 is behind the hub" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; n=json.load(sys.stdin)["nodes"][0]; print(n["priority"], n["behind_hub"])')" "200 True"
+
+echo "== the node goes first once promoted, the hub is the fallback"
+awk -F'\t' -v OFS='\t' '$1 == "pc1" { while (NF < 7) $(NF + 1) = "no"; $7 = 10 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
+wait_order "pc1 promoted ahead of the hub, picked first" "127.0.0.1:4000 api:4000 first"
 lands "a healthy node takes the traffic, not the hub" node-api
 touch "$D/down"
 lands "while pc1 fails its checks the hub answers" hub-api
@@ -132,6 +138,17 @@ lands "so the hub takes the traffic" hub-api
 awk -F'\t' -v OFS='\t' '$1 == "pc1" { $7 = 1 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
 wait_order "priority 1 puts it back in front" "127.0.0.1:4000 api:4000 first"
 lands "and the node answers" node-api
+echo "== only a node whose api has its pages gets traffic"
+touch "$D/down-nopages"
+wait_order "an api that says pages false is taken out" "api:4000 first"
+lands "so /watch and the rest stay on the hub" hub-api
+rm -f "$D/down-nopages"
+wait_order "pages published again puts it back" "127.0.0.1:4000 api:4000 first"
+
+echo "== builds"
+is "fleet's health says its build" "$(curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import sys,json; print(json.load(sys.stdin)["build"])')" newbuild
+is "/routes flags a node on an older image than the hub" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; n=json.load(sys.stdin)["nodes"][0]; print(n["stale"], n["agent_build"], n["stale_builds"])')" "True oldbuild {'agent': 'oldbuild'}"
+
 sudo kill "$NODE_PID"
 is "a node that dies between checks fails over to the hub on the next request" "$(curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health" || true)" hub-api
 wait_order "and fleet takes the dead node out" "api:4000 first"

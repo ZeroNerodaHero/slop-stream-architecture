@@ -20,7 +20,10 @@ class H(http.server.BaseHTTPRequestHandler):
         down = os.path.exists(FLAG)
         self.send_response(500 if down else 200)
         self.end_headers()
-        self.wfile.write(BODY if port == 4000 else b"ok")
+        if port == 4000:
+            self.wfile.write(b'{"ok":true,"pages":false}' if os.path.exists(FLAG + "-nopages") else BODY)
+        else:
+            self.wfile.write(b'{"ok":true,"build":"oldbuild"}')
 
     def log_message(self, *a):
         pass
