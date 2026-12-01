@@ -1,6 +1,6 @@
 import { RiFilter3Line, RiMicLine, RiVoiceprintLine, RiVolumeMuteLine, RiVolumeUpLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef } from 'react';
 
 import {
   faderMasterAtom,
@@ -26,6 +26,7 @@ import {
 import type { Place } from '@/infra/live-dock';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
+import { LevelMeter } from '@/shared-components/LevelMeter';
 import { Slider } from '@/shared-components/Slider';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { DevicePick } from '@/shared-components/live/DevicePick';
@@ -42,78 +43,16 @@ function decibels(level: number): string {
   return db > -0.05 ? '0 dB' : `${db.toFixed(0)} dB`;
 }
 
-const SEGMENTS = 16;
-const AMBER_FROM = 11;
 const CLIP_TIP = 'too loud: it clips, and the limiter is holding it down';
 
-function segmentTone(i: number): string {
-  if (i === SEGMENTS - 1) return 'data-[lit]:bg-decrease';
-  if (i >= AMBER_FROM) return 'data-[lit]:bg-caution';
-  return 'data-[lit]:bg-increase';
-}
-
 function Meter({ id, label, muted, clip }: { id: string; label: string; muted: boolean; clip?: boolean }) {
-  const root = useRef<HTMLSpanElement | null>(null);
   const off = useRef(muted);
-  const [clipping, setClipping] = useState(false);
   useEffect(() => {
     off.current = muted;
   }, [muted]);
-  useEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const segments = Array.from(el.children) as HTMLElement[];
-    const win = el.ownerDocument.defaultView ?? window;
-    let frame = 0;
-    let shown = -1;
-    let lit = -1;
-    let hot = false;
-    if (clip) el.dataset.clipping = 'false';
-    const paint = (now: number) => {
-      const level = off.current ? 0 : readMixLevel(id, now);
-      const pct = Math.round(level * 100);
-      if (pct !== shown) {
-        shown = pct;
-        el.setAttribute('aria-valuenow', String(pct));
-      }
-      const count = Math.round(level * SEGMENTS);
-      const clipped = clip === true && !off.current && mixClipping(now);
-      if (count !== lit || clipped !== hot) {
-        lit = count;
-        segments.forEach((seg, i) => {
-          const on = i < count || (clipped && i === SEGMENTS - 1);
-          if (on) seg.dataset.lit = '';
-          else delete seg.dataset.lit;
-        });
-      }
-      if (clipped !== hot) {
-        hot = clipped;
-        el.dataset.clipping = clipped ? 'true' : 'false';
-        setClipping(clipped);
-      }
-      frame = win.requestAnimationFrame(paint);
-    };
-    frame = win.requestAnimationFrame(paint);
-    return () => win.cancelAnimationFrame(frame);
-  }, [id, clip]);
-  const meter = (
-    <span
-      ref={root}
-      id={`level-${id}`}
-      role="meter"
-      aria-label={`${label} level`}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={0}
-      className="flex h-2 min-w-0 flex-1 items-stretch gap-0.5"
-    >
-      {Array.from({ length: SEGMENTS }, (_, i) => (
-        <span key={i} id={clip && i === SEGMENTS - 1 ? 'clip' : undefined} className={cn('block min-w-0 flex-1 bg-backgroundTertiary', segmentTone(i))} />
-      ))}
-    </span>
-  );
-  if (!clip) return meter;
-  return <Tooltip content={clipping ? CLIP_TIP : null}>{meter}</Tooltip>;
+  const read = useCallback((now: number) => (off.current ? 0 : readMixLevel(id, now)), [id]);
+  const clipping = useCallback((now: number) => !off.current && mixClipping(now), []);
+  return <LevelMeter id={`level-${id}`} label={label} read={read} clipping={clip ? clipping : undefined} clipId={clip ? 'clip' : undefined} clipTip={CLIP_TIP} />;
 }
 
 const LINE_WORD = 'text-[10px] leading-none text-textTertiary';

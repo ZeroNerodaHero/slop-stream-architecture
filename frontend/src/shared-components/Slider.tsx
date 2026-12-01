@@ -15,6 +15,7 @@ interface SliderProps {
   format: (value: number) => string;
   valueText?: string;
   valueId?: string;
+  describedBy?: string;
   disabled?: boolean;
   tone?: SliderTone;
   className?: string;
@@ -42,6 +43,7 @@ export function Slider({
   format,
   valueText,
   valueId,
+  describedBy,
   disabled = false,
   tone = 'page',
   className,
@@ -138,6 +140,7 @@ export function Slider({
       aria-valuemax={max}
       aria-valuenow={shown}
       aria-valuetext={valueText ?? text}
+      aria-describedby={describedBy}
       aria-disabled={disabled || undefined}
       aria-orientation="horizontal"
       data-dragging={dragging || undefined}

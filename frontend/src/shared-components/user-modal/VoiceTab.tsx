@@ -1,6 +1,6 @@
 import { RiCameraOffLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   DEFAULT_DEVICE,
@@ -41,7 +41,9 @@ import {
 } from '@/infra/atoms/voice-atoms';
 import { FLOOR_DB } from '@/infra/mic-level';
 import { Button } from '@/shared-components/Button';
+import { LevelMeter } from '@/shared-components/LevelMeter';
 import { Select } from '@/shared-components/Select';
+import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { Block, CHECKBOX, Info, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -164,7 +166,7 @@ export function VoiceTab() {
       </div>
 
       <InputProcessing />
-      <InputMode />
+      <InputMode held={held} />
 
       <Block title="video" tip="the camera a voice call shows when you turn it on">
         <CameraPreview deviceId={camera}>
@@ -283,7 +285,7 @@ const MODES: { mode: VoiceMode; label: string }[] = [
   { mode: 'ptt', label: 'push to talk' }
 ];
 
-function InputMode() {
+function InputMode({ held }: { held: boolean }) {
   const mode = useAtomValue(voiceModeAtom);
   const gateDb = useAtomValue(voiceGateAtom);
   const key = useAtomValue(voicePttKeyAtom);
@@ -309,25 +311,25 @@ function InputMode() {
         {mode === 'activity' ? (
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="voice-gate" className="text-sm font-semibold text-textSecondary">
-                input sensitivity
-              </label>
+              <span className="text-sm font-semibold text-textSecondary">input sensitivity</span>
               <span id="voice-gate-value" className="text-sm tabular-nums text-textTertiary">
                 {gateDb <= FLOOR_DB ? 'always on' : `${gateDb} dB`}
               </span>
             </div>
-            <input
+            <Slider
               id="voice-gate"
-              type="range"
+              tone="thin"
+              ariaLabel="input sensitivity"
               min={FLOOR_DB}
               max={0}
               step={1}
               value={gateDb}
-              aria-describedby="voice-gate-hint"
-              onChange={(e) => setVoiceGate(e.target.valueAsNumber)}
-              className="range-box w-full"
-              style={{ '--pct': `${((gateDb - FLOOR_DB) / (0 - FLOOR_DB)) * 100}%` } as CSSProperties}
+              format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
+              describedBy="voice-gate-hint"
+              onChange={setVoiceGate}
+              className="max-md:h-11"
             />
+            {held && <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />}
             <p id="voice-gate-hint" className="text-sm text-textTertiary">
               the mic opens when you are louder than the mark on the meter. all the way left: always open
             </p>
@@ -340,23 +342,22 @@ function InputMode() {
             </div>
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor="voice-ptt-delay" className="text-sm font-semibold text-textSecondary">
-                  release delay
-                </label>
+                <span className="text-sm font-semibold text-textSecondary">release delay</span>
                 <span id="voice-ptt-delay-value" className="text-sm tabular-nums text-textTertiary">
                   {delay} ms
                 </span>
               </div>
-              <input
+              <Slider
                 id="voice-ptt-delay"
-                type="range"
+                tone="thin"
+                ariaLabel="release delay"
                 min={0}
                 max={PTT_DELAY_MAX}
                 step={50}
                 value={delay}
-                onChange={(e) => setVoicePttDelay(e.target.valueAsNumber)}
-                className="range-box w-full"
-                style={{ '--pct': `${(delay / PTT_DELAY_MAX) * 100}%` } as CSSProperties}
+                format={(v) => `${v} ms`}
+                onChange={setVoicePttDelay}
+                className="max-md:h-11"
               />
             </div>
             <p id="voice-ptt-note" className="text-sm text-textTertiary">
@@ -480,8 +481,7 @@ function CameraPreview({ deviceId, children }: { deviceId: string; children: Rea
             preview
           </Button>
         )}
-        <Status id="voice-camera-note" text={note} quiet />
-        <p className="text-sm text-textTertiary">for video calls, coming later</p>
+        {note && <Status id="voice-camera-note" text={note} quiet />}
       </div>
     </div>
   );
