@@ -7,16 +7,24 @@ import { identifiedAs, presenceChanged, presenceLost } from '@/infra/atoms/prese
 import { messagesEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { socketLink, socketTick, trackSocket } from '@/infra/debug/sockets';
 import EventsWorker from '@/infra/events.worker?sharedworker';
-import { type ClientFrame, type FrameEntry, type FromWorker, type LinkPhase, parseServerFrame, type ServerFrame, TAB_PING_MS, type ToWorker } from '@/infra/frames';
+import {
+  type ClientFrame,
+  type FrameEntry,
+  type FromWorker,
+  type LinkPhase,
+  linkRetryDelay,
+  parseServerFrame,
+  type ServerFrame,
+  TAB_PING_MS,
+  type ToWorker
+} from '@/infra/frames';
 import { relayUrl } from '@/infra/relay';
 import { report } from '@/infra/report';
-import { acquireTopic, onRtFrame, onRtPhase, rtIdentify, rtOn, rtTransportAtom, startRt } from '@/infra/rt/client';
+import { acquireTopic, onRtFrame, onRtPhase, onRtResume, rtIdentify, rtOn, rtTransportAtom, startRt } from '@/infra/rt/client';
 import type { Release } from '@/infra/rt/refs';
 import { store } from '@/infra/store';
 
 const SOURCE = '/events';
-const RECONNECT_MS = 3000;
-const BACKOFF_MAX_MS = 60_000;
 const WORKER_WAIT_MS = 2000;
 
 export const eventsPhaseAtom = atom<LinkPhase>('off');
@@ -211,16 +219,13 @@ class TabLink implements Link {
       if (frame.type === 'error' && /nick|account|fake/.test(frame.error)) this.refusedNick = nickForHello();
       dispatch(frame);
     };
-    socket.onclose = () => {
+    socket.onclose = (e) => {
       if (this.ws !== socket) return;
       this.ws = null;
       setPhase('closed');
-      let wait = RECONNECT_MS;
-      if (!this.wasOpen) {
-        this.failures++;
-        const base = Math.min(BACKOFF_MAX_MS, RECONNECT_MS * 2 ** (this.failures - 1));
-        wait = Math.round(base * (0.75 + Math.random() * 0.5));
-      }
+      if (e.code === 1001) this.failures = 0;
+      else if (!this.wasOpen) this.failures++;
+      const wait = linkRetryDelay(e.code, this.wasOpen, this.failures, Math.random);
       this.wasOpen = false;
       this.timer = setTimeout(() => this.connect(), wait);
     };
@@ -292,6 +297,10 @@ class RtLink implements Link {
       onRtPhase((phase) => {
         socketLink('events', phase, '/rt');
         setPhase(phase);
+      }),
+      onRtResume(() => {
+        if (store.get(eventsPhaseAtom) !== 'open') return;
+        for (const l of listeners) l({ type: 'link', phase: 'open' });
       })
     );
     for (const name of allWanted()) this.watch(name);
