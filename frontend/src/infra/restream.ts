@@ -9,8 +9,8 @@ import { type Box, fitOf, isOverlayLayer, isVideoLayer, type Layer, type Scene }
 import Clock from '@/infra/restream-clock.worker?worker';
 import { store } from '@/infra/store';
 import { type ChatSpec, paintText, textShape, textStyleOf } from '@/infra/text-paint';
-import { CHAT_STYLE, type OverlayLine, paintChat } from '@/infra/chat-paint';
-import { emoteImage } from '@/infra/chat-emote-images';
+import { CHAT_STYLE, chatFacesOf, type OverlayLine, paintChat } from '@/infra/chat-paint';
+import { emoteImage, faceImage } from '@/infra/chat-emote-images';
 import { inTauri } from '@/infra/update-check';
 import { isSpeaking, voiceOf } from '@/infra/voice-level';
 import { colorOf } from '@/shared-components/GeneratedAvatar';
@@ -293,7 +293,7 @@ class Compositor {
     } else if (layer.kind === 'chat') {
       const style = layer.style ?? CHAT_STYLE;
       const lines = this.inputs.chat?.(layer.chat) ?? [];
-      paintChat(this.ctx, box, { lines, style, shape: textShape(style, store.get(shapeAtom)) }, this.canvas.height, emoteImage);
+      paintChat(this.ctx, box, { lines, style, shape: textShape(style, store.get(shapeAtom)), faces: chatFacesOf(layer.chat) }, this.canvas.height, emoteImage, faceImage);
     }
   }
 

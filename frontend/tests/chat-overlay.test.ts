@@ -8,7 +8,9 @@ import {
   burnablePlatforms,
   CHAT_BOX,
   chatNote,
+  chatFacesOf,
   chatPicksOf,
+  chatPixels,
   CHAT_STYLE,
   chatLinesOf,
   layoutChat,
@@ -144,13 +146,13 @@ test('layout stacks the newest line at the bottom and drops what does not fit', 
   assert.deepEqual(lastCard.radii, [0, 0, 0, 0]);
 });
 
-test('bubble runs join like the dock chat: one name per run, joined corners inside it', () => {
+test('bubble runs keep joined corners, and every line keeps its name', () => {
   const lines = overlayLinesOf([line('1', 'ann'), line('2', 'ann'), line('3', 'ann'), line('4', 'bob')], [], 10);
   const box = { x: 0, y: 0, w: 600, h: 1000 };
   const cards = layoutChat(measure, { lines, style: CHAT_STYLE, shape: 'bubble' }, box, 20);
   assert.equal(cards.length, 4);
   const names = cards.map((c) => c.rows[0]!.some((p) => p.kind === 'name'));
-  assert.deepEqual(names, [true, false, false, true]);
+  assert.deepEqual(names, [true, true, true, true]);
   const [tl0, , , bl0] = cards[0]!.radii;
   const [tl1, , , bl1] = cards[1]!.radii;
   const [tl2, , , bl2] = cards[2]!.radii;
@@ -161,6 +163,14 @@ test('bubble runs join like the dock chat: one name per run, joined corners insi
   assert.ok(soft.every((c) => c.radii.every((r) => r === soft[0]!.radii[0] && r > 0)));
   const right = layoutChat(measure, { lines, style: { ...CHAT_STYLE, align: 'right' }, shape: 'bubble' }, box, 20);
   assert.ok(right.every((c) => Math.abs(c.x + c.w - 600) < 1e-6));
+  for (const shape of ['block', 'soft', 'bubble'] as const) {
+    const run = overlayLinesOf([twitch('1', 'tw'), twitch('2', 'tw'), twitch('3', 'tw')], ['twitch'], 10);
+    const laid = layoutChat(measure, { lines: run, style: CHAT_STYLE, shape }, box, 20);
+    assert.ok(
+      laid.every((c) => c.rows[0]![0]!.kind === 'mark' && c.rows[0]![1]!.kind === 'name' && c.rows[0]![1]!.text === 'tw'),
+      `${shape}: every line of a run shows the mark and the name`
+    );
+  }
 });
 
 test('platform lines carry their mark, emotes wait for a clean image and fall back to the name', () => {
@@ -283,4 +293,59 @@ test('the settings note and the locked toggles follow the mode and the picks', (
   assert.match(blockedWhy('kick', { sources: ['kick'], external_chat: 'off' }) ?? '', /studio only/);
   assert.equal(blockedWhy('kick', { sources: ['twitch'], external_chat: 'everyone' }), 'kick is not connected');
   assert.equal(blockedWhy('kick', undefined), null);
+});
+
+test('site pictures: a face before the name on site lines only, off unless picked, kept by presets', () => {
+  const lines = overlayLinesOf(
+    [line('1', 'ann', { avatar: 3, verified: true }), line('2', 'ann', { avatar: 3, verified: true }), twitch('3', 'tw'), line('4', 'anon')],
+    ['twitch'],
+    10
+  );
+  assert.deepEqual(
+    lines.map((l) => l.avatar),
+    [3, 3, null, null]
+  );
+  const box = { x: 0, y: 0, w: 600, h: 1000 };
+  const off = layoutChat(measure, { lines, style: CHAT_STYLE, shape: 'bubble' }, box, 20);
+  assert.ok(off.every((c) => c.rows.flat().every((p) => p.kind !== 'face')));
+  for (const shape of ['block', 'soft', 'bubble'] as const) {
+    const on = layoutChat(measure, { lines, style: CHAT_STYLE, shape, faces: true }, box, 20);
+    assert.deepEqual(
+      on.map((c) => c.rows[0]!.slice(0, 2).map((p) => p.kind)),
+      [
+        ['face', 'name'],
+        ['face', 'name'],
+        ['mark', 'name'],
+        ['face', 'name']
+      ],
+      `${shape}: site lines get a face, platform lines keep their logo`
+    );
+    assert.equal(on[0]!.rows[0]![0]!.avatar, 3);
+    assert.equal(on[3]!.rows[0]![0]!.avatar, null);
+    assert.ok(on[0]!.w > off[0]!.w);
+  }
+  const c = chatSource([cam], 'bubble');
+  assert.equal(chatFacesOf(c.chat), false);
+  const faced = chatPatched(c, { faces: true });
+  assert.deepEqual(faced.chat, { lines: 8, faces: true });
+  assert.deepEqual(chatPatched(faced, { lines: 5 }).chat, { lines: 5, faces: true });
+  assert.deepEqual(chatPatched(faced, { faces: false }).chat, { lines: 8 });
+  const layer = layerOf(faced);
+  assert.ok(layer.kind === 'chat');
+  assert.deepEqual(layer.chat, { lines: 8, faces: true });
+  assert.deepEqual(readChat({ lines: 8, faces: 'yes' }), { lines: 8 });
+  const stage = readStage(JSON.parse(JSON.stringify(stageOf([cam, faced], rest))))!;
+  assert.deepEqual(stage.chats.ch1!.chat, { lines: 8, faces: true });
+  assert.equal(chatFacesOf(readStage({ scene: {}, chats: { ch1: { chat: { lines: 6 }, style: CHAT_STYLE } } })!.chats.ch1!.chat), false);
+});
+
+test('text size reads in pixels of a 1080p frame and is stored as a share of the height', () => {
+  assert.equal(chatPixels(CHAT_STYLE.size), 32);
+  assert.equal(chatPixels(0.015), 16);
+  assert.equal(chatPixels(0.08), 86);
+  assert.equal(chatPixels(33 / 1080), 33);
+  for (let px = 16; px <= 86; px++) {
+    const style = readTextStyle({ ...CHAT_STYLE, size: px / 1080 });
+    assert.equal(chatPixels(style!.size), px, `${px}px survives a save and reload`);
+  }
 });

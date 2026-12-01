@@ -4,7 +4,19 @@ import { useState } from 'react';
 
 import { api } from '@/infra/api';
 import { setChat, streamNameAtom } from '@/infra/atoms/publish-atoms';
-import { blockedWhy, CHAT_PICK_WORDS, CHAT_SIZE_MAX, CHAT_SIZE_MIN, CHAT_STYLE, chatLinesOf, chatNote, chatPicksOf } from '@/infra/chat-paint';
+import {
+  blockedWhy,
+  CHAT_FRAME_HEIGHT,
+  CHAT_PICK_WORDS,
+  CHAT_SIZE_MAX,
+  CHAT_SIZE_MIN,
+  CHAT_STYLE,
+  chatFacesOf,
+  chatLinesOf,
+  chatNote,
+  chatPicksOf,
+  chatPixels
+} from '@/infra/chat-paint';
 import type { ChatPick } from '@/infra/chat-source';
 import type { Source } from '@/infra/scene';
 import { type Shape, SHAPES } from '@/infra/shape';
@@ -13,6 +25,7 @@ import { Slider } from '@/shared-components/Slider';
 import { ColorChip, ColorPick } from '@/shared-components/about/ColorPick';
 import { PlatformLogo, SLOP_LOGO } from '@/shared-components/ChatSource';
 import { Segmented } from '@/shared-components/Segmented';
+import { Switch } from '@/shared-components/Switch';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -43,7 +56,8 @@ export function ChatOverlaySettings({ source }: { source: Source }) {
   const style = source.style ?? CHAT_STYLE;
   const lines = chatLinesOf(source.chat);
   const [picking, setPicking] = useState<Picking>(null);
-  const percent = Math.round(style.size * 1000) / 10;
+  const pixels = chatPixels(style.size);
+  const faces = chatFacesOf(source.chat);
   const shape: Shape = style.shape && style.shape !== 'default' ? style.shape : 'bubble';
   const toggle = (what: Exclude<Picking, null>) => setPicking(picking === what ? null : what);
   return (
@@ -95,12 +109,17 @@ export function ChatOverlaySettings({ source }: { source: Source }) {
         ariaLabel="chat text size"
         min={CHAT_SIZE_MIN}
         max={CHAT_SIZE_MAX}
-        step={0.0025}
+        step={1 / CHAT_FRAME_HEIGHT}
         value={style.size}
-        format={() => `${percent}%`}
-        valueText={`${percent}% of the frame height`}
-        onChange={(size) => setChat(source.id, { style: { size } })}
+        format={(v) => `${chatPixels(v)}px`}
+        valueText={`${pixels} pixels on a ${CHAT_FRAME_HEIGHT}p stream`}
+        valueId="chat-size-value"
+        onChange={(size) => setChat(source.id, { style: { size: chatPixels(size) / CHAT_FRAME_HEIGHT } })}
       />
+      <div className={ROW}>
+        <span className={WORD}>site pictures</span>
+        <Switch id="chat-faces" label="site pictures" checked={faces} onChange={(next) => setChat(source.id, { faces: next })} />
+      </div>
       <Segmented<TextAlign>
         id="chat-align"
         label="chat alignment"
