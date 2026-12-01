@@ -20,6 +20,7 @@ every part has a container test under `test/fleet/` that never touches a real VM
 | `fleet-test.sh` | routing: signing, health, Caddy upstreams, nodes before the hub and failover to it |
 | `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
 | `node-test.sh` | the node manager with a fake docker: images from ghcr and never built, `--start`, `--tag`, docker problems, rows, the hub view, restart (runs on the host, no engine) |
+| `stats-test.sh` | `slop-stats`, the local view, with fake docker, wg and endpoints: the hub, the internet, the tunnel and docker down, secrets masked, docker only read (runs on the host, no engine) |
 | `ctl-test.sh` | node-ctl and both socket proxies, no shell in a socket holder (`DOCKER_SOCK=` a podman or docker socket) |
 | `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets` and the monitor reading it, the audit log, no shell into a socket proxy |
 | `dbpass-test.sh` | `deploy.sh` making and migrating the database password |
