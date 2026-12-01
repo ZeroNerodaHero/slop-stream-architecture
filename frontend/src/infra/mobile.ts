@@ -17,6 +17,22 @@ export function useIsMobile(): boolean {
   );
 }
 
+export const TOUCH_CHAT_QUERY = `${MOBILE_QUERY}, (hover: none) and (pointer: coarse)`;
+
+function subscribeTouchChat(changed: () => void): () => void {
+  const list = window.matchMedia(TOUCH_CHAT_QUERY);
+  list.addEventListener('change', changed);
+  return () => list.removeEventListener('change', changed);
+}
+
+export function useTouchChat(): boolean {
+  return useSyncExternalStore(
+    subscribeTouchChat,
+    () => window.matchMedia(TOUCH_CHAT_QUERY).matches,
+    () => false
+  );
+}
+
 const STRIP_EASE = 'duration-200 ease-out motion-reduce:transition-none';
 
 const PAGE_WIDTH = '(100vw - env(safe-area-inset-left) - env(safe-area-inset-right))';

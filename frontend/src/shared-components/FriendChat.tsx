@@ -53,7 +53,7 @@ import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
-import { useIsMobile } from '@/infra/mobile';
+import { useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
@@ -788,16 +788,17 @@ export function FriendChat() {
 
   useBottomPin(log, stuck, `${name}:${open}`);
 
-  const nearPx = mobile ? MOBILE_BOTTOM_PX : STUCK_PX;
+  const touch = useTouchChat();
+  const nearPx = touch ? MOBILE_BOTTOM_PX : STUCK_PX;
   const logGap = useCallback(() => {
     const el = log.current;
     return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
   }, []);
-  const settled = useSettledPause(paused, logGap, mobile);
+  const settled = useSettledPause(paused, logGap, touch);
 
   useEffect(() => {
     const view = window.visualViewport;
-    if (!mobile || !view) return;
+    if (!touch || !view) return;
     let frame = 0;
     const again = () => {
       cancelAnimationFrame(frame);
@@ -816,7 +817,7 @@ export function FriendChat() {
       cancelAnimationFrame(frame);
       view.removeEventListener('resize', again);
     };
-  }, [mobile]);
+  }, [touch]);
 
   useEffect(() => () => stop.current?.(), []);
 
@@ -916,7 +917,7 @@ export function FriendChat() {
   function resume() {
     const el = log.current;
     if (!el) return;
-    const smooth = mobile ? smoothOnPhone() : smoothResume(el);
+    const smooth = touch ? smoothOnPhone() : smoothResume(el);
     stuck.current = true;
     settling.current = smooth;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
@@ -1149,8 +1150,8 @@ export function FriendChat() {
                   );
                 })}
               </div>
-              <ScrollFades target={log} off={!!hits} bottom={mobile || !paused} />
-              {mobile ? (
+              <ScrollFades target={log} off={!!hits} bottom={touch || !paused} />
+              {touch ? (
                 <ChatLatestButton id="friend-chat-latest" shown={settled && !hits} count={fresh} onResume={resume} />
               ) : (
                 <ChatPausedBar id="friend-chat-latest" paused={paused && !hits} count={fresh} onResume={resume} />
