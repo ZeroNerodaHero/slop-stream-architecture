@@ -9,10 +9,10 @@ partly built. this is v2 of the fleet spec (2026-11-30), with the stats, securit
 | 1. `scripts/pair.sh` and `slop-fleet-hub` (`scripts/fleet/hub.sh`) | built, PR (a) |
 | 2. node manager (`scripts/node.sh`, `fleet/node.yml`, `fleet/hub.yml`) | built, PR (b) |
 | 3. routing and health (`api fleet`, `api/src/fleet.rs`) | built, PR (c) |
-| 4. read replicas | a plan, PR (d) |
+| 4. read replicas (`database-replica`, `redis-replica`, `api/src/replica.rs`) | built, PR (d) |
 | 5, 6. fleet, node-ctl, stats | a plan, PR (e) |
 
-`test/fleet/pair-test.sh` runs a hub and two nodes in containers (WireGuard needs `NET_ADMIN`) and checks pairing, isolation, bad input, parallel pairing, unpair and revoke: `ENGINE="sudo podman" ./test/fleet/pair-test.sh` or `ENGINE=docker ./test/fleet/pair-test.sh`. it never touches a real VM.
+`test/fleet/pair-test.sh` runs a hub and two nodes in containers (WireGuard needs `NET_ADMIN`) and checks pairing, isolation, bad input, parallel pairing, unpair and revoke: `ENGINE="sudo podman" ./test/fleet/pair-test.sh` or `ENGINE=docker ./test/fleet/pair-test.sh`. it never touches a real VM. `test/fleet/fleet-test.sh` (routing) and `test/fleet/replica-test.sh` (replicas) do the same for their parts.
 
 ## try it
 
@@ -112,19 +112,27 @@ On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `de
 
 ## 4. read replicas (PR d)
 
-Postgres:
-- A `replicator` role with `REPLICATION` only (not superuser), its own password per node.
-- `pg_hba` lines only for the node's `/32`, `hostssl ... scram-sha-256`. Replication runs over TLS inside WireGuard anyway.
-- Physical replication slot per node, with `max_slot_wal_keep_size = 1GB` (the VM's disk is at 76%). The slot is dropped on unpair and by fleet after 6 h of a node being unreachable. `pg_basebackup` is rate-limited (`--max-rate=20M`) so a rebuild can't saturate the VM link.
-- Reads move to replicas route by route, opt-in only. There is no automatic split by SQL verb. The first routes: the live list, feeds, public profile views. These always use the primary: login, sessions, bans, permissions, `ADMIN_NAMES`, moderation, DMs, group access, payments, destinations, stream keys, and anything in a transaction. A stale replica must never honour a revoked session or a ban.
-- Two sqlx pools (`DATABASE_URL`, `DATABASE_REPLICA_URL`); the replica pool is small (4).
-- Read-your-writes: after a write, the api stores the primary's `pg_current_wal_lsn()` in redis per user for 10 s. A replica read for that user goes to the replica only if `pg_last_wal_replay_lsn()` is at or past it.
-- Lag cutoff: a replica more than 2 s behind (`now() - pg_last_xact_replay_timestamp()`, checked every 2 s) leaves the pool.
-- Any replica error or timeout falls back to the primary and opens a circuit breaker for 30 s. A replica outage never breaks reads.
-- A replica only helps an `api` running on the same machine (each query over home internet is 20–60 ms). The hub's api keeps reading its local primary. Measure p50/p95 before and after; don't assume a win.
+Turn it on: on a node, `./scripts/node.sh` and tick `database-replica` (any node) or `redis-replica` (trusted only). `node.sh` fetches the replica login over ssh, the hub opens 5432 to that node, and the container copies the database once and then streams. If the same node also runs `api`, that api starts reading public profiles from it. `sudo slop-fleet-hub replica list` on the hub shows each replica's slot, whether it is connected, how much WAL it holds back and its lag.
+
+Postgres, on the hub (`slop-fleet-hub replica add|remove|gc|list`, also run by `secrets <node> database-replica` and by `remove`/`revoke`):
+- A `replicator_<node>` role per node with `REPLICATION` only (not superuser), its own random password stored `0600` in `/etc/slop-fleet/nodes/<node>/replica_password`.
+- `pg_hba`: `include_dir fleet_hba.d` at the top of the hub's `pg_hba.conf`, one file per node with `hostssl replication replicator_<node> <ip>/32 scram-sha-256`, a reject line for any other replication login from that address, and for untrusted nodes a reject line for every normal login too. So an untrusted replica node can stream WAL but can't log in as the app user, even though 5432 is open to it.
+- TLS: `slop-fleet-hub` makes a self-signed cert inside the database volume the first time and turns `ssl` on. The node connects with `sslmode=require` (encrypted, not pinned; WireGuard already authenticates both ends). Plain-text replication is refused.
+- One physical slot `fleet_<node>` per node, `max_slot_wal_keep_size = 1GB` (the VM's disk is at 76%). The slot is dropped on unpair/revoke, and by `slop-fleet-hub replica gc` (cron, every 15 min) once it has been unused for 6 h. `pg_basebackup` is rate-limited (`--max-rate=20M`) so a copy can't saturate the VM link.
+- After a slot was dropped, the node's copy is too old to catch up: untick `database-replica`, run `docker volume rm stream_replica-data` on the node, tick it again.
+
+The api (`api/src/replica.rs`):
+- `DATABASE_REPLICA_URL` turns it on; `node.sh` sets it only when the same node runs `database-replica`. Pool of 4, 1 s acquire timeout.
+- Reads move to the replica route by route, opt-in only, never by SQL verb. The only route so far: the public streamer profile (`GET /api/streamers/:name`). These always stay on the primary: login, sessions, bans, permissions, `ADMIN_NAMES`, moderation, DMs, group access, payments, destinations, stream keys, anything in a transaction. A stale replica must never honour a revoked session or a ban.
+- Health: every 2 s the api checks the replica is `streaming` and at most 2 s behind (0 when everything received is replayed). Otherwise it leaves the pool until it is healthy again.
+- Read-your-writes: after a successful write request, the api stores the primary's `pg_current_wal_lsn()` in redis for 10 s, keyed by a hash of the login cookie (or the address when logged out). A replica read for that person only happens if `pg_last_wal_replay_lsn()` is at or past it.
+- Any replica error or timeout falls back to the primary and keeps reads off the replica for 30 s. A replica outage never breaks a page.
+- A replica only helps an `api` on the same machine (each query over home internet is 20-60 ms). The hub's api keeps reading its local primary. Measure p50/p95 before and after; don't assume a win.
 
 Redis:
-- Opt-in, trusted nodes only, cache-only. Nothing routes to it by default. `repl-backlog-size 64mb` on the primary so a flaky home link doesn't force full resyncs. Rate limits, presence, `relay:*` and pub/sub never read from a replica.
+- `redis-replica` is opt-in, trusted nodes only (redis has no per-user limits), no persistence, read-only. Fetching its secrets sets `repl-backlog-size 64mb` on the hub so a flaky link doesn't force full resyncs (lost on a hub redis restart; fetch again). Nothing reads from it yet: it is a warm copy. Rate limits, presence, `relay:*` and pub/sub must never read from a replica.
+
+`test/fleet/replica-test.sh` runs a hub postgres and a node replica in containers, using the real `slop-fleet-hub` and the real `database-replica` command from `fleet/node.yml`, and checks: role rights, slot, TLS, streaming, read-only, the api's own health and read-your-writes queries, that an untrusted node can't log in as the app user or replicate as it, that plain-text replication is refused, and that remove drops the slot, role, grant and pg_hba file. `ENGINE="sudo podman" ./test/fleet/replica-test.sh`.
 
 ## 5. fleet, node-agent and node-ctl (PR e)
 
@@ -166,7 +174,7 @@ Redis:
 | --- | --- | --- |
 | every node | node secret, ops token | printed by `slop-fleet-hub add` over the ssh channel `pair.sh` uses, stored `0600` in `/etc/slop-node/` |
 | trusted node running `api`, `chat`, `events` or `home` | only that service's variables from the hub's `.env` (an allowlist per service in `slop-fleet-hub secrets`), plus its own ops token in place of the hub's | `node.sh` runs `pair.sh --fetch-secrets <service>` |
-| replica node | its own `replicator` password | PR (d) |
+| replica node | its own `replicator_<node>` login and slot name | `node.sh` runs `pair.sh --fetch-secrets database-replica`, which creates them on the hub |
 
 Secrets are fetched over the operator's ssh channel (the same one used for pairing), not from fleet: nothing reachable over WireGuard hands out database credentials. Files land in `/etc/slop-node/secrets/<service>.env`, `0600`, outside the repo and outside `node.env`. `node.sh --refresh-secrets` fetches again after a rotation. A node running `api` is as trusted as the VM: it holds the primary's write credentials.
 
@@ -194,7 +202,7 @@ fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in 
 | VM reboots | `wg-quick@wg0` comes back before docker, nodes reconnect (keepalive 25 s), Caddy starts hub-only, fleet reloads its state from `fleet-data` and puts healthy nodes back within seconds |
 | fleet crashes | routing keeps working on Caddy's own health checks; no new registrations until it's back |
 | replica far behind or rebuilding | leaves the read pool past 2 s lag; api reads the primary |
-| replica node gone for 6 h | fleet drops its slot so WAL can't fill the VM disk |
+| replica node gone for 6 h | `slop-fleet-hub replica gc` drops its slot so WAL can't fill the VM disk; the 1 GB cap protects it before that |
 | node's secrets rotated | node gets a 401, re-fetches, carries on |
 | home IP changes | WireGuard follows it, keepalive keeps NAT open |
 | two machines pair at once | the registry lock hands out different addresses |

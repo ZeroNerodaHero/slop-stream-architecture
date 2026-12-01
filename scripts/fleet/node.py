@@ -25,7 +25,8 @@ GROUPS = [
 ALWAYS = {"agent"}
 TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica"}
 PRIMARY = {"database", "redis", "s3"}
-WITH_SECRETS = {"api", "chat", "events", "home", "agent"}
+WITH_SECRETS = {"api", "chat", "events", "home", "agent", "database-replica", "redis-replica"}
+REPLICA_URL = "postgres://stream:stream@database-replica:5432/stream"
 DRAIN_SECS = 30
 ROUTED = {"api", "chat", "events", "home", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
@@ -81,6 +82,8 @@ class Node:
             pass
         for s in services:
             env.update(read_env(os.path.join(NODE_DIR, "secrets", f"{s}.env")))
+        if "database-replica" in services:
+            env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL
         return "".join(f"{k}={v}\n" for k, v in env.items())
 
     def compose(self, services, *args, capture=False):
