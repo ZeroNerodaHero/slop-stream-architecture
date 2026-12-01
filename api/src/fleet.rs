@@ -971,12 +971,12 @@ mod tests {
             i.checks.insert("home".into(), healthy());
             f.nodes.insert(n.name.clone(), i);
         }
-        let up = f.upstreams(&reg, false);
+        let up = f.upstreams(&reg, false, None);
         assert_eq!(up["api"].first().map(String::as_str), Some(HUB_UPSTREAM), "a healthy new node must not get traffic ahead of the hub");
         assert_eq!(up["home"].first().map(String::as_str), Some(HUB_UPSTREAM));
         let mut promoted = reg.clone();
         promoted[0].priority = AHEAD;
-        assert_eq!(f.upstreams(&promoted, false)["api"][0], "10.66.0.3:4000");
+        assert_eq!(f.upstreams(&promoted, false, None)["api"][0], "10.66.0.3:4000");
     }
 
     #[test]
