@@ -22,6 +22,19 @@ it prints a url. open it. click through the certificate warning. the camera need
 - `/groups` — open servers, channels, roles
 - follows, dms, notifications, presence
 
+## more machines
+
+to add a home pc (or any linux box) to a server, clone the repo on that pc and run:
+
+```
+./scripts/pair.sh                  # pick the gcloud project and VM from a menu
+./scripts/pair.sh --ssh user@host  # or any box you can ssh to
+./scripts/pair.sh --list           # who is paired
+./scripts/pair.sh --unpair         # leave
+```
+
+it joins the pc to the server over wireguard. the first run on a gcloud VM asks before creating one firewall rule (udp 51820). see [`docs/fleet.md`](docs/fleet.md).
+
 ## work on the pages
 
 ```
@@ -58,13 +71,14 @@ a full restart runbook (single services, a hard dev wipe, health, logs, a remote
 
 - 80 and 443, tcp — the site
 - 7882, udp — the video
+- 51820, udp — wireguard, only after `./scripts/pair.sh`
 
 ## layout
 
 - `api/` — http api, chat, events, home, and monitor (one binary)
 - `video/` — webrtc sfu and the dummy streams
 - `frontend/` — the pages
-- `scripts/` — deploy, ship, test, seed, models
+- `scripts/` — deploy, ship, test, seed, models, pair
 - `monitor/` — the monitor's own compose project, which watches every box; app deploys never restart it
 - `docs/` — the human docs
 - `.github/workflows/images.yml` — builds the four images on every push to `main` that touches them
