@@ -10,6 +10,8 @@ WG_PORT=51820
 FW_RULE="slop-fleet-wg"
 FW_TAG="slop-fleet-wg"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
+HOST_RE='^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$'
+HOST_ALIAS=slop-fleet-hub
 
 MODE=""
 SSH_TARGET=""
@@ -20,7 +22,10 @@ ZONE=""
 ENDPOINT=""
 NAME=""
 TRUSTED=no
-ACTION=pair
+REPLICA=no
+TTL=""
+TOKEN=""
+ACTION=""
 YES=no
 DRY=no
 MENU=yes
@@ -28,6 +33,8 @@ TUNNEL_ONLY=no
 SECRETS_FOR=""
 PRIMARY_ACTION=""
 PRIMARY_KIND=""
+HUB_SSH_PORT=22
+HUB_SSH_USER=""
 
 say()  { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -51,23 +58,32 @@ as_root() {
 
 usage() {
   cat <<USAGE
-pair this machine with the hub (the GCP VM) over WireGuard. docs/fleet.md
+pair machines with the hub (the GCP VM) over WireGuard. docs/fleet.md
 
-  ./scripts/pair.sh                      pick a gcloud project and VM from a menu
-  ./scripts/pair.sh --ssh user@host      any linux box you can ssh to (linode, a spare pc)
+on your own computer, the one that can already log in to the hub:
+  ./scripts/pair.sh --invite NAME        set up the hub if needed and print a one-time join token for NAME
   ./scripts/pair.sh --list               paired machines, addresses, last handshake
+  ./scripts/pair.sh --revoke NAME        cut NAME off right now (a dead or stolen machine)
+
+on the new machine, with the token:
+  ./scripts/pair.sh --join TOKEN         join the fleet. this machine never gets a login on the hub
   ./scripts/pair.sh --unpair             unpair this machine right now
   ./scripts/pair.sh --rotate             new node secret and ops token from the hub
   ./scripts/pair.sh --fetch-secrets SVC  fetch only what SVC needs from the hub (scripts/node.sh does this)
-  ./scripts/pair.sh --primary claim|release database|redis|s3
+  ./scripts/pair.sh --primary claim|release|show database|redis|s3
 
-options:
+options for --invite, --list and --revoke (how your computer reaches the hub as an admin):
+  (none)                                 pick a gcloud project and VM from a menu
+  --ssh user@host                        any linux box you can ssh to (linode, a spare pc)
   --project P --vm NAME --zone Z         skip the gcloud menus
   --endpoint HOST                        the hub's public address (gcloud finds it)
-  --name NAME                            this machine's name (default: its hostname)
-  --trusted                              this machine may run api (it gets write access to the database)
+  --trusted                              NAME may run api (it gets write access to the database)
+  --replica                              NAME may hold a database replica (needs --trusted: a replica has every password hash)
+  --ttl MINUTES                          how long the token works (default 60)
   --yes                                  don't ask before creating the firewall rule
   --dry-run                              print the hub and gcloud commands instead of running them
+
+options for --join:
   --no-menu                              don't open the node manager afterwards
   --tunnel-only                          only the tunnel: don't install docker or open the node manager
 USAGE
@@ -81,8 +97,12 @@ while [ $# -gt 0 ]; do
     --vm) VM="${2:?}"; shift ;;
     --zone) ZONE="${2:?}"; shift ;;
     --endpoint) ENDPOINT="${2:?}"; shift ;;
-    --name) NAME="${2:?}"; shift ;;
+    --invite) ACTION=invite; NAME="${2:?--invite needs a name}"; shift ;;
+    --revoke) ACTION=revoke; NAME="${2:?--revoke needs a name}"; shift ;;
+    --join) ACTION="join"; TOKEN="${2:?--join needs the token from --invite}"; shift ;;
     --trusted) TRUSTED=yes ;;
+    --replica) REPLICA=yes ;;
+    --ttl) TTL="${2:?}"; shift ;;
     --list) ACTION=list ;;
     --unpair) ACTION=unpair ;;
     --rotate) ACTION=rotate ;;
@@ -98,6 +118,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 MODE="${MODE:-gcp}"
+[ -n "$ACTION" ] || { usage; exit 2; }
 
 confirm() {
   [ "$YES" = yes ] && return 0
@@ -234,16 +255,9 @@ gcp_firewall() {
 pick_target() {
   case "$MODE" in
     gcp) pick_gcp ;;
-    ssh) [ -n "$ENDPOINT" ] || ENDPOINT="${SSH_TARGET#*@}" ;;
+    ssh) [ -n "$ENDPOINT" ] || ENDPOINT="$(printf '%s' "${SSH_TARGET#*@}" | sed 's/:.*//')" ;;
     remote) [ -n "$ENDPOINT" ] || die "--remote needs --endpoint" ;;
   esac
-}
-
-default_name() {
-  local n
-  n="$(hostname -s 2>/dev/null || hostname)"
-  n="$(printf '%s' "$n" | tr '[:upper:]_. ' '[:lower:]---' | tr -cd 'a-z0-9-' | sed 's/^-*//' | cut -c1-31)"
-  printf '%s\n' "${n:-node}"
 }
 
 node_key() {
@@ -253,6 +267,27 @@ node_key() {
   fi
   as_root chmod 600 "$NODE_DIR/wg.key"
   as_root sh -c "wg pubkey < '$NODE_DIR/wg.key'"
+}
+
+node_ssh_key() {
+  if ! as_root test -s "$NODE_DIR/hub_ssh"; then
+    as_root ssh-keygen -q -t ed25519 -N "" -C "slop-node" -f "$NODE_DIR/hub_ssh"
+  fi
+  as_root chmod 600 "$NODE_DIR/hub_ssh"
+  as_root cut -d " " -f 1,2 "$NODE_DIR/hub_ssh.pub"
+}
+
+hub_ssh() {
+  local key="$1"
+  as_root ssh -T -F /dev/null -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+    -o UserKnownHostsFile="$NODE_DIR/known_hosts" -o StrictHostKeyChecking=yes -o HostKeyAlias="$HOST_ALIAS" \
+    -p "$HUB_SSH_PORT" "$HUB_SSH_USER@$ENDPOINT"
+}
+
+ask_hub() {
+  load_pair_env
+  if [ "$DRY" = yes ]; then printf '    [dry-run] ask the hub: %s\n' "$*" >&2; return 0; fi
+  printf '%s\n' "$*" | hub_ssh "$NODE_DIR/hub_ssh"
 }
 
 wg_conf_path() {
@@ -307,10 +342,10 @@ save_node() {
     printf 'NODE_IP=%s\n' "$(kv ip "$out")"
     printf 'HUB_IP=%s\n' "$(kv hub_ip "$out")"
     printf 'NODE_TRUSTED=%s\n' "$(kv trusted "$out")"
+    printf 'NODE_REPLICA=%s\n' "$(kv replica "$out")"
     printf 'HUB_ENDPOINT=%s\n' "$ENDPOINT"
-    printf 'HUB_MODE=%s\n' "$MODE"
-    [ "$MODE" = gcp ] && printf 'HUB_PROJECT=%s\nHUB_VM=%s\nHUB_ZONE=%s\n' "$PROJECT" "$VM" "$ZONE"
-    [ "$MODE" = ssh ] && printf 'HUB_SSH=%s\n' "$SSH_TARGET"
+    printf 'HUB_SSH_PORT=%s\n' "$HUB_SSH_PORT"
+    printf 'HUB_SSH_USER=%s\n' "$HUB_SSH_USER"
   } > "$tmp"
   as_root install -m 0600 "$tmp" "$NODE_DIR/pair.env"
   rm -f "$tmp"
@@ -348,35 +383,79 @@ load_pair_env() {
   while IFS= read -r line; do
     k="${line%%=*}"; v="${line#*=}"
     case "$k" in
-      NODE_NAME) NAME="${NAME:-$v}" ;;
-      HUB_ENDPOINT) ENDPOINT="${ENDPOINT:-$v}" ;;
-      HUB_MODE) [ -n "$REMOTE_CMD" ] || [ -n "$SSH_TARGET" ] || MODE="$v" ;;
-      HUB_PROJECT) PROJECT="${PROJECT:-$v}" ;;
-      HUB_VM) VM="${VM:-$v}" ;;
-      HUB_ZONE) ZONE="${ZONE:-$v}" ;;
-      HUB_SSH) SSH_TARGET="${SSH_TARGET:-$v}" ;;
+      NODE_NAME) NAME="$v" ;;
+      HUB_ENDPOINT) ENDPOINT="$v" ;;
+      HUB_SSH_PORT) HUB_SSH_PORT="$v" ;;
+      HUB_SSH_USER) HUB_SSH_USER="$v" ;;
     esac
   done < <(as_root cat "$NODE_DIR/pair.env")
+  if [ -z "$HUB_SSH_USER" ] || ! as_root test -s "$NODE_DIR/hub_ssh"; then
+    die "this machine was paired before join tokens. on the hub: sudo slop-fleet-hub revoke $NAME, then pair it again with --invite and --join"
+  fi
 }
 
-do_pair() {
+admin_hub() {
   [ -f "$HUB_SCRIPT" ] || die "missing $HUB_SCRIPT: run this from a clone of the repo"
-  install_deps
   pick_target
-  NAME="${NAME:-$(default_name)}"
-  [[ $NAME =~ $NAME_RE ]] || die "bad name '$NAME': a-z 0-9 and -, up to 31"
-  say "pairing $NAME with $ENDPOINT ($MODE)"
-  [ "$TRUSTED" = yes ] && warn "$NAME is trusted: it may run api, which holds the database write password"
-  local pub
-  if [ "$DRY" = yes ]; then pub="DRYRUNDRYRUNDRYRUNDRYRUNDRYRUNDRYRUNDRYRUN0="; else pub="$(node_key)"; fi
+  [[ $ENDPOINT =~ $HOST_RE ]] || die "bad hub address '$ENDPOINT'"
   gcp_firewall
   say "setting up the hub"
   install_hub_script
-  hub init >/dev/null
-  local args=(add "$NAME" "$pub") out
+  hub init --endpoint "$ENDPOINT" >/dev/null
+}
+
+do_invite() {
+  [[ $NAME =~ $NAME_RE ]] || die "bad name '$NAME': a-z 0-9 and -, up to 31"
+  [ "$REPLICA" = no ] || [ "$TRUSTED" = yes ] || die "--replica needs --trusted: a replica holds every password hash in the database"
+  admin_hub
+  [ "$TRUSTED" = yes ] && warn "$NAME will be trusted: it may run api, which holds the database write password"
+  [ "$REPLICA" = yes ] && warn "$NAME may hold a database replica: a full copy of the database, every password hash included"
+  local args=(invite "$NAME") out token
   [ "$TRUSTED" = yes ] && args+=(--trusted)
+  [ "$REPLICA" = yes ] && args+=(--replica)
+  [ -n "$TTL" ] && args+=(--ttl "$TTL")
   out="$(hub "${args[@]}")"
   if [ "$DRY" = yes ]; then say "dry run: nothing changed"; return 0; fi
+  token="$(kv token "$out")"
+  [ -n "$token" ] || die "the hub did not hand out a token"
+  say "invite for $NAME: works once, for $(kv expires_in "$out")"
+  note "on the new machine, from a clone of the repo:"
+  printf '\n    ./scripts/pair.sh --join %s\n\n' "$token"
+  note "it holds a one-time key, so send it the way you would send a password"
+}
+
+do_join() {
+  local raw
+  raw="$(printf '%s' "$TOKEN" | base64 --decode 2>/dev/null)" || die "that is not a join token"
+  [ "$(kv v "$raw")" = 1 ] || die "that is not a join token"
+  local host_key key
+  NAME="$(kv name "$raw")"
+  ENDPOINT="$(kv endpoint "$raw")"
+  HUB_SSH_PORT="$(kv ssh_port "$raw")"
+  HUB_SSH_USER="$(kv ssh_user "$raw")"
+  host_key="$(kv host_key "$raw")"
+  key="$(kv key "$raw")"
+  [[ $NAME =~ $NAME_RE ]] || die "the token has a bad name"
+  [[ $ENDPOINT =~ $HOST_RE ]] || die "the token has a bad hub address"
+  [[ $HUB_SSH_PORT =~ ^[0-9]{1,5}$ ]] || die "the token has a bad ssh port"
+  [[ $HUB_SSH_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "the token has a bad user"
+  [[ $host_key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || die "the token has a bad host key"
+  [ -n "$key" ] || die "the token has no key"
+  if as_root test -f "$NODE_DIR/pair.env"; then die "this machine is already paired. run --unpair first"; fi
+  install_deps
+  say "joining the fleet as $NAME through $ENDPOINT"
+  if [ "$DRY" = yes ]; then say "dry run: nothing changed"; return 0; fi
+  local pub sshpub out tmp
+  pub="$(node_key)"
+  sshpub="$(node_ssh_key)"
+  tmp="$(mktemp)"
+  printf '%s %s\n' "$HOST_ALIAS" "$host_key" > "$tmp"
+  as_root install -m 0600 "$tmp" "$NODE_DIR/known_hosts"
+  printf '%s' "$key" | base64 --decode > "$tmp"
+  as_root install -m 0600 "$tmp" "$NODE_DIR/invite.key"
+  rm -f "$tmp"
+  out="$(printf 'wg=%s\nssh=%s\n' "$pub" "$sshpub" | hub_ssh "$NODE_DIR/invite.key")" || { as_root rm -f "$NODE_DIR/invite.key"; die "the hub refused the token"; }
+  as_root rm -f "$NODE_DIR/invite.key"
   local ip hub_ip hub_pub port
   ip="$(kv ip "$out")"; hub_ip="$(kv hub_ip "$out")"; hub_pub="$(kv hub_pubkey "$out")"; port="$(kv port "$out")"
   if [ -z "$ip" ] || [ -z "$hub_pub" ]; then die "the hub did not hand out an address"; fi
@@ -395,31 +474,35 @@ do_pair() {
 }
 
 do_list() {
-  if [ -z "$SSH_TARGET" ] && [ -z "$REMOTE_CMD" ] && as_root test -f "$NODE_DIR/pair.env" 2>/dev/null; then load_pair_env; fi
-  [ "$MODE" = gcp ] && { [ -n "$VM" ] || pick_gcp; }
+  pick_target
   hub list
   printf '\nfrom the hub monitor:\n'
   hub check-monitor
 }
 
+do_revoke() {
+  [[ $NAME =~ $NAME_RE ]] || die "bad name '$NAME'"
+  pick_target
+  hub revoke "$NAME"
+}
+
 do_unpair() {
   load_pair_env
-  [ "$MODE" = gcp ] && [ -z "$VM" ] && die "$NODE_DIR/pair.env has no VM"
   say "unpairing $NAME"
   if [ -x "$ROOT/scripts/node.sh" ] && [ "$DRY" = no ]; then "$ROOT/scripts/node.sh" --stop-all || true; fi
-  hub remove "$NAME" || warn "the hub did not confirm. run this on the hub: sudo slop-fleet-hub revoke $NAME"
+  ask_hub unpair || warn "the hub did not confirm. on your own computer: ./scripts/pair.sh --revoke $NAME"
   [ "$DRY" = yes ] && return 0
   tunnel_down
-  as_root rm -f "$(wg_conf_path)" "$NODE_DIR/node_secret" "$NODE_DIR/ops_token" "$NODE_DIR/pair.env" "$NODE_DIR/wg.key"
+  as_root rm -f "$(wg_conf_path)" "$NODE_DIR/node_secret" "$NODE_DIR/ops_token" "$NODE_DIR/pair.env" "$NODE_DIR/wg.key" \
+    "$NODE_DIR/hub_ssh" "$NODE_DIR/hub_ssh.pub" "$NODE_DIR/known_hosts"
   as_root rm -rf "$NODE_DIR/secrets"
   say "unpaired. the hub forgot this machine and its keys"
 }
 
 do_secrets() {
-  load_pair_env
   [[ $SECRETS_FOR =~ ^[a-z0-9-]+$ ]] || die "bad service name"
   local out tmp
-  out="$(hub secrets "$NAME" "$SECRETS_FOR")" || die "the hub refused secrets for $SECRETS_FOR"
+  out="$(ask_hub secrets "$SECRETS_FOR")" || die "the hub refused secrets for $SECRETS_FOR"
   [ "$DRY" = yes ] && return 0
   tmp="$(mktemp)"
   chmod 600 "$tmp"
@@ -431,24 +514,26 @@ do_secrets() {
 }
 
 do_rotate() {
-  load_pair_env
   local out
-  out="$(hub rotate "$NAME")" || die "the hub refused to rotate $NAME"
+  out="$(ask_hub rotate)" || die "the hub refused to rotate"
   [ "$DRY" = yes ] && return 0
   save_node "$out"
   note "new node secret and ops token saved. run ./scripts/node.sh --refresh-secrets to restart services with them"
 }
 
 do_primary() {
-  load_pair_env
-  hub primary "$PRIMARY_ACTION" "$PRIMARY_KIND" "$NAME"
+  [[ $PRIMARY_ACTION =~ ^(claim|release|show)$ ]] || die "--primary claim|release|show <kind>"
+  [[ $PRIMARY_KIND =~ ^(database|redis|s3)$ ]] || die "--primary claim|release|show database|redis|s3"
+  ask_hub primary "$PRIMARY_ACTION" "$PRIMARY_KIND"
 }
 
 case "$ACTION" in
+  invite) do_invite ;;
+  join) do_join ;;
+  list) do_list ;;
+  revoke) do_revoke ;;
   secrets) do_secrets ;;
   rotate) do_rotate ;;
   primary) do_primary ;;
-  pair) do_pair ;;
-  list) do_list ;;
   unpair) do_unpair ;;
 esac

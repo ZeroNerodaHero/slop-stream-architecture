@@ -52,7 +52,6 @@ fn mac(secret: &[u8]) -> Hmac<Sha256> {
     <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("hmac takes any key length")
 }
 
-#[cfg(test)]
 pub(crate) fn sign(secret: &[u8], method: &str, path: &str, ts: &str, nonce: &str, body: &[u8]) -> String {
     let mut m = mac(secret);
     m.update(canonical(method, path, ts, nonce, body).as_bytes());

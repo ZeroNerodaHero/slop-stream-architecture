@@ -13,6 +13,9 @@ CHAIN_HOST="SLOP-FLEET-HOST"
 REGISTRY="$FLEET_DIR/registry.tsv"
 REVOKED="$FLEET_DIR/revoked.tsv"
 GRANTS="$FLEET_DIR/grants.tsv"
+INVITES="$FLEET_DIR/invites.tsv"
+BANNED="$FLEET_DIR/banned-keys"
+ENDPOINT_FILE="$FLEET_DIR/endpoint"
 LOCK="$FLEET_DIR/registry.lock"
 NODES="$FLEET_DIR/nodes"
 HUB_KEY="$FLEET_DIR/hub.key"
@@ -20,7 +23,6 @@ CONF="$WG_DIR/$IFACE.conf"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 KEY_RE='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
 IP_RE="^${NET//./\\.}\\.([0-9]{1,3})$"
-GRANT_PORTS="5432"
 TRUSTED_PORTS="5432 6379 7880 8333"
 PRIMARIES="$FLEET_DIR/primaries.tsv"
 PRIMARY_KINDS="database redis s3"
@@ -28,6 +30,16 @@ DOCKER="${SLOP_DOCKER:-docker}"
 DB_CONTAINER="${SLOP_DB_CONTAINER:-database}"
 REDIS_CONTAINER="${SLOP_REDIS_CONTAINER:-redis}"
 PGDATA_DIR=/var/lib/postgresql/data
+JOIN_USER="${SLOP_JOIN_USER:-slop-fleet}"
+JOIN_HOME="${SLOP_JOIN_HOME:-/var/lib/slop-fleet}"
+AUTH_KEYS="$JOIN_HOME/.ssh/authorized_keys"
+HOST_KEY="${SLOP_SSH_HOST_KEY:-/etc/ssh/ssh_host_ed25519_key.pub}"
+HUB_BIN=/usr/local/sbin/slop-fleet-hub
+RESERVED_NAMES="hub all none root admin fleet localhost primary self"
+HUB_HOLDER="@hub"
+INVITE_ID_RE='^[0-9a-f]{32}$'
+SSH_KEY_RE='^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$'
+HOST_RE='^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$'
 SLOT_GC_HOURS=6
 
 die() { printf 'slop-fleet-hub: %s\n' "$*" >&2; exit 1; }
@@ -37,40 +49,49 @@ usage() {
   cat <<USAGE
 slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
 
-  init                         make this machine the hub (idempotent)
-  add <name> <pubkey> [--trusted] [--replace]
-                               add a node, print its address and secrets
+  init [--endpoint host] [--ssh-port n]
+                               make this machine the hub (idempotent)
+  invite <name> [--trusted] [--replica] [--ttl minutes]
+                               print a one-time join token for a new machine
+  uninvite <name>              throw away an unused join token
+  add <name> <pubkey> [--trusted] [--replica] [--replace]
+                               add a node by hand, print its address and secrets
   remove <name>                unpair a node right now
   revoke <name>                same as remove, for a dead or stolen node
   reclaim <ip>                 let a revoked address be handed out again
   rotate <name>                new node secret and ops token
-  grant <name> 5432            let an untrusted node reach postgres (replicas)
-  ungrant <name> <port>
+  ungrant <name> <port>        drop an old per-port grant
   list [--tsv]                 nodes, addresses, last handshake, transfer
   check-monitor                can the monitor container reach each node's agent
   primary claim|release|show <database|redis|s3> <name|hub>
                                the one-primary lock (the hub holds all three at first)
   secrets <name> <service>     print only the variables that service needs
-  replica add|remove|gc|list [name]
-                               postgres replication role, slot and pg_hba lines for a node
+  replica add|remove|allow|deny|gc|list [name]
+                               postgres replicas, only on trusted nodes allowed one
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
+
+  join <invite> and as-node <name> are what the $JOIN_USER ssh keys are forced to run
 USAGE
 }
 
 need_root() { [ "$(id -u)" -eq 0 ] || die "run as root"; }
 
-valid_name() { [[ $1 =~ $NAME_RE ]] || die "bad name '$1': a-z 0-9 and -, up to 31, starting with a letter or digit"; }
+valid_known() { [[ $1 =~ $NAME_RE ]] || die "bad name '$1': a-z 0-9 and -, up to 31, starting with a letter or digit"; }
+valid_name() {
+  valid_known "$1"
+  case " $RESERVED_NAMES " in *" $1 "*) die "'$1' is reserved, pick another name" ;; esac
+}
 valid_key() { [[ $1 =~ $KEY_RE ]] || die "bad public key"; }
 valid_ip() {
   [[ $1 =~ $IP_RE ]] || die "bad address '$1'"
   local o="${BASH_REMATCH[1]}"
   if [ "$o" -lt 2 ] || [ "$o" -gt 254 ]; then die "bad address '$1'"; fi
 }
-valid_port() {
-  case " $GRANT_PORTS " in
-    *" $1 "*) ;;
-    *) die "only $GRANT_PORTS can be granted one by one. trusted nodes get $TRUSTED_PORTS; redis has no per-user limits, so only trusted nodes may reach it" ;;
+refuse_grant() {
+  case "$1" in
+    5432) die "postgres is never granted by hand. 'replica add <name>' opens it together with the pg_hba lines, and only for a trusted node allowed a replica" ;;
+    *) die "nothing is granted port by port. trusted nodes get $TRUSTED_PORTS; redis has no per-user limits, so only trusted nodes may reach it" ;;
   esac
 }
 
@@ -84,10 +105,10 @@ ensure_dirs() {
   umask 077
   mkdir -p "$FLEET_DIR" "$NODES" "$WG_DIR"
   chmod 700 "$FLEET_DIR" "$NODES"
-  touch "$REGISTRY" "$REVOKED" "$GRANTS"
-  chmod 600 "$REGISTRY" "$REVOKED" "$GRANTS"
+  touch "$REGISTRY" "$REVOKED" "$GRANTS" "$INVITES" "$BANNED"
+  chmod 600 "$REGISTRY" "$REVOKED" "$GRANTS" "$INVITES" "$BANNED"
   if [ ! -f "$PRIMARIES" ]; then
-    printf 'database\thub\nredis\thub\ns3\thub\n' > "$PRIMARIES"
+    printf 'database\t%s\nredis\t%s\ns3\t%s\n' "$HUB_HOLDER" "$HUB_HOLDER" "$HUB_HOLDER" > "$PRIMARIES"
     chmod 600 "$PRIMARIES"
   fi
 }
@@ -216,11 +237,72 @@ docker_after_wg() {
   systemctl daemon-reload || true
 }
 
+setup_join() {
+  if ! have sshd && [ ! -x /usr/sbin/sshd ]; then
+    printf 'slop-fleet-hub: no sshd here, so machines cannot join with a token\n' >&2
+    return 0
+  fi
+  have sudo || die "install sudo, then run init again: a joining machine runs 'sudo -n $HUB_BIN join' and nothing else"
+  if ! id "$JOIN_USER" >/dev/null 2>&1; then
+    if have useradd; then useradd --system --home-dir "$JOIN_HOME" --shell /bin/sh "$JOIN_USER"
+    else adduser -S -D -H -h "$JOIN_HOME" -s /bin/sh "$JOIN_USER" >/dev/null
+    fi
+  fi
+  if have usermod; then usermod -p '*' "$JOIN_USER"
+  elif [ -w /etc/shadow ]; then sed -i "s/^$JOIN_USER:![^:]*:/$JOIN_USER:*:/" /etc/shadow
+  fi
+  install -d -o root -g root -m 0755 "$JOIN_HOME" "$JOIN_HOME/.ssh"
+  [ -f "$AUTH_KEYS" ] || install -o root -g root -m 0644 /dev/null "$AUTH_KEYS"
+  local tmp
+  tmp="$(mktemp)"
+  printf '%s ALL=(root) NOPASSWD: %s join *, %s as-node *\n' "$JOIN_USER" "$HUB_BIN" "$HUB_BIN" > "$tmp"
+  if have visudo && ! visudo -cqf "$tmp"; then rm -f "$tmp"; die "the sudoers line for $JOIN_USER does not check out"; fi
+  install -d -m 0750 /etc/sudoers.d
+  install -o root -g root -m 0440 "$tmp" /etc/sudoers.d/slop-fleet
+  rm -f "$tmp"
+}
+
+auth_del() {
+  [ -f "$AUTH_KEYS" ] || return 0
+  awk -v t="$1" '$NF != t' "$AUTH_KEYS" > "$AUTH_KEYS.tmp"
+  cat "$AUTH_KEYS.tmp" > "$AUTH_KEYS"
+  rm -f "$AUTH_KEYS.tmp"
+}
+
+auth_add() {
+  local tag="$1" cmd="$2" key="$3"
+  auth_del "$tag"
+  printf 'restrict,command="%s" %s %s\n' "$cmd" "$key" "$tag" >> "$AUTH_KEYS"
+}
+
+ban() {
+  local k
+  for k in "$@"; do
+    [ -n "$k" ] && printf '%s\n' "$k" >> "$BANNED"
+  done
+  chmod 600 "$BANNED"
+}
+
+banned() { [ -n "$1" ] && grep -qxF -- "$1" "$BANNED"; }
+
 cmd_init() {
   need_root
+  local endpoint="" sshport=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --endpoint) endpoint="${2:?}"; shift ;;
+      --ssh-port) sshport="${2:?}"; shift ;;
+      *) die "unknown flag $1" ;;
+    esac
+    shift
+  done
+  if [ -n "$endpoint" ]; then [[ $endpoint =~ $HOST_RE ]] || die "bad --endpoint"; fi
+  if [ -n "$sshport" ]; then [[ $sshport =~ ^[0-9]{1,5}$ ]] || die "bad --ssh-port"; fi
   install_wg
   ensure_dirs
   lock
+  if [ -n "$endpoint" ]; then printf '%s\t%s\n' "$endpoint" "${sshport:-22}" > "$ENDPOINT_FILE"; fi
+  setup_join
   docker_after_wg
   sysctl -q -w net.ipv4.ip_nonlocal_bind=1 >/dev/null 2>&1 || true
   if [ -d /etc/sysctl.d ]; then printf 'net.ipv4.ip_nonlocal_bind = 1\n' > /etc/sysctl.d/60-slop-fleet.conf; fi
@@ -255,21 +337,24 @@ write_secrets() {
 
 print_node() {
   local name="$1"
-  printf 'name=%s\nip=%s\nhub_ip=%s\nport=%s\nhub_pubkey=%s\ntrusted=%s\nnode_secret=%s\nops_token=%s\n' \
-    "$name" "$(field "$name" 2)" "$HUB_IP" "$PORT" "$(hub_pub)" "$(field "$name" 4)" \
+  printf 'name=%s\nip=%s\nhub_ip=%s\nport=%s\nhub_pubkey=%s\ntrusted=%s\nreplica=%s\nnode_secret=%s\nops_token=%s\n' \
+    "$name" "$(field "$name" 2)" "$HUB_IP" "$PORT" "$(hub_pub)" "$(field "$name" 4)" "$(replica_flag "$name")" \
     "$(cat "$NODES/$name/secret")" "$(cat "$NODES/$name/ops_token")"
 }
+
+replica_flag() { [ "$(field "$1" 6)" = yes ] && echo yes || echo no; }
 
 require_hub() { if [ ! -s "$HUB_KEY" ] || [ ! -f "$CONF" ]; then die "not a hub yet: run init"; fi; }
 
 cmd_add() {
   need_root
-  local name="${1:-}" pub="${2:-}" trusted=no replace=no
-  if [ -z "$name" ] || [ -z "$pub" ]; then die "usage: add <name> <pubkey> [--trusted] [--replace]"; fi
+  local name="${1:-}" pub="${2:-}" trusted=no replica=no replace=no
+  if [ -z "$name" ] || [ -z "$pub" ]; then die "usage: add <name> <pubkey> [--trusted] [--replica] [--replace]"; fi
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
       --trusted) trusted=yes ;;
+      --replica) replica=yes ;;
       --replace) replace=yes ;;
       *) die "unknown flag $1" ;;
     esac
@@ -280,16 +365,22 @@ cmd_add() {
   ensure_dirs
   lock
   require_hub
+  add_node "$name" "$pub" "$trusted" "$replica" "$replace"
+  print_node "$name"
+}
+
+add_node() {
+  local name="$1" pub="$2" trusted="$3" replica="$4" replace="$5"
+  if [ "$replica" = yes ] && [ "$trusted" != yes ]; then die "--replica needs --trusted: a replica holds every password hash in the database"; fi
+  banned "$pub" && die "that public key was revoked. make a new one"
   if exists "$name"; then
-    if [ "$(field "$name" 3)" = "$pub" ] && [ "$(field "$name" 4)" = "$trusted" ]; then
-      print_node "$name"
+    if [ "$(field "$name" 3)" = "$pub" ] && [ "$(field "$name" 4)" = "$trusted" ] && [ "$(replica_flag "$name")" = "$replica" ]; then
       return 0
     fi
     [ "$replace" = yes ] || die "$name is already paired with another key: unpair it first, or pass --replace"
-    local ip old
-    ip="$(field "$name" 2)"
+    local old
     old="$(field "$name" 3)"
-    awk -F'\t' -v OFS='\t' -v n="$name" -v p="$pub" -v t="$trusted" '$1 == n { $3 = p; $4 = t } { print }' "$REGISTRY" > "$REGISTRY.tmp"
+    awk -F'\t' -v OFS='\t' -v n="$name" -v p="$pub" -v t="$trusted" -v r="$replica" '$1 == n { $3 = p; $4 = t; $6 = r } { print }' "$REGISTRY" > "$REGISTRY.tmp"
     mv "$REGISTRY.tmp" "$REGISTRY"
     if iface_up; then wg set "$IFACE" peer "$old" remove; fi
     write_secrets "$name"
@@ -299,27 +390,154 @@ cmd_add() {
     fi
     local ip
     ip="$(next_ip)"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" >> "$REGISTRY"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" "$replica" >> "$REGISTRY"
     write_secrets "$name"
   fi
   chmod 600 "$REGISTRY"
   render_conf
   sync_live
   if iface_up; then firewall; fi
+}
+
+prune_invites() {
+  local now id _rest expires
+  now="$(date +%s)"
+  while IFS=$'\t' read -r id _ _ _ expires _rest; do
+    [ -n "$id" ] || continue
+    if [ "$expires" -lt "$now" ]; then auth_del "slop-invite-$id"; fi
+  done < "$INVITES"
+  awk -F'\t' -v now="$now" '$5 >= now' "$INVITES" > "$INVITES.tmp"
+  mv "$INVITES.tmp" "$INVITES"
+  chmod 600 "$INVITES"
+}
+
+drop_invites_for() {
+  local name="$1" id n _rest
+  while IFS=$'\t' read -r id n _rest; do
+    [ "$n" = "$name" ] && auth_del "slop-invite-$id"
+  done < "$INVITES"
+  awk -F'\t' -v n="$name" '$2 != n' "$INVITES" > "$INVITES.tmp"
+  mv "$INVITES.tmp" "$INVITES"
+  chmod 600 "$INVITES"
+}
+
+cmd_invite() {
+  need_root
+  local name="${1:-}" trusted=no replica=no ttl=60 endpoint="" sshport=""
+  [ -n "$name" ] || die "usage: invite <name> [--trusted] [--replica] [--ttl minutes] [--endpoint host] [--ssh-port n]"
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --trusted) trusted=yes ;;
+      --replica) replica=yes ;;
+      --ttl) ttl="${2:?}"; shift ;;
+      --endpoint) endpoint="${2:?}"; shift ;;
+      --ssh-port) sshport="${2:?}"; shift ;;
+      *) die "unknown flag $1" ;;
+    esac
+    shift
+  done
+  valid_name "$name"
+  if ! [[ $ttl =~ ^[0-9]{1,4}$ ]] || [ "$ttl" -lt 1 ]; then die "bad --ttl: minutes, 1 to 9999"; fi
+  if [ "$replica" = yes ] && [ "$trusted" != yes ]; then die "--replica needs --trusted: a replica holds every password hash in the database"; fi
+  ensure_dirs
+  lock
+  require_hub
+  [ -f "$AUTH_KEYS" ] || die "joining is not set up here: run init again"
+  [ -s "$HOST_KEY" ] || die "no ed25519 ssh host key at $HOST_KEY"
+  if [ -s "$ENDPOINT_FILE" ]; then
+    [ -n "$endpoint" ] || endpoint="$(cut -f1 "$ENDPOINT_FILE")"
+    [ -n "$sshport" ] || sshport="$(cut -f2 "$ENDPOINT_FILE")"
+  fi
+  sshport="${sshport:-22}"
+  [ -n "$endpoint" ] || die "the hub does not know its public address: pass --endpoint, or run init --endpoint once"
+  [[ $endpoint =~ $HOST_RE ]] || die "bad --endpoint"
+  [[ $sshport =~ ^[0-9]{1,5}$ ]] || die "bad --ssh-port"
+  exists "$name" && die "$name is already paired. revoke it first"
+  prune_invites
+  drop_invites_for "$name"
+  local id tmp token
+  id="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  tmp="$(mktemp -d)"
+  ssh-keygen -q -t ed25519 -N "" -C "slop-invite-$id" -f "$tmp/k"
+  auth_add "slop-invite-$id" "sudo -n $HUB_BIN join $id" "$(awk '{ print $1 " " $2 }' "$tmp/k.pub")"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$trusted" "$replica" "$(( $(date +%s) + ttl * 60 ))" >> "$INVITES"
+  token="$(printf 'v=1\nname=%s\nendpoint=%s\nssh_port=%s\nssh_user=%s\nhost_key=%s\nkey=%s\n' \
+    "$name" "$endpoint" "$sshport" "$JOIN_USER" "$(awk '{ print $1 " " $2 }' "$HOST_KEY")" "$(base64 < "$tmp/k" | tr -d '\n')" | base64 | tr -d '\n')"
+  rm -rf "$tmp"
+  printf 'invite=%s\ntrusted=%s\nreplica=%s\nexpires_in=%sm\ntoken=%s\n' "$name" "$trusted" "$replica" "$ttl" "$token"
+}
+
+cmd_uninvite() {
+  need_root
+  local name="${1:-}"
+  valid_known "$name"
+  ensure_dirs
+  lock
+  drop_invites_for "$name"
+  printf 'uninvited=%s\n' "$name"
+}
+
+cmd_join() {
+  need_root
+  local id="${1:-}" line name trusted replica expires input wg ssh
+  [[ $id =~ $INVITE_ID_RE ]] || die "bad invite"
+  input="$(head -c 4096)"
+  ensure_dirs
+  lock
+  require_hub
+  line="$(awk -F'\t' -v i="$id" '$1 == i { print; exit }' "$INVITES")"
+  auth_del "slop-invite-$id"
+  awk -F'\t' -v i="$id" '$1 != i' "$INVITES" > "$INVITES.tmp"
+  mv "$INVITES.tmp" "$INVITES"
+  chmod 600 "$INVITES"
+  [ -n "$line" ] || die "this join token was already used or thrown away. ask for a new one"
+  IFS=$'\t' read -r _ name trusted replica expires <<<"$line"
+  [ "$(date +%s)" -le "$expires" ] || die "this join token expired. ask for a new one"
+  wg="$(printf '%s\n' "$input" | awk -F= '$1 == "wg" { sub(/^wg=/, ""); print; exit }')"
+  ssh="$(printf '%s\n' "$input" | awk -F= '$1 == "ssh" { sub(/^ssh=/, ""); print; exit }')"
+  valid_key "$wg"
+  [[ $ssh =~ $SSH_KEY_RE ]] || die "bad ssh key: ed25519 only"
+  if banned "$wg" || banned "$ssh"; then die "that key was revoked. make new keys"; fi
+  exists "$name" && die "$name is already paired"
+  add_node "$name" "$wg" "$trusted" "$replica" no
+  (umask 077; printf '%s\n' "$ssh" > "$NODES/$name/ssh_key")
+  auth_add "slop-node-$name" "sudo -n $HUB_BIN as-node $name" "$ssh"
   print_node "$name"
+}
+
+cmd_as_node() {
+  need_root
+  local name="${1:-}" req op a b
+  valid_known "$name"
+  ensure_dirs
+  exists "$name" || die "$name is not paired"
+  req="$(head -c 512 | head -n 1)"
+  read -r op a b _ <<<"$req"
+  case "$op" in
+    secrets) cmd_secrets "$name" "${a:-}" ;;
+    rotate) cmd_rotate "$name" ;;
+    primary) primary_op "${a:-}" "${b:-}" "$(field "$name" 3)" ;;
+    unpair) cmd_remove "$name" ;;
+    whoami) printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" ;;
+    *) die "a node may only ask for: secrets <service>, rotate, primary claim|release|show <kind>, unpair, whoami" ;;
+  esac
 }
 
 cmd_remove() {
   need_root
   local name="${1:-}"
   [ -n "$name" ] || die "usage: remove <name>"
-  valid_name "$name"
+  valid_known "$name"
   ensure_dirs
   lock
   exists "$name" || die "$name is not paired"
   local ip pub
   ip="$(field "$name" 2)"
   pub="$(field "$name" 3)"
+  auth_del "slop-node-$name"
+  drop_invites_for "$name"
+  ban "$pub" "$(cat "$NODES/$name/ssh_key" 2>/dev/null || true)"
   if iface_up; then wg set "$IFACE" peer "$pub" remove; fi
   awk -F'\t' -v n="$name" '$1 != n' "$REGISTRY" > "$REGISTRY.tmp"
   mv "$REGISTRY.tmp" "$REGISTRY"
@@ -340,6 +558,7 @@ cmd_remove() {
   if iface_up && wg show "$IFACE" peers | grep -qxF "$pub"; then
     die "$pub is still on $IFACE"
   fi
+  if grep -q " slop-node-$name\$" "$AUTH_KEYS" 2>/dev/null; then die "$name's ssh key is still allowed on the hub"; fi
   printf 'removed=%s\nip=%s\n' "$name" "$ip"
 }
 
@@ -361,7 +580,7 @@ cmd_reclaim() {
 cmd_rotate() {
   need_root
   local name="${1:-}"
-  valid_name "$name"
+  valid_known "$name"
   ensure_dirs
   lock
   exists "$name" || die "$name is not paired"
@@ -369,17 +588,15 @@ cmd_rotate() {
   print_node "$name"
 }
 
-cmd_grant() {
+cmd_ungrant() {
   need_root
-  local name="${1:-}" port="${2:-}" add="${3:-yes}"
-  valid_name "$name"
-  valid_port "$port"
+  local name="${1:-}" port="${2:-}"
+  valid_known "$name"
+  [[ $port =~ ^[0-9]{1,5}$ ]] || die "usage: ungrant <name> <port>"
   ensure_dirs
   lock
-  exists "$name" || die "$name is not paired"
   awk -F'\t' -v n="$name" -v p="$port" '!($1 == n && $2 == p)' "$GRANTS" > "$GRANTS.tmp"
   mv "$GRANTS.tmp" "$GRANTS"
-  if [ "$add" = yes ]; then printf '%s\t%s\n' "$name" "$port" >> "$GRANTS"; fi
   chmod 600 "$GRANTS"
   if iface_up; then firewall; fi
   printf 'grants=%s\n' "$(awk -F'\t' -v n="$name" '$1 == n { printf "%s ", $2 }' "$GRANTS")"
@@ -388,7 +605,7 @@ cmd_grant() {
 cmd_list() {
   need_root
   ensure_dirs
-  local tsv="${1:-}" now name ip pub trusted created hs ago days t r x
+  local tsv="${1:-}" now name ip pub trusted created _rest hs ago days t r x
   now="$(date +%s)"
   declare -A shake=() rx=() tx=()
   if iface_up; then
@@ -396,7 +613,7 @@ cmd_list() {
     while read -r pub r x; do rx[$pub]="$r"; tx[$pub]="$x"; done < <(wg show "$IFACE" transfer)
   fi
   [ "$tsv" = --tsv ] || printf '%-16s %-12s %-8s %-12s %-10s %-10s %s\n' name ip trusted handshake to-node from-node age-days
-  while IFS=$'\t' read -r name ip pub trusted created; do
+  while IFS=$'\t' read -r name ip pub trusted created _rest; do
     [ -n "$name" ] || continue
     hs="${shake[$pub]:-0}"
     if [ "$hs" -gt 0 ]; then ago="$((now - hs))s"; else ago=never; fi
@@ -427,31 +644,59 @@ cmd_check_monitor() {
   done < "$REGISTRY"
 }
 
-cmd_primary() {
-  need_root
-  local action="${1:-}" kind="${2:-}" name="${3:-}"
+norm_holder() {
+  case "$1" in
+    ""|none) ;;
+    hub|"$HUB_HOLDER") printf '%s' "$HUB_HOLDER" ;;
+    *) if [[ $1 =~ $KEY_RE ]]; then printf '%s' "$1"; else field "$1" 3; fi ;;
+  esac
+}
+
+holder_name() {
+  case "$1" in
+    "") echo none ;;
+    "$HUB_HOLDER") echo hub ;;
+    *) awk -F'\t' -v k="$1" '$3 == k { print $1; found = 1; exit } END { if (!found) print "a removed node" }' "$REGISTRY" ;;
+  esac
+}
+
+primary_op() {
+  local action="$1" kind="$2" key="$3" holder
   case " $PRIMARY_KINDS " in *" $kind "*) ;; *) die "kind must be one of: $PRIMARY_KINDS" ;; esac
-  [ "$name" = hub ] || valid_name "$name"
+  [ -n "$key" ] || die "no such holder"
   ensure_dirs
   lock
-  local holder
-  holder="$(awk -F'\t' -v k="$kind" '$1 == k { print $2; exit }' "$PRIMARIES")"
+  holder="$(norm_holder "$(awk -F'\t' -v k="$kind" '$1 == k { print $2; exit }' "$PRIMARIES")")"
   case "$action" in
     claim)
-      if [ -n "$holder" ] && [ "$holder" != "$name" ]; then die "$holder already runs the $kind primary. only one is allowed: release it there first"; fi
-      [ "$name" = hub ] || exists "$name" || die "$name is not paired"
+      if [ -n "$holder" ] && [ "$holder" != "$key" ]; then die "$(holder_name "$holder") already runs the $kind primary. only one is allowed: release it there first"; fi
       ;;
     release)
-      [ -z "$holder" ] || [ "$holder" = "$name" ] || die "$holder holds the $kind primary, not $name"
+      [ -z "$holder" ] || [ "$holder" = "$key" ] || die "$(holder_name "$holder") holds the $kind primary, not $(holder_name "$key")"
       ;;
-    show) printf '%s=%s\n' "$kind" "${holder:-none}"; return 0 ;;
+    show) printf '%s=%s\n' "$kind" "$(holder_name "$holder")"; return 0 ;;
     *) die "usage: primary claim|release|show <kind> <name>" ;;
   esac
   awk -F'\t' -v k="$kind" '$1 != k' "$PRIMARIES" > "$PRIMARIES.tmp"
-  if [ "$action" = claim ]; then printf '%s\t%s\n' "$kind" "$name" >> "$PRIMARIES.tmp"; fi
+  if [ "$action" = claim ]; then printf '%s\t%s\n' "$kind" "$key" >> "$PRIMARIES.tmp"; fi
   mv "$PRIMARIES.tmp" "$PRIMARIES"
   chmod 600 "$PRIMARIES"
-  printf '%s=%s\n' "$kind" "$([ "$action" = claim ] && echo "$name" || echo none)"
+  printf '%s=%s\n' "$kind" "$([ "$action" = claim ] && holder_name "$key" || echo none)"
+}
+
+cmd_primary() {
+  need_root
+  local action="${1:-}" kind="${2:-}" name="${3:-}" key
+  ensure_dirs
+  if [ "$name" = hub ]; then
+    key="$HUB_HOLDER"
+  else
+    valid_known "$name"
+    key="$(field "$name" 3)"
+    [ -n "$key" ] || [ "$action" = show ] || die "$name is not paired"
+    key="${key:-$HUB_HOLDER}"
+  fi
+  primary_op "$action" "$kind" "$key"
 }
 
 hub_env() {
@@ -467,10 +712,10 @@ hub_env() {
 
 service_keys() {
   case "$1" in
-    api) echo "RATE_LIMITS DUMMY_PASSWORD HIDE_TEST_STREAMERS ADMIN_NAMES PUBLIC_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET KICK_CLIENT_ID KICK_CLIENT_SECRET STREAM_KEY_ENC YOUTUBE_ENABLED RELAY_URL RELAY_SECRET RESTREAM_DIRECT TURNSTILE_ENABLED TURNSTILE_SITE_KEY TURNSTILE_SECRET CF_PURGE_TOKEN CF_ZONE_ID GROUPS_PER_OWNER VOICE_SECRET S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY S3_SECRET_KEY S3_PATH_STYLE MODERATION_ENABLED OPENAI_API_KEY" ;;
-    chat) echo "RATE_LIMITS CHAT_PERSIST ADMIN_NAMES HIDE_TEST_STREAMERS" ;;
-    events) echo "RATE_LIMITS ADMIN_NAMES" ;;
-    home) echo "RATE_LIMITS HIDE_TEST_STREAMERS" ;;
+    api) echo "POSTGRES_PASSWORD RATE_LIMITS DUMMY_PASSWORD HIDE_TEST_STREAMERS ADMIN_NAMES PUBLIC_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET KICK_CLIENT_ID KICK_CLIENT_SECRET STREAM_KEY_ENC YOUTUBE_ENABLED RELAY_URL RELAY_SECRET RESTREAM_DIRECT TURNSTILE_ENABLED TURNSTILE_SITE_KEY TURNSTILE_SECRET CF_PURGE_TOKEN CF_ZONE_ID GROUPS_PER_OWNER VOICE_SECRET S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY S3_SECRET_KEY S3_PATH_STYLE MODERATION_ENABLED OPENAI_API_KEY" ;;
+    chat) echo "POSTGRES_PASSWORD RATE_LIMITS CHAT_PERSIST ADMIN_NAMES HIDE_TEST_STREAMERS" ;;
+    events) echo "POSTGRES_PASSWORD RATE_LIMITS ADMIN_NAMES" ;;
+    home) echo "POSTGRES_PASSWORD RATE_LIMITS HIDE_TEST_STREAMERS" ;;
     agent) echo "RATE_LIMITS" ;;
     *) return 1 ;;
   esac
@@ -481,7 +726,7 @@ needs_trust() { case "$1" in api|chat|events|home) return 0 ;; *) return 1 ;; es
 cmd_secrets() {
   need_root
   local name="${1:-}" svc="${2:-}" keys env k
-  valid_name "$name"
+  valid_known "$name"
   ensure_dirs
   exists "$name" || die "$name is not paired"
   if [ "$svc" = database-replica ]; then
@@ -536,10 +781,12 @@ replica_setup() {
     "SELECT pg_reload_conf();" | psql_hub >/dev/null
 }
 
+replica_allowed() { [ "$(field "$1" 4)" = yes ] && [ "$(replica_flag "$1")" = yes ]; }
+
 replica_add() {
-  local name="$1" ip role slot pw trusted
+  local name="$1" ip role slot pw
+  replica_allowed "$name" || die "$name may not hold a database replica. a physical replica copies the whole cluster, every password hash included, so only a trusted node allowed one gets it: slop-fleet-hub replica allow $name"
   ip="$(field "$name" 2)"
-  trusted="$(field "$name" 4)"
   role="$(pg_role "$name")"
   slot="$(pg_slot "$name")"
   has_db || die "no $DB_CONTAINER container on this hub"
@@ -554,7 +801,6 @@ replica_add() {
   {
     printf 'hostssl replication %s %s/32 scram-sha-256\n' "$role" "$ip"
     printf 'host replication all %s/32 reject\n' "$ip"
-    if [ "$trusted" != yes ]; then printf 'host all all %s/32 reject\n' "$ip"; fi
   } | dbx sh -c "cat > $PGDATA_DIR/fleet_hba.d/$name.conf && chown postgres:postgres $PGDATA_DIR/fleet_hba.d/$name.conf"
   printf 'SELECT pg_reload_conf();\n' | psql_hub >/dev/null
   awk -F'\t' -v n="$name" '!($1 == n && $2 == 5432)' "$GRANTS" > "$GRANTS.tmp"
@@ -588,14 +834,35 @@ cmd_replica() {
   ensure_dirs
   case "$action" in
     add)
-      valid_name "$name"
+      valid_known "$name"
       lock
       exists "$name" || die "$name is not paired"
       replica_add "$name" >/dev/null
       printf 'replica=%s\nslot=%s\n' "$name" "$(pg_slot "$name")"
       ;;
+    allow|deny)
+      valid_known "$name"
+      lock
+      exists "$name" || die "$name is not paired"
+      local flag=no
+      if [ "$action" = allow ]; then
+        [ "$(field "$name" 4)" = yes ] || die "$name is not trusted. a replica holds every password hash, so only trusted nodes may have one"
+        flag=yes
+      fi
+      awk -F'\t' -v OFS='\t' -v n="$name" -v r="$flag" '$1 == n { $6 = r } { print }' "$REGISTRY" > "$REGISTRY.tmp"
+      mv "$REGISTRY.tmp" "$REGISTRY"
+      chmod 600 "$REGISTRY"
+      if [ "$flag" = no ]; then
+        replica_remove "$name"
+        awk -F'\t' -v n="$name" '!($1 == n && $2 == 5432)' "$GRANTS" > "$GRANTS.tmp"
+        mv "$GRANTS.tmp" "$GRANTS"
+        chmod 600 "$GRANTS"
+        if iface_up; then firewall; fi
+      fi
+      printf 'replica-allowed=%s\n' "$flag"
+      ;;
     remove)
-      valid_name "$name"
+      valid_known "$name"
       lock
       replica_remove "$name"
       awk -F'\t' -v n="$name" '!($1 == n && $2 == 5432)' "$GRANTS" > "$GRANTS.tmp"
@@ -616,7 +883,7 @@ cmd_replica() {
       has_db || return 0
       printf "SELECT s.slot_name, s.active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), s.restart_lsn)), coalesce(r.state, '-'), coalesce(round(extract(epoch from r.replay_lag)::numeric, 1)::text, '-') FROM pg_replication_slots s LEFT JOIN pg_stat_replication r ON r.pid = s.active_pid WHERE s.slot_name LIKE 'fleet\\_%%';\n" | psql_hub
       ;;
-    *) die "usage: replica add|remove|gc|list [name]" ;;
+    *) die "usage: replica add|remove|allow|deny|gc|list [name]" ;;
   esac
 }
 
@@ -630,12 +897,16 @@ main() {
   [ $# -gt 0 ] && shift
   case "$cmd" in
     init) cmd_init "$@" ;;
+    invite) cmd_invite "$@" ;;
+    uninvite) cmd_uninvite "$@" ;;
+    join) cmd_join "$@" ;;
+    as-node) cmd_as_node "$@" ;;
     add) cmd_add "$@" ;;
     remove|revoke) cmd_remove "$@" ;;
     reclaim) cmd_reclaim "$@" ;;
     rotate) cmd_rotate "$@" ;;
-    grant) cmd_grant "${1:-}" "${2:-}" yes ;;
-    ungrant) cmd_grant "${1:-}" "${2:-}" no ;;
+    grant) need_root; refuse_grant "${2:-}" ;;
+    ungrant) cmd_ungrant "$@" ;;
     list) cmd_list "$@" ;;
     info) need_root; cmd_info ;;
     check-monitor) cmd_check_monitor ;;

@@ -3,8 +3,8 @@ services:
     ports: !override
       - "${NODE_IP:?}:4000:4000"
     environment:
-      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
-      DEBUG_DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/debug
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
+      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/debug
       REDIS_URL: redis://${HUB_IP:?}:6379/0
       VIDEO_URL: http://${HUB_IP:?}:7880
       ENV_NAME: ${NODE_NAME:?}
@@ -16,7 +16,7 @@ services:
     ports: !override
       - "${NODE_IP:?}:4100:4100"
     environment:
-      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
     depends_on: !reset {}
 
@@ -24,7 +24,7 @@ services:
     ports: !override
       - "${NODE_IP:?}:4101:4100"
     environment:
-      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
     depends_on: !reset {}
 
@@ -32,7 +32,7 @@ services:
     ports: !override
       - "${NODE_IP:?}:4102:4100"
     environment:
-      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
       VIDEO_URL: http://${HUB_IP:?}:7880
     depends_on: !reset {}
@@ -40,7 +40,12 @@ services:
   agent:
     ports: !override
       - "${NODE_IP:?}:4300:4300"
+    networks: [default, agent-dock]
+    volumes: !override
+      - /proc:/host/proc:ro
+      - agent-disk:/disk:ro
     environment:
+      DOCKER_SOCKET: tcp://agent-docker:2375
       OPS_TOKEN: ${NODE_OPS_TOKEN:?}
       TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300
       HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health
@@ -93,6 +98,82 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+  agent-docker:
+    image: haproxy:2.9-alpine
+    container_name: agent-docker
+    restart: unless-stopped
+    user: "0:0"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    tmpfs: [/run, /tmp]
+    networks: [agent-dock]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./fleet/agent-docker.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  ctl-docker:
+    image: haproxy:2.9-alpine
+    container_name: ctl-docker
+    restart: unless-stopped
+    user: "0:0"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    tmpfs: [/run, /tmp]
+    networks: [ctl-dock]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./fleet/ctl-docker.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  node-ctl:
+    image: ${IMAGES:-}stream-api:${TAG:-latest}
+    container_name: node-ctl
+    restart: unless-stopped
+    command: ["node-ctl"]
+    user: "0:0"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    networks: [ctl-pub, ctl-dock]
+    ports:
+      - "${NODE_IP:?}:4301:4301"
+    environment:
+      PORT: "4301"
+      DOCKER_HOST: tcp://ctl-docker:2375
+      NODE_SECRET_FILE: /run/node_secret
+      HUB_IP: ${HUB_IP:?}
+      CTL_CHECK_SOURCE: ${CTL_CHECK_SOURCE:-1}
+      COMPOSE_PROJECT: stream
+      RUST_LOG: info
+    volumes:
+      - ${NODE_DIR:-/etc/slop-node}/node_secret:/run/node_secret:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  agent-dock:
+    internal: true
+  ctl-dock:
+    internal: true
+  ctl-pub:
 
 volumes:
   replica-data:

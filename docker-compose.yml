@@ -87,8 +87,8 @@ services:
     logging: *default-logging
     environment:
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:stream@database:5432/stream
-      DEBUG_DATABASE_URL: postgres://stream:stream@database:5432/debug
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/debug
       REDIS_URL: redis://redis:6379/0
       VIDEO_URL: http://video:7880
       PORT: "4000"
@@ -147,7 +147,7 @@ services:
     command: ["chat"]
     environment:
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:stream@database:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       REDIS_URL: redis://redis:6379/0
       PORT: "4100"
       CHAT_PERSIST: ${CHAT_PERSIST:-}
@@ -178,7 +178,7 @@ services:
     command: ["events"]
     environment:
       RATE_LIMITS: ${RATE_LIMITS:-}
-      DATABASE_URL: postgres://stream:stream@database:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       REDIS_URL: redis://redis:6379/0
       PORT: "4100"
       ADMIN_NAMES: ${ADMIN_NAMES:-}
@@ -208,7 +208,7 @@ services:
     environment:
       RATE_LIMITS: ${RATE_LIMITS:-}
       HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
-      DATABASE_URL: postgres://stream:stream@database:5432/stream
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       REDIS_URL: redis://redis:6379/0
       VIDEO_URL: http://video:7880
       PORT: "4100"
@@ -267,7 +267,7 @@ services:
     logging: *default-logging
     environment:
       POSTGRES_USER: stream
-      POSTGRES_PASSWORD: stream
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: stream
     volumes:
       - database-data:/var/lib/postgresql/data

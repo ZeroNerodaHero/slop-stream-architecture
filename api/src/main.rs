@@ -18,7 +18,9 @@ mod emotes;
 mod events;
 mod fault_log;
 mod fleet;
+mod fleet_gate;
 mod fleet_sign;
+mod fleet_ui;
 mod follows;
 mod group_mod;
 mod groups;
@@ -28,6 +30,7 @@ mod janny;
 mod media;
 mod mentions;
 mod multichat;
+mod node_ctl;
 mod schema;
 mod models;
 mod moderate;
@@ -961,6 +964,20 @@ async fn main() {
         return;
     }
 
+    if env::args().nth(1).as_deref() == Some("fleet-totp") {
+        let name = env::args().nth(2).unwrap_or_default();
+        if let Err(e) = fleet::totp_setup(&name).await {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("node-ctl") {
+        node_ctl::run().await.expect("node-ctl");
+        return;
+    }
+
     if env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = env::args().skip(2).collect();
         if let Err(e) = models::upload(&args).await {
@@ -970,8 +987,10 @@ async fn main() {
         return;
     }
 
-    let database_url = env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://stream:stream@database:5432/stream".into());
+    let Ok(database_url) = env::var("DATABASE_URL") else {
+        log::error!("DATABASE_URL is not set");
+        std::process::exit(1);
+    };
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://redis:6379/0".into());
     let video_url = env::var("VIDEO_URL").unwrap_or_else(|_| "http://video:7880".into());
     let port = env::var("PORT")
@@ -1028,11 +1047,13 @@ async fn main() {
         .build()
         .expect("http client");
 
-    let debug_url = env::var("DEBUG_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://stream:stream@database:5432/debug".into());
-    let debug = debug::connect(&db, &debug_url).await;
-    if let Some(pool) = &debug {
-        debug::housekeeping(db.clone(), pool.clone(), debug_url.clone());
+    let debug_url = env::var("DEBUG_DATABASE_URL").ok();
+    let debug = match &debug_url {
+        Some(url) => debug::connect(&db, url).await,
+        None => None,
+    };
+    if let (Some(pool), Some(url)) = (&debug, &debug_url) {
+        debug::housekeeping(db.clone(), pool.clone(), url.clone());
     }
     let admin_names: Vec<String> = env::var("ADMIN_NAMES")
         .unwrap_or_default()

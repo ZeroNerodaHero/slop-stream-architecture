@@ -570,15 +570,27 @@ fn read_host(cfg: &Config, info: &DockerInfo, prev: Option<&HostRaw>, problems: 
                 };
                 h.disk.push(Disk { mount, used, total, avail });
             }
-            None => problems.push(format!("cannot statvfs {}", path.display())),
+            None => match disk_usage(std::path::Path::new("/")).filter(|_| path.as_os_str() != "/") {
+                Some((used, total, avail)) => {
+                    problems.push(format!("cannot statvfs {}, showing / (this container's disk) instead", path.display()));
+                    h.disk.push(Disk { mount: "/".into(), used, total, avail });
+                }
+                None => problems.push(format!("cannot statvfs {}", path.display())),
+            },
         }
     }
 
-    let iface = cfg.iface.clone().or_else(|| read("1/net/route").as_deref().and_then(default_iface));
-    let net = iface.and_then(|i| {
-        let dev = read("1/net/dev")?;
-        parse_net_dev(&dev, &i).map(|(rx, tx)| (i, rx, tx))
+    let net = host_net(cfg.iface.clone(), read("1/net/route"), read("1/net/dev")).or_else(|| {
+        let own = |rel: &str| std::fs::read_to_string(std::path::Path::new("/proc/self/net").join(rel)).ok();
+        let found = host_net(cfg.iface.clone(), own("route"), own("dev"));
+        if found.is_some() && cfg.proc_dir != std::path::Path::new("/proc") {
+            problems.push(format!("cannot read the host's network from {}, showing this container's own", cfg.proc_dir.join("1/net").display()));
+        }
+        found
     });
+    if net.is_none() {
+        problems.push("cannot read network counters".into());
+    }
     if let Some((iface, rx, tx)) = &net {
         let (rx_bps, tx_bps) = match prev.and_then(|p| p.net.as_ref()) {
             Some((pi, prx, ptx)) if pi == iface => (rate(*prx, *rx, secs).map(|b| b * 8.0), rate(*ptx, *tx, secs).map(|b| b * 8.0)),
@@ -595,6 +607,14 @@ fn read_host(cfg: &Config, info: &DockerInfo, prev: Option<&HostRaw>, problems: 
     h.pressure = Pressure { cpu: stall(0), memory: stall(1), io: stall(2) };
 
     (h, HostRaw { at: now, cpu, net, psi })
+}
+
+fn host_net(iface: Option<String>, route: Option<String>, dev: Option<String>) -> Option<(String, u64, u64)> {
+    let dev = dev?;
+    let iface = iface.or_else(|| route.as_deref().and_then(default_iface)).or_else(|| {
+        dev.lines().skip(2).filter_map(|l| l.split(':').next()).map(str::trim).find(|i| !i.is_empty() && *i != "lo").map(str::to_owned)
+    })?;
+    parse_net_dev(&dev, &iface).map(|(rx, tx)| (iface, rx, tx))
 }
 
 fn dechunk(mut body: &[u8]) -> Result<Vec<u8>, String> {
@@ -635,7 +655,7 @@ fn parse_http(buf: &[u8]) -> Result<Value, String> {
 
 async fn docker_get(socket: &str, path: &str) -> Result<Value, String> {
     let talk = async {
-        let mut s = tokio::net::UnixStream::connect(socket).await.map_err(|e| format!("{socket}: {e}"))?;
+        let mut s = crate::unix_http::connect(socket).await?;
         s.write_all(format!("GET {path} HTTP/1.0\r\nHost: docker\r\n\r\n").as_bytes()).await.map_err(|e| e.to_string())?;
         let mut buf = Vec::new();
         (&mut s).take(DOCKER_MAX_BYTES).read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
@@ -961,6 +981,17 @@ pub async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_counters_fall_back_to_the_first_real_interface() {
+        let dev = "Inter-|   Receive\n face |bytes\n    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n  eth0: 5000 10 0 0 0 0 0 0 7000 12 0 0 0 0 0 0\n";
+        let route = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\neth0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\n";
+        assert_eq!(host_net(None, Some(route.into()), Some(dev.into())), Some(("eth0".into(), 5000, 7000)));
+        assert_eq!(host_net(None, None, Some(dev.into())), Some(("eth0".into(), 5000, 7000)));
+        assert_eq!(host_net(Some("lo".into()), None, Some(dev.into())), Some(("lo".into(), 100, 100)));
+        assert_eq!(host_net(Some("wg9".into()), None, Some(dev.into())), None);
+        assert_eq!(host_net(None, Some(route.into()), None), None);
+    }
 
     const STAT: &str = "cpu  100 0 50 800 20 0 10 20 0 0\ncpu0 50 0 25 400 10 0 5 10 0 0\ncpu1 50 0 25 400 10 0 5 10 0 0\nintr 1\n";
 

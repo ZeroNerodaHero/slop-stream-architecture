@@ -1,6 +1,6 @@
 # fleet: pairing home machines to the hub
 
-partly built. this is v2 of the fleet spec (2026-11-30), with the stats, security and red team reviews folded in. where reviews overlapped or disagreed, the safer option won.
+built. this is v2 of the fleet spec (2026-11-30), with the stats, security and red team reviews folded in, plus red team's sandbox findings F13 to F16 on the built code. where reviews overlapped or disagreed, the safer option won.
 
 ## what is built
 
@@ -10,25 +10,42 @@ partly built. this is v2 of the fleet spec (2026-11-30), with the stats, securit
 | 2. node manager (`scripts/node.sh`, `fleet/node.yml`, `fleet/hub.yml`) | built, PR (b) |
 | 3. routing and health (`api fleet`, `api/src/fleet.rs`) | built, PR (c) |
 | 4. read replicas (`database-replica`, `redis-replica`, `api/src/replica.rs`) | built, PR (d) |
-| 5, 6. fleet, node-ctl, stats | a plan, PR (e) |
+| 5, 6. fleet UI and admin login, node-ctl, socket proxies, audit log, stats targets | built, PR (e) |
 
-`test/fleet/pair-test.sh` runs a hub and two nodes in containers (WireGuard needs `NET_ADMIN`) and checks pairing, isolation, bad input, parallel pairing, unpair and revoke: `ENGINE="sudo podman" ./test/fleet/pair-test.sh` or `ENGINE=docker ./test/fleet/pair-test.sh`. it never touches a real VM. `test/fleet/fleet-test.sh` (routing) and `test/fleet/replica-test.sh` (replicas) do the same for their parts.
+every part has a container test under `test/fleet/` that never touches a real VM. run them with `ENGINE="sudo podman"` or `ENGINE=docker`; the api ones need `cargo build -p api` first.
+
+| test | checks |
+| --- | --- |
+| `pair-test.sh` | invite and join, isolation, bad input, reserved names, parallel joins, the one-primary lock, unpair, revoke and bans, that a node has no login on the hub |
+| `fleet-test.sh` | routing: signing, health, Caddy upstreams |
+| `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
+| `ctl-test.sh` | node-ctl and both socket proxies (`DOCKER_SOCK=` a podman or docker socket) |
+| `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets`, the audit log |
+| `dbpass-test.sh` | `deploy.sh` making and migrating the database password |
 
 ## try it
 
+on your own computer, the one that can already reach the VM with gcloud or ssh:
+
 ```
-git clone https://github.com/ZeroNerodaHero/slop-stream-architecture.git
-cd slop-stream-architecture
-./scripts/pair.sh                 # pick the project and VM; it asks before the one firewall rule
-./scripts/pair.sh --list          # who is paired
-./scripts/pair.sh --unpair        # leave
+./scripts/pair.sh --invite pc1              # sets the hub up if needed, asks before the one firewall rule, prints a token
+./scripts/pair.sh --invite pc2 --trusted    # pc2 may run api (it gets the database write password)
+./scripts/pair.sh --list                    # who is paired
+./scripts/pair.sh --revoke pc1              # a dead or stolen machine
 ```
 
-on the hub, for a dead or stolen machine: `sudo slop-fleet-hub revoke <name>`. `sudo slop-fleet-hub --help` lists the rest.
+on the new machine, after cloning:
+
+```
+./scripts/pair.sh --join <token>            # joins, then opens the node manager
+./scripts/pair.sh --unpair                  # leave
+```
+
+the token works once, for 60 minutes (`--ttl`). on the hub, `sudo slop-fleet-hub --help` lists the rest.
 
 ## the idea in one paragraph
 
-The GCP VM stays the public front door and the only primary for data. Physical machines (home PCs, old mini PCs) join it over WireGuard and run the services Billy picks. Machines come and go. The VM is called the **hub**, every other machine a **node**. Nothing about the hub is GCP specific except the one firewall rule `pair.sh` creates, so moving to Linode later means "open one UDP port there instead".
+The GCP VM stays the public front door and the only primary for data. Physical machines (home PCs, old mini PCs) join it over WireGuard with a one-time token Billy makes, and run the services he picks. Machines come and go, and a machine never gets a login on the VM. The VM is called the **hub**, every other machine a **node**. Nothing about the hub is GCP specific except the one firewall rule `pair.sh` creates, so moving to Linode later means "open one UDP port there instead".
 
 ## words
 
@@ -39,7 +56,8 @@ The GCP VM stays the public front door and the only primary for data. Physical m
 | registry | `/etc/slop-fleet/registry.tsv` on the hub: one line per node. |
 | node secret | a random 32 byte key made on the hub at pair time, one per node. Signs every request between fleet and that node. |
 | node ops token | a random token made at pair time, one per node. The monitor uses it to read that node's stats. |
-| trusted node | a node Billy marked trusted at pair time. Only trusted nodes may run `api` or anything holding write credentials. |
+| trusted node | a node Billy marked trusted at invite time. Only trusted nodes may run `api` or anything holding write credentials. |
+| join token | a one-time token from `pair.sh --invite`: the hub's address, its pinned ssh host key and a throwaway ssh key that can only run `slop-fleet-hub join`. |
 
 ## security rules (apply to every PR)
 
@@ -47,33 +65,40 @@ The GCP VM stays the public front door and the only primary for data. Physical m
 2. **Nothing new is public.** The only new internet-facing thing is the WireGuard UDP port (51820). fleet, stats agents, node-ctl, replication and Caddy admin listen on the WireGuard address or localhost, never `0.0.0.0`, never behind the public Caddy.
 3. **Hub ports open to WireGuard peers** (DOCKER-USER chain on the hub, everything else from `wg0` is dropped):
    - `4400/tcp` fleet, every node.
-   - `5432/tcp` postgres, only nodes with a replica grant or trusted nodes.
+   - `5432/tcp` postgres, trusted nodes only. `slop-fleet-hub grant` is gone, so there is no way to open it to an untrusted node by hand.
    - `6379/tcp` redis, `7880/tcp` video, `8333/tcp` s3: trusted nodes only (redis has no per-user source limits, so reaching it means full access).
 4. **Keys are made on the node.** `pair.sh` runs `wg genkey` on the node. Only the public key travels to the hub. WireGuard configs are `0600 root`.
-5. **The hub checks what it writes.** Public keys must match `^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$`; names must match `^[a-z0-9][a-z0-9-]{0,30}$`. Anything else is refused before it touches `wg0.conf` or the registry.
+5. **The hub checks what it writes.** Public keys must match `^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$`; names must match `^[a-z0-9][a-z0-9-]{0,30}$` and not be one of `hub all none root admin fleet localhost primary self`. Anything else is refused before it touches `wg0.conf` or the registry.
 6. **One writer at a time.** All registry and `wg0` edits happen in `slop-fleet-hub` under `flock /etc/slop-fleet/registry.lock`, so two machines pairing at once can't get the same address.
-7. **The gcloud login stays on the machine you run `pair.sh` from.** Nodes never get a gcloud token. Nothing on the hub calls gcloud.
+7. **Nodes get no login on the hub.** gcloud and admin ssh stay on Billy's own computer (`pair.sh --invite`). A node only ever has an ssh key for the `slop-fleet` user on the hub, and that key is forced to one command (see 1). Nothing on the hub calls gcloud.
 8. **Never copy `.env`.** A node gets only the secrets for the services it runs (see "secrets").
 9. **Installs come from distro packages** (`apt-get install wireguard-tools docker.io docker-compose-v2`, or Homebrew on macOS). No `curl | sh`.
-10. **Unpair is immediate.** `pair.sh --unpair` (from the node) and `slop-fleet-hub revoke <name>` (from the hub, for a dead or stolen machine) both: remove the peer live (`wg set wg0 peer <pub> remove`) and from `wg0.conf`, delete the registry line, delete the node secret and ops token, drop its firewall grants, drop its replication slot and pg_hba lines, and drop its fleet registrations. The freed address goes to a `revoked` list and is never handed out again until `slop-fleet-hub reclaim <ip>` is run on purpose.
+10. **Unpair is immediate.** `pair.sh --unpair` (from the node) and `slop-fleet-hub revoke <name>` (from the hub, for a dead or stolen machine) both: remove the peer live (`wg set wg0 peer <pub> remove`) and from `wg0.conf`, delete the registry line, delete the node secret and ops token, delete its ssh key and any unused invite for that name, drop its firewall grants, drop its replication slot and pg_hba lines, and drop its fleet registrations. Both also ban the node's WireGuard and ssh keys, so those keys can't come back even with a fresh invite; a re-join makes new ones. The freed address goes to a `revoked` list and is never handed out again until `slop-fleet-hub reclaim <ip>` is run on purpose.
 11. **Rotation.** `pair.sh --rotate` on the node (or `slop-fleet-hub rotate <name>` on the hub) makes a new node secret and ops token; `node.sh --refresh-secrets` then restarts the node's services with them. Nodes should re-pair (new WireGuard key) every 180 days; `pair.sh --list` flags nodes older than that.
 
 ## 1. `scripts/pair.sh` (PR a)
 
-Run on the new machine right after cloning.
+Two halves: Billy invites from his own computer, the new machine joins with the token.
 
+**Invite** (`pair.sh --invite <name> [--trusted] [--replica] [--ttl minutes]`, on a computer with gcloud or ssh to the VM):
+1. Uses the gcloud already logged in there (a numbered menu of projects and VMs), or `--ssh user@host` for any other Linux box.
+2. Copies `scripts/fleet/hub.sh` to `/usr/local/sbin/slop-fleet-hub` and runs `slop-fleet-hub init --endpoint <public address>` once: installs `wireguard-tools`, makes the hub key, writes `wg0.conf` (address `10.66.0.1/24`, port 51820), enables `wg-quick@wg0`, adds the forward-drop rule, the DOCKER-USER rules and NAT for the monitor (below), and sets up the `slop-fleet` user (no password, no shell login, `authorized_keys` owned by root) with one sudoers line that lets it run `slop-fleet-hub join` and `slop-fleet-hub as-node` and nothing else. Idempotent.
+3. The firewall rule is the one GCP change: `gcloud compute firewall-rules create slop-fleet-wg --allow udp:51820 --target-tags slop-fleet-wg` and the tag on the VM. `pair.sh` asks before creating it and skips it if it exists.
+4. Runs `slop-fleet-hub invite <name>`: makes a throwaway ssh key, adds it to `slop-fleet` as `restrict,command="sudo -n slop-fleet-hub join <id>"` (no shell, no port forwarding, no agent), and prints the token: the hub endpoint, the hub's ssh host key, and that key. `--replica` needs `--trusted`.
+
+**Join** (`pair.sh --join <token>`, on the new machine right after cloning):
 1. Checks for `wg`, `docker`, `docker compose`. Missing ones are installed from distro packages (Debian/Ubuntu `apt-get`; macOS `brew install wireguard-tools` plus Docker Desktop, which it asks you to install yourself).
-2. Uses the gcloud already logged in on this machine (`gcloud auth login` only if there is no account). Lists projects and VMs in a numbered menu.
-3. Makes the WireGuard key pair locally.
-4. Over `gcloud compute ssh`, copies `scripts/fleet/hub.sh` to `/usr/local/sbin/slop-fleet-hub` and runs:
-   - `slop-fleet-hub init` once: installs `wireguard-tools`, makes the hub key, writes `wg0.conf` (address `10.66.0.1/24`, port 51820), enables `wg-quick@wg0`, adds the forward-drop rule, the DOCKER-USER rules and NAT for the monitor (below). Idempotent.
-   - `slop-fleet-hub add <name> <pubkey> [--trusted]` under the lock: validates, picks the next free address, adds the peer live and to `wg0.conf`, writes the registry line, makes the node secret and ops token, prints `ip`, hub public key, endpoint, node secret, ops token on stdout (the ssh channel is encrypted).
-5. The firewall rule is the one GCP change: `gcloud compute firewall-rules create slop-fleet-wg --allow udp:51820 --target-tags slop-fleet-wg` and the tag on the VM. `pair.sh` asks before creating it and skips it if it exists.
-6. Writes `/etc/wireguard/wg-slop.conf` on the node (`PersistentKeepalive = 25`, `AllowedIPs = 10.66.0.1/32` only, so the node never sends anything else into the tunnel), brings it up, and stores the node secret and ops token in `/etc/slop-node/` (`0700` dir, `0600` files).
-7. Adds node-side firewall: published ports on the node's WireGuard address accept only `10.66.0.1` (DOCKER-USER `-m conntrack --ctorigdst <node ip> ! -s 10.66.0.1 -j DROP`).
-8. Opens the node manager.
+2. Makes the WireGuard key pair and a new ssh key locally. Only the public keys leave the machine.
+3. Connects to `slop-fleet@hub` with the throwaway key, checking the pinned host key. The forced command (`join <id>`) uses up the invite first, checks it hasn't expired, that the name and keys aren't banned, then under the lock validates, picks the next free address, adds the peer live and to `wg0.conf`, writes the registry line, makes the node secret and ops token, and swaps the throwaway key for the node's own ssh key, forced to `sudo -n slop-fleet-hub as-node <name>`. It prints `ip`, hub public key, node secret and ops token.
+4. Writes `/etc/wireguard/wg-slop.conf` on the node (`PersistentKeepalive = 25`, `AllowedIPs = 10.66.0.1/32` only, so the node never sends anything else into the tunnel), brings it up, and stores the node secret, ops token, its ssh key and the hub's host key in `/etc/slop-node/` (`0700` dir, `0600` files).
+5. Adds node-side firewall: published ports on the node's WireGuard address accept only `10.66.0.1` (DOCKER-USER `-m conntrack --ctorigdst <node ip> ! -s 10.66.0.1 -j DROP`).
+6. Opens the node manager.
 
-Extras: `pair.sh --list` (machines, address, last handshake, age, services, health, and whether the hub's monitor can reach each node), `pair.sh --unpair`, `pair.sh --dry-run` (prints every remote command instead of running it).
+**Afterwards** the node talks to the hub only through `as-node <name>`, which reads one line and does one of: `secrets <service>`, `rotate`, `primary claim|release|show <kind>`, `unpair`, `whoami`. The name comes from the key, not from the node, so a node can't act as another. That is what `pair.sh --fetch-secrets`, `--rotate`, `--primary` and `--unpair` use.
+
+On GCP with OS Login on, the VM may ignore `authorized_keys` for local users. If `--join` can't log in, turn OS Login off for that VM or set `slop-fleet`'s keys another way; the forced commands are the same either way.
+
+Extras: `pair.sh --list` (machines, address, last handshake, age, services, health, and whether the hub's monitor can reach each node), `pair.sh --dry-run` (prints every remote command instead of running it), `slop-fleet-hub uninvite <name>` (throw away an unused token).
 
 Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the hub through `wg0` with a docker source address the node would drop, so `init` adds `iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE`. `--list` checks it with a request from inside the monitor container.
 
@@ -84,7 +109,7 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - Groups: stateless (`api`, `chat`, `events`, `home`), stats (`agent`, always on), replicas (`database-replica`, `redis-replica`, added in PR d), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
 - `frontend` stays on the hub: the hub's Caddy is the only front door. Video (`video`, `voice`, `dummy`, the restream `relay`) stays on the hub too for now (see 3, video).
 - The stateless services hold the database write password, so they are greyed out on untrusted nodes, and so is `redis-replica`.
-- `--allow-primary` asks the hub to hand over the lock (`slop-fleet-hub primary claim <kind> <node>`). The hub holds all three at first, so a node only gets one after `sudo slop-fleet-hub primary release <kind> hub` on the hub. Two holders are impossible: the lock lives on the hub under the registry lock, not in the menu.
+- `--allow-primary` asks the hub to hand over the lock (`slop-fleet-hub primary claim <kind> <node>`). The hub holds all three at first, so a node only gets one after `sudo slop-fleet-hub primary release <kind> hub` on the hub. Two holders are impossible: the lock lives on the hub under the registry lock, not in the menu. It is keyed on the holder's WireGuard public key (`@hub` for the hub), not its name, so a node can't take or release the hub's lock by being called `hub`, and a re-paired machine with an old name doesn't inherit a lock.
 - Choices are saved in `/etc/slop-node/node.env` (`NODE_SERVICES`). Secrets live next to it in `/etc/slop-node/secrets/<service>.env`, never in it.
 - Applies with `docker compose -p stream -f docker-compose.yml -f fleet/node.yml up -d --no-deps <services>` and stops the ones you unticked. `fleet/node.yml` points services at the hub (`database`, `redis`, `video` at `10.66.0.1`) and binds every published port to the node's WireGuard address (`!override`, so nothing is published on `0.0.0.0`): api 4000, chat 4100, events 4101, home 4102, agent 4300. The normal `docker-compose.yml` is unchanged, so `deploy.sh` on the VM behaves exactly as before.
 - `fleet/hub.yml` is the hub's side: it publishes postgres 5432, redis 6379, video 7880 and s3 8333 on `10.66.0.1` only. Use it on the hub with `docker compose -f docker-compose.yml -f fleet/hub.yml up -d database redis video s3`. `slop-fleet-hub init` sets `net.ipv4.ip_nonlocal_bind=1` and orders docker after `wg-quick@wg0`, so those ports can't stop the database from starting after a reboot.
@@ -112,11 +137,13 @@ On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `de
 
 ## 4. read replicas (PR d)
 
-Turn it on: on a node, `./scripts/node.sh` and tick `database-replica` (any node) or `redis-replica` (trusted only). `node.sh` fetches the replica login over ssh, the hub opens 5432 to that node, and the container copies the database once and then streams. If the same node also runs `api`, that api starts reading public profiles from it. `sudo slop-fleet-hub replica list` on the hub shows each replica's slot, whether it is connected, how much WAL it holds back and its lag.
+Replicas are for trusted nodes only, and only ones Billy allowed one: `pair.sh --invite <name> --trusted --replica`, or `sudo slop-fleet-hub replica allow <name>` on the hub for a trusted node already paired (`replica deny` takes it back and drops the replica). A physical replica is a full copy of the database, including `pg_authid` and every account's argon2 hash, so anyone with the node's disk can try to crack them offline. `replica add` refuses any other node. A future option for untrusted nodes is logical replication of just the public tables (a publication without accounts or sessions); it is not built.
+
+Turn it on: on an allowed node, `./scripts/node.sh` and tick `database-replica` or `redis-replica` (trusted only). `node.sh` fetches the replica login over ssh, the hub opens 5432 to that node, and the container copies the database once and then streams. If the same node also runs `api`, that api starts reading public profiles from it. `sudo slop-fleet-hub replica list` on the hub shows each replica's slot, whether it is connected, how much WAL it holds back and its lag.
 
 Postgres, on the hub (`slop-fleet-hub replica add|remove|gc|list`, also run by `secrets <node> database-replica` and by `remove`/`revoke`):
 - A `replicator_<node>` role per node with `REPLICATION` only (not superuser), its own random password stored `0600` in `/etc/slop-fleet/nodes/<node>/replica_password`.
-- `pg_hba`: `include_dir fleet_hba.d` at the top of the hub's `pg_hba.conf`, one file per node with `hostssl replication replicator_<node> <ip>/32 scram-sha-256`, a reject line for any other replication login from that address, and for untrusted nodes a reject line for every normal login too. So an untrusted replica node can stream WAL but can't log in as the app user, even though 5432 is open to it.
+- `pg_hba`: `include_dir fleet_hba.d` at the top of the hub's `pg_hba.conf`, one file per node with `hostssl replication replicator_<node> <ip>/32 scram-sha-256` and a reject line for any other replication login from that address.
 - TLS: `slop-fleet-hub` makes a self-signed cert inside the database volume the first time and turns `ssl` on. The node connects with `sslmode=require` (encrypted, not pinned; WireGuard already authenticates both ends). Plain-text replication is refused.
 - One physical slot `fleet_<node>` per node, `max_slot_wal_keep_size = 1GB` (the VM's disk is at 76%). The slot is dropped on unpair/revoke, and by `slop-fleet-hub replica gc` (cron, every 15 min) once it has been unused for 6 h. `pg_basebackup` is rate-limited (`--max-rate=20M`) so a copy can't saturate the VM link.
 - After a slot was dropped, the node's copy is too old to catch up: untick `database-replica`, run `docker volume rm stream_replica-data` on the node, tick it again.
@@ -132,28 +159,29 @@ The api (`api/src/replica.rs`):
 Redis:
 - `redis-replica` is opt-in, trusted nodes only (redis has no per-user limits), no persistence, read-only. Fetching its secrets sets `repl-backlog-size 64mb` on the hub so a flaky link doesn't force full resyncs (lost on a hub redis restart; fetch again). Nothing reads from it yet: it is a warm copy. Rate limits, presence, `relay:*` and pub/sub must never read from a replica.
 
-`test/fleet/replica-test.sh` runs a hub postgres and a node replica in containers, using the real `slop-fleet-hub` and the real `database-replica` command from `fleet/node.yml`, and checks: role rights, slot, TLS, streaming, read-only, the api's own health and read-your-writes queries, that an untrusted node can't log in as the app user or replicate as it, that plain-text replication is refused, and that remove drops the slot, role, grant and pg_hba file. `ENGINE="sudo podman" ./test/fleet/replica-test.sh`.
+`test/fleet/replica-test.sh` runs a hub postgres and a node replica in containers, using the real `slop-fleet-hub` and the real `database-replica` command from `fleet/node.yml`, and checks: role rights, slot, TLS, streaming, read-only, the api's own health and read-your-writes queries, that an untrusted or not-allowed node gets no replica, that the old `stream`/`stream` login is gone, that plain-text replication is refused, and that remove drops the slot, role, grant and pg_hba file. `ENGINE="sudo podman" ./test/fleet/replica-test.sh`.
 
 ## 5. fleet, node-agent and node-ctl (PR e)
 
 **fleet** runs on the hub (`api fleet`, same image as the api), bound to `10.66.0.1:4400` only.
 - Owns: services each node runs, health state, Caddy pushes, room pins, the primary lock, the stats target list, the shell audit log. Reads the registry file read-only; only `slop-fleet-hub` writes it.
-- Node states: `online`, `offline-expected` (Billy switched it off with `pair.sh --off` or the UI), `unreachable`.
+- Node states: `online`, `offline-expected` (Billy switched it off with `node.sh --stop-all`), `unreachable`.
 
 **node-agent** is two containers on every node:
-- `agent`: the existing stats agent (same image, `command: ["agent"]`, port 4300, `/health` and `/api/metrics`, bearer token = that node's ops token). Read only, `GET` only. Published on the node's WireGuard address only. It talks to Docker through a read-only `docker-socket-proxy` (`CONTAINERS=1`, everything else `0`), not the raw socket: a `:ro` mount does not make the socket read-only.
+- `agent`: the existing stats agent (same image, `command: ["agent"]`, port 4300, `/health` and `/api/metrics`, bearer token = that node's ops token). Read only, `GET` only. Published on the node's WireGuard address only. It talks to Docker through `agent-docker`, a small haproxy (`fleet/agent-docker.cfg`) that passes only `GET` on `/_ping`, `/version`, `/containers/json` and `/containers/<id>/json|stats`, not the raw socket: a `:ro` mount does not make the socket read-only. If the host's disk or network numbers can't be read, the agent falls back to `/` and its own network view and says why in `problems`.
 - `node-ctl`: web shell and start/stop/restart. Port 4301 on the node's WireGuard address only, plus the node firewall rule so it accepts only `10.66.0.1`. Every request must carry `x-fleet-ts`, `x-fleet-nonce` and `x-fleet-sig = hex(HMAC-SHA256(node secret, method \n path \n ts \n nonce \n sha256(body)))`. Requests older than 30 s, or with a nonce seen in the last 60 s, are refused. The source IP is a second check, never the only one.
-- node-ctl talks to Docker through its own `docker-socket-proxy` that allows only `CONTAINERS`, `EXEC` and `POST`. node-ctl itself further allows only: list, start, stop, restart, exec create/start/resize, and only on containers whose `com.docker.compose.project` label is `stream`. No create, run, image pull, privileged, or bind mounts. Exec runs `/bin/sh` as the container's own user.
-- Both containers: `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root where the image allows.
+- node-ctl talks to Docker through its own haproxy, `ctl-docker` (`fleet/ctl-docker.cfg`), that allows only container list and inspect, start/stop/restart, and exec create/start/resize/inspect. node-ctl itself further allows only: list, start, stop, restart, exec create/start/resize, and only on containers whose `com.docker.compose.project` label is `stream`. No create, run, image pull, privileged, or bind mounts. Exec runs `/bin/sh` as the container's own user.
+- Both containers and both proxies: `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root where the image allows (the proxies run as root to open the socket).
+- What is left: exec runs a shell in a `stream` container, so whoever gets node-ctl's secret and the WireGuard address can run commands in that node's app containers. The proxies stop it from reaching the host (no create, no new mounts; node-ctl builds the exec request itself, never privileged). On macOS (Docker Desktop) the source address check doesn't work, so set `CTL_CHECK_SOURCE=0` there and rely on the signature.
 
 **Admin login** (fleet UI):
 - Reuses the api's account code: the name must be in `ADMIN_NAMES`, the password is checked against the same argon2id hash as the site login.
-- TOTP 2FA is required for the shell and for start/stop/restart (`api fleet-totp <name>` on the hub prints the setup link once).
-- Session cookie `HttpOnly; Secure; SameSite=Strict`, 30 min idle timeout, 12 h max. CSRF token on every state-changing request. Login is rate-limited: 5 tries per 15 minutes per name and per address, then a 15 minute lockout.
+- TOTP 2FA is required to log in at all (`docker compose exec fleet api fleet-totp <name>` on the hub prints the setup link; each code works once).
+- Session cookie `HttpOnly; SameSite=Strict`, 30 min idle timeout, 12 h max. It isn't `Secure` because fleet is plain http on the WireGuard address; the tunnel is the encryption. Sessions live in fleet's memory, so restarting fleet logs everyone out. CSRF token (`x-fleet-csrf`) on every state-changing request, and the `Host` and `Origin` must be fleet's own (`FLEET_HOSTS`, `FLEET_ORIGINS`), so a DNS-rebinding page can't talk to it. Login is rate-limited: 5 tries per 15 minutes per name and per address, then a 15 minute lockout.
 - The web shell websocket checks `Origin` against fleet's own address, needs the session on the upgrade, and takes a one-time exec ticket (60 s) from a CSRF-protected POST. 10 min idle timeout. When the socket drops, fleet tells node-ctl to kill the exec.
 - Container names and ids are escaped in the UI (React does this; nothing goes through `innerHTML`).
 
-**Audit log:** fleet records every exec session (who, when, machine, container, start, end) and the full raw input stream, asciinema style, in a Postgres table `fleet_audit` on the hub that the fleet role can only `INSERT` and `SELECT`. Not split into lines on the client. Nothing from it goes to the stats stack.
+**Audit log:** fleet records every exec session (who, when, machine, container, start, end) and the full raw input stream, asciinema style, in a Postgres table `fleet_audit` on the hub (migration `0029`). Triggers refuse every `UPDATE`, `DELETE` and `TRUNCATE`, so rows can only be added. Logins, failed logins and actions go there too. If a row can't be written, the action or keystroke is refused (fails closed). Not split into lines on the client. Nothing from it goes to the stats stack.
 
 **UI**: a `/fleet` page in the normal frontend build, served only by fleet itself (fleet mounts the built pages read-only). On the public site the page shows "fleet is only reachable over wireguard". Machine list (online state, CPU, RAM, last seen), per machine containers (CPU, memory, network, status, restarts), start/stop/restart, and a web shell (xterm.js, loaded only on that page). Follows the site UI rules.
 
@@ -161,7 +189,7 @@ Redis:
 
 - Pull, not push: the monitor polls each node's `agent` every 15 s, same as today.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
-- Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state}]`. Static `STATS_TARGETS` stays as the fallback and keeps working (`test-machine`, `relay`). `/stats-targets` needs the hub's `OPS_TOKEN` and is only on the WireGuard address.
+- Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s, with `STATS_TARGETS_TOKEN` (empty: the monitor's `OPS_TOKEN`). It returns `[{name, url, token, state}]`. Static `STATS_TARGETS` stays and keeps working (`test-machine`, `relay`); a fleet name that clashes with a static one is skipped. If fleet doesn't answer, the monitor keeps the last list. `/stats-targets` needs the hub's `OPS_TOKEN` and is only on the WireGuard address.
 - A node that is `offline-expected` is drawn grey instead of red. Unpair removes the target. A removed target's history is dropped after 7 days. At most 20 machines.
 - Back up the monitor data volume (`monitor-data`) before any monitor change is deployed.
 - Fix: on the relay VM, host disk and network come back null. The agent now falls back to `/` for disk and to the container's own `/proc/net/dev` view when the host's isn't readable, and says why in `problems`.
@@ -172,13 +200,22 @@ Redis:
 
 | who | gets | how |
 | --- | --- | --- |
-| every node | node secret, ops token | printed by `slop-fleet-hub add` over the ssh channel `pair.sh` uses, stored `0600` in `/etc/slop-node/` |
+| every node | node secret, ops token | printed by `slop-fleet-hub join` over the join ssh channel, stored `0600` in `/etc/slop-node/` |
 | trusted node running `api`, `chat`, `events` or `home` | only that service's variables from the hub's `.env` (an allowlist per service in `slop-fleet-hub secrets`), plus its own ops token in place of the hub's | `node.sh` runs `pair.sh --fetch-secrets <service>` |
-| replica node | its own `replicator_<node>` login and slot name | `node.sh` runs `pair.sh --fetch-secrets database-replica`, which creates them on the hub |
+| trusted node allowed a replica | its own `replicator_<node>` login and slot name | `node.sh` runs `pair.sh --fetch-secrets database-replica`, which creates them on the hub |
 
-Secrets are fetched over the operator's ssh channel (the same one used for pairing), not from fleet: nothing reachable over WireGuard hands out database credentials. Files land in `/etc/slop-node/secrets/<service>.env`, `0600`, outside the repo and outside `node.env`. `node.sh --refresh-secrets` fetches again after a rotation. A node running `api` is as trusted as the VM: it holds the primary's write credentials.
+Secrets are fetched over the node's own forced-command ssh key (`as-node <name> secrets <service>`), not from fleet: nothing reachable over WireGuard hands out database credentials. Files land in `/etc/slop-node/secrets/<service>.env`, `0600`, outside the repo and outside `node.env`. `node.sh --refresh-secrets` fetches again after a rotation. A node running `api` is as trusted as the VM: it holds the primary's write credentials.
 
-Trusted nodes reach postgres, redis, video and s3 on the hub (`5432 6379 7880 8333`); untrusted nodes reach only fleet (`4400`), plus postgres if they have a replica grant. The database password is still the compose default (`stream`); the firewall is what keeps untrusted nodes off it, and changing it is worth doing before adding trusted nodes.
+Trusted nodes reach postgres, redis, video and s3 on the hub (`5432 6379 7880 8333`); untrusted nodes reach only fleet (`4400`).
+
+### database password (fresh start checklist)
+
+The compose files no longer default the postgres password to `stream`. `POSTGRES_PASSWORD` lives in `.env`:
+- New install: `deploy.sh` makes a random 48 character password the first time and writes it to `.env` before the database starts.
+- Old install still on `stream`: the same `deploy.sh` run changes the role's password in the running database (`ALTER ROLE stream`) first, then writes `.env`. If that fails, `.env` is left alone and deploy stops.
+- Kept database volume but no database container (it was removed): `deploy.sh` can't change it for you. Start the old one, or run `ALTER ROLE stream PASSWORD '<the value in .env>'` by hand.
+- By hand without `deploy.sh`: set `POSTGRES_PASSWORD` in `.env` before the first `docker compose up`. The api refuses to start without `DATABASE_URL`.
+- Nodes get it only with `pair.sh --fetch-secrets` for `api`, `chat`, `events` or `home`, and only when trusted.
 
 ## cost
 
@@ -191,7 +228,7 @@ Billy's credit: auto-shutdown at $250, about $55 spent. The only GCP resource ad
 | api / chat / events behind the hub's Caddy | the replies to every request it serves, roughly its share of site traffic | depends on traffic |
 | video relay through the hub | every viewer's stream, twice | expensive: keep the SFU on the VM |
 
-fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in the UI with the month's estimate; `pair.sh --list` prints it. Above $20/month estimated for all nodes together it warns in the fleet UI.
+There is no cap or alarm in the code. `pair.sh --list` shows each node's WireGuard transfer, and the GCP billing page is the real number. Keep big things (video, replica rebuilds) off home nodes unless you mean it.
 
 ## failure modes
 
@@ -207,16 +244,31 @@ fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in 
 | home IP changes | WireGuard follows it, keepalive keeps NAT open |
 | two machines pair at once | the registry lock hands out different addresses |
 | someone tries a second primary | fleet refuses it |
-| stolen node | `slop-fleet-hub revoke <name>` on the hub cuts it off without the node |
+| stolen node | `pair.sh --revoke <name>` (or `slop-fleet-hub revoke <name>` on the hub) cuts it off without the node and bans its keys |
+| join token leaked | it works once and for 60 minutes; `slop-fleet-hub uninvite <name>` kills it sooner |
 
 ## PRs
 
-| PR | what | base |
-| --- | --- | --- |
-| (a) | `pair.sh`, `slop-fleet-hub`, WireGuard, `docs/fleet.md`, README quick start, local hub+node test | main |
-| (b) | `node.sh` menu, `fleet/node.yml` and `fleet/hub.yml`, secrets allowlist, primary lock | (a) |
-| (c) | `api fleet`: signed registration, health with hysteresis, Caddy admin push, room pins | (b) |
-| (d) | read replicas: replicator role, slots, replica pool, read-your-writes, breaker | (c) |
-| (e) | fleet UI and admin login, node-ctl, socket proxies, audit log, stats targets, monitor changes, agent fix | (d) |
+Built as five stacked branches (`fleet-a-pair`, `fleet-b-node`, `fleet-c-routing`, `fleet-d-replicas`, `fleet-e-fleet`) and shipped as one PR from the `fleet` branch, which merges them in that order.
 
-Acceptance tests for (a) and (e), from Red Team: a peer can't reach another peer's agent or node-ctl port; a forged or replayed node-ctl request from a WireGuard address is refused; a non-allowlisted container or a create call is refused; an unpaired machine is gone from `wg show` and the registry right away; fleet is unreachable on the public interface.
+| part | what |
+| --- | --- |
+| (a) | `pair.sh`, `slop-fleet-hub`, WireGuard, invite and join, local hub+node test |
+| (b) | `node.sh` menu, `fleet/node.yml` and `fleet/hub.yml`, secrets allowlist, primary lock |
+| (c) | `api fleet`: signed registration, health with hysteresis, Caddy admin push, room pins |
+| (d) | read replicas: replicator role, slots, replica pool, read-your-writes, breaker |
+| (e) | fleet UI and admin login, node-ctl, socket proxies, audit log, stats targets, monitor changes, agent fix |
+
+Red Team's acceptance tests and where they run:
+
+| check | test |
+| --- | --- |
+| a peer can't reach another peer's agent or node-ctl port | `pair-test.sh` isolation |
+| a forged or replayed node-ctl request is refused | `ctl-test.sh` |
+| a non-allowlisted container or a create call is refused | `ctl-test.sh` |
+| an unpaired or revoked machine is gone from `wg show` and the registry right away | `pair-test.sh` |
+| fleet and the nodes' ports only bind the WireGuard addresses | `pair-test.sh` published ports |
+| F13: no postgres for untrusted nodes, no `stream`/`stream` login | `pair-test.sh`, `replica-test.sh`, `dbpass-test.sh` |
+| F14: nodes get no login on the hub, tokens work once, revoked nodes stay out | `pair-test.sh` |
+| F15: replicas only on trusted, allowed nodes | `pair-test.sh`, `replica-test.sh` |
+| F16: reserved names, the lock follows the key | `pair-test.sh` |

@@ -24,16 +24,23 @@ it prints a url. open it. click through the certificate warning. the camera need
 
 ## more machines
 
-to add a home pc (or any linux box) to a server, clone the repo on that pc and run:
+to add a home pc (or any linux box) to a server, make a one-time token on your own computer (the one that can reach the server):
 
 ```
-./scripts/pair.sh                  # pick the gcloud project and VM from a menu
-./scripts/pair.sh --ssh user@host  # or any box you can ssh to
-./scripts/pair.sh --list           # who is paired
+./scripts/pair.sh --invite pc1                  # pick the gcloud project and VM from a menu
+./scripts/pair.sh --invite pc1 --ssh user@host  # or any box you can ssh to
+./scripts/pair.sh --list                        # who is paired
+./scripts/pair.sh --revoke pc1                  # cut a machine off
+```
+
+then clone the repo on the pc and run:
+
+```
+./scripts/pair.sh --join <token>   # join
 ./scripts/pair.sh --unpair         # leave
 ```
 
-it joins the pc to the server over wireguard. the first run on a gcloud VM asks before creating one firewall rule (udp 51820). see [`docs/fleet.md`](docs/fleet.md).
+it joins the pc to the server over wireguard, and the pc never gets a login on the server. the first invite on a gcloud VM asks before creating one firewall rule (udp 51820). see [`docs/fleet.md`](docs/fleet.md).
 
 ## work on the pages
 

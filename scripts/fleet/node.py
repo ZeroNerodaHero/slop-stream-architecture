@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -18,15 +19,15 @@ PROJECT = "stream"
 FILES = ["docker-compose.yml", "fleet/node.yml"]
 GROUPS = [
     ("stateless", ["api", "chat", "events", "home"]),
-    ("stats", ["agent"]),
+    ("stats and control", ["agent", "agent-docker", "node-ctl", "ctl-docker"]),
     ("replicas", ["database-replica", "redis-replica"]),
     ("primary data", ["database", "redis", "s3"]),
 ]
-ALWAYS = {"agent"}
-TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica"}
+ALWAYS = {"agent", "agent-docker", "node-ctl", "ctl-docker"}
+TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica", "database-replica"}
 PRIMARY = {"database", "redis", "s3"}
 WITH_SECRETS = {"api", "chat", "events", "home", "agent", "database-replica", "redis-replica"}
-REPLICA_URL = "postgres://stream:stream@database-replica:5432/stream"
+REPLICA_URL = "postgres://stream:{}@database-replica:5432/stream"
 DRAIN_SECS = 30
 ROUTED = {"api", "chat", "events", "home", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
@@ -63,6 +64,7 @@ class Node:
             sys.exit(f"this machine is not paired ({NODE_DIR}/pair.env is missing). run ./scripts/pair.sh first")
         self.name = self.pair["NODE_NAME"]
         self.trusted = self.pair.get("NODE_TRUSTED") == "yes"
+        self.replica = self.trusted and self.pair.get("NODE_REPLICA") == "yes"
         self.state = read_env(os.path.join(NODE_DIR, "node.env"))
 
     def chosen(self):
@@ -74,6 +76,8 @@ class Node:
             "NODE_NAME": self.name,
             "NODE_IP": self.pair["NODE_IP"],
             "HUB_IP": self.pair["HUB_IP"],
+            "NODE_DIR": NODE_DIR,
+            "CTL_CHECK_SOURCE": "0" if platform.system() == "Darwin" else "1",
         }
         try:
             with open(os.path.join(NODE_DIR, "ops_token")) as f:
@@ -83,7 +87,7 @@ class Node:
         for s in services:
             env.update(read_env(os.path.join(NODE_DIR, "secrets", f"{s}.env")))
         if "database-replica" in services:
-            env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL
+            env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL.format(env.get("POSTGRES_PASSWORD", ""))
         return "".join(f"{k}={v}\n" for k, v in env.items())
 
     def compose(self, services, *args, capture=False):
@@ -147,6 +151,8 @@ class Node:
             return "not in this version"
         if svc in TRUSTED_ONLY and not self.trusted:
             return "trusted nodes only"
+        if svc == "database-replica" and not self.replica:
+            return "a replica holds every password hash, so only a node invited with --trusted --replica runs one"
         if svc in PRIMARY and not allow_primary:
             return "needs --allow-primary"
         return None

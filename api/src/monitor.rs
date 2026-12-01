@@ -33,21 +33,28 @@ const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
 const KEEP_ERRORS: usize = 100;
 const ERRORS_PULL: usize = 50;
+pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
 const TIERS: [(&str, i64, usize); 3] = [("1h", 15, 240), ("24h", 120, 720), ("7d", 900, 672)];
 const HOST_SERIES: [&str; 12] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io"];
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 struct Target {
     name: String,
     url: String,
     token: Option<String>,
+    #[serde(default)]
+    off: bool,
 }
+
+const FLEET_EVERY: Duration = Duration::from_secs(30);
+const FLEET_FILE: &str = "fleet-targets.json";
 
 struct Config {
     targets: Vec<Target>,
+    targets_url: Option<String>,
     probes: Vec<Target>,
     webhook: Option<String>,
     check_every: Duration,
@@ -62,6 +69,7 @@ struct Config {
 #[derive(Clone)]
 struct App {
     cfg: Arc<Config>,
+    targets: Arc<std::sync::RwLock<Arc<Vec<Target>>>>,
     store: Arc<Mutex<Store>>,
     metrics: Arc<Mutex<HashMap<String, History>>>,
     faults: Arc<Mutex<crate::fault_log::Log>>,
@@ -86,6 +94,7 @@ enum Status {
     Unknown,
     Up,
     Down,
+    Off,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -635,8 +644,129 @@ fn reconcile(stored: Store, targets: &[Target], probes: &[Target]) -> Store {
     Store { targets: out, probes: line_up("PROBES", stored.probes, probes) }
 }
 
-fn box_names(cfg: &Config) -> Vec<String> {
-    let mut names: Vec<String> = cfg.targets.iter().map(|t| t.name.clone()).collect();
+impl App {
+    fn targets(&self) -> Arc<Vec<Target>> {
+        self.targets.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+fn mark_off(states: &mut [TargetState], targets: &[Target], now: DateTime<Utc>) {
+    for s in states.iter_mut() {
+        let off = targets.iter().any(|t| t.name == s.name && t.off);
+        if off && s.status != Status::Off {
+            s.status = Status::Off;
+            s.since = Some(now);
+            s.failures = 0;
+            s.failing_since = None;
+            push_event(s, now, "off", format!("{} switched off on purpose", s.name));
+        } else if !off && s.status == Status::Off {
+            s.status = Status::Unknown;
+            s.since = Some(now);
+            push_event(s, now, "on", format!("{} switched back on", s.name));
+        }
+    }
+}
+
+fn fleet_targets(body: &[u8]) -> Result<Vec<Target>, String> {
+    #[derive(Deserialize)]
+    struct Row {
+        name: String,
+        url: String,
+        token: Option<String>,
+        #[serde(default)]
+        state: String,
+    }
+    let rows: Vec<Row> = serde_json::from_slice(body).map_err(|e| format!("bad json: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| !r.name.is_empty() && (r.url.starts_with("http://") || r.url.starts_with("https://")))
+        .take(MAX_FLEET_TARGETS)
+        .map(|r| Target { name: r.name, url: r.url.trim_end_matches('/').to_owned(), token: r.token.filter(|t| !t.is_empty()), off: r.state == "offline-expected" })
+        .collect())
+}
+
+fn with_fleet(fixed: &[Target], fleet: &[Target]) -> Vec<Target> {
+    let mut out = fixed.to_vec();
+    for t in fleet {
+        if !out.iter().any(|o| o.name == t.name) {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
+async fn fetch_fleet(client: &reqwest::Client, url: &str, token: Option<&str>) -> Result<Vec<Target>, String> {
+    let mut req = client.get(url);
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    let r = req.send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("{} answered {}", url, r.status().as_u16()));
+    }
+    fleet_targets(&r.bytes().await.map_err(|e| e.to_string())?)
+}
+
+async fn first_fleet(cfg: &Config, client: &reqwest::Client) -> Vec<Target> {
+    let Some(url) = &cfg.targets_url else { return vec![] };
+    match fetch_fleet(client, url, fleet_token().as_deref()).await {
+        Ok(t) => {
+            let _ = tokio::fs::write(cfg.data_dir.join(FLEET_FILE), serde_json::to_vec(&t).unwrap_or_default()).await;
+            t
+        }
+        Err(e) => {
+            log::warn!("STATS_TARGETS_URL: {e}. using the last list it gave");
+            tokio::fs::read(cfg.data_dir.join(FLEET_FILE)).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        }
+    }
+}
+
+fn fleet_token() -> Option<String> {
+    env::var("STATS_TARGETS_TOKEN").ok().filter(|t| !t.trim().is_empty()).or_else(|| env::var("OPS_TOKEN").ok()).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
+async fn fleet_loop(app: App) {
+    let Some(url) = app.cfg.targets_url.clone() else { return };
+    let token = fleet_token();
+    let mut failing = false;
+    let mut tick = tokio::time::interval(FLEET_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let fleet = match fetch_fleet(&app.boxes, &url, token.as_deref()).await {
+            Ok(t) => {
+                if failing {
+                    log::info!("STATS_TARGETS_URL answers again");
+                }
+                failing = false;
+                t
+            }
+            Err(e) => {
+                if !failing {
+                    log::warn!("STATS_TARGETS_URL: {e}. keeping the last list");
+                }
+                failing = true;
+                continue;
+            }
+        };
+        let want = with_fleet(&app.cfg.targets, &fleet);
+        if *app.targets() == want {
+            continue;
+        }
+        let _ = tokio::fs::write(app.cfg.data_dir.join(FLEET_FILE), serde_json::to_vec(&fleet).unwrap_or_default()).await;
+        let mut store = app.store.lock().await;
+        let stored = std::mem::take(&mut *store);
+        *store = reconcile(stored, &want, &app.cfg.probes);
+        mark_off(&mut store.targets, &want, Utc::now());
+        *app.targets.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(want);
+        if let Err(e) = save(&store, &app.cfg.data_dir).await {
+            log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
+        }
+    }
+}
+
+fn box_names(targets: &[Target], cfg: &Config) -> Vec<String> {
+    let mut names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
     for p in &cfg.probes {
         if !names.contains(&p.name) {
             names.push(p.name.clone());
@@ -651,16 +781,17 @@ async fn check_loop(app: App) {
     loop {
         tick.tick().await;
         let now = Utc::now();
-        let paths: Vec<Option<String>> = app.store.lock().await.targets.iter().map(|t| t.health_path.clone()).collect();
+        let targets = app.targets();
+        let paths: HashMap<String, Option<String>> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), t.health_path.clone())).collect();
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate() {
-            let (client, url, first) = (app.boxes.clone(), t.url.clone(), paths.get(i).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
+        for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
+            let (client, url, first) = (app.boxes.clone(), t.url.clone(), paths.get(&t.name).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
             set.spawn(async move {
                 let (p, path) = probe(&client, &url, &first).await;
                 (i, p, Some(path))
             });
         }
-        let probes = app.cfg.targets.len();
+        let probes = targets.len();
         for (i, t) in app.cfg.probes.iter().enumerate() {
             let (client, url) = (app.reach.clone(), t.url.clone());
             set.spawn(async move { (probes + i, reach(&client, &url).await, None) });
@@ -676,7 +807,10 @@ async fn check_loop(app: App) {
                     alerts.extend(apply_as(&mut store.probes[i - probes], &format!("{} probe", t.name), p, now, app.cfg.down_after));
                     continue;
                 }
-                let t = &mut store.targets[i];
+                let Some(t) = store.targets.iter_mut().find(|s| s.name == targets[i].name) else { continue };
+                if t.status == Status::Off {
+                    continue;
+                }
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
@@ -710,14 +844,14 @@ async fn errors_loop(app: App) {
     loop {
         tick.tick().await;
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate().filter(|(_, t)| t.token.is_some()) {
+        for t in app.targets().iter().filter(|t| t.token.is_some() && !t.off) {
             let (client, t) = (app.boxes.clone(), t.clone());
-            set.spawn(async move { (i, pull_errors(&client, &t).await) });
+            set.spawn(async move { (t.name.clone(), pull_errors(&client, &t).await) });
         }
         let now = Utc::now();
         let mut store = app.store.lock().await;
-        while let Some(Ok((i, result))) = set.join_next().await {
-            let t = &mut store.targets[i];
+        while let Some(Ok((name, result))) = set.join_next().await {
+            let Some(t) = store.targets.iter_mut().find(|s| s.name == name) else { continue };
             t.errors_at = Some(now);
             match result {
                 Ok(rows) => {
@@ -736,12 +870,13 @@ async fn metrics_loop(app: App) {
     let mut saved = Instant::now();
     loop {
         tick.tick().await;
+        let targets = app.targets();
         let since: Vec<Option<DateTime<Utc>>> = {
             let m = app.metrics.lock().await;
-            app.cfg.targets.iter().map(|t| m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|s| s.at)).collect()
+            targets.iter().map(|t| m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|s| s.at)).collect()
         };
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate() {
+        for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
             let (client, t, since) = (app.boxes.clone(), t.clone(), since[i]);
             set.spawn(async move { (t.name.clone(), pull_metrics(&client, &t, since).await) });
         }
@@ -755,7 +890,7 @@ async fn metrics_loop(app: App) {
         {
             let mut m = app.metrics.lock().await;
             for (name, result) in results {
-                let has_token = app.cfg.targets.iter().any(|t| t.name == name && t.token.is_some());
+                let has_token = targets.iter().any(|t| t.name == name && t.token.is_some());
                 let h = m.entry(name.clone()).or_default();
                 h.checked_at = Some(now);
                 if has_token {
@@ -824,7 +959,7 @@ fn fault_rows(v: &Value) -> Vec<timings::Fault> {
 async fn capture_faults(app: &App, wanted: Vec<(String, Vec<(String, u64)>)>) {
     let mut set = JoinSet::new();
     for (name, lines) in wanted {
-        let Some(t) = app.cfg.targets.iter().find(|t| t.name == name && t.token.is_some()) else { continue };
+        let Some(t) = app.targets().iter().find(|t| t.name == name && t.token.is_some()).cloned() else { continue };
         for (key, _) in lines {
             let (client, t, name) = (app.boxes.clone(), t.clone(), name.clone());
             set.spawn(async move {
@@ -880,7 +1015,7 @@ async fn icon_large() -> impl IntoResponse {
 }
 
 async fn monitor_health(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.cfg.targets.len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
+    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
 }
 
 async fn state(State(app): State<App>) -> Json<Value> {
@@ -981,7 +1116,7 @@ async fn architecture(State(app): State<App>, Query(q): Query<TargetQuery>) -> R
         (polled(&app, &store, &q.target), probed(&store))
     };
     let m = app.metrics.lock().await;
-    let Some(h) = m.get(&q.target).filter(|_| app.cfg.targets.iter().any(|t| t.name == q.target)) else {
+    let Some(h) = m.get(&q.target).filter(|_| app.targets().iter().any(|t| t.name == q.target)) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     };
     let mut out = match &h.latest {
@@ -1022,7 +1157,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
     let mut totals = vec![];
     let mut all = timings::Totals::default();
     let mut dropped = serde_json::Map::new();
-    for name in box_names(&app.cfg).iter().filter(|n| q.target.as_ref().is_none_or(|want| want == *n)) {
+    for name in box_names(&app.targets(), &app.cfg).iter().filter(|n| q.target.as_ref().is_none_or(|want| want == *n)) {
         if let Some(h) = m.get(name) {
             let (r, kinds) = h.timings.table(tier, now, name);
             rows.extend(r);
@@ -1038,7 +1173,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
         "range": range,
         "bucket_secs": timings::TIERS[tier].1,
         "now": Utc::now(),
-        "targets": app.cfg.targets.iter().map(|t| &t.name).collect::<Vec<_>>(),
+        "targets": app.targets().iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
         "dropped": dropped,
         "rows": rows,
         "totals": totals,
@@ -1083,7 +1218,7 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     let (Some(name), Some(key)) = (q.target.as_ref(), q.key.as_ref()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "target and key" }))).into_response();
     };
-    let target = app.cfg.targets.iter().find(|t| t.name == *name);
+    let target = app.targets().iter().find(|t| t.name == *name).cloned();
     if target.is_none() && !app.cfg.probes.iter().any(|p| p.name == *name) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     }
@@ -1093,7 +1228,7 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     };
     let (_, width, count) = timings::TIERS[tier];
     let live = match target {
-        Some(t) if !key.starts_with("monitor\u{1f}") => pull_faults(&app.boxes, t, key).await,
+        Some(t) if !key.starts_with("monitor\u{1f}") => pull_faults(&app.boxes, &t, key).await,
         _ => Ok(json!({ "rows": [] })),
     };
     let now = Utc::now().timestamp_millis();
@@ -1203,12 +1338,13 @@ fn config() -> Config {
         .into_iter()
         .map(|(name, url)| {
             let token = tokens.iter().find(|(n, _)| *n == name).map(|(_, t)| t.clone()).or_else(|| one_token.clone());
-            Target { name, url, token }
+            Target { name, url, token, off: false }
         })
         .collect();
-    let probes = urls("PROBES", &env::var("PROBES").unwrap_or_default()).into_iter().map(|(name, url)| Target { name, url, token: None }).collect();
+    let probes = urls("PROBES", &env::var("PROBES").unwrap_or_default()).into_iter().map(|(name, url)| Target { name, url, token: None, off: false }).collect();
     Config {
         targets,
+        targets_url: env::var("TARGETS_URL").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://") || u.starts_with("https://")),
         probes,
         webhook: env::var("ALERT_WEBHOOK").ok().map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()),
         check_every: env_secs("CHECK_EVERY_SECS", 15),
@@ -1245,9 +1381,15 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     tokio::fs::create_dir_all(&cfg.data_dir).await?;
-    let store = reconcile(load(&cfg.data_dir).await, &cfg.targets, &cfg.probes);
+    let boxes = reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?;
+    if let Some(url) = &cfg.targets_url {
+        log::info!("also watching the paired machines {url} lists, re-read every {}s", FLEET_EVERY.as_secs());
+    }
+    let targets = with_fleet(&cfg.targets, &first_fleet(&cfg, &boxes).await);
+    let mut store = reconcile(load(&cfg.data_dir).await, &targets, &cfg.probes);
+    mark_off(&mut store.targets, &targets, Utc::now());
     save(&store, &cfg.data_dir).await?;
-    let names = box_names(&cfg);
+    let names = box_names(&targets, &cfg);
     let metrics = load_metrics(&cfg.data_dir, &names).await;
     let mut faults = crate::fault_log::load(&cfg.data_dir).await;
     let now_ms = Utc::now().timestamp_millis();
@@ -1256,11 +1398,12 @@ pub async fn run() -> anyhow::Result<()> {
 
     let app = App {
         cfg: cfg.clone(),
+        targets: Arc::new(std::sync::RwLock::new(Arc::new(targets))),
         store: Arc::new(Mutex::new(store)),
         metrics: Arc::new(Mutex::new(metrics)),
         faults: Arc::new(Mutex::new(faults)),
         started: Instant::now(),
-        boxes: reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?,
+        boxes,
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
         gate,
@@ -1268,6 +1411,7 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
+    tokio::spawn(fleet_loop(app.clone()));
 
     let router = router(app.clone());
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
@@ -1308,6 +1452,71 @@ fn router(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tgt(name: &str, url: &str) -> Target {
+        Target { name: name.into(), url: url.into(), token: None, off: false }
+    }
+
+    #[test]
+    fn fleet_lists_machines_and_their_state() {
+        let body = br#"[
+            {"name":"pc1","url":"http://10.66.0.2:4300/","token":"t1","state":"online"},
+            {"name":"pc2","url":"http://10.66.0.3:4300","token":null,"state":"offline-expected"},
+            {"name":"","url":"http://10.66.0.4:4300","token":"x","state":"online"},
+            {"name":"bad","url":"file:///etc/passwd","token":"x","state":"online"}
+        ]"#;
+        let t = fleet_targets(body).unwrap();
+        assert_eq!(t, vec![
+            Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: Some("t1".into()), off: false },
+            Target { name: "pc2".into(), url: "http://10.66.0.3:4300".into(), token: None, off: true },
+        ]);
+        assert!(fleet_targets(b"{}").is_err());
+        let many: Vec<Value> = (0..50).map(|i| json!({ "name": format!("n{i}"), "url": "http://10.66.0.9:4300", "token": "t", "state": "online" })).collect();
+        assert_eq!(fleet_targets(&serde_json::to_vec(&many).unwrap()).unwrap().len(), MAX_FLEET_TARGETS);
+    }
+
+    #[test]
+    fn static_targets_win_over_a_fleet_name() {
+        let fixed = vec![tgt("test-machine", "https://frontend"), tgt("relay", "http://10.128.0.3:4300")];
+        let fleet = vec![tgt("relay", "http://10.66.0.9:4300"), tgt("pc1", "http://10.66.0.2:4300")];
+        let all = with_fleet(&fixed, &fleet);
+        assert_eq!(all.iter().map(|t| (t.name.as_str(), t.url.as_str())).collect::<Vec<_>>(), vec![
+            ("test-machine", "https://frontend"),
+            ("relay", "http://10.128.0.3:4300"),
+            ("pc1", "http://10.66.0.2:4300"),
+        ]);
+        assert_eq!(with_fleet(&fixed, &[]), fixed);
+    }
+
+    #[test]
+    fn a_machine_switched_off_on_purpose_is_off_not_down_and_comes_back_unknown() {
+        let mut targets = vec![tgt("pc1", "http://10.66.0.2:4300")];
+        let mut store = reconcile(Store::default(), &targets, &[]);
+        store.targets[0].status = Status::Down;
+        targets[0].off = true;
+        mark_off(&mut store.targets, &targets, at(100));
+        assert_eq!(store.targets[0].status, Status::Off);
+        assert_eq!(store.targets[0].events.back().map(|e| e.kind.as_str()), Some("off"));
+        mark_off(&mut store.targets, &targets, at(200));
+        assert_eq!(store.targets[0].since, Some(at(100)));
+        targets[0].off = false;
+        mark_off(&mut store.targets, &targets, at(300));
+        assert_eq!(store.targets[0].status, Status::Unknown);
+        assert_eq!(serde_json::to_value(Status::Off).unwrap(), json!("off"));
+    }
+
+    #[test]
+    fn a_fleet_change_keeps_the_history_of_machines_that_stay() {
+        let a = vec![tgt("test-machine", "https://frontend"), tgt("pc1", "http://10.66.0.2:4300")];
+        let mut store = reconcile(Store::default(), &a, &[]);
+        store.targets[1].last_ok = Some(at(5));
+        let b = vec![tgt("test-machine", "https://frontend"), tgt("pc2", "http://10.66.0.3:4300"), tgt("pc1", "http://10.66.0.2:4300")];
+        let store = reconcile(store, &b, &[]);
+        assert_eq!(store.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["test-machine", "pc2", "pc1"]);
+        assert_eq!(store.targets[2].last_ok, Some(at(5)));
+        let store = reconcile(store, &a[..1], &[]);
+        assert_eq!(store.targets.len(), 1);
+    }
 
     #[test]
     fn the_icons_are_pngs_the_page_links() {
@@ -1408,12 +1617,13 @@ mod tests {
     }
 
     fn gated(gate: Gate) -> App {
-        let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None };
+        let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None, off: false };
         let mut t = TargetState { name: "prod".into(), url: target.url.clone(), ..Default::default() };
         merge_errors(&mut t, vec![json!({ "id": 1, "ip": "203.0.113.9", "name": "billy" })]);
         App {
             cfg: Arc::new(Config {
-                targets: vec![target],
+                targets: vec![target.clone()],
+                targets_url: None,
                 probes: vec![],
                 webhook: None,
                 check_every: Duration::from_secs(15),
@@ -1424,6 +1634,7 @@ mod tests {
                 port: 0,
                 build: "b1".into(),
             }),
+            targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
             metrics: Arc::default(),
             faults: Arc::default(),
@@ -1526,8 +1737,8 @@ mod tests {
     fn reconcile_keeps_history_by_name() {
         let stored = Store { targets: vec![TargetState { name: "prod".into(), url: "https://old".into(), failures: 2, ..Default::default() }], probes: vec![] };
         let targets = vec![
-            Target { name: "dev".into(), url: "https://d".into(), token: None },
-            Target { name: "prod".into(), url: "https://new".into(), token: Some("t".into()) },
+            Target { name: "dev".into(), url: "https://d".into(), token: None, off: false },
+            Target { name: "prod".into(), url: "https://new".into(), token: Some("t".into()), off: false },
         ];
         let out = reconcile(stored, &targets, &[]);
         assert_eq!(out.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["dev", "prod"]);
@@ -1666,7 +1877,7 @@ mod tests {
     #[test]
     fn probes_keep_their_history_and_a_last_seen() {
         let stored = Store { targets: vec![], probes: vec![TargetState { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), failures: 1, ..Default::default() }] };
-        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None }];
+        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None, off: false }];
         let mut out = reconcile(stored, &[], &probes);
         assert_eq!(out.probes[0].failures, 1);
         let t = &mut out.probes[0];
