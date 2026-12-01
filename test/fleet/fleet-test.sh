@@ -41,7 +41,7 @@ wait_for() {
 }
 FLEET_PID=""
 start_fleet() {
-  sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
+  sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok FLEET_HUB_PROBE_HOSTS=api=127.0.0.5,relay=127.0.0.5 "$BIN" fleet &
   FLEET_PID=$!
   PIDS+=("$FLEET_PID")
   for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 0.5; done
@@ -57,6 +57,13 @@ sample_routes() {
   for _ in $(seq 1 "$n"); do printf '%s | %s\n' "$(upstreams 4000)" "$(upstreams 8889)" >> "$out"; sleep 0.25; done
 }
 routes_field() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
+wait_field() {
+  local what="$1" expr="$2" want="$3" got=""
+  for _ in $(seq 1 30); do got="$(routes_field "$expr" 2>/dev/null || true)"; [ "$got" = "$want" ] && break; sleep 0.5; done
+  is "$what" "$got" "$want"
+}
+spread() { for _ in $(seq 1 60); do curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health"; echo; done | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+set_priority() { awk -F'\t' -v OFS='\t' -v p="$1" '$1 == "pc1" { while (NF < 7) $(NF + 1) = "no"; $7 = p } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"; }
 
 cleanup() {
   for p in "${PIDS[@]}"; do sudo kill "$p" 2>/dev/null || true; done
@@ -99,7 +106,7 @@ cat > "$D/Caddyfile" <<CADDY
 }
 CADDY
 
-python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,8889,9300 &
+python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,8889,9300,4012,4013 &
 NODE_PID=$!
 PIDS+=("$NODE_PID")
 python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
@@ -129,44 +136,44 @@ printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
 is "and names the node once slop-fleet-hub relay-forward wrote it" "$(relay_holder)" pc1
 sudo rm -f "$D/fleet/relay-forward"
 
-echo "== routing"
-wait_for "after 2 passing checks caddy sends api traffic to pc1" "127.0.0.1:4000 api:4000"
-got=""
-for _ in $(seq 1 20); do got="$(curl -s "http://127.0.0.1:$CADDY_PORT/api/health" || true)"; [ "$got" = hub-api ] && break; sleep 0.5; done
-is "a request through caddy still lands on the hub, which a new pc1 sits behind" "$got" hub-api
+echo "== routing: a new node waits behind the hub"
+wait_field "after 2 passing checks fleet calls pc1's api healthy" 'd["nodes"][0]["checks"]["api"]["healthy"]' True
+wait_field "and sees the hub's own api healthy" 'd["hub"]["checks"]["api"]["healthy"]' True
+sleep 2
+is "but pc1 sits behind a healthy hub, so nothing is pushed: only the best tier goes to caddy" "$(upstreams)" "api:4000"
+lands "and the hub keeps the traffic" hub-api
+is "/routes says pc1 is behind the hub" "$(routes_field 'd["nodes"][0]["priority"], d["nodes"][0]["behind_hub"]')" "200 True"
+touch "$D/hub-down"
+wait_for "with the hub's api failing fleet's checks, the backup pc1 is the tier" "127.0.0.1:4000"
+lands "and pc1 answers" node-api
+rm -f "$D/hub-down"
+wait_for "the hub healthy again takes the traffic back" "api:4000"
+lands "and answers" hub-api
+
+echo "== the node goes first once promoted, the hub is the fallback"
+set_priority 10
+wait_order "pc1 promoted ahead of the hub is the tier, spread by least_conn" "127.0.0.1:4000 least_conn"
+lands "a healthy node takes the traffic, not the hub" node-api
 touch "$D/down"
-wait_for "3 failed checks take pc1 out" "api:4000"
+wait_order "3 failed checks take pc1 out, leaving the hub" "api:4000 least_conn"
+lands "and the hub answers" hub-api
 rm -f "$D/down"
-wait_for "2 passing checks bring it back" "127.0.0.1:4000 api:4000"
+wait_order "2 passing checks bring it back" "127.0.0.1:4000 least_conn"
+lands "and it takes the traffic back" node-api
 is "deregister is accepted" "$(sign /node/deregister pc1 "$S1" '{"services":["api"]}')" 200
 is "and caddy drops pc1 right away" "$(upstreams)" "api:4000"
 sign /node/register pc1 "$S1" '{"services":["api"]}' >/dev/null
-wait_for "registered again" "127.0.0.1:4000 api:4000"
+wait_for "registered again" "127.0.0.1:4000"
 is "off is accepted" "$(sign /node/off pc1 "$S1" '{}')" 200
 is "off drops it too" "$(upstreams)" "api:4000"
-is "and the state says offline-expected" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; print(json.load(sys.stdin)["nodes"][0]["state"])')" offline-expected
-
-echo "== a new node waits behind the hub until it is promoted"
+is "and the state says offline-expected" "$(routes_field 'd["nodes"][0]["state"]')" offline-expected
 sign /node/register pc1 "$S1" '{"services":["api"]}' >/dev/null
-wait_order "pc1 joined without a priority, so it sits behind the hub" "api:4000 127.0.0.1:4000 first"
-lands "and the hub keeps the traffic" hub-api
-is "/routes says pc1 is behind the hub" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; n=json.load(sys.stdin)["nodes"][0]; print(n["priority"], n["behind_hub"])')" "200 True"
-
-echo "== the node goes first once promoted, the hub is the fallback"
-awk -F'\t' -v OFS='\t' '$1 == "pc1" { while (NF < 7) $(NF + 1) = "no"; $7 = 10 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
-wait_order "pc1 promoted ahead of the hub, picked first" "127.0.0.1:4000 api:4000 first"
-lands "a healthy node takes the traffic, not the hub" node-api
-touch "$D/down"
-lands "while pc1 fails its checks the hub answers" hub-api
-wait_order "and fleet takes pc1 out, leaving the hub" "api:4000 first"
-rm -f "$D/down"
-wait_order "pc1 healthy again goes back in front" "127.0.0.1:4000 api:4000 first"
-lands "and takes the traffic back" node-api
-awk -F'\t' -v OFS='\t' '$1 == "pc1" { while (NF < 7) $(NF + 1) = ""; $7 = 200 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
-wait_order "a backup priority puts pc1 behind the hub" "api:4000 127.0.0.1:4000 first"
+wait_for "registered after off" "127.0.0.1:4000"
+set_priority 200
+wait_order "a backup priority puts pc1 behind the hub" "api:4000 least_conn"
 lands "so the hub takes the traffic" hub-api
-awk -F'\t' -v OFS='\t' '$1 == "pc1" { $7 = 1 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
-wait_order "priority 1 puts it back in front" "127.0.0.1:4000 api:4000 first"
+set_priority 1
+wait_order "priority 1 puts it back in front" "127.0.0.1:4000 least_conn"
 lands "and the node answers" node-api
 echo "== websockets stay open across fleet pushes (A1)"
 "${ENGINE[@]}" exec slop-fleet-caddy caddy list-modules 2>/dev/null | grep selection_policies | sed 's/^/  caddy has /' || true
@@ -176,8 +183,8 @@ WS=$!
 for _ in $(seq 1 20); do [ -s "$D/ws-out" ] && break; sleep 0.25; done
 is "a socket with stream_close_delay and one without are open through caddy" "$(head -n1 "$D/ws-out")" "alive alive"
 for p in 150 1 150 1; do
-  awk -F'\t' -v OFS='\t' -v p="$p" '$1 == "pc1" { $7 = p } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
-  if [ "$p" = 1 ]; then wait_order "push: priority $p" "127.0.0.1:4000 api:4000 first"; else wait_order "push: priority $p" "api:4000 127.0.0.1:4000 first"; fi
+  set_priority "$p"
+  if [ "$p" = 1 ]; then wait_order "push: priority $p" "127.0.0.1:4000 least_conn"; else wait_order "push: priority $p" "api:4000 least_conn"; fi
 done
 touch "$D/ws-go"
 wait "$WS" || true
@@ -185,10 +192,10 @@ is "after 4 pushes the socket with the delay is still open, and the one without 
 
 echo "== only a node whose api has its pages gets traffic"
 touch "$D/down-nopages"
-wait_order "an api that says pages false is taken out" "api:4000 first"
+wait_order "an api that says pages false is taken out" "api:4000 least_conn"
 lands "so /watch and the rest stay on the hub" hub-api
 rm -f "$D/down-nopages"
-wait_order "pages published again puts it back" "127.0.0.1:4000 api:4000 first"
+wait_order "pages published again puts it back" "127.0.0.1:4000 least_conn"
 
 echo "== registrations survive a fleet restart (A0)"
 printf '%s' "$S1" > "$D/pc1-secret"
@@ -197,7 +204,7 @@ sudo env RUST_LOG=warn NODE_SECRET_FILE="$D/pc1-secret" MACHINE_NAME=pc1 HUB_IP=
 PIDS+=($!)
 printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
 is "pc1 registers api and relay" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"]}')" 200
-wait_order "pc1's api is routed" "127.0.0.1:4000 api:4000 first"
+wait_order "pc1's api is routed" "127.0.0.1:4000 least_conn"
 wait_for "the relay route goes to the node holding the forward, and only there" "127.0.0.1:8889" 8889
 is "fleet wrote its state to disk" "$(sudo test -s "$D/data/fleet.json" && echo yes)" yes
 stop_fleet
@@ -205,7 +212,7 @@ sample_routes "$D/samples" 40 &
 SAMPLER=$!
 start_fleet
 wait "$SAMPLER"
-is "every sample across the restart kept pc1's api and relay" "$(sort -u "$D/samples")" "127.0.0.1:4000 api:4000 | 127.0.0.1:8889"
+is "every sample across the restart kept pc1's api and relay" "$(sort -u "$D/samples")" "127.0.0.1:4000 | 127.0.0.1:8889"
 is "/routes still has pc1's services" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
 is "and says fleet saves its state and has finished a check round" "$(routes_field 'd["saving"], d["ready"]')" "True True"
 
@@ -217,18 +224,46 @@ SAMPLER=$!
 start_fleet
 wait "$SAMPLER"
 is "the relay route never fell back to the hub's relay:8889, which doesn't exist" "$(cut -d'|' -f2 "$D/samples-lost" | sort -u | tr -d ' ')" "127.0.0.1:8889"
-wait_order "node-ctl sends pc1's registration again and its api is routed" "127.0.0.1:4000 api:4000 first" 60
+wait_order "node-ctl sends pc1's registration again and its api is routed" "127.0.0.1:4000 least_conn" 60
 is "/routes has pc1's services again" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
 sudo rm -f "$D/fleet/relay-forward"
-wait_for "with no forward the relay goes back to priority order" "127.0.0.1:8889 relay:8889" 8889
+wait_field "with no forward, fleet sees the hub has no relay of its own" 'd["hub"]["checks"]["relay"]["healthy"]' False
+wait_for "so the relay goes to the best healthy tier, pc1" "127.0.0.1:8889" 8889
+
+echo "== replicas: three api instances on pc1 share the traffic"
+printf '{"services":["agent","api","relay"],"replicas":{"api":3}}\n' > "$D/wanted.json"
+is "pc1 registers 3 api instances" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":3}}')" 200
+is "a count of 9 is refused" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":9}}')" 400
+is "and a count for a service it doesn't register" "$(sign /node/register pc1 "$S1" '{"services":["agent","relay"],"replicas":{"api":2}}')" 400
+wait_order "caddy gets all three instances, least_conn" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+is "60 requests land on all three" "$(spread)" "node-api node-api:4012 node-api:4013"
+is "/routes has a check per instance" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api api-2 api-3 relay"
+is "and the count" "$(routes_field 'd["nodes"][0]["replicas"]["api"]')" 3
+touch "$D/down-4013"
+wait_order "one down leaves two" "127.0.0.1:4000 127.0.0.1:4012 least_conn"
+is "which share the traffic" "$(spread)" "node-api node-api:4012"
+rm -f "$D/down-4013"
+wait_order "back to three" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+touch "$D/down"
+wait_order "all three down: the hub's tier" "api:4000 least_conn"
+lands "and the hub answers" hub-api
+rm -f "$D/down"
+wait_order "all three back" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+printf '{"services":["agent","api","relay"]}\n' > "$D/wanted.json"
+is "an older registration with no replicas means one" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"]}')" 200
+wait_order "so only the first instance stays" "127.0.0.1:4000 least_conn"
+is "and its other checks are gone" "$(routes_field '" ".join(sorted(d["nodes"][0]["checks"]))')" "api relay"
+printf '{"services":["agent","api","relay"],"replicas":{"api":3}}\n' > "$D/wanted.json"
+sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":3}}' >/dev/null
+wait_order "three again" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
 
 echo "== builds"
 is "fleet's health says its build" "$(curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import sys,json; print(json.load(sys.stdin)["build"])')" newbuild
 is "/routes flags a node on an older image than the hub" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; n=json.load(sys.stdin)["nodes"][0]; print(n["stale"], n["agent_build"], n["stale_builds"])')" "True oldbuild {'agent': 'oldbuild'}"
 
 sudo kill "$NODE_PID"
-is "a node that dies between checks fails over to the hub on the next request" "$(curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health" || true)" hub-api
-wait_order "and fleet takes the dead node out" "api:4000 first"
+wait_order "a node that dies is taken out by fleet" "api:4000 least_conn"
+lands "and the hub answers" hub-api
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -357,21 +357,17 @@ each step builds, passes its tests and changes nothing visible until the next on
 3. **fleet: replicas, tiers, least-conn.**
    - `port_of`, `replicas` in register, checks per instance, the hub's instances from `*_REPLICAS`.
    - tiered `upstreams`, `least_conn`, `dial_timeout`, the `walk` changes (A3, skip `errors`), the first-round wait (B3).
-   - unit tests:
-     - port_of and its range.
-     - a count of 0 or 9 is refused, and so is an untrusted node with `replicas`.
-     - the best tier only.
-     - two machines at one priority share a tier.
-     - the hub tier when the node tier is empty.
-     - a route found with no hub dial.
-     - `errors` untouched.
-     - an old registration means 1.
-     - a `load_balancing` of `least_conn`.
-   - `fleet-test.sh`:
-     - 3 fake instances on 127.0.0.1 ports 4000, 4012, 4013 (`fake_node.py` takes a port list).
-     - caddy spreads 60 requests over all three (each answers its port).
-     - one down leaves two.
-     - all down sends traffic to the hub.
+   - as built:
+     - `NodeInfo.replicas` (a count per replicable service, 1 when missing) and `Fleet.hub` (the hub's own checks, keyed like a node's) are saved with the rest; an older `fleet.json` loads with 1 of each, and an older fleet ignores both fields.
+     - a registration's `replicas` must name a service the same registration names, one of api, chat, events, home, 1 to 8, or it is a 400. the reply always carries `"replicas"` (every replicable service it registered, 1 when not asked). `/node/hello` and `/routes` show it too. a deregister drops the service's count and checks.
+     - fleet checks the hub's instances on the compose network: `http://api:4000/api/health`, `http://api-2:4000/api/health`, ..., and `relay:9300`, the same 3-down/2-up. the hub's first instance starts healthy (fleet assumes the hub is up until it sees otherwise) and an extra one only after 2 passes. `/routes` has `"hub": {"priority": 100, "replicas", "checks"}`. `FLEET_HUB_PROBE_HOSTS=api=127.0.0.5,...` maps a hub name to another address for the probe only; it exists for `fleet-test.sh`, where fleet runs on the host and can't resolve compose names.
+     - a tier is every healthy instance with one priority. the hub's tier is its healthy instances at 100. only the best non-empty tier is pushed, in registry order then the hub. when that is the hub's first instance alone, nothing is pushed and caddy keeps the Caddyfile's hub dial. so a node behind the hub (200) gets traffic only when fleet sees every instance of the hub's tier down, and with nothing healthy anywhere the hub's dial stays as the last resort.
+     - `health_checks`, `load_balancing` (`least_conn`, `try_duration 2s`, `try_interval 250ms`) and `transport` (`dial_timeout 1s`, keeping any other field the Caddyfile set) go on a route whenever its list isn't the hub's dial alone, a single node instance included, so caddy's own check takes a dead single upstream out and the `handle_errors` fallback (step 5) answers.
+     - chat and events with `FLEET_SCALE_REALTIME` off stay on the hub's first instance only, even with `CHAT_REPLICAS` above 1, until A8 and A9 land.
+     - `walk` knows a route by any dial fleet could have pushed: the hub's `<svc>:<port>` and `<svc>-<i>:<port>`, or a paired address with `port_of(svc, i)`. it never goes into `errors`.
+     - `fleet/hub.yml` passes `API_REPLICAS`, `CHAT_REPLICAS`, `EVENTS_REPLICAS`, `HOME_REPLICAS` (default 1) to fleet. a value outside 1 to 8 is logged and read as 1.
+   - unit tests: `port_of` and its range (unique, 4012-4048, clear of every other port), the hub's dials and probe urls, a count of 0 or 9 refused and so is one for a service not registered or an untrusted node's, an old registration means 1, the best tier only, two machines at one priority share a tier, one instance down leaves the rest, a check past the count is never routed, the hub's own instances, the backup node when fleet sees the hub down, realtime held on the hub, a route found with no hub dial, `errors` untouched, `least_conn` and `dial_timeout`, the hub counts from env, a registration keeps only its instances' checks.
+   - `fleet-test.sh`, reworked for tiers: a new node behind a healthy hub gets nothing pushed, and becomes the tier when the fake hub fails fleet's checks; a promoted node is the tier by itself with `least_conn`; then 3 fake api instances on 127.0.0.1 ports 4000, 4012, 4013 (`fake_node.py` takes a port list and a per-port down flag): 60 requests through caddy land on all three, one down leaves two, all down sends caddy back to the hub, refused counts are 400, and a registration without `replicas` drops back to one instance.
 4. **fleet: rolls.**
    - `/node/roll`, `/hub/roll`, `/hub/kick`, `/rolls`.
    - `draining` with the lease, one drain per service, refusing a drain that leaves nothing, `rolls` and the event ring in `fleet.json`.

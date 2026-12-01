@@ -47,6 +47,10 @@ services:
       TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
       CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
       FLEET_SCALE_REALTIME: ${FLEET_SCALE_REALTIME:-}
+      API_REPLICAS: ${API_REPLICAS:-1}
+      CHAT_REPLICAS: ${CHAT_REPLICAS:-1}
+      EVENTS_REPLICAS: ${EVENTS_REPLICAS:-1}
+      HOME_REPLICAS: ${HOME_REPLICAS:-1}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       ADMIN_NAMES: ${ADMIN_NAMES:-}
       PAGES_DIR: /pages

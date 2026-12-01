@@ -54,6 +54,66 @@ pub(crate) fn svc(name: &str) -> Option<Svc> {
     SERVICES.iter().copied().find(|s| s.name == name)
 }
 
+pub(crate) const MAX_REPLICAS: u8 = 8;
+const DIAL_TIMEOUT_NS: u64 = 1_000_000_000;
+
+pub(crate) fn replicable(service: &str) -> bool {
+    matches!(service, "api" | "chat" | "events" | "home")
+}
+
+pub(crate) fn port_of(service: &str, i: u8) -> Option<u16> {
+    let s = svc(service)?;
+    let block = match service {
+        "api" => 4010,
+        "chat" => 4020,
+        "events" => 4030,
+        "home" => 4040,
+        _ => return (i == 1).then_some(s.port),
+    };
+    match i {
+        1 => Some(s.port),
+        2..=MAX_REPLICAS => Some(block + i as u16),
+        _ => None,
+    }
+}
+
+pub(crate) fn check_key(service: &str, i: u8) -> String {
+    if i == 1 {
+        service.to_owned()
+    } else {
+        format!("{service}-{i}")
+    }
+}
+
+fn hub_host_port(s: &Svc) -> (&'static str, u16) {
+    s.local.first().and_then(|l| l.rsplit_once(':')).map(|(h, p)| (h, p.parse().unwrap_or(s.port))).unwrap_or((s.name, s.port))
+}
+
+pub(crate) fn hub_dial(s: &Svc, i: u8) -> String {
+    let (host, port) = hub_host_port(s);
+    if i == 1 {
+        format!("{host}:{port}")
+    } else {
+        format!("{host}-{i}:{port}")
+    }
+}
+
+pub(crate) fn hub_probe_url(s: &Svc, i: u8, hosts: &BTreeMap<String, String>) -> String {
+    let (host, port) = hub_host_port(s);
+    let name = if i == 1 { host.to_owned() } else { format!("{host}-{i}") };
+    let host = hosts.get(&name).cloned().unwrap_or(name);
+    let port = if s.check_port != s.port { s.check_port } else { port };
+    format!("http://{host}:{port}{}", s.health)
+}
+
+pub(crate) fn instance_check_port(s: &Svc, i: u8) -> Option<u16> {
+    if i == 1 {
+        Some(s.check_port)
+    } else {
+        port_of(s.name, i)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Node {
     pub(crate) name: String,
@@ -157,6 +217,20 @@ pub(crate) struct NodeInfo {
     pub(crate) agent: Check,
     #[serde(skip)]
     pub(crate) relay: Option<RelayLoad>,
+    pub(crate) replicas: BTreeMap<String, u8>,
+}
+
+impl NodeInfo {
+    pub(crate) fn replicas_of(&self, service: &str) -> u8 {
+        if !replicable(service) {
+            return 1;
+        }
+        self.replicas.get(service).copied().filter(|n| (1..=MAX_REPLICAS).contains(n)).unwrap_or(1)
+    }
+
+    pub(crate) fn check_keys(&self) -> BTreeSet<String> {
+        self.services.iter().filter(|s| s.as_str() != "agent").flat_map(|s| (1..=self.replicas_of(s)).map(move |i| check_key(s, i))).collect()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -170,6 +244,9 @@ pub(crate) struct RelayLoad {
 #[serde(default)]
 pub(crate) struct Fleet {
     pub(crate) nodes: BTreeMap<String, NodeInfo>,
+    pub(crate) hub: BTreeMap<String, Check>,
+    #[serde(skip)]
+    pub(crate) hub_replicas: BTreeMap<String, u8>,
 }
 
 impl Fleet {
@@ -183,12 +260,27 @@ impl Fleet {
         }
     }
 
+    pub(crate) fn hub_replicas_of(&self, service: &str) -> u8 {
+        if !replicable(service) {
+            return 1;
+        }
+        self.hub_replicas.get(service).copied().filter(|n| (1..=MAX_REPLICAS).contains(n)).unwrap_or(1)
+    }
+
+    pub(crate) fn hub_keys(&self) -> BTreeSet<String> {
+        SERVICES.iter().filter(|s| !s.local.is_empty()).flat_map(|s| (1..=self.hub_replicas_of(s.name)).map(move |i| check_key(s.name, i))).collect()
+    }
+
+    pub(crate) fn hub_healthy(&self, service: &str, i: u8) -> bool {
+        match self.hub.get(&check_key(service, i)) {
+            Some(c) => c.healthy,
+            None => i == 1,
+        }
+    }
+
     pub(crate) fn upstreams(&self, registry: &[Node], scale_realtime: bool, relay_forward: Option<&str>) -> BTreeMap<&'static str, Vec<String>> {
         let mut out: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
         for s in SERVICES.iter().filter(|s| !s.local.is_empty()) {
-            if s.realtime && !scale_realtime {
-                continue;
-            }
             if s.name == "relay" {
                 if let Some(fwd) = relay_forward {
                     if let Some(node) = registry.iter().find(|n| n.name == fwd && n.trusted) {
@@ -197,22 +289,30 @@ impl Fleet {
                     continue;
                 }
             }
-            let mut ups: Vec<(u16, String)> = Vec::new();
-            for node in registry {
+            let spread = !(s.realtime && !scale_realtime);
+            let mut tiers: BTreeMap<u16, Vec<String>> = BTreeMap::new();
+            for node in registry.iter().filter(|_| spread) {
                 let Some(info) = self.nodes.get(&node.name) else { continue };
                 if info.off || !info.services.contains(s.name) || (s.trusted && !node.trusted) {
                     continue;
                 }
-                if info.checks.get(s.name).is_some_and(|c| c.healthy) {
-                    ups.push((node.priority, format!("{}:{}", node.ip, s.port)));
+                for i in 1..=info.replicas_of(s.name) {
+                    let Some(port) = port_of(s.name, i) else { continue };
+                    if info.checks.get(&check_key(s.name, i)).is_some_and(|c| c.healthy) {
+                        tiers.entry(node.priority).or_default().push(format!("{}:{port}", node.ip));
+                    }
                 }
             }
-            if ups.is_empty() {
-                continue;
+            let hub_n = if spread { self.hub_replicas_of(s.name) } else { 1 };
+            for i in (1..=hub_n).filter(|i| self.hub_healthy(s.name, *i)) {
+                tiers.entry(HUB_PRIORITY).or_default().push(if i == 1 { HUB_UPSTREAM.to_owned() } else { hub_dial(s, i) });
             }
-            ups.push((HUB_PRIORITY, HUB_UPSTREAM.to_owned()));
-            ups.sort_by_key(|(p, _)| *p);
-            out.insert(s.name, ups.into_iter().map(|(_, d)| d).collect());
+            match tiers.into_values().next() {
+                Some(best) if best != [HUB_UPSTREAM] => {
+                    out.insert(s.name, best);
+                }
+                _ => {}
+            }
         }
         out
     }
@@ -237,6 +337,8 @@ pub(crate) struct Config {
     port: u16,
     caddy: Option<String>,
     scale_realtime: bool,
+    hub_replicas: BTreeMap<String, u8>,
+    hub_probe_hosts: BTreeMap<String, String>,
     check_source: bool,
     ops_token: Option<String>,
     pub(crate) targets_token: Option<String>,
@@ -420,6 +522,28 @@ async fn signed_node(app: &App, method: &Method, uri: &Uri, headers: &HeaderMap,
 struct Services {
     #[serde(default)]
     services: Vec<String>,
+    #[serde(default)]
+    replicas: Option<BTreeMap<String, u64>>,
+}
+
+pub(crate) fn replicas_allowed(services: &BTreeSet<String>, asked: Option<&BTreeMap<String, u64>>) -> Result<BTreeMap<String, u8>, String> {
+    let mut out = BTreeMap::new();
+    for (name, n) in asked.into_iter().flatten() {
+        if !replicable(name) {
+            return Err(format!("{name} runs one instance per machine"));
+        }
+        if !services.contains(name) {
+            return Err(format!("replicas for {name}, which this registration doesn't name"));
+        }
+        if !(1..=MAX_REPLICAS as u64).contains(n) {
+            return Err(format!("{name}: 1 to {MAX_REPLICAS} instances"));
+        }
+        out.insert(name.clone(), *n as u8);
+    }
+    for s in services.iter().filter(|s| replicable(s)) {
+        out.entry(s.clone()).or_insert(1);
+    }
+    Ok(out)
 }
 
 async fn register(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
@@ -432,21 +556,27 @@ async fn register(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketA
         Ok(s) => s,
         Err(e) => return refuse(StatusCode::FORBIDDEN, &e),
     };
+    let replicas = match replicas_allowed(&services, req.replicas.as_ref()) {
+        Ok(r) => r,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, &e),
+    };
     let changed = {
         let mut f = app.fleet.lock().await;
         let info = f.nodes.entry(node.name.clone()).or_default();
-        let changed = info.off || info.services != services;
+        let changed = info.off || info.services != services || info.replicas != replicas;
         info.off = false;
-        info.checks.retain(|k, _| services.contains(k));
         info.services = services.clone();
+        info.replicas = replicas.clone();
+        let keep = info.check_keys();
+        info.checks.retain(|k, _| keep.contains(k));
         changed
     };
     if changed {
         save(&app).await;
         app.kick.notify_one();
-        log::info!("{} registered {:?}", node.name, services);
+        log::info!("{} registered {:?} {:?}", node.name, services, replicas);
     }
-    Json(json!({ "ok": true, "services": services })).into_response()
+    Json(json!({ "ok": true, "services": services, "replicas": replicas })).into_response()
 }
 
 async fn hello(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
@@ -457,7 +587,8 @@ async fn hello(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr
     let f = app.fleet.lock().await;
     let info = f.nodes.get(&node.name);
     let services = info.map(|i| i.services.clone()).unwrap_or_default();
-    Json(json!({ "ok": true, "services": services, "off": info.is_some_and(|i| i.off), "every_secs": REREGISTER_EVERY.as_secs() })).into_response()
+    let replicas = info.map(|i| i.replicas.clone()).unwrap_or_default();
+    Json(json!({ "ok": true, "services": services, "replicas": replicas, "off": info.is_some_and(|i| i.off), "every_secs": REREGISTER_EVERY.as_secs() })).into_response()
 }
 
 async fn deregister(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
@@ -471,8 +602,10 @@ async fn deregister(State(app): State<App>, ConnectInfo(peer): ConnectInfo<Socke
         let info = f.nodes.entry(node.name.clone()).or_default();
         for s in &req.services {
             info.services.remove(s);
-            info.checks.remove(s);
+            info.replicas.remove(s);
         }
+        let keep = info.check_keys();
+        info.checks.retain(|k, _| keep.contains(k));
         info.services.clone()
     };
     save(&app).await;
@@ -595,10 +728,11 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
         .map(|n| {
             let info = f.nodes.get(&n.name).cloned().unwrap_or_default();
             let stale = stale_builds(&info, &app.cfg.build);
-            json!({ "name": n.name, "ip": n.ip, "trusted": n.trusted, "priority": n.priority, "behind_hub": n.priority > HUB_PRIORITY, "state": f.state(&n.name), "services": info.services, "checks": info.checks, "agent_build": info.agent.build, "stale": !stale.is_empty(), "stale_builds": stale })
+            json!({ "name": n.name, "ip": n.ip, "trusted": n.trusted, "priority": n.priority, "behind_hub": n.priority > HUB_PRIORITY, "state": f.state(&n.name), "services": info.services, "replicas": info.replicas, "checks": info.checks, "agent_build": info.agent.build, "stale": !stale.is_empty(), "stale_builds": stale })
         })
         .collect();
-    Json(json!({ "build": app.cfg.build, "nodes": nodes, "relay_forward": forward, "ready": app.ready.load(Ordering::Relaxed), "saving": app.saving.load(Ordering::Relaxed), "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
+    let hub = json!({ "priority": HUB_PRIORITY, "replicas": f.hub_replicas, "checks": f.hub });
+    Json(json!({ "build": app.cfg.build, "nodes": nodes, "hub": hub, "relay_forward": forward, "ready": app.ready.load(Ordering::Relaxed), "saving": app.saving.load(Ordering::Relaxed), "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
 }
 
 async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe {
@@ -619,18 +753,29 @@ async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe 
 async fn check_once(app: &App) -> bool {
     let Ok(reg) = registry(&app.cfg.dir) else { return false };
     let names: BTreeSet<String> = reg.iter().map(|n| n.name.clone()).collect();
-    let jobs: Vec<(String, String, String, Option<String>)> = {
+    let jobs: Vec<(Option<String>, String, String, Option<String>)> = {
         let mut f = app.fleet.lock().await;
         f.nodes.retain(|k, _| names.contains(k));
         let mut jobs = Vec::new();
         for n in &reg {
             let info = f.nodes.entry(n.name.clone()).or_default();
-            jobs.push((n.name.clone(), "@agent".to_owned(), format!("http://{}:4300/health", n.ip), node_file(&app.cfg.dir, &n.name, "ops_token")));
+            jobs.push((Some(n.name.clone()), "@agent".to_owned(), format!("http://{}:4300/health", n.ip), node_file(&app.cfg.dir, &n.name, "ops_token")));
             if info.off {
                 continue;
             }
             for s in info.services.iter().filter_map(|s| svc(s)).filter(|s| s.name != "agent") {
-                jobs.push((n.name.clone(), s.name.to_owned(), format!("http://{}:{}{}", n.ip, s.check_port, s.health), None));
+                for i in 1..=info.replicas_of(s.name) {
+                    let Some(port) = instance_check_port(&s, i) else { continue };
+                    jobs.push((Some(n.name.clone()), check_key(s.name, i), format!("http://{}:{port}{}", n.ip, s.health), None));
+                }
+            }
+        }
+        let keys = f.hub_keys();
+        f.hub.retain(|k, _| keys.contains(k));
+        for s in SERVICES.iter().filter(|s| !s.local.is_empty()) {
+            for i in 1..=f.hub_replicas_of(s.name) {
+                f.hub.entry(check_key(s.name, i)).or_insert_with(|| Check { healthy: i == 1, ..Default::default() });
+                jobs.push((None, check_key(s.name, i), hub_probe_url(s, i, &app.cfg.hub_probe_hosts), None));
             }
         }
         jobs
@@ -648,8 +793,21 @@ async fn check_once(app: &App) -> bool {
     while let Some(Ok((node, what, p))) = set.join_next().await {
         let ok = p.ok;
         let mut f = app.fleet.lock().await;
-        let Some(info) = f.nodes.get_mut(&node) else { continue };
-        let check = if what == "@agent" { &mut info.agent } else { info.checks.entry(what.clone()).or_default() };
+        let check = match node.as_deref() {
+            None => match f.hub.get_mut(&what) {
+                Some(c) => c,
+                None => continue,
+            },
+            Some(name) => {
+                let Some(info) = f.nodes.get_mut(name) else { continue };
+                if what == "@agent" {
+                    &mut info.agent
+                } else {
+                    info.checks.entry(what.clone()).or_default()
+                }
+            }
+        };
+        let node = node.unwrap_or_else(|| "hub".to_owned());
         if p.build.is_some() && p.build != check.build {
             check.build = p.build;
             changed = true;
@@ -691,7 +849,13 @@ pub(crate) fn health_checks(svc: &Svc) -> Value {
 }
 
 pub(crate) fn load_balancing() -> Value {
-    json!({ "selection_policy": { "policy": "first" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
+    json!({ "selection_policy": { "policy": "least_conn" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
+}
+
+pub(crate) fn transport(current: Option<&Value>) -> Value {
+    let mut t = current.filter(|t| t.is_object()).cloned().unwrap_or_else(|| json!({ "protocol": "http" }));
+    t["dial_timeout"] = json!(DIAL_TIMEOUT_NS);
+    t
 }
 
 pub(crate) fn plan_caddy(servers: &Value, want: &BTreeMap<&'static str, Vec<String>>, ips: &[String]) -> Vec<(String, Value)> {
@@ -700,12 +864,18 @@ pub(crate) fn plan_caddy(servers: &Value, want: &BTreeMap<&'static str, Vec<Stri
     out
 }
 
+pub(crate) fn dial_service(dial: &str, ips: &[String]) -> Option<Svc> {
+    let (host, port) = dial.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    let node = ips.iter().any(|ip| ip == host);
+    SERVICES.iter().filter(|s| !s.local.is_empty()).copied().find(|s| {
+        let hub = (1..=MAX_REPLICAS).any(|i| hub_dial(s, i) == dial);
+        hub || (node && (1..=MAX_REPLICAS).any(|i| port_of(s.name, i) == Some(port)))
+    })
+}
+
 pub(crate) fn route_of(dials: &[&str], ips: &[String]) -> Option<Svc> {
-    let routed = || SERVICES.iter().filter(|s| !s.local.is_empty());
-    routed()
-        .find(|s| dials.iter().any(|d| s.local.contains(d)))
-        .or_else(|| routed().find(|s| dials.iter().any(|d| d.rsplit_once(':').is_some_and(|(ip, port)| port == s.port.to_string() && ips.iter().any(|i| i == ip)))))
-        .copied()
+    dials.iter().find_map(|d| dial_service(d, ips))
 }
 
 fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips: &[String], out: &mut Vec<(String, Value)>) {
@@ -715,7 +885,8 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
                 if let Some(ups) = map.get("upstreams").and_then(Value::as_array) {
                     let dials: Vec<&str> = ups.iter().filter_map(|u| u.get("dial").and_then(Value::as_str)).collect();
                     if let Some(s) = route_of(&dials, ips) {
-                        let hub = s.local[0];
+                        let hub_owned = hub_dial(&s, 1);
+                        let hub = hub_owned.as_str();
                         let next: Vec<Value> = match want.get(s.name) {
                             Some(list) if !list.is_empty() => list.iter().map(|d| json!({ "dial": if d == HUB_UPSTREAM { hub } else { d.as_str() } })).collect(),
                             _ => vec![json!({ "dial": hub })],
@@ -723,18 +894,23 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
                         if ups != &next {
                             out.push((format!("{path}/upstreams"), Value::Array(next.clone())));
                         }
+                        let pushed = next != [json!({ "dial": hub })];
                         let checks = health_checks(&s);
-                        if next.len() > 1 && map.get("health_checks") != Some(&checks) {
+                        if pushed && map.get("health_checks") != Some(&checks) {
                             out.push((format!("{path}/health_checks"), checks));
                         }
                         let lb = load_balancing();
-                        if next.len() > 1 && map.get("load_balancing") != Some(&lb) {
+                        if pushed && map.get("load_balancing") != Some(&lb) {
                             out.push((format!("{path}/load_balancing"), lb));
+                        }
+                        let t = transport(map.get("transport"));
+                        if pushed && map.get("transport") != Some(&t) {
+                            out.push((format!("{path}/transport"), t));
                         }
                     }
                 }
             }
-            for (k, child) in map {
+            for (k, child) in map.iter().filter(|(k, _)| k.as_str() != "errors") {
                 walk(child, format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")), want, ips, out);
             }
         }
@@ -819,6 +995,8 @@ fn config() -> Config {
         port: get("PORT").and_then(|p| p.parse().ok()).unwrap_or(4400),
         caddy: get("CADDY_ADMIN_SOCKET"),
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
+        hub_replicas: hub_replicas(&get),
+        hub_probe_hosts: list(get("FLEET_HUB_PROBE_HOSTS"), "").iter().filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect(),
         check_source: get("FLEET_CHECK_SOURCE").as_deref() != Some("0"),
         ops_token: get("OPS_TOKEN"),
         targets_token: get("TARGETS_TOKEN"),
@@ -826,6 +1004,25 @@ fn config() -> Config {
         ctl_port: get("CTL_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::fleet_ui::CTL_PORT),
         build: get("BUILD").unwrap_or_else(|| "dev".into()),
     }
+}
+
+pub(crate) fn hub_replicas(get: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, u8> {
+    let mut out = BTreeMap::new();
+    for s in SERVICES.iter().filter(|s| replicable(s.name)) {
+        let key = format!("{}_REPLICAS", s.name.to_uppercase());
+        let n = match get(&key) {
+            None => 1,
+            Some(v) => match v.parse::<u8>() {
+                Ok(n) if (1..=MAX_REPLICAS).contains(&n) => n,
+                _ => {
+                    log::warn!("{key}={v} isn't 1 to {MAX_REPLICAS}: fleet routes 1");
+                    1
+                }
+            },
+        };
+        out.insert(s.name.to_owned(), n);
+    }
+    out
 }
 
 fn list(v: Option<String>, default: &str) -> Vec<String> {
@@ -895,7 +1092,7 @@ pub async fn run() -> anyhow::Result<()> {
     }
     let admins: Vec<String> = env::var("ADMIN_NAMES").unwrap_or_default().split(',').map(|n| n.trim().to_lowercase()).filter(|n| crate::valid_name(n)).collect();
     let app = App {
-        fleet: Arc::new(Mutex::new(load(&cfg.data))),
+        fleet: Arc::new(Mutex::new(Fleet { hub_replicas: cfg.hub_replicas.clone(), ..load(&cfg.data) })),
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
@@ -993,7 +1190,7 @@ mod tests {
             i.checks.insert("relay".into(), healthy());
             f.nodes.insert(n.into(), i);
         }
-        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned(), HUB_UPSTREAM.to_owned()]));
+        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "the promoted node's tier, the hub only behind it");
         let relay = svc("relay").unwrap();
         assert_eq!(health_checks(&relay)["active"]["port"], 9300);
         assert!(health_checks(&svc("api").unwrap())["active"].get("port").is_none());
@@ -1001,10 +1198,10 @@ mod tests {
         let ips = vec!["10.66.0.3".to_owned(), "10.66.0.4".to_owned()];
         let plan = plan_caddy(&servers, &f.upstreams(&reg, false, None), &ips);
         let ups = plan.iter().find(|(p, _)| p.ends_with("/upstreams")).map(|(_, v)| v.clone());
-        assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:8889" }, { "dial": "relay:8889" }])));
+        assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:8889" }])));
         assert!(plan.iter().any(|(p, v)| p.ends_with("/health_checks") && v["active"]["port"] == 9300));
         let pinned = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "10.66.0.3:8889" }] }] }] } });
-        assert!(plan_caddy(&pinned, &f.upstreams(&reg, false, Some("pc")), &ips).is_empty());
+        assert!(!plan_caddy(&pinned, &f.upstreams(&reg, false, Some("pc")), &ips).iter().any(|(p, _)| p.ends_with("/upstreams")), "the pinned dial is already there");
         assert_eq!(plan_caddy(&pinned, &BTreeMap::new(), &ips), vec![("/srv0/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "relay:8889" }]))], "a route holding only a node's dial is still fleet's");
         assert!(plan_caddy(&pinned, &BTreeMap::new(), &[]).is_empty(), "a dial on an address that isn't paired is left alone");
     }
@@ -1021,10 +1218,10 @@ mod tests {
             i.checks.insert("api".into(), healthy());
             f.nodes.insert(n.into(), i);
         }
-        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.5:8889".to_owned(), HUB_UPSTREAM.to_owned(), "10.66.0.3:8889".to_owned()]));
+        assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.5:8889".to_owned()]));
         let up = f.upstreams(&reg, false, Some("pc"));
         assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "the hub runs no relay, so relay:8889 is never a fallback while a node holds the forward");
-        assert_eq!(up.get("api"), Some(&vec!["10.66.0.5:4000".to_owned(), HUB_UPSTREAM.to_owned(), "10.66.0.3:4000".to_owned()]), "only relay follows the forward");
+        assert_eq!(up.get("api"), Some(&vec!["10.66.0.5:4000".to_owned()]), "only relay follows the forward");
         assert_eq!(f.upstreams(&reg, false, Some("gone")).get("relay"), None);
         let dir = std::env::temp_dir().join(format!("fleet-relay-forward-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1134,9 +1331,9 @@ mod tests {
         f.nodes.insert("b".into(), b);
         f.nodes.insert("c".into(), c);
         let up = f.upstreams(&reg, false, None);
-        assert_eq!(up.get("api"), Some(&vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]));
+        assert_eq!(up.get("api"), Some(&vec!["10.66.0.2:4000".to_owned()]));
         assert_eq!(up.get("chat"), None);
-        assert_eq!(f.upstreams(&reg, true, None).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned(), HUB_UPSTREAM.to_owned()]));
+        assert_eq!(f.upstreams(&reg, true, None).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned()]));
         f.nodes.get_mut("a").unwrap().off = true;
         assert!(f.upstreams(&reg, true, None).is_empty());
         assert_eq!(f.state("a"), NodeState::OfflineExpected);
@@ -1159,12 +1356,14 @@ mod tests {
             "/srv0/routes/0/handle/0/routes/0/handle/0/upstreams",
             "/srv0/routes/0/handle/0/routes/0/handle/0/health_checks",
             "/srv0/routes/0/handle/0/routes/0/handle/0/load_balancing",
+            "/srv0/routes/0/handle/0/routes/0/handle/0/transport",
             "/srv0/routes/0/handle/0/routes/2/handle/0/upstreams",
         ]);
         assert_eq!(plan[0].1, json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
-        assert_eq!(plan[3].1, json!([{ "dial": "home:4100" }]));
+        assert_eq!(plan[4].1, json!([{ "dial": "home:4100" }]));
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
-        assert_eq!(plan[2].1["selection_policy"]["policy"], "first");
+        assert_eq!(plan[2].1["selection_policy"]["policy"], "least_conn");
+        assert_eq!(plan[3].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
     }
 
     #[test]
@@ -1180,13 +1379,15 @@ mod tests {
             f.nodes.insert(n.into(), i);
         }
         let order = |f: &Fleet| f.upstreams(&reg, false, None).get("api").cloned().unwrap_or_default();
-        assert_eq!(order(&f), ["10.66.0.3:4000", "10.66.0.2:4000", HUB_UPSTREAM, "10.66.0.4:4000"]);
+        assert_eq!(order(&f), ["10.66.0.3:4000"], "only the best tier is pushed");
         f.nodes.get_mut("beefy").unwrap().checks.insert("api".into(), Check::default());
-        assert_eq!(order(&f), ["10.66.0.2:4000", HUB_UPSTREAM, "10.66.0.4:4000"]);
-        for n in ["slow", "spare"] {
-            f.nodes.get_mut(n).unwrap().checks.insert("api".into(), Check::default());
-        }
-        assert!(order(&f).is_empty(), "no healthy node: the hub alone, which is caddy's own config");
+        assert_eq!(order(&f), ["10.66.0.2:4000"], "the next tier when the best has no healthy instance");
+        f.nodes.get_mut("slow").unwrap().checks.insert("api".into(), Check::default());
+        assert!(order(&f).is_empty(), "the hub's tier next, which is caddy's own config");
+        f.hub.insert("api".into(), Check::default());
+        assert_eq!(order(&f), ["10.66.0.4:4000"], "a node behind the hub gets traffic when fleet sees the hub's api down");
+        f.nodes.get_mut("spare").unwrap().checks.insert("api".into(), Check::default());
+        assert!(order(&f).is_empty(), "nothing healthy anywhere: the hub alone, the last resort");
         let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "10.66.0.3:4000" }, { "dial": "api:4000" } ] } ] } ] } });
         let plan = plan_caddy(&servers, &BTreeMap::new(), &[]);
         assert_eq!(plan, vec![("/s/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "api:4000" }]))], "the hub is found even when it isn't first");
@@ -1204,11 +1405,177 @@ mod tests {
             f.nodes.insert(n.name.clone(), i);
         }
         let up = f.upstreams(&reg, false, None);
-        assert_eq!(up["api"].first().map(String::as_str), Some(HUB_UPSTREAM), "a healthy new node must not get traffic ahead of the hub");
-        assert_eq!(up["home"].first().map(String::as_str), Some(HUB_UPSTREAM));
+        assert_eq!(up.get("api"), None, "a healthy new node must not get traffic ahead of the hub");
+        assert_eq!(up.get("home"), None);
         let mut promoted = reg.clone();
         promoted[0].priority = AHEAD;
-        assert_eq!(f.upstreams(&promoted, false, None)["api"][0], "10.66.0.3:4000");
+        assert_eq!(f.upstreams(&promoted, false, None)["api"], ["10.66.0.3:4000"]);
+    }
+
+    #[test]
+    fn each_instance_has_its_own_port_and_check() {
+        assert_eq!(port_of("api", 1), Some(4000));
+        assert_eq!((2..=8).map(|i| port_of("api", i).unwrap()).collect::<Vec<_>>(), [4012, 4013, 4014, 4015, 4016, 4017, 4018]);
+        assert_eq!(port_of("chat", 1), Some(4100));
+        assert_eq!(port_of("chat", 2), Some(4022));
+        assert_eq!(port_of("events", 1), Some(4101));
+        assert_eq!(port_of("events", 8), Some(4038));
+        assert_eq!(port_of("home", 1), Some(4102));
+        assert_eq!(port_of("home", 3), Some(4043));
+        assert_eq!(port_of("api", 0), None);
+        assert_eq!(port_of("api", 9), None);
+        assert_eq!(port_of("relay", 1), Some(8889));
+        assert_eq!(port_of("relay", 2), None, "one relay per machine");
+        assert_eq!(port_of("agent", 2), None);
+        let mut all: Vec<u16> = ["api", "chat", "events", "home"].iter().flat_map(|s| (2..=MAX_REPLICAS).map(move |i| port_of(s, i).unwrap())).collect();
+        assert!(all.iter().all(|p| (4012..=4048).contains(p)));
+        let n = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), n, "no two instances share a port");
+        for taken in [4000, 4100, 4101, 4102, 4300, 4301, 8889, 9300] {
+            assert!(!all.contains(&taken), "{taken}");
+        }
+        assert_eq!((check_key("api", 1), check_key("api", 3)), ("api".to_owned(), "api-3".to_owned()));
+        let api = svc("api").unwrap();
+        assert_eq!((hub_dial(&api, 1), hub_dial(&api, 2)), ("api:4000".to_owned(), "api-2:4000".to_owned()));
+        assert_eq!(hub_dial(&svc("events").unwrap(), 3), "events-3:4100");
+        let hosts: BTreeMap<String, String> = [("api".to_owned(), "127.0.0.5".to_owned())].into();
+        assert_eq!(hub_probe_url(&api, 1, &hosts), "http://127.0.0.5:4000/api/health");
+        assert_eq!(hub_probe_url(&api, 2, &hosts), "http://api-2:4000/api/health");
+        assert_eq!(hub_probe_url(&svc("relay").unwrap(), 1, &BTreeMap::new()), "http://relay:9300/health");
+        assert_eq!(hub_probe_url(&svc("home").unwrap(), 1, &BTreeMap::new()), "http://home:4100/health");
+    }
+
+    #[test]
+    fn a_count_is_one_to_eight_for_a_service_the_node_registers() {
+        let svcs: BTreeSet<String> = ["api", "chat", "relay", "agent"].map(String::from).into();
+        let ask = |pairs: &[(&str, u64)]| -> BTreeMap<String, u64> { pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect() };
+        let ok = replicas_allowed(&svcs, Some(&ask(&[("api", 3), ("chat", 2)]))).unwrap();
+        assert_eq!(ok, [("api".to_owned(), 3), ("chat".to_owned(), 2)].into());
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("api", 0)]))).is_err());
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("api", 9)]))).is_err());
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("relay", 2)]))).is_err(), "one relay per machine");
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("agent", 2)]))).is_err());
+        assert!(replicas_allowed(&svcs, Some(&ask(&[("home", 2)]))).is_err(), "home isn't in this registration");
+        let old = replicas_allowed(&svcs, None).unwrap();
+        assert_eq!(old, [("api".to_owned(), 1), ("chat".to_owned(), 1)].into(), "an old registration with no replicas means 1 of each");
+        let guest = node("guest", "10.66.0.9", false);
+        let theirs = allowed(&guest, &["agent".into()]).unwrap();
+        assert!(replicas_allowed(&theirs, Some(&ask(&[("api", 2)]))).is_err(), "an untrusted node can't name api, so it can't ask for more of it");
+        let body: Services = serde_json::from_str(r#"{"services":["api"]}"#).unwrap();
+        assert!(body.replicas.is_none());
+        let body: Services = serde_json::from_str(r#"{"services":["api"],"replicas":{"api":3},"later":true}"#).unwrap();
+        assert_eq!(body.replicas.unwrap()["api"], 3);
+    }
+
+    fn with_instances(services: &[&str], replicas: &[(&str, u8)], healthy_keys: &[&str]) -> NodeInfo {
+        let mut i = NodeInfo { services: services.iter().map(|s| s.to_string()).collect(), replicas: replicas.iter().map(|(k, v)| (k.to_string(), *v)).collect(), ..Default::default() };
+        for k in healthy_keys {
+            i.checks.insert(k.to_string(), healthy());
+        }
+        i
+    }
+
+    #[test]
+    fn every_healthy_instance_of_the_best_tier_shares_the_traffic() {
+        let mut reg = vec![node("thinkpad", "10.66.0.3", true), node("mini", "10.66.0.4", true), node("spare", "10.66.0.5", true)];
+        reg[2].priority = 200;
+        let mut f = Fleet::default();
+        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        f.nodes.insert("mini".into(), with_instances(&["api"], &[], &["api"]));
+        f.nodes.insert("spare".into(), with_instances(&["api"], &[("api", 2)], &["api", "api-2"]));
+        let up = f.upstreams(&reg, false, None);
+        assert_eq!(up["api"], ["10.66.0.3:4000", "10.66.0.3:4012", "10.66.0.3:4013", "10.66.0.4:4000"], "two machines at one priority share one tier");
+        assert_eq!(up["home"], ["10.66.0.3:4102"]);
+        f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-2".into(), Check::default());
+        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013", "10.66.0.4:4000"], "one down leaves the others");
+        f.nodes.get_mut("thinkpad").unwrap().checks.insert("api-9".into(), healthy());
+        assert_eq!(f.upstreams(&reg, false, None)["api"].len(), 3, "a check past the registered count is never routed");
+        for k in ["api", "api-3"] {
+            f.nodes.get_mut("thinkpad").unwrap().checks.insert(k.into(), Check::default());
+        }
+        f.nodes.get_mut("mini").unwrap().checks.insert("api".into(), Check::default());
+        assert_eq!(f.upstreams(&reg, false, None).get("api"), None, "the whole node tier down: the hub's tier, caddy's own config");
+        f.hub_replicas.insert("api".into(), 3);
+        f.hub.insert("api-2".into(), healthy());
+        f.hub.insert("api-3".into(), Check::default());
+        assert_eq!(f.upstreams(&reg, false, None)["api"], [HUB_UPSTREAM, "api-2:4000"], "the hub's own healthy instances");
+        f.hub.insert("api".into(), Check::default());
+        f.hub.insert("api-2".into(), Check::default());
+        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.5:4000", "10.66.0.5:4012"], "the hub's tier down: the backup node's");
+    }
+
+    #[test]
+    fn realtime_stays_on_the_hub_s_first_instance_until_it_is_turned_on() {
+        let reg = vec![node("thinkpad", "10.66.0.3", true)];
+        let mut f = Fleet::default();
+        f.nodes.insert("thinkpad".into(), with_instances(&["chat"], &[("chat", 2)], &["chat", "chat-2"]));
+        f.hub_replicas.insert("chat".into(), 2);
+        f.hub.insert("chat-2".into(), healthy());
+        assert_eq!(f.upstreams(&reg, false, None).get("chat"), None);
+        assert_eq!(f.upstreams(&reg, true, None)["chat"], ["10.66.0.3:4100", "10.66.0.3:4022"]);
+    }
+
+    #[test]
+    fn a_route_is_found_by_any_dial_fleet_could_have_pushed() {
+        let ips = vec!["10.66.0.3".to_owned()];
+        assert_eq!(dial_service("10.66.0.3:4013", &ips).map(|s| s.name), Some("api"));
+        assert_eq!(dial_service("10.66.0.3:4022", &ips).map(|s| s.name), Some("chat"));
+        assert_eq!(dial_service("10.66.0.3:4101", &ips).map(|s| s.name), Some("events"));
+        assert_eq!(dial_service("api-3:4000", &ips).map(|s| s.name), Some("api"));
+        assert_eq!(dial_service("events-2:4100", &ips).map(|s| s.name), Some("events"));
+        assert_eq!(dial_service("10.66.0.9:4013", &ips).map(|s| s.name), None, "not a paired address");
+        assert_eq!(dial_service("10.66.0.3:4301", &ips).map(|s| s.name), None, "node-ctl is never an upstream");
+        assert_eq!(dial_service("video:7880", &ips).map(|s| s.name), None);
+        assert_eq!(dial_service("api-9:4000", &ips).map(|s| s.name), None);
+        let servers = json!({ "srv0": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "10.66.0.3:4000" }, { "dial": "10.66.0.3:4012" }, { "dial": "10.66.0.3:4013" } ] } ] } ] } });
+        let plan = plan_caddy(&servers, &BTreeMap::new(), &ips);
+        assert_eq!(plan, vec![("/srv0/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "api:4000" }]))], "a route with no hub dial is still fleet's, and goes back to the hub");
+    }
+
+    #[test]
+    fn handle_errors_is_never_rewritten() {
+        let servers = json!({ "srv0": {
+            "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] } ],
+            "errors": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] } ] }
+        } });
+        let mut want = BTreeMap::new();
+        want.insert("api", vec!["10.66.0.3:4000".to_owned()]);
+        let plan = plan_caddy(&servers, &want, &["10.66.0.3".to_owned()]);
+        assert!(!plan.is_empty());
+        assert!(plan.iter().all(|(p, _)| p.starts_with("/srv0/routes/")), "{plan:?}");
+        let next = apply_plan(&servers, &plan).unwrap();
+        assert_eq!(next["srv0"]["errors"], servers["srv0"]["errors"]);
+    }
+
+    #[test]
+    fn a_tier_is_spread_by_least_conn_with_a_short_dial() {
+        assert_eq!(load_balancing()["selection_policy"]["policy"], "least_conn");
+        assert_eq!(load_balancing()["try_duration"], 2_000_000_000u64);
+        assert_eq!(transport(None), json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
+        let mine = json!({ "protocol": "http", "read_buffer_size": 4096 });
+        assert_eq!(transport(Some(&mine)), json!({ "protocol": "http", "read_buffer_size": 4096, "dial_timeout": 1_000_000_000u64 }), "a transport the Caddyfile set keeps its fields");
+    }
+
+    #[test]
+    fn the_hub_counts_come_from_its_env() {
+        let env: BTreeMap<&str, &str> = [("API_REPLICAS", "3"), ("CHAT_REPLICAS", "9"), ("HOME_REPLICAS", "x")].into();
+        let get = |k: &str| env.get(k).map(|v| v.to_string());
+        let r = hub_replicas(&get);
+        assert_eq!(r, [("api".to_owned(), 3), ("chat".to_owned(), 1), ("events".to_owned(), 1), ("home".to_owned(), 1)].into());
+        let f = Fleet { hub_replicas: r, ..Default::default() };
+        assert_eq!(f.hub_keys(), ["api", "api-2", "api-3", "chat", "events", "home", "relay"].map(String::from).into());
+        assert!(f.hub_healthy("api", 1), "the hub's first instance counts before fleet has checked it");
+        assert!(!f.hub_healthy("api", 2), "an extra one only once it passed");
+    }
+
+    #[test]
+    fn a_registration_keeps_only_the_checks_of_its_instances() {
+        let mut i = with_instances(&["api", "agent", "relay"], &[("api", 2)], &["api", "api-2", "api-3", "relay", "chat"]);
+        let keep = i.check_keys();
+        i.checks.retain(|k, _| keep.contains(k));
+        assert_eq!(i.checks.keys().cloned().collect::<Vec<_>>(), ["api", "api-2", "relay"]);
     }
 
     #[test]
