@@ -1011,10 +1011,21 @@ pub(crate) fn roll_problem(r: &RollReq) -> Option<String> {
     if r.from.as_deref().is_some_and(|b| !word(b, 64)) || r.to.as_deref().is_some_and(|b| !word(b, 64)) {
         return Some("bad build".into());
     }
-    if r.n > MAX_REPLICAS || r.k > r.n {
-        return Some("k of n, n at most 8".into());
-    }
     None
+}
+
+pub(crate) fn count_problem(r: &RollReq) -> Option<String> {
+    (r.n > MAX_REPLICAS || r.k > r.n).then(|| "k of n, n at most 8".into())
+}
+
+pub(crate) fn roll_refusal(f: &Fleet, machine: &str, r: &RollReq) -> Option<(StatusCode, String)> {
+    if let Some(why) = roll_problem(r) {
+        return Some((StatusCode::BAD_REQUEST, why));
+    }
+    if !f.registered(machine, &r.service, r.i) {
+        return Some((StatusCode::CONFLICT, format!("{} isn't registered on {machine}", check_key(&r.service, r.i))));
+    }
+    count_problem(r).map(|why| (StatusCode::BAD_REQUEST, why))
 }
 
 pub(crate) fn passed_twice(results: &[bool]) -> bool {
@@ -1042,8 +1053,9 @@ async fn instance_ready(app: &App, url: &str) -> (bool, Option<String>) {
 }
 
 async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Response {
-    if let Some(why) = roll_problem(&r) {
-        return refuse(StatusCode::BAD_REQUEST, &why);
+    let refusal = roll_refusal(&*app.fleet.lock().await, machine, &r);
+    if let Some((status, why)) = refusal {
+        return refuse(status, &why);
     }
     let reg = match registry(&app.cfg.dir) {
         Ok(r) => r,
@@ -2022,9 +2034,25 @@ mod tests {
         assert!(ok(r#"{"service":"relay","i":1,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":9,"phase":"restarting"}"#).is_some());
         assert!(ok(r#"{"service":"api","i":1,"phase":"exploding"}"#).is_some());
-        assert!(ok(r#"{"service":"api","i":1,"k":4,"n":3,"phase":"done"}"#).is_some());
+        assert!(count_problem(&serde_json::from_str::<RollReq>(r#"{"service":"api","i":1,"k":4,"n":3,"phase":"done"}"#).unwrap()).is_some());
+        assert!(count_problem(&serde_json::from_str::<RollReq>(r#"{"service":"api","i":1,"k":1,"n":9,"phase":"done"}"#).unwrap()).is_some());
         assert!(ok(r#"{"service":"api","i":1,"phase":"done","to":"$(reboot)"}"#).is_some());
         assert!(ok(r#"{"roll":"a/b","service":"api","i":1,"phase":"done"}"#).is_some());
+    }
+
+    #[test]
+    fn an_instance_above_the_registered_count_is_a_conflict_and_a_bad_body_is_not() {
+        let (_, f) = rolling_fleet();
+        let req = |j: &str| serde_json::from_str::<RollReq>(j).unwrap();
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"roll":"t1","service":"api","i":2,"k":2,"n":3,"phase":"restarting"}"#)), None);
+        let (status, why) = roll_refusal(&f, "thinkpad", &req(r#"{"roll":"t1","service":"api","i":4,"k":4,"n":3,"phase":"restarting"}"#)).unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{why}");
+        assert!(why.contains("api-4 isn't registered"), "{why}");
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":4,"phase":"done"}"#)).map(|r| r.0), Some(StatusCode::CONFLICT));
+        assert_eq!(roll_refusal(&f, "elsewhere", &req(r#"{"service":"api","i":1,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::CONFLICT));
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":9,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"relay","i":1,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
+        assert_eq!(roll_refusal(&f, "thinkpad", &req(r#"{"service":"api","i":2,"k":3,"n":2,"phase":"restarting"}"#)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
     }
 
     #[test]
