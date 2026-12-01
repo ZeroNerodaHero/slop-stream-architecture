@@ -1,6 +1,6 @@
 # rolling deploys and replicas
 
-build order steps 0 to 10 are built on `feat/rolling-deploys` (fleet state that survives a restart, caddy's `stream_close_delay` and one-push sync, the in-process drain, replicas and tiers, rolls, the Caddyfile fallback, `replicas.py`, the node's and the hub's rolls, stats, realtime across instances); steps 11 and 12 are still the plan. the container suites (`test/fleet/*.sh`) for those steps were written without docker and still need a run on linux. the audit below was read from the code on `main` at `a76b2be`; where a step changed what it describes, the step's "as built" notes say so. paths are from the repo root.
+build order steps 0 to 10 are built on `feat/rolling-deploys` (fleet state that survives a restart, caddy's `stream_close_delay` and one-push sync, the in-process drain, replicas and tiers, rolls, the Caddyfile fallback, `replicas.py`, the node's and the hub's rolls, stats, realtime across instances), and so is step 12, the container roll test (`test/fleet/roll-test.sh`) with `docs/fleet.md` and `docs/scripts-and-config.md` brought up to date. step 11, the browser's 3s hold and the legacy sockets' jitter, is still the plan. the container suites (`test/fleet/*.sh`) were written without docker: `node-test.sh` and `deploy-roll-test.sh` run on the host, and `fleet-test.sh` has run on linux (podman), but `roll-test.sh` still needs its first run there. `FLEET_SCALE_REALTIME` stays off by default (the routing part of design 1, and `docs/fleet.md`, routing, say how to turn it on). the audit below was read from the code on `main` at `a76b2be`; where a step changed what it describes, the step's "as built" notes say so. paths are from the repo root.
 
 ## what billy asked for
 
@@ -289,7 +289,7 @@ severity: **high** breaks users or data with 3 instances or during a roll; **med
 - chat writes `XADD` to the room's stream (`chat.rs:1501`), and every instance with a socket in the room tails it with `XREAD BLOCK` (`chat.rs:2180-2240`).
 - events publishes to the `events` stream (`presence.rs:19`), and every instance tails it (`events.rs:1082-1120`).
 
-a line said on instance A reaches a socket on B. what was wrong is A8, A9 and A11. after those, and after the container test shows 2 chat instances passing lines both ways and agreeing on a count, the plan turns `FLEET_SCALE_REALTIME=1` on in the hub's `.env`. turning it off again is that one line.
+a line said on instance A reaches a socket on B. what was wrong is A8, A9 and A11, all built (steps 2 and 10). `roll-test.sh` runs 2 chat instances through a roll with lines said on one and heard through the other. the flag still defaults to off: it is a choice for the hub's `.env`, made once `roll-test.sh` has passed on linux and the hub runs this build. to turn it on: `FLEET_SCALE_REALTIME=1` in the hub's `.env`, `docker compose up -d fleet`, then `sudo ./scripts/slop-node --services api,chat,events --start` on the node (with `--replicas chat=2,events=2` for more than one). turning it off again is removing that one line and `docker compose up -d fleet`.
 
 ### B. the plan's own failure modes
 
@@ -457,13 +457,13 @@ each step builds, passes its tests and changes nothing visible until the next on
     - chat, events and home waiting for migrations (A12), in `main.rs` before each role's `run`.
     - unit tests: a heard count adds to the local one, a dead redis leaves the bucket to the process, bucket keys are one per kind, speaker and room, `others` parsing, `missing` migrations.
     - ignored tests against a real redis, like the other chat tests (`REDIS_URL`, default `redis://127.0.0.1:6379/15`): `REDIS_URL=redis://127.0.0.1:16379/15 cargo test -p api -- --ignored two_instances` runs `two_instances_share_one_bucket` and `two_instances_agree_on_a_rooms_count` (two `Rooms` with their real readers: joins on both, a stale and a fresh ghost instance, a peek in a fresh room, nothing left once empty). `a_migrated_database_is_waited_for_not_at_all` needs `TEST_DATABASE_URL` too.
-11. **frontend.**
+11. **frontend.** not built yet.
     - the 3s hold for `/rt` and legacy chat (presence, counts, `live`, the send queue).
     - jitter and the 1001 fast path for legacy events, watch and preview.
     - node unit tests in `frontend/tests/`:
       - `rt-core.test.ts` with the existing `FakeClock`: a 1001 close and a reconnect inside 3s never set the phase to closed and never clear presences, and a send in the gap goes out after `ready`.
       - a new `events-retry.test.ts` for the legacy jitter.
-12. **the container roll test** (below), then `FLEET_SCALE_REALTIME=1` documented as on for nodes, then `docs/fleet.md` and `docs/scripts-and-config.md` updated to match.
+12. **the container roll test** (below), then `FLEET_SCALE_REALTIME` documented (off by default, and how to turn it on for nodes), then `docs/fleet.md` and `docs/scripts-and-config.md` updated to match. built.
     - as built: `test/fleet/roll-test.sh` with `fake-docker-procs`, `load.py` and `ws_client.py` (the test plan below says what each does). written on a mac without docker: the node.py, fake docker and fleet part ran there against a stand-in app (the roll, the event ring, the rollback, the pinned tag), the rest needs its first run on linux.
     - one change to the app for it: api, chat, events and home listen on `BIND` (an ip, default `0.0.0.0`, `listen_addr` in `main.rs`; anything that isn't an address is logged and read as `0.0.0.0`), so the hub's and the node's processes can share port numbers on one host. nothing sets it in compose.
 
@@ -481,7 +481,7 @@ each step builds, passes its tests and changes nothing visible until the next on
   - the hub: an api on 127.0.0.5:4000 (started first, it migrates the database) and a chat on 127.0.0.5:4100.
   - the node `pc1`: api on 4000, 4012, 4013 and chat on 4100, 4022, all on 127.0.0.1, build `old`. two processes can hold one port number on two addresses because each binds `BIND` (an address, default `0.0.0.0`), which api, chat, events and home now read. nothing in compose sets it, so containers are unchanged.
   - a test account signs up on the hub's api, and its login cookie is what the load, the writes and the chat lines use.
-- **the roll**: `node.py --roll api,chat`, the real script, with `SLOP_NODE_DIR` holding a `pair.env` for `pc1` (`NODE_IP` and `HUB_IP` 127.0.0.1, no hub ssh, so `--whoami` fails fast and a fake `ssh` refuses anyway), its secret, and `node.env` with `REPLICAS=api=3,chat=2` and `TAG=new`. `PATH` starts with a directory whose `docker` is `fake-docker-procs`, which:
+- **the roll**: `node.py --roll api,chat`, the real script, with `SLOP_NODE_DIR` holding a `pair.env` for `pc1` (`NODE_IP` and `HUB_IP` 127.0.0.1, no hub ssh, so `--whoami` fails fast and a fake `ssh` refuses anyway), its secret, and `node.env` with `REPLICAS=api=3,chat=2`, and `TAG=new` in its environment. `PATH` starts with a directory whose `docker` is `fake-docker-procs`, which:
   - answers `compose ps` from its pid files, `compose config` with a small model for `replicas.py`, `inspect` with `sha256:<build>` and `test/stream-api:<build>` (so the rollback tags `rollback-<build>`), `logs` with the instance's own log.
   - answers `compose up -d --force-recreate api-2` by sending SIGTERM to that port's process, waiting for it to exit (40s, then SIGKILL), and starting the binary again with `BUILD` set to the env file's `TAG` (`rollback-` stripped). every stop and start goes in `events.log` with the time.
   - with `API_FAIL_START=1` (or an instance name) starts `api-2` as a process that prints a line and exits at once, unless the tag is a `rollback-` one.
@@ -494,7 +494,7 @@ each step builds, passes its tests and changes nothing visible until the next on
   - every instance served requests before its stop and after its start (from `events.log`), and its health ends on `build: new`.
   - fleet's event ring has `api 1/3 .. 3/3` and `chat 1/2 .. 2/2`, each `restarting` then `done`, and nothing active or draining at the end. a sampler read `/rolls` every 0.5s during the roll: it saw each of those steps restarting and never two instances of one service draining at once. the fake docker never had two instances of one role down at once either. `.roll.json` ends on `chat 2/2 done`.
   - the socket got every acked line, none twice by id, in id order; it was closed with 1001 at least once and at most once per chat instance, never any other way, and was subscribed again within 2s each time (`RECONNECT_MAX` changes that for a slow machine).
-- **rollback**: a second roll, `API_FAIL_START=1 TAG=newer node.py --roll api`, under a second load: api goes to `newer`, api-2 exits at once, goes back to `new`, node.py exits non-zero with `roll stopped: api-2 didn't come up on newer` and the instance's last log lines, fleet's last api event is `api-2 2/3 rolled-back`, nothing stays drained, caddy routes all three again, api-3 is still on `new`, `TAG` is pinned to `new` in `node.env`, and the load saw zero failures and nothing from the hub.
+- **rollback**: a second roll, `API_FAIL_START=1 TAG=newer node.py --roll api`, under a second load: api goes to `newer`, api-2 exits at once, goes back to `new`, node.py exits non-zero with `roll stopped: api-2 didn't come up on newer` and the instance's last log lines, fleet's last api event is `api-2 2/3 rolled-back`, nothing stays drained, caddy routes all three again, api-3 is still on `new`, `TAG` is pinned to `new` in `node.env` (which had none), and the load saw zero failures and nothing from the hub.
 - a failure prints node.py's output, fleet's log, `events.log`, the reports and the tail of every instance's log (never the env file).
 - run: `cargo build -p api && ENGINE=docker ./test/fleet/roll-test.sh`, and `ENGINE="sudo podman"` on linux. about 4 minutes.
 - not covered here: the two-instance multichat hand-over (A11), which needs platform credentials, and the browser's look during the gap (`test/rt-roll.js`, below).
