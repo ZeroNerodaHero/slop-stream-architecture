@@ -34,6 +34,7 @@ PRIMARY = {"database", "redis", "s3"}
 WITH_SECRETS = {"api", "chat", "events", "home", "relay", "agent", "database-replica", "redis-replica"}
 REPLICA_URL = "postgres://stream:{}@database-replica:5432/stream"
 DRAIN_SECS = 30
+WANTED = os.path.join(NODE_DIR, "wanted", "registration.json")
 ROUTED = {"api", "chat", "events", "home", "relay", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
 DOCKER = os.environ.get("SLOP_DOCKER", "docker")
@@ -249,6 +250,8 @@ class Node:
         return "".join(f"{k}={v}\n" for k, v in env.items())
 
     def compose(self, services, *args, capture=False):
+        if not self.dry and os.access(NODE_DIR, os.W_OK):
+            os.makedirs(os.path.dirname(WANTED), mode=0o700, exist_ok=True)
         fd, path = tempfile.mkstemp(dir=NODE_DIR if os.access(NODE_DIR, os.W_OK) else None)
         try:
             with os.fdopen(fd, "w") as f:
@@ -295,8 +298,18 @@ class Node:
         except (urllib.error.URLError, OSError) as e:
             return False, str(e)
 
+    def want_registration(self, services):
+        body = {"services": sorted(set(services) & ROUTED)}
+        if not self.dry:
+            write_private(WANTED, json.dumps(body, separators=(",", ":")) + "\n")
+        return body
+
+    def forget_registration(self):
+        if not self.dry and os.path.exists(WANTED):
+            os.unlink(WANTED)
+
     def register(self, services):
-        ok, why = self.fleet("/node/register", {"services": sorted(set(services) & ROUTED)})
+        ok, why = self.fleet("/node/register", self.want_registration(services))
         if not ok:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
 
@@ -507,8 +520,10 @@ class Node:
             return
         routed = sorted(set(services) & ROUTED - {"agent"})
         if off:
+            self.forget_registration()
             ok, _ = self.fleet("/node/off", {})
         elif routed:
+            self.want_registration(sorted(set(self.chosen()) - set(services)))
             ok, _ = self.fleet("/node/deregister", {"services": routed})
         else:
             ok = False

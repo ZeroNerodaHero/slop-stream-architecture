@@ -7,7 +7,7 @@ FLAG = sys.argv[1]
 TOKEN = sys.argv[2]
 BIND = sys.argv[3] if len(sys.argv) > 3 else "127.0.0.1"
 BODY = (sys.argv[4] if len(sys.argv) > 4 else "node-api").encode()
-PORTS = (4000,) if len(sys.argv) > 4 else (4000, 4300)
+PORTS = tuple(int(p) for p in sys.argv[5].split(",")) if len(sys.argv) > 5 else ((4000,) if len(sys.argv) > 4 else (4000, 4300))
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -22,8 +22,10 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if port == 4000:
             self.wfile.write(b'{"ok":true,"pages":false}' if os.path.exists(FLAG + "-nopages") else BODY)
-        else:
+        elif port == 4300:
             self.wfile.write(b'{"ok":true,"build":"oldbuild"}')
+        else:
+            self.wfile.write(BODY + b":" + str(port).encode())
 
     def log_message(self, *a):
         pass

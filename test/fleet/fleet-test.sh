@@ -15,21 +15,9 @@ ok() { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 sign() { python3 "$ROOT/test/fleet/sign.py" "$PORT" "$@"; }
-upstreams() { sudo curl -s --unix-socket "$D/caddy/admin.sock" http://localhost/config/apps/http/servers | python3 -c 'import sys,re; print(" ".join(sorted(set(re.findall(r"\"dial\":\"([^\"]+)\"", sys.stdin.read())))))'; }
-order() { sudo curl -s --unix-socket "$D/caddy/admin.sock" http://localhost/config/apps/http/servers | python3 -c '
-import sys, json
-def walk(v):
-    if isinstance(v, dict):
-        if v.get("handler") == "reverse_proxy":
-            yield v
-        for x in v.values():
-            yield from walk(x)
-    elif isinstance(v, list):
-        for x in v:
-            yield from walk(x)
-for h in walk(json.load(sys.stdin)):
-    print(" ".join(u["dial"] for u in h.get("upstreams", [])), (h.get("load_balancing") or {}).get("selection_policy", {}).get("policy", "-"))
-'; }
+caddy_config() { sudo curl -s --unix-socket "$D/caddy/admin.sock" http://localhost/config/apps/http/servers; }
+upstreams() { caddy_config | python3 "$ROOT/test/fleet/caddy_routes.py" set "${1:-4000}"; }
+order() { caddy_config | python3 "$ROOT/test/fleet/caddy_routes.py" order "${1:-4000}"; }
 lands() {
   local got=""
   for _ in $(seq 1 30); do got="$(curl -s "http://127.0.0.1:$CADDY_PORT/api/health" || true)"; [ "$got" = "$2" ] && break; sleep 0.5; done
@@ -37,20 +25,38 @@ lands() {
 }
 wait_order() {
   local what="$1" want="$2"
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 "${3:-30}"); do
     if [ "$(order)" = "$want" ]; then ok "$what"; return; fi
     sleep 0.5
   done
   bad "$what (got '$(order)', want '$want')"
 }
 wait_for() {
-  local what="$1" want="$2"
+  local what="$1" want="$2" port="${3:-4000}"
   for _ in $(seq 1 30); do
-    if [ "$(upstreams)" = "$want" ]; then ok "$what"; return; fi
+    if [ "$(upstreams "$port")" = "$want" ]; then ok "$what"; return; fi
     sleep 0.5
   done
-  bad "$what (got '$(upstreams)', want '$want')"
+  bad "$what (got '$(upstreams "$port")', want '$want')"
 }
+FLEET_PID=""
+start_fleet() {
+  sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
+  FLEET_PID=$!
+  PIDS+=("$FLEET_PID")
+  for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 0.5; done
+}
+stop_fleet() {
+  sudo kill "$FLEET_PID" 2>/dev/null || true
+  wait "$FLEET_PID" 2>/dev/null || true
+  for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" || break; sleep 0.25; done
+}
+sample_routes() {
+  local out="$1" n="$2"
+  : > "$out"
+  for _ in $(seq 1 "$n"); do printf '%s | %s\n' "$(upstreams 4000)" "$(upstreams 8889)" >> "$out"; sleep 0.25; done
+}
+routes_field() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 
 cleanup() {
   for p in "${PIDS[@]}"; do sudo kill "$p" 2>/dev/null || true; done
@@ -67,19 +73,17 @@ S2="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 printf '%s' "$S1" > "$D/fleet/nodes/pc1/secret"
 printf '%s' "$S2" > "$D/fleet/nodes/pc2/secret"
 printf 'tok1' > "$D/fleet/nodes/pc1/ops_token"
-printf '{\n\tauto_https off\n}\n:%s {\n\thandle /api/* {\n\t\treverse_proxy api:4000\n\t}\n}\n' "$CADDY_PORT" > "$D/Caddyfile"
+printf '{\n\tauto_https off\n}\n:%s {\n\thandle /api/* {\n\t\treverse_proxy api:4000\n\t}\n\thandle /whip/* {\n\t\treverse_proxy relay:8889\n\t}\n}\n' "$CADDY_PORT" > "$D/Caddyfile"
 
-python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 &
+python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,8889,9300 &
 NODE_PID=$!
 PIDS+=("$NODE_PID")
 python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
 PIDS+=($!)
-"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
+"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host relay:127.0.0.5 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
 for _ in $(seq 1 20); do sudo test -S "$D/caddy/admin.sock" && break; sleep 0.5; done
-sudo env RUST_LOG=warn BUILD=newbuild FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
-PIDS+=($!)
-for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$PORT/health" && break; sleep 0.5; done
+start_fleet
 
 echo "== signed requests"
 is "unsigned is refused" "$(sign /node/register pc1 "$S1" '{"services":["api"]}' unsigned)" 401
@@ -144,6 +148,38 @@ wait_order "an api that says pages false is taken out" "api:4000 first"
 lands "so /watch and the rest stay on the hub" hub-api
 rm -f "$D/down-nopages"
 wait_order "pages published again puts it back" "127.0.0.1:4000 api:4000 first"
+
+echo "== registrations survive a fleet restart (A0)"
+printf '%s' "$S1" > "$D/pc1-secret"
+printf '{"services":["agent","api","relay"]}\n' > "$D/wanted.json"
+sudo env RUST_LOG=warn NODE_SECRET_FILE="$D/pc1-secret" MACHINE_NAME=pc1 HUB_IP=127.0.0.1 CTL_CHECK_SOURCE=0 PORT=14301 FLEET_URL="http://127.0.0.1:$PORT" WANTED_FILE="$D/wanted.json" DOCKER_HOST=tcp://127.0.0.1:1 "$BIN" node-ctl &
+PIDS+=($!)
+printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
+is "pc1 registers api and relay" "$(sign /node/register pc1 "$S1" '{"services":["agent","api","relay"]}')" 200
+wait_order "pc1's api is routed" "127.0.0.1:4000 api:4000 first"
+wait_for "the relay route goes to the node holding the forward, and only there" "127.0.0.1:8889" 8889
+is "fleet wrote its state to disk" "$(sudo test -s "$D/data/fleet.json" && echo yes)" yes
+stop_fleet
+sample_routes "$D/samples" 40 &
+SAMPLER=$!
+start_fleet
+wait "$SAMPLER"
+is "every sample across the restart kept pc1's api and relay" "$(sort -u "$D/samples")" "127.0.0.1:4000 api:4000 | 127.0.0.1:8889"
+is "/routes still has pc1's services" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
+is "and says fleet saves its state and has finished a check round" "$(routes_field 'd["saving"], d["ready"]')" "True True"
+
+echo "== a fleet that lost its state is healed by the node (A0)"
+stop_fleet
+sudo rm -f "$D/data/fleet.json"
+sample_routes "$D/samples-lost" 24 &
+SAMPLER=$!
+start_fleet
+wait "$SAMPLER"
+is "the relay route never fell back to the hub's relay:8889, which doesn't exist" "$(cut -d'|' -f2 "$D/samples-lost" | sort -u | tr -d ' ')" "127.0.0.1:8889"
+wait_order "node-ctl sends pc1's registration again and its api is routed" "127.0.0.1:4000 api:4000 first" 60
+is "/routes has pc1's services again" "$(routes_field '" ".join(d["nodes"][0]["services"])')" "agent api relay"
+sudo rm -f "$D/fleet/relay-forward"
+wait_for "with no forward the relay goes back to priority order" "127.0.0.1:8889 relay:8889" 8889
 
 echo "== builds"
 is "fleet's health says its build" "$(curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import sys,json; print(json.load(sys.stdin)["build"])')" newbuild
