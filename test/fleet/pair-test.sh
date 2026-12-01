@@ -20,7 +20,7 @@ is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')";
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
 
 cleanup() {
-  e rm -f -t 1 hub node1 node2 node3 >/dev/null 2>&1 || true
+  e rm -f -t 1 hub node1 node2 node3 svc >/dev/null 2>&1 || true
   e network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -99,6 +99,44 @@ refuse "node2 can't ping node1" x node2 ping -c1 -W2 "$ip1"
 refuse "node1 can't reach a hub host port over the tunnel (ssh)" x node1 sh -c "exec 3<>/dev/tcp/10.66.0.1/22"
 x hub sh -c 'iptables -N DOCKER-USER 2>/dev/null; true'
 check "hub drops wg0->wg0 forwarding" x hub sh -c 'iptables -S FORWARD | grep -q -- "-i wg0 -o wg0 -j DROP"'
+
+echo "== published ports on a node answer the hub through docker-style DNAT"
+SVC=172.31.66.30
+du_new="-A DOCKER-USER ! -s 10.66.0.1/32 -m conntrack --ctorigdst $ip1 --ctdir ORIGINAL -j DROP"
+du_old="-A DOCKER-USER ! -s 10.66.0.1/32 -m conntrack --ctorigdst $ip1 -j DROP"
+du_count() { x node1 iptables -S DOCKER-USER | grep -cxF -- "$1" || true; }
+in_count() { x node1 iptables -S INPUT | grep -cxF -- "-A INPUT ! -s 10.66.0.1/32 -i wg-slop -j DROP" || true; }
+is_eq "join installs the node drop for new connections only, once" "$(du_count "$du_new")" 1
+is_eq "and not the old drop that ate the containers' replies" "$(du_count "$du_old")" 0
+is_eq "the tunnel input drop is there once" "$(in_count)" 1
+e run -d --name svc --hostname svc --network "$NET" --ip "$SVC" --cap-add NET_ADMIN "$IMAGE" sleep infinity >/dev/null
+x svc ip route add 10.66.0.0/24 via 172.31.66.21
+x -d svc python3 -m http.server 4302 --bind "$SVC" >/dev/null
+x node1 sh -c "iptables -C FORWARD -j DOCKER-USER 2>/dev/null || iptables -I FORWARD -j DOCKER-USER"
+x node1 iptables -t nat -A PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to-destination "$SVC:4302"
+sleep 1
+check "the hub reaches a port node1 forwards to a container, so the container's replies get out" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
+refuse "a host that isn't the hub can't open a connection to that port" x svc curl -s -m 3 -o /dev/null "http://$ip1:4302/"
+x node1 iptables -D DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" --ctdir ORIGINAL -j DROP
+x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
+x node1 iptables -I DOCKER-USER ! -s 10.66.0.1 -m conntrack --ctorigdst "$ip1" -j DROP
+x node1 sh -c "sed -i 's/ --ctdir ORIGINAL//g' /etc/wireguard/wg-slop.conf"
+refuse "with the old node rule the hub's connections die (the bug)" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
+check "pair.sh --firewall fixes a node paired before the fix" x node1 /repo/scripts/pair.sh --firewall
+check "the hub reaches the forwarded port again" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
+is_eq "every copy of the old drop is gone" "$(du_count "$du_old")" 0
+is_eq "the new drop is there once" "$(du_count "$du_new")" 1
+check "wg-slop.conf now carries the new hooks" x node1 grep -q -- '--ctdir ORIGINAL' /etc/wireguard/wg-slop.conf
+check "pair.sh --firewall runs again" x node1 /repo/scripts/pair.sh --firewall
+is_eq "and adds nothing twice" "$(du_count "$du_new"):$(in_count)" 1:1
+is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 4
+x node1 sh -c 'wg-quick down wg-slop && wg-quick up wg-slop' >/dev/null 2>&1
+is_eq "a tunnel restart leaves one copy of each rule" "$(du_count "$du_new"):$(in_count)" 1:1
+check "and the hub still reaches the forwarded port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
+check "wg-quick down takes the node rules away" sh -c "${ENGINE[*]} exec node1 wg-quick down wg-slop >/dev/null 2>&1 && [ \"\$(${ENGINE[*]} exec node1 iptables -S DOCKER-USER | grep -c ctorigdst)\" -eq 0 ]"
+x node1 wg-quick up wg-slop >/dev/null 2>&1
+x node1 iptables -t nat -D PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to-destination "$SVC:4302"
+e rm -f -t 1 svc >/dev/null
 
 echo "== node priority"
 reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }

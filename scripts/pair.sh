@@ -72,6 +72,7 @@ on the new machine, with the token:
   ./scripts/pair.sh --fetch-secrets SVC  fetch only what SVC needs from the hub (scripts/node.sh does this)
   ./scripts/pair.sh --primary claim|release|show database|redis|s3
   ./scripts/pair.sh --whoami             what the hub knows about this machine: address, trusted, priority
+  ./scripts/pair.sh --firewall           rewrite and re-apply this machine's tunnel firewall (after a git pull)
 
 options for --invite, --list and --revoke (how your computer reaches the hub as an admin):
   (none)                                 pick a gcloud project and VM from a menu
@@ -109,6 +110,7 @@ while [ $# -gt 0 ]; do
     --rotate) ACTION=rotate ;;
     --fetch-secrets) ACTION=secrets; SECRETS_FOR="${2:?--fetch-secrets needs a service}"; shift ;;
     --whoami) ACTION=whoami ;;
+    --firewall) ACTION=firewall ;;
     --primary) ACTION=primary; PRIMARY_ACTION="${2:?}"; PRIMARY_KIND="${3:?}"; shift 2 ;;
     --yes|-y) YES=yes ;;
     --dry-run) DRY=yes ;;
@@ -333,6 +335,20 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
+node_fw_hooks() {
+  local ip="$1" hub_ip="$2" input drop legacy
+  input="INPUT -i %i ! -s $hub_ip -j DROP"
+  drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
+  legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
+  printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
+  printf 'PostUp = iptables -w -N DOCKER-USER 2>/dev/null || true\n'
+  printf 'PostUp = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+  printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
+  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
+  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
+  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+}
+
 write_node_conf() {
   local ip="$1" hub_ip="$2" hub_pub="$3" port="$4" conf
   conf="$(wg_conf_path)"
@@ -343,13 +359,7 @@ write_node_conf() {
     printf '[Interface]\n'
     printf 'Address = %s/32\n' "$ip"
     printf 'PrivateKey = %s\n' "$(as_root cat "$NODE_DIR/wg.key")"
-    if [ "$OS" = linux ]; then
-      printf 'PostUp = iptables -w -I INPUT -i %%i ! -s %s -j DROP\n' "$hub_ip"
-      printf 'PostUp = iptables -w -N DOCKER-USER 2>/dev/null || true\n'
-      printf 'PostUp = iptables -w -I DOCKER-USER -m conntrack --ctorigdst %s ! -s %s -j DROP\n' "$ip" "$hub_ip"
-      printf 'PostDown = iptables -w -D INPUT -i %%i ! -s %s -j DROP || true\n' "$hub_ip"
-      printf 'PostDown = iptables -w -D DOCKER-USER -m conntrack --ctorigdst %s ! -s %s -j DROP || true\n' "$ip" "$hub_ip"
-    fi
+    [ "$OS" = linux ] && node_fw_hooks "$ip" "$hub_ip"
     printf '\n[Peer]\n'
     printf 'PublicKey = %s\n' "$hub_pub"
     printf 'Endpoint = %s:%s\n' "$ENDPOINT" "$port"
@@ -564,6 +574,36 @@ do_rotate() {
   note "new node secret and ops token saved. run ./scripts/node.sh --refresh-secrets to restart services with them"
 }
 
+do_firewall() {
+  [ "$OS" = linux ] || die "only linux nodes have the tunnel firewall"
+  as_root test -f "$NODE_DIR/pair.env" || die "this machine is not paired ($NODE_DIR/pair.env is missing)"
+  local env ip hub_ip conf tmp hooks hook
+  env="$(as_root cat "$NODE_DIR/pair.env")"
+  ip="$(kv NODE_IP "$env")"
+  hub_ip="$(kv HUB_IP "$env")"
+  in_fleet_net "$ip" && in_fleet_net "$hub_ip" || die "bad NODE_IP or HUB_IP in $NODE_DIR/pair.env"
+  conf="$(wg_conf_path)"
+  as_root test -f "$conf" || die "$conf is missing"
+  hooks="$(node_fw_hooks "$ip" "$hub_ip")"
+  tmp="$(mktemp)"
+  chmod 600 "$tmp"
+  as_root cat "$conf" | HOOKS="$hooks" awk '
+    /^[[:space:]]*(PostUp|PostDown)[[:space:]]*=/ { next }
+    { print }
+    /^[[:space:]]*PrivateKey[[:space:]]*=/ && !done { print ENVIRON["HOOKS"]; done = 1 }
+  ' > "$tmp"
+  grep -q '^PostUp = ' "$tmp" || { rm -f "$tmp"; die "no PrivateKey line in $conf"; }
+  if [ "$DRY" = yes ]; then printf '%s\n' "$hooks"; rm -f "$tmp"; return 0; fi
+  as_root install -m 0600 "$tmp" "$conf"
+  rm -f "$tmp"
+  note "rewrote the firewall hooks in $conf"
+  while IFS= read -r hook; do
+    hook="${hook#PostUp = }"
+    as_root bash -c "${hook//%i/$WG_IFACE}"
+  done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
+  note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
+}
+
 do_whoami() {
   ask_hub whoami
 }
@@ -583,5 +623,6 @@ case "$ACTION" in
   rotate) do_rotate ;;
   primary) do_primary ;;
   whoami) do_whoami ;;
+  firewall) do_firewall ;;
   unpair) do_unpair ;;
 esac
