@@ -395,7 +395,9 @@ add_node() {
     fi
     local ip
     ip="$(next_ip)"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" "$replica" "$NODE_PRIORITY" >> "$REGISTRY"
+    { cat "$REGISTRY"; printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" "$replica" "$NODE_PRIORITY"; } > "$REGISTRY.tmp"
+    chmod 600 "$REGISTRY.tmp"
+    mv "$REGISTRY.tmp" "$REGISTRY"
     write_secrets "$name"
   fi
   chmod 600 "$REGISTRY"

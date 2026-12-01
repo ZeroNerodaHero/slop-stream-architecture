@@ -805,8 +805,35 @@ impl FleetTracker {
     }
 
     fn update(&mut self, rows: Vec<FleetRow>) -> Vec<Target> {
-        let mut out = Vec::with_capacity(rows.len());
+        let known: HashSet<String> = self.current.iter().map(|t| t.name.clone()).collect();
+        let mut kept = Vec::new();
+        for old in std::mem::take(&mut self.current) {
+            if rows.iter().any(|r| r.target.name == old.name) {
+                continue;
+            }
+            let n = self.missing.entry(old.name.clone()).or_insert(0);
+            *n += 1;
+            if *n < FLEET_DROP_AFTER {
+                kept.push(old);
+            } else {
+                log::info!("{}: missing from STATS_TARGETS_URL {FLEET_DROP_AFTER} times in a row, its history goes", old.name);
+                self.missing.remove(&old.name);
+                self.seen_online.remove(&old.name);
+            }
+        }
+        let mut room = MAX_FLEET_TARGETS.saturating_sub(kept.len());
+        let mut new_room = room.saturating_sub(rows.iter().filter(|r| known.contains(&r.target.name)).count());
+        let mut out = Vec::with_capacity(MAX_FLEET_TARGETS);
         for r in rows {
+            let is_new = !known.contains(&r.target.name);
+            if room == 0 || (is_new && new_room == 0) {
+                self.warn_once(format!("cap\u{1f}{}", r.target.name), || format!("STATS_TARGETS_URL: {} waits, {MAX_FLEET_TARGETS} machines are already watched", r.target.name));
+                continue;
+            }
+            room -= 1;
+            if is_new {
+                new_room -= 1;
+            }
             let mut t = r.target;
             if r.state == "online" {
                 self.seen_online.insert(t.name.clone());
@@ -815,20 +842,7 @@ impl FleetTracker {
             self.missing.remove(&t.name);
             out.push(t);
         }
-        for old in &self.current {
-            if out.iter().any(|t| t.name == old.name) {
-                continue;
-            }
-            let n = self.missing.entry(old.name.clone()).or_insert(0);
-            *n += 1;
-            if *n < FLEET_DROP_AFTER && out.len() < MAX_FLEET_TARGETS {
-                out.push(old.clone());
-            } else {
-                log::info!("{}: missing from STATS_TARGETS_URL {FLEET_DROP_AFTER} times in a row, its history goes", old.name);
-                self.missing.remove(&old.name);
-                self.seen_online.remove(&old.name);
-            }
-        }
+        out.extend(kept);
         self.current = out.clone();
         out
     }
@@ -1800,6 +1814,24 @@ mod tests {
         let got = feed(&mut t, json!(many));
         assert_eq!(got.len(), MAX_FLEET_TARGETS);
         assert_eq!(t.warned.iter().filter(|w| w.starts_with("cap")).count(), 5);
+    }
+
+    #[test]
+    fn at_the_cap_a_missing_machine_still_gets_three_strikes() {
+        let mut t = FleetTracker::default();
+        let list = |r: std::ops::Range<usize>| json!(r.map(|i| row(&format!("n{i}"), &format!("10.66.0.{}", i + 2), "online")).collect::<Vec<_>>());
+        assert_eq!(feed(&mut t, list(0..20)).len(), MAX_FLEET_TARGETS);
+        for strike in 1..FLEET_DROP_AFTER {
+            let got = feed(&mut t, list(1..21));
+            assert_eq!(got.len(), MAX_FLEET_TARGETS);
+            assert!(names(&got).contains(&"n0"), "strike {strike}: n0 is kept");
+            assert!(!names(&got).contains(&"n20"), "strike {strike}: the new machine waits for room");
+        }
+        let got = feed(&mut t, list(1..21));
+        assert_eq!(got.len(), MAX_FLEET_TARGETS);
+        assert!(!names(&got).contains(&"n0"), "third strike: n0 goes");
+        assert!(names(&got).contains(&"n20"), "and the new machine takes its place");
+        assert_eq!(t.warned.iter().filter(|w| w.starts_with("cap")).count(), 1);
     }
 
     #[test]

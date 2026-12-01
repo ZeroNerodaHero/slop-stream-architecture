@@ -141,7 +141,7 @@ On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `de
 
 - Every node container is named `<service>-<node name>` (`api-pc1`, `agent-pc1`, `node-ctl-pc1`, ...), so two machines never show the same name in stats or the fleet page.
 - The hub keeps its current names (`api`, `chat`, `frontend`, ...). `deploy.sh` checks containers by those names (`container_state frontend`), the monitor's `HEALTH_FROM`/`TIMINGS_FROM` and the Restarter point at them, so renaming the hub's containers would break deploys and the monitor. The machine column says `hub` for them instead.
-- `MACHINE_NAME` is the node name on a node (from `fleet/node.yml`) and `hub` on the hub (the default). api, chat, events and home answer every request with `X-Served-By: <machine>`, and their log lines carry it (`[<time> INFO  pc1 api::...]`).
+- `MACHINE_NAME` is the node name on a node (from `fleet/node.yml`) and `hub` on the hub (the default). api, chat, events and home answer every request with `X-Served-By: <machine>`, and their log lines carry it (`[<time> INFO  pc1 api::...]`). The header is public on purpose, so anyone can see which machine served a request: node names show up in it, so pick names you don't mind being public.
 - Client errors the api stores carry the machine that took them (`client_errors.machine`), fault rows carry it too, and the monitor tags each event, fault and error with the machine it was read from. The stats page shows a machine column in the fault groups, the all-faults list, the errors table and the events list.
 
 ## 4. read replicas (PR d)
