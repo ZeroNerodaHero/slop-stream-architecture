@@ -12,6 +12,7 @@ export interface OverlayLine {
   from: string;
   color: string;
   platform: ChatPick;
+  avatar: number | null;
   parts: OverlayPart[];
 }
 
@@ -19,16 +20,18 @@ export interface ChatPaint {
   lines: readonly OverlayLine[];
   style: TextStyle;
   shape: Shape;
+  faces?: boolean;
 }
 
 export interface ChatPiece {
-  kind: 'mark' | 'name' | 'word' | 'emote';
+  kind: 'face' | 'mark' | 'name' | 'word' | 'emote';
   x: number;
   w: number;
   text: string;
   color?: string;
   url?: string;
   platform?: ChatPlatform;
+  avatar?: number | null;
 }
 
 export interface ChatCard {
@@ -43,9 +46,12 @@ export interface ChatCard {
 
 export type Measure = (text: string, bold: boolean) => number;
 
+export type FaceImage = (name: string, avatar: number | null) => CanvasImageSource | null;
+
 export const CHAT_LINES = 8;
 export const CHAT_SIZE_MIN = 0.015;
 export const CHAT_SIZE_MAX = 0.08;
+export const CHAT_FRAME_HEIGHT = 1080;
 export const CHAT_STYLE: TextStyle = { size: 0.03, color: '#ffffff', bg: '#000000', align: 'left' };
 export const CHAT_BOX: Box = { x: 0.02, y: 0.3, w: 0.3, h: 0.62 };
 export const CHAT_WORD = 'chat';
@@ -65,6 +71,8 @@ const GAP = 0.3;
 const RUN_GAP = 0.1;
 const EMOTE = 1.3;
 const MARK = 1;
+const FACE = 1.2;
+const FACE_SOFT = 0.15;
 const MARK_GAP = 0.3;
 const SOFT = 0.375;
 const OUTER = 1.15;
@@ -74,6 +82,10 @@ const BODY_WEIGHT = 500;
 const NAME_WEIGHT = 700;
 
 export const chatLinesOf = (spec: ChatSpec | undefined): number => Math.min(CHAT_LINES_MAX, Math.max(1, spec?.lines ?? CHAT_LINES));
+
+export const chatFacesOf = (spec: ChatSpec | undefined): boolean => spec?.faces === true;
+
+export const chatPixels = (size: number): number => Math.round(size * CHAT_FRAME_HEIGHT);
 
 export const chatPicksOf = (spec: ChatSpec | undefined): readonly ChatPick[] => spec?.platforms ?? CHAT_PICKS;
 
@@ -138,17 +150,18 @@ export function overlayLinesOf(
     const parts = partsOf(line, plain);
     if (parts.length === 0) continue;
     const color = line.source ? (line.source.color ?? NAME_COLORS.platform) : nameColor(line);
-    out.push({ id: line.id, from: line.from, color, platform, parts });
+    out.push({ id: line.id, from: line.from, color, platform, avatar: line.source ? null : (line.avatar ?? null), parts });
   }
   return out.reverse();
 }
 
 const sameRun = (a: OverlayLine | undefined, b: OverlayLine | undefined) => !!a && !!b && a.from === b.from && a.platform === b.platform;
 
-function pieces(line: OverlayLine, named: boolean, measure: Measure, px: number, ready: (url: string) => boolean): ChatPiece[] {
+function pieces(line: OverlayLine, faces: boolean, measure: Measure, px: number, ready: (url: string) => boolean): ChatPiece[] {
   const out: ChatPiece[] = [];
-  if (named && line.platform !== 'slop') out.push({ kind: 'mark', x: 0, w: px * MARK, text: '', platform: line.platform });
-  if (named) out.push({ kind: 'name', x: 0, w: measure(line.from, true), text: line.from, color: line.color });
+  if (faces && line.platform === 'slop') out.push({ kind: 'face', x: 0, w: px * FACE, text: line.from, avatar: line.avatar });
+  if (line.platform !== 'slop') out.push({ kind: 'mark', x: 0, w: px * MARK, text: '', platform: line.platform });
+  out.push({ kind: 'name', x: 0, w: measure(line.from, true), text: line.from, color: line.color });
   for (const part of line.parts) {
     if ('emote' in part) {
       out.push(
@@ -164,7 +177,7 @@ function pieces(line: OverlayLine, named: boolean, measure: Measure, px: number,
 }
 
 function split(piece: ChatPiece, measure: Measure, width: number): ChatPiece[] {
-  if (piece.kind === 'mark' || piece.kind === 'emote' || piece.w <= width) return [piece];
+  if (piece.kind === 'face' || piece.kind === 'mark' || piece.kind === 'emote' || piece.w <= width) return [piece];
   const bold = piece.kind === 'name';
   const out: ChatPiece[] = [];
   let chunk = '';
@@ -196,7 +209,7 @@ function rowsOf(list: ChatPiece[], measure: Measure, width: number, px: number):
       const start = row.length ? x + after : 0;
       row.push({ ...piece, x: start });
       x = start + piece.w;
-      after = piece.kind === 'mark' ? px * MARK_GAP : space;
+      after = piece.kind === 'mark' || piece.kind === 'face' ? px * MARK_GAP : space;
     }
   }
   if (row.length) rows.push(row);
@@ -235,7 +248,7 @@ export function layoutChat(measure: Measure, paint: ChatPaint, box: Box, px: num
     const line = lines[i]!;
     const first = !runs || !sameRun(lines[i - 1], line);
     const last = !runs || !sameRun(line, lines[i + 1]);
-    const rows = rowsOf(pieces(line, first, measure, px, ready), measure, inner, px);
+    const rows = rowsOf(pieces(line, paint.faces === true, measure, px, ready), measure, inner, px);
     const h = rows.length * lh + padY * 2;
     const y = bottom - h;
     if (y < box.y - 0.5) break;
@@ -266,7 +279,8 @@ export function paintChat(
   box: Box,
   paint: ChatPaint,
   frameHeight: number,
-  emote: (url: string) => CanvasImageSource | null = () => null
+  emote: (url: string) => CanvasImageSource | null = () => null,
+  face: FaceImage = () => null
 ) {
   if (box.w <= 0 || box.h <= 0) return;
   const { style } = paint;
@@ -321,6 +335,21 @@ export function paintChat(
           ctx.fillStyle = PLATFORM_TINTS[piece.platform];
           ctx.fill(path);
           ctx.restore();
+          continue;
+        }
+        if (piece.kind === 'face') {
+          const img = face(piece.text, piece.avatar ?? null);
+          if (img) {
+            const size = px * FACE;
+            const fy = cy - size / 2;
+            ctx.save();
+            ctx.beginPath();
+            if (paint.shape === 'bubble') ctx.arc(x + size / 2, cy, size / 2, 0, Math.PI * 2);
+            else ctx.roundRect(x, fy, size, size, paint.shape === 'soft' ? size * FACE_SOFT : 0);
+            ctx.clip();
+            ctx.drawImage(img, x, fy, size, size);
+            ctx.restore();
+          }
           continue;
         }
         if (piece.kind === 'emote' && piece.url) {

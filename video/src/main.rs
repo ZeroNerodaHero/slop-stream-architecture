@@ -397,6 +397,8 @@ struct ChatSpec {
     lines: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     platforms: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faces: Option<bool>,
 }
 
 impl ChatSpec {
@@ -2050,6 +2052,9 @@ mod tests {
         assert!(!serde_json::to_string(&all).unwrap().contains("platforms"), "no list is not sent");
         assert!(!scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":["youtube"]},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0));
         assert!(!scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"platforms":["kick","kick"]},"x":0,"y":0,"w":0.3,"h":0.5}"#).well_formed(0));
+        let faces = scene(r#"{"id":"ch1","kind":"chat","chat":{"lines":8,"faces":true},"x":0,"y":0,"w":0.3,"h":0.5}"#);
+        assert!(faces.well_formed(0));
+        assert_eq!(serde_json::to_value(&faces).unwrap()["layers"][0]["chat"], serde_json::json!({ "lines": 8, "faces": true }), "site pictures reach viewers");
     }
 
     fn ip(last: u8) -> IpAddr {

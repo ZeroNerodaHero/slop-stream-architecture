@@ -11,9 +11,9 @@ import {
 
 import type { Owner } from '@/infra/api';
 import { shapeAtom } from '@/infra/atoms/settings-atoms';
-import { emoteImage, onEmoteImage } from '@/infra/chat-emote-images';
+import { emoteImage, faceImage, onEmoteImage } from '@/infra/chat-emote-images';
 import { useChatOverlay } from '@/infra/chat-overlay';
-import { CHAT_STYLE, paintChat } from '@/infra/chat-paint';
+import { CHAT_STYLE, chatFacesOf, paintChat } from '@/infra/chat-paint';
 import { type Box, type ChatLayer as ChatLayerData, fitOf, isOverlayLayer, isVideoLayer, type Layer, type TextLayer as TextLayerData } from '@/infra/relay';
 import { paintText, textShape, textStyleOf } from '@/infra/text-paint';
 import { AvatarLayer, type AvatarVoice } from '@/shared-components/AvatarLayer';
@@ -295,11 +295,12 @@ function ChatLayer({ id, layer, frame, chat = NO_CHAT }: { id: string; layer: Ch
   const { size, color, bg, align } = style;
   const shape = textShape(style, site);
   const lines = useChatOverlay(chat.name, chat.owner ?? null, layer.chat);
+  const faces = chatFacesOf(layer.chat);
   useCanvasPaint(
     ref,
     frame,
-    (ctx, box, fh) => paintChat(ctx, box, { lines, style: { size, color, bg, align }, shape }, fh, emoteImage),
-    [lines, size, color, bg, align, shape],
+    (ctx, box, fh) => paintChat(ctx, box, { lines, style: { size, color, bg, align }, shape, faces }, fh, emoteImage, faceImage),
+    [lines, size, color, bg, align, shape, faces],
     onEmoteImage
   );
   return <canvas ref={ref} id={id} aria-hidden data-lines={lines.length} className="block h-full w-full" />;

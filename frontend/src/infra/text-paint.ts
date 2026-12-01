@@ -24,6 +24,7 @@ export interface TimerSpec {
 export interface ChatSpec {
   lines: number;
   platforms?: ChatPick[];
+  faces?: boolean;
 }
 
 export const CHAT_PICKS: readonly ChatPick[] = ['slop', 'twitch', 'kick'];
@@ -91,7 +92,7 @@ export function readTextStyle(raw: unknown): TextStyle | null {
   const align = TEXT_ALIGNS.includes(s.align as TextAlign) ? (s.align as TextAlign) : undefined;
   const shape = AVATAR_SHAPES.includes(s.shape as AvatarShape) ? (s.shape as AvatarShape) : undefined;
   return {
-    size: Math.round(Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, s.size)) * 1000) / 1000,
+    size: Math.round(Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, s.size)) * 100000) / 100000,
     color: hex(s.color) ?? TEXT_COLOR,
     ...(bg && { bg }),
     ...(align && { align }),
@@ -114,7 +115,7 @@ export function readChat(raw: unknown): ChatSpec | null {
   const c = record(raw);
   if (!c || typeof c.lines !== 'number' || !Number.isInteger(c.lines) || c.lines < 1 || c.lines > CHAT_LINES_MAX) return null;
   const platforms = readChatPicks(c.platforms);
-  return { lines: c.lines, ...(platforms && { platforms }) };
+  return { lines: c.lines, ...(platforms && { platforms }), ...(c.faces === true && { faces: true }) };
 }
 
 export const textStyleOf = (style: TextStyle | undefined): TextStyle => style ?? TEXT_PRESETS['lower third'].style;

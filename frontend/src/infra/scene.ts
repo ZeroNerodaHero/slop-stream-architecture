@@ -66,6 +66,7 @@ export interface ChatPatch {
   lines?: number;
   style?: Partial<TextStyle>;
   platforms?: readonly ChatPick[];
+  faces?: boolean;
 }
 
 export function chatPatched(s: Source, patch: ChatPatch): Source {
@@ -74,7 +75,8 @@ export function chatPatched(s: Source, patch: ChatPatch): Source {
   const style = { ...CHAT_STYLE, ...s.style, ...patch.style };
   if (patch.style && 'bg' in patch.style && !patch.style.bg) delete style.bg;
   const platforms = readChatPicks(patch.platforms ?? s.chat?.platforms ?? null);
-  return { ...s, chat: { lines, ...(platforms && { platforms }) }, style };
+  const faces = patch.faces ?? s.chat?.faces ?? false;
+  return { ...s, chat: { lines, ...(platforms && { platforms }), ...(faces && { faces: true }) }, style };
 }
 
 export interface TextPatch {
