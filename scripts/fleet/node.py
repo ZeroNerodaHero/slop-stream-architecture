@@ -14,6 +14,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import replicas
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NODE_DIR = os.environ.get("SLOP_NODE_DIR", "/etc/slop-node")
 IFACE = os.environ.get("SLOP_NODE_IFACE", "wg-slop")
@@ -47,6 +50,27 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CRON_CHECK_IP = "/etc/cron.d/slop-node-check-ip"
 DUMMY_VARS = ("DUMMY_STREAMS", "DUMMY_TEXT", "DUMMY_RESOLUTION", "DUMMY_GROUP", "DUMMY_FPS")
 DUMMY_MAX = 20
+REPLICAS_FILE = os.path.join(NODE_DIR, "replicas.json")
+ROLL_FILE = os.environ.get("SLOP_ROLL_FILE") or os.path.join(ROOT, ".roll.json")
+REPLICABLE = replicas.REPLICABLE
+ROLL_WORD = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+HEALTH_URL = os.environ.get("SLOP_NODE_HEALTH", "")
+FORCE_GRACE = "7"
+
+
+def roll_times():
+    t = {"stop": float(DRAIN_SECS), "drain_api": 10.0, "drain": 3.0, "ready": 90.0, "soak": 5.0, "wait": 120.0, "retry": 5.0, "done": 60.0, "poll": 1.0}
+    for part in os.environ.get("SLOP_ROLL_TIMES", "").split(","):
+        k, _, v = part.partition("=")
+        try:
+            if k.strip() in t:
+                t[k.strip()] = float(v)
+        except ValueError:
+            pass
+    return t
+
+
+TIMES = roll_times()
 
 
 def read_env(path):
@@ -217,7 +241,7 @@ class Node:
         raw = self.state.get("NODE_SERVICES", "")
         return [s for s in raw.split(",") if s] or sorted(ALWAYS)
 
-    def env_text(self, services):
+    def env_text(self, services, extra=None):
         env = {
             "NODE_NAME": self.name,
             "NODE_IP": self.pair["NODE_IP"],
@@ -247,19 +271,26 @@ class Node:
             env["NODE_DUMMY_FPS"] = self.state.get("DUMMY_FPS", "")
         if "database-replica" in services:
             env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL.format(env.get("POSTGRES_PASSWORD", ""))
+        env.update(extra or {})
         return "".join(f"{k}={v}\n" for k, v in env.items())
 
-    def compose(self, services, *args, capture=False):
+    def files(self):
+        out = [os.path.join(ROOT, f) for f in FILES]
+        if os.path.exists(REPLICAS_FILE):
+            out.append(REPLICAS_FILE)
+        return out
+
+    def compose(self, services, *args, capture=False, env=None):
         if not self.dry and os.access(NODE_DIR, os.W_OK):
             os.makedirs(os.path.dirname(WANTED), mode=0o700, exist_ok=True)
         fd, path = tempfile.mkstemp(dir=NODE_DIR if os.access(NODE_DIR, os.W_OK) else None)
         try:
             with os.fdopen(fd, "w") as f:
-                f.write(self.env_text(services))
+                f.write(self.env_text(services, env))
             os.chmod(path, 0o600)
             cmd = ["docker", "compose", "-p", PROJECT, "--project-directory", ROOT]
-            for f in FILES:
-                cmd += ["-f", os.path.join(ROOT, f)]
+            for f in self.files():
+                cmd += ["-f", f]
             cmd += ["--env-file", path, *args]
             if self.dry and not capture:
                 print("[dry-run]", " ".join(c if c != path else "<node env>" for c in cmd))
@@ -269,11 +300,17 @@ class Node:
             os.unlink(path)
 
     def fleet(self, path, body):
+        code, text = self.fleet_call(path, body)
+        if code is not None and 200 <= code < 300:
+            return True, text
+        return False, f"{code} {text}" if code is not None else text
+
+    def fleet_call(self, path, body, timeout=5):
         try:
             with open(os.path.join(NODE_DIR, "node_secret")) as f:
                 secret = f.read().strip().encode()
         except FileNotFoundError:
-            return False, "no node secret"
+            return None, "no node secret"
         raw = json.dumps(body, separators=(",", ":")).encode()
         ts = str(int(time.time()))
         nonce = os.urandom(16).hex()
@@ -282,7 +319,7 @@ class Node:
         url = f"http://{self.pair['HUB_IP']}:{FLEET_PORT}{path}"
         if self.dry:
             print(f"[dry-run] POST {url} {raw.decode()}")
-            return True, "dry run"
+            return 200, "{}"
         req = urllib.request.Request(url, data=raw, method="POST", headers={
             "content-type": "application/json",
             "x-fleet-node": self.name,
@@ -291,15 +328,64 @@ class Node:
             "x-fleet-sig": sig,
         })
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                return True, r.read().decode()
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read().decode()
         except urllib.error.HTTPError as e:
-            return False, f"{e.code} {e.read().decode()[:200]}"
+            return e.code, e.read().decode()[:200]
         except (urllib.error.URLError, OSError) as e:
-            return False, str(e)
+            return None, str(e)
+
+    def counts(self):
+        try:
+            return replicas.parse_counts(self.state.get("REPLICAS", ""))
+        except ValueError:
+            return {}
+
+    def count(self, svc):
+        return self.counts().get(svc, 1) if svc in REPLICABLE else 1
+
+    def instances(self, svc):
+        return [replicas.instance_name(svc, i) for i in range(1, self.count(svc) + 1)]
+
+    def compose_names(self, services):
+        out = []
+        for s in services:
+            out += self.instances(s) if s in REPLICABLE else [s]
+        return out
+
+    def set_replicas(self, text):
+        try:
+            counts = replicas.parse_counts(text)
+        except ValueError as e:
+            sys.exit(f"--replicas: {e}")
+        merged = {**self.counts(), **counts}
+        self.state["REPLICAS"] = replicas.counts_text(merged)
+        if not any(n > 1 for n in merged.values()):
+            self.state.pop("REPLICAS", None)
+        self.save_state()
+        total = sum(merged.get(s, 1) for s in REPLICABLE if s in self.chosen())
+        cores = os.cpu_count() or 1
+        if total > cores:
+            print(f"note: {total} app instances on {cores} cores. each wants about a core under load, and argon2 and ffmpeg caps are per instance")
+        print(f"instances: {self.replicas_line()}")
+
+    def replicas_line(self):
+        return ", ".join(f"{s} {self.count(s)}" for s in REPLICABLE)
+
+    def write_replicas(self):
+        if self.dry:
+            print(f"[dry-run] write {REPLICAS_FILE}: {replicas.counts_text(self.counts()) or 'one of each'}")
+            return
+        try:
+            replicas.build("docker", PROJECT, ROOT, [os.path.join(ROOT, f) for f in FILES], self.counts(), True, REPLICAS_FILE)
+        except (ValueError, RuntimeError, OSError) as e:
+            sys.exit(f"couldn't write {REPLICAS_FILE}: {e}")
 
     def want_registration(self, services):
         body = {"services": sorted(set(services) & ROUTED)}
+        counts = {s: self.count(s) for s in body["services"] if s in REPLICABLE}
+        if counts:
+            body["replicas"] = counts
         if not self.dry:
             write_private(WANTED, json.dumps(body, separators=(",", ":")) + "\n")
         return body
@@ -309,9 +395,17 @@ class Node:
             os.unlink(WANTED)
 
     def register(self, services):
-        ok, why = self.fleet("/node/register", self.want_registration(services))
+        body = self.want_registration(services)
+        ok, why = self.fleet("/node/register", body)
         if not ok:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
+            return
+        try:
+            reply = json.loads(why)
+        except ValueError:
+            reply = {}
+        if any(n > 1 for n in body.get("replicas", {}).values()) and isinstance(reply, dict) and "replicas" not in reply:
+            print("the hub's fleet is older: only the first instance of each service gets traffic. deploy the hub first")
 
     def defined(self):
         try:
@@ -436,7 +530,7 @@ class Node:
                 return None
         return subprocess.run(cmd).returncode == 0
 
-    def apply(self, wanted, allow_primary=False, refresh=False):
+    def apply(self, wanted, allow_primary=False, refresh=False, roll=True, force=False):
         problem = docker_problem()
         if problem and not self.dry:
             sys.exit(problem)
@@ -473,8 +567,19 @@ class Node:
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
+        self.shrink(wanted, force)
+        self.write_replicas()
+        ps = self.container_rows()
+        fresh, rolled = [], []
+        for name in self.compose_names(wanted):
+            base, i = instance_of(name)
+            if base in REPLICABLE and roll and (ps.get(name) or {}).get("State") == "running":
+                rolled.append((base, i))
+            else:
+                fresh.append(name)
+        self.check_ports([n for n in fresh if instance_of(n)[0] in REPLICABLE and n not in ps])
         extra = ["pages"] if "api" in wanted and "pages" in defined else []
-        r = self.compose(wanted, "up", "-d", "--no-deps", "--no-build", *extra, *wanted)
+        r = self.compose(wanted, "up", "-d", "--no-deps", "--no-build", *extra, *fresh)
         if r.returncode != 0:
             sys.exit(f"docker compose up failed. the images are {self.images}stream-<x>:{self.tag}: 'manifest unknown' means that tag isn't pushed, pass --tag <the hub's tag>")
         self.register(wanted)
@@ -484,7 +589,14 @@ class Node:
         self.state["NODE_SERVICES"] = ",".join(wanted)
         self.save_state()
         self.cron_check_ip("relay" in wanted and self.relay_mode() == "direct")
+        changed = self.changed(rolled, wanted)
+        if changed:
+            self.roll(changed, force)
+        elif rolled:
+            print("every app instance already runs what it should, nothing to roll")
         print(f"running: {', '.join(wanted)}")
+        if any(self.count(s) > 1 for s in wanted):
+            print(f"instances: {self.replicas_line()}")
 
     def follow_hub_tag(self):
         hub = self.hub_view()
@@ -518,6 +630,7 @@ class Node:
     def stop(self, services, off=False):
         if not services:
             return
+        services = list(services)
         routed = sorted(set(services) & ROUTED - {"agent"})
         if off:
             self.forget_registration()
@@ -528,20 +641,315 @@ class Node:
         else:
             ok = False
         if ok and routed and not self.dry:
-            print(f"draining {', '.join(routed)}: the hub stopped sending new requests, waiting {DRAIN_SECS}s")
-            time.sleep(DRAIN_SECS)
-        print(f"stopping {', '.join(services)}")
-        self.compose(services, "stop", "-t", str(DRAIN_SECS), *services)
+            print(f"draining {', '.join(routed)}: the hub stopped sending new requests, waiting {TIMES['stop']:.0f}s")
+            time.sleep(TIMES["stop"])
+        names = self.running_names(services)
+        print(f"stopping {', '.join(names)}")
+        self.compose(services, "stop", "-t", str(DRAIN_SECS), *names)
 
-    def restart(self, svc):
+    def running_names(self, services):
+        ps = self.container_rows()
+        out = []
+        for s in services:
+            out.append(s)
+            if s in REPLICABLE:
+                more = {n for n in ps if instance_of(n)[0] == s and instance_of(n)[1] > 1} | set(self.instances(s)[1:])
+                out += sorted(more, key=lambda n: instance_of(n)[1])
+        return out
+
+    def restart(self, svc, i=None, roll=True, force=False):
         if svc not in self.chosen():
             sys.exit(f"{svc} is not running here. start it first")
+        if svc in REPLICABLE and roll:
+            self.write_replicas()
+            ps = self.container_rows()
+            items = [i] if i else list(range(1, self.count(svc) + 1))
+            up = [x for x in items if (ps.get(replicas.instance_name(svc, x)) or {}).get("State") == "running"]
+            down = [replicas.instance_name(svc, x) for x in items if x not in up]
+            if down:
+                self.check_ports([n for n in down if n not in ps])
+                if self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", *down).returncode != 0:
+                    sys.exit(f"starting {', '.join(down)} failed")
+            if up:
+                self.roll([(svc, x) for x in up], force)
+            print(f"restarted {svc if not i else replicas.instance_name(svc, i)}")
+            return
         r = self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", "--force-recreate", svc)
         if r.returncode != 0:
             sys.exit(f"restarting {svc} failed")
         if svc in ROUTED:
             self.register(self.chosen())
         print(f"restarted {svc}")
+
+    def container_name(self, svc, i):
+        return f"{svc}-{self.name}" if i == 1 else f"{svc}-{self.name}-{i}"
+
+    def inspect(self, container, fmt):
+        try:
+            r = subprocess.run(["docker", "inspect", "-f", fmt, container], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return r.stdout.strip() if r.returncode == 0 else ""
+
+    def image_id(self, ref):
+        try:
+            r = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", ref], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return r.stdout.strip() if r.returncode == 0 else ""
+
+    def config_hashes(self, services, names):
+        r = self.compose(services, "config", "--hash", ",".join(names), capture=True)
+        out = {}
+        for line in (r.stdout or "").splitlines() if r.returncode == 0 else []:
+            parts = line.split()
+            if len(parts) == 2:
+                out[parts[0]] = parts[1]
+        return out
+
+    def changed(self, running, services):
+        if not running or self.dry:
+            return running
+        names = [replicas.instance_name(s, i) for s, i in running]
+        hashes = self.config_hashes(services, names)
+        want = self.image_id(f"{self.images}stream-api:{self.tag}")
+        ps = self.container_rows()
+        out = []
+        for (svc, i), name in zip(running, names):
+            container = (ps.get(name) or {}).get("Name") or self.container_name(svc, i)
+            have = self.inspect(container, '{{.Image}} {{index .Config.Labels "com.docker.compose.config-hash"}}').split()
+            image = have[0] if have else ""
+            label = have[1] if len(have) > 1 else ""
+            if not want or image != want or (hashes.get(name) and label != hashes[name]):
+                out.append((svc, i))
+        return out
+
+    def port_holder(self, port):
+        if not shutil.which("ss"):
+            return None
+        try:
+            r = subprocess.run(["ss", "-Hltnp"], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        ip = self.pair["NODE_IP"]
+        for line in r.stdout.splitlines():
+            f = line.split()
+            if len(f) < 4 or not f[3].endswith(f":{port}"):
+                continue
+            host = f[3].rsplit(":", 1)[0].strip("[]")
+            if host in (ip, "0.0.0.0", "*", "::"):
+                m = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
+                return f"{m.group(1)} (pid {m.group(2)})" if m else "another process"
+        return None
+
+    def check_ports(self, names):
+        for name in names:
+            svc, i = instance_of(name)
+            port = replicas.port_of(svc, i)
+            holder = port and self.port_holder(port)
+            if holder:
+                sys.exit(f"can't start {name}: {self.pair['NODE_IP']}:{port} is already taken by {holder}. stop that, or lower the count: --replicas {svc}={max(1, i - 1)}")
+
+    def health_url(self, svc, i):
+        port = replicas.port_of(svc, i)
+        if HEALTH_URL:
+            return HEALTH_URL.format(service=svc, i=i, port=port)
+        path = "/api/health" if svc == "api" else "/health"
+        return f"http://{self.pair['NODE_IP']}:{port}{path}"
+
+    def health(self, svc, i):
+        try:
+            with urllib.request.urlopen(self.health_url(svc, i), timeout=3) as r:
+                body = json.loads(r.read(4096).decode() or "{}")
+                return r.status == 200 and body.get("ok") is not False, body.get("build")
+        except (urllib.error.URLError, OSError, ValueError):
+            return False, None
+
+    def wait_ready(self, svc, i, container):
+        deadline = time.time() + TIMES["ready"]
+        while True:
+            state = self.inspect(container, "{{.State.Status}} {{.RestartCount}}").split()
+            if state and (state[0] in ("exited", "dead") or (len(state) > 1 and state[1] not in ("0", ""))):
+                return False, None, f"{container} is {state[0]} after {state[1] if len(state) > 1 else '?'} restart(s)"
+            ok, build = self.health(svc, i)
+            if ok:
+                return True, build, None
+            if time.time() >= deadline:
+                return False, None, f"no healthy answer from {self.health_url(svc, i)} in {TIMES['ready']:.0f}s"
+            time.sleep(TIMES["poll"])
+
+    def write_roll(self, svc, k, n, phase, i, error=None):
+        if self.dry:
+            return
+        body = {"machine": self.name, "service": svc, "k": k, "n": n, "phase": phase, "instance": i, "since": int(time.time())}
+        if error:
+            body["error"] = error[:300]
+        try:
+            d = os.path.dirname(os.path.abspath(ROLL_FILE))
+            fd, tmp = tempfile.mkstemp(dir=d)
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(body) + "\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, ROLL_FILE)
+        except OSError:
+            pass
+
+    def ask_drain(self, body, removing=False):
+        deadline = time.time() + TIMES["wait"]
+        while True:
+            code, text = self.fleet_call("/node/roll", body, timeout=30)
+            if code == 200:
+                return True
+            reason = text.strip()
+            try:
+                reason = json.loads(text).get("error") or reason
+            except (ValueError, AttributeError):
+                pass
+            if code == 409 and removing and "isn't registered" in reason:
+                return True
+            if code == 409:
+                if time.time() >= deadline:
+                    sys.exit(f"fleet kept refusing the drain of {replicas.instance_name(body['service'], body['i'])} for {TIMES['wait']:.0f}s: {reason}. it wasn't restarted")
+                print(f"fleet says wait: {reason}. asking again in {TIMES['retry']:.0f}s")
+                time.sleep(TIMES["retry"])
+                continue
+            where = f"{self.pair['HUB_IP']}:{FLEET_PORT}"
+            if code == 404:
+                sys.exit(f"the hub's fleet on {where} is older and has no /node/roll: deploy the hub first. nothing was restarted. --force rolls on the in-process drain alone")
+            if code is None:
+                sys.exit(f"fleet isn't answering on {where} ({reason}). nothing was restarted. --force rolls on the in-process drain alone")
+            sys.exit(f"fleet refused the roll ({code} {reason}). nothing was restarted")
+
+    def fleet_done(self, body):
+        deadline = time.time() + TIMES["done"]
+        while True:
+            code, text = self.fleet_call("/node/roll", body, timeout=30)
+            if code == 200:
+                return True, None
+            if code is not None and code != 404 and code < 500:
+                try:
+                    return False, json.loads(text).get("error") or text
+                except (ValueError, AttributeError):
+                    return False, text
+            if code == 404:
+                return False, "fleet has no /node/roll any more"
+            if time.time() >= deadline:
+                return False, f"fleet didn't answer done for {TIMES['done']:.0f}s ({text})"
+            time.sleep(TIMES["retry"])
+
+    def roll(self, plan, force=False):
+        if self.dry:
+            for svc, i in plan:
+                print(f"[dry-run] roll {replicas.instance_name(svc, i)}")
+            return
+        for svc in REPLICABLE:
+            items = [i for s, i in plan if s == svc]
+            if not items:
+                continue
+            rid = f"{self.name}-{svc}-{int(time.time())}"[:64]
+            n = len(items)
+            for k, i in enumerate(items, 1):
+                self.roll_one(rid, svc, i, k, n, force)
+
+    def roll_one(self, rid, svc, i, k, n, force):
+        name = replicas.instance_name(svc, i)
+        container = (self.container_rows().get(name) or {}).get("Name") or self.container_name(svc, i)
+        old_id, old_ref = (self.inspect(container, "{{.Image}} {{.Config.Image}}").split() + ["", ""])[:2]
+        old_tag = old_ref.rsplit(":", 1)[1] if ":" in old_ref.rsplit("/", 1)[-1] else ""
+        body = {"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "restarting"}
+        if ROLL_WORD.match(old_tag):
+            body["from"] = old_tag
+        if ROLL_WORD.match(self.tag):
+            body["to"] = self.tag
+        print(f"roll {svc} {k}/{n} restarting (instance {i}{', ' + old_tag + ' -> ' + self.tag if old_tag else ''})")
+        self.write_roll(svc, k, n, "restarting", i)
+        if not force:
+            self.ask_drain(body)
+            time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
+        env = {"DRAIN_GRACE": FORCE_GRACE} if force else None
+        r = self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", "--force-recreate", name, env=env)
+        ok, build, why = (False, None, "docker compose up failed") if r.returncode != 0 else self.wait_ready(svc, i, container)
+        if ok and not force:
+            ok, why = self.fleet_done({**body, "phase": "done"})
+        if ok:
+            time.sleep(TIMES["soak"])
+            ok, _ = self.health(svc, i)
+            state = self.inspect(container, "{{.State.Status}} {{.RestartCount}}").split()
+            if state and (state[0] != "running" or (len(state) > 1 and state[1] not in ("0", ""))):
+                ok = False
+            why = None if ok else f"it went unhealthy within {TIMES['soak']:.0f}s of being ready"
+        if not ok:
+            self.roll_back(body, container, old_id, old_tag, why, force)
+        self.write_roll(svc, k, n, "done", i)
+        print(f"roll {svc} {k}/{n} done (instance {i}{', build ' + build if build else ''})")
+
+    def roll_back(self, body, container, old_id, old_tag, why, force):
+        svc, i, k, n = body["service"], body["i"], body["k"], body["n"]
+        name = replicas.instance_name(svc, i)
+        lines = self.logs(name, 30)
+        print("\n".join(lines))
+        print(f"roll {svc} {k}/{n}: {name} failed ({why}). back to the image it ran before")
+        self.write_roll(svc, k, n, "rolling-back", i, why)
+        back = None
+        if old_id:
+            back = f"rollback-{old_id.split(':')[-1][:12]}"
+            subprocess.run(["docker", "tag", old_id, f"{self.images}stream-api:{back}"], capture_output=True)
+        ok = False
+        if back:
+            r = self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", "--force-recreate", name, env={"TAG": back, **({"DRAIN_GRACE": FORCE_GRACE} if force else {})})
+            ok = r.returncode == 0 and self.wait_ready(svc, i, container)[0]
+        if ok and not force:
+            ok, _ = self.fleet_done({**body, "phase": "rolled-back"})
+        retry = f"sudo ./scripts/slop-node --tag {self.tag} --roll {svc}"
+        if ok:
+            self.write_roll(svc, k, n, "rolled-back", i, why)
+            pinned = ""
+            if TAG_RE.match(old_tag) and old_tag != self.tag:
+                self.state["TAG"] = old_tag
+                self.save_state()
+                pinned = f" TAG is pinned to {old_tag} in {NODE_DIR}/node.env."
+            sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}), so it went back to the image it ran before and the roll stopped. the other instances never left it.{pinned} once it's fixed: {retry}")
+        self.compose(self.chosen(), "stop", "-t", str(DRAIN_SECS), name)
+        self.write_roll(svc, k, n, "failed", i, why)
+        sys.exit(f"roll stopped: {name} didn't come up on {self.tag} ({why}) and not on the image before either. it is stopped and stays drained; the other instances still serve. look at: docker logs {container}")
+
+    def shrink(self, wanted, force=False):
+        old = replicas.read_counts(REPLICAS_FILE)
+        ps = self.container_rows()
+        for svc in REPLICABLE:
+            have = {instance_of(n)[1] for n in ps if instance_of(n)[0] == svc} | set(range(1, old.get(svc, 1) + 1))
+            keep = self.count(svc) if svc in wanted else 0
+            extra = sorted((i for i in have if i > max(keep, 1)), reverse=True)
+            if not extra or svc not in wanted or svc not in self.chosen():
+                continue
+            n = len(extra)
+            rid = f"{self.name}-{svc}-{int(time.time())}"[:64]
+            for k, i in enumerate(extra, 1):
+                name = replicas.instance_name(svc, i)
+                print(f"removing {name} ({k}/{n})")
+                self.write_roll(svc, k, n, "removing", i)
+                if not force and not self.dry:
+                    self.ask_drain({"roll": rid, "service": svc, "i": i, "k": k, "n": n, "phase": "removing"}, removing=True)
+                    time.sleep(TIMES["drain_api"] if svc == "api" else TIMES["drain"])
+                container = (ps.get(name) or {}).get("Name") or self.container_name(svc, i)
+                for cmd in (["stop", "-t", str(DRAIN_SECS), container], ["rm", "-f", container]):
+                    if self.dry:
+                        print("[dry-run] docker", " ".join(cmd))
+                    else:
+                        subprocess.run(["docker", *cmd], capture_output=True)
+            self.write_roll(svc, n, n, "removed", extra[-1])
+
+    def roll_services(self, services, force=False):
+        asked = [s for s in services if s != "all"] or list(REPLICABLE)
+        bad = [s for s in asked if s not in REPLICABLE]
+        if bad:
+            sys.exit(f"--roll takes {', '.join(REPLICABLE)}, not {', '.join(bad)}. relay, dummy and the rest restart with r in the manager")
+        names = [s for s in asked if s in self.chosen()]
+        if not names:
+            sys.exit(f"nothing to roll: none of {', '.join(asked)} runs here")
+        self.follow_hub_tag()
+        for svc in names:
+            self.restart(svc, force=force)
 
     def set_dummy(self, values):
         for key, val in values.items():
@@ -556,6 +964,17 @@ class Node:
                 self.state.pop(key, None)
         self.save_state()
         print(self.dummy_line())
+
+    def ask_replicas(self):
+        try:
+            got = input(f"instances, e.g. api=3,chat=2 (1 to 8 each) [{replicas.counts_text(self.counts()) or 'one of each'}]: ").strip()
+        except EOFError:
+            return
+        if not got:
+            print("nothing changed")
+            return
+        self.set_replicas(got)
+        self.apply(self.chosen())
 
     def ask_dummy(self):
         values = {}
@@ -720,9 +1139,16 @@ class Node:
         if "dummy" in self.chosen():
             lines += [self.dummy_line(), ""]
         ps = self.containers()
-        for s in self.chosen():
-            lines.append(f"  {s:<18} {ps.get(s, 'not running')}")
+        for name in self.compose_names(self.chosen()):
+            lines.append(f"  {name:<18} {ps.get(name, 'not running')}")
         return lines
+
+
+def instance_of(name):
+    base, _, i = name.rpartition("-")
+    if base in REPLICABLE and i.isdigit():
+        return base, int(i)
+    return name, 1
 
 
 def cpu_times():
@@ -844,6 +1270,23 @@ def manager_rows(node, allow_primary, defined, ps):
                 "picked": svc in chosen,
                 "why": why,
             })
+            if svc not in REPLICABLE:
+                continue
+            for i in range(2, node.count(svc) + 1):
+                name = replicas.instance_name(svc, i)
+                row = ps.get(name) or {}
+                if not row and svc not in chosen:
+                    continue
+                rows.append({
+                    "svc": f"{svc} #{i}",
+                    "base": svc,
+                    "i": i,
+                    "compose": name,
+                    "container": row.get("Name") or node.container_name(svc, i),
+                    "state": f"{row.get('State', '?')} {row.get('Health', '')}".strip() if row else "not running",
+                    "picked": svc in chosen,
+                    "why": why,
+                })
     return rows
 
 
@@ -998,7 +1441,7 @@ def manager(node, allow_primary):
                 scr.addnstr(y, 0, f"{mark} {r['svc']:<18} {r['container']:<36} {state_text}", w - 1, attr)
                 y += 1
             scr.addnstr(h - 2, 0, state["msg"], w - 1)
-            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  m: relay via hub/direct  h: hub  v: local stats  q: quit", w - 1)
+            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  i: instances  p: pick  d: dummies  m: relay via hub/direct  h: hub  v: local stats  q: quit", w - 1)
             k = scr.getch()
             if k == -1:
                 continue
@@ -1027,8 +1470,10 @@ def manager(node, allow_primary):
                 continue
             elif k in (10, 13, curses.KEY_ENTER, ord("l")):
                 scr.timeout(-1)
-                pager(scr, f"logs: {row['container']}", node.logs(row["svc"]))
+                pager(scr, f"logs: {row['container']}", node.logs(row.get("compose", row["svc"])))
                 scr.timeout(2000)
+            elif k in (ord("s"), ord("x")) and row.get("base"):
+                state["msg"] = f"{row['svc']} follows the count: i sets how many {row['base']} instances run, r restarts this one"
             elif k == ord("s"):
                 if row["picked"]:
                     state["msg"] = f"{row['svc']} is already on. r restarts it"
@@ -1044,7 +1489,9 @@ def manager(node, allow_primary):
                 else:
                     state["msg"] = outside(scr, lambda: node.apply([s for s in node.chosen() if s != row["svc"]], allow_primary)) or f"stopped {row['svc']}"
             elif k == ord("r"):
-                state["msg"] = outside(scr, lambda: node.restart(row["svc"])) or f"restarted {row['svc']}"
+                state["msg"] = outside(scr, lambda: node.restart(row.get("base", row["svc"]), row.get("i"))) or f"restarted {row['svc']}"
+            elif k == ord("i"):
+                state["msg"] = outside(scr, node.ask_replicas) or f"instances: {node.replicas_line()}"
             elif k == ord("p"):
                 scr.timeout(-1)
                 picked = pick(scr, node, allow_primary, state["defined"])
@@ -1075,6 +1522,10 @@ def main():
     p.add_argument("--dummy-resolution", help="240p 360p 480p 720p 1080p or WxH, the bitrate follows. '' goes back to 240p")
     p.add_argument("--dummy-group", help="names become dummy-<group>-mango.., so they don't clash with the hub's. default node<last octet of the tunnel ip>")
     p.add_argument("--dummy-fps", help="frames a second, 5 to 30. '' goes back to the default: 10 at 720p and up, 15 below. fewer frames, less cpu")
+    p.add_argument("--replicas", metavar="api=3,chat=2", help="how many instances of api, chat, events and home run here, 1 to 8 each (relay and dummy stay at 1). the extra ones listen on 4012-4048 on the tunnel address. a service not named keeps its count. saved for next time; --start applies it, and a lower count drains and removes the extra ones")
+    p.add_argument("--roll", nargs="?", const="all", metavar="api,chat", help="restart api, chat, events and home one instance at a time: fleet drains it, it comes back on the image this machine is set to, fleet sees it healthy, then the next. the same image is fine. one that doesn't come back goes back to the image it ran before and the roll stops. --start rolls only what changed")
+    p.add_argument("--no-roll", action="store_true", help="with --start or --services: recreate what changed all at once, as before rolls, with no drain. for when the roll itself is broken")
+    p.add_argument("--force", action="store_true", help="roll even when the hub's fleet doesn't answer or is too old: no drain through fleet, only the instance's own (DRAIN_GRACE 7s, so caddy's 5s check sees it go)")
     p.add_argument("--check-ip", action="store_true", help="exit 1 and log a warning when the public ip isn't RELAY_PUBLIC_IP, for cron")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
@@ -1115,6 +1566,11 @@ def main():
             node.state[key] = val
         node.save_state()
         node.images, node.tag = node.resolve_images()
+    if a.replicas is not None:
+        node.set_replicas(a.replicas)
+    if a.no_roll and a.roll is not None:
+        sys.exit("pick one: --roll or --no-roll")
+    roll = not a.no_roll
     if a.check_ip:
         sys.exit(node.check_ip())
     if a.stop_all:
@@ -1122,9 +1578,17 @@ def main():
     elif a.status:
         print("\n".join(node.status_lines()))
     elif a.services is not None:
-        node.apply([s.strip() for s in a.services.split(",") if s.strip()], a.allow_primary, a.refresh_secrets)
+        node.apply([s.strip() for s in a.services.split(",") if s.strip()], a.allow_primary, a.refresh_secrets, roll, a.force)
+        if a.roll is not None:
+            node.roll_services(a.roll.split(","), a.force)
     elif a.refresh_secrets or a.start:
-        node.apply(node.chosen(), a.allow_primary, a.refresh_secrets)
+        node.apply(node.chosen(), a.allow_primary, a.refresh_secrets, roll, a.force)
+        if a.roll is not None:
+            node.roll_services(a.roll.split(","), a.force)
+    elif a.roll is not None:
+        node.roll_services(a.roll.split(","), a.force)
+    elif a.replicas is not None:
+        print("--start applies it")
     elif a.relay_public_ip is not None or a.relay_bind_ip is not None or a.relay_via_hub is not None or a.relay_direct or dummy:
         pass
     elif a.images is not None or a.tag is not None:
