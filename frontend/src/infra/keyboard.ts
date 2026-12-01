@@ -259,16 +259,60 @@ export function keepFocus(e: ReactPointerEvent) {
 }
 
 const handled = new WeakMap<HTMLElement, { touching: boolean; at: number }>();
-const HAND_MS = 250;
+const HAND_MS = 600;
+const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 export const MEDIA_SIZED = 'chat-media-sized';
+
+export function watchScrollIntent(el: HTMLElement): () => void {
+  const hand = { touching: false, at: 0 };
+  handled.set(el, hand);
+  const down = () => {
+    hand.touching = true;
+  };
+  const up = () => {
+    if (!hand.touching) return;
+    hand.touching = false;
+    hand.at = performance.now();
+  };
+  const wheel = (e: WheelEvent) => {
+    if (e.deltaY < 0) hand.at = performance.now();
+  };
+  const key = (e: KeyboardEvent) => {
+    if (UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey)) hand.at = performance.now();
+  };
+  const win = el.ownerDocument.defaultView ?? window;
+  el.addEventListener('touchstart', down, { passive: true });
+  el.addEventListener('pointerdown', down);
+  win.addEventListener('touchend', up, { passive: true });
+  win.addEventListener('touchcancel', up, { passive: true });
+  win.addEventListener('pointerup', up);
+  win.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', wheel, { passive: true });
+  el.addEventListener('keydown', key);
+  return () => {
+    el.removeEventListener('touchstart', down);
+    el.removeEventListener('pointerdown', down);
+    win.removeEventListener('touchend', up);
+    win.removeEventListener('touchcancel', up);
+    win.removeEventListener('pointerup', up);
+    win.removeEventListener('pointercancel', up);
+    el.removeEventListener('wheel', wheel);
+    el.removeEventListener('keydown', key);
+    if (handled.get(el) === hand) handled.delete(el);
+  };
+}
+
+export function userScrolling(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && (hand.touching || performance.now() - hand.at < HAND_MS);
+}
 
 export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { current: boolean }, key?: unknown) {
   useEffect(() => {
     const el = list.current;
     if (!el) return;
-    const hand = { touching: false, at: 0 };
-    handled.set(el, hand);
+    const unwatch = watchScrollIntent(el);
     const restick = () => {
       if (stuck.current) el.scrollTop = el.scrollHeight;
     };
@@ -276,42 +320,25 @@ export function useBottomPin(list: RefObject<HTMLElement | null>, stuck: { curre
       if (e.target instanceof HTMLImageElement) restick();
     };
     el.addEventListener(MEDIA_SIZED, restick, true);
-    const down = () => {
-      hand.touching = true;
-    };
-    const up = () => {
-      hand.touching = false;
-      hand.at = performance.now();
-    };
-    const moved = () => {
-      hand.at = performance.now();
-    };
     el.addEventListener('load', onLoad, true);
-    el.addEventListener('touchstart', down, { passive: true });
-    el.addEventListener('touchend', up, { passive: true });
-    el.addEventListener('touchcancel', up, { passive: true });
-    el.addEventListener('wheel', moved, { passive: true });
-    el.addEventListener('keydown', moved);
     const seen = new ResizeObserver(restick);
     seen.observe(el);
+    for (const row of el.children) seen.observe(row);
+    const rows = new MutationObserver((changes) => {
+      for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) seen.observe(node);
+    });
+    rows.observe(el, { childList: true });
     return () => {
       seen.disconnect();
+      rows.disconnect();
       el.removeEventListener('load', onLoad, true);
       el.removeEventListener(MEDIA_SIZED, restick, true);
-      el.removeEventListener('touchstart', down);
-      el.removeEventListener('touchend', up);
-      el.removeEventListener('touchcancel', up);
-      el.removeEventListener('wheel', moved);
-      el.removeEventListener('keydown', moved);
-      handled.delete(el);
+      unwatch();
     };
   }, [list, stuck, key]);
 }
 
 export function stuckAfterScroll(el: HTMLElement, stuck: boolean, nearPx: number): boolean {
   if (el.scrollHeight - el.scrollTop - el.clientHeight <= nearPx) return true;
-  if (!state.height) return false;
-  const hand = handled.get(el);
-  if (!hand) return false;
-  return hand.touching || performance.now() - hand.at < HAND_MS ? false : stuck;
+  return userScrolling(el) ? false : stuck;
 }
