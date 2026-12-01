@@ -724,11 +724,12 @@ service_keys() {
     events) echo "POSTGRES_PASSWORD RATE_LIMITS ADMIN_NAMES" ;;
     home) echo "POSTGRES_PASSWORD RATE_LIMITS HIDE_TEST_STREAMERS" ;;
     agent) echo "RATE_LIMITS" ;;
+    relay) echo "RELAY_SECRET PUBLIC_URL" ;;
     *) return 1 ;;
   esac
 }
 
-needs_trust() { case "$1" in api|chat|events|home) return 0 ;; *) return 1 ;; esac; }
+needs_trust() { case "$1" in api|chat|events|home|relay) return 0 ;; *) return 1 ;; esac; }
 
 cmd_secrets() {
   need_root
@@ -751,6 +752,7 @@ cmd_secrets() {
   fi
   keys="$(service_keys "$svc")" || die "no secrets are handed out for '$svc'"
   if needs_trust "$svc" && [ "$(field "$name" 4)" != yes ]; then
+    if [ "$svc" = relay ]; then die "relay holds RELAY_SECRET, which reads every streamer's stream keys, so it only runs on trusted nodes. re-pair $name with --trusted"; fi
     die "$svc holds the database write password, so it only runs on trusted nodes. re-pair $name with --trusted"
   fi
   env="$(hub_env)"

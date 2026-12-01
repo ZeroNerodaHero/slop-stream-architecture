@@ -323,6 +323,8 @@ a config change on two boxes, no code:
 
 removing a box is the same edit the other way; its history is forgotten.
 
+when the relay moves from its own vm onto a fleet node (`docs/relay.md`), drop `relay=http://10.128.0.3:4300` from `STATS_TARGETS` (and its `STATS_TOKENS` entry): the node's agent comes from fleet's `/stats-targets` under the node's name and draws `relay-<node>` there. the default probe `relay=https://relay.nodentity.xyz` keeps working, since that name now ends at the hub's caddy and its answer comes from whichever relay fleet routes to. a 502 there means no relay is up. set `STATS_PROBES=` (empty) to stop it.
+
 ### a box seen only from outside: probes
 
 a box with no agent the monitor can reach (the relay vm, `relay.nodentity.xyz`, today) is watched by a probe instead:
