@@ -10,14 +10,6 @@ const listeners: Record<DebugFeature, Set<(on: boolean) => void>> = { messages: 
 
 export const DEBUG_KEYS: Record<DebugFeature, string> = { messages: 'settings.debugMessages', timings: 'settings.debugTimings', quality: 'settings.debugQuality' };
 
-export function migrateDebugSettings(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
-  const old = storage.getItem('settings.inspector');
-  const keys = Object.values(DEBUG_KEYS);
-  if (old === null || keys.some((key) => storage.getItem(key) !== null)) return;
-  for (const key of keys) storage.setItem(key, JSON.stringify(old === 'true'));
-  storage.removeItem('settings.inspector');
-}
-
 export type PerfMode = 'off' | 'on' | 'extended';
 
 export const PERF_MODES: readonly PerfMode[] = ['off', 'on', 'extended'];
@@ -25,7 +17,6 @@ export const PERF_MODES: readonly PerfMode[] = ['off', 'on', 'extended'];
 export const PERF_KEY = 'settings.debugPerf';
 
 export function perfModeOf(raw: unknown): PerfMode {
-  if (raw === true) return 'on';
   return raw === 'on' || raw === 'extended' ? raw : 'off';
 }
 

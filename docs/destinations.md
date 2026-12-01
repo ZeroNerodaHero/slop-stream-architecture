@@ -17,11 +17,11 @@ losing `STREAM_KEY_ENC` loses every stored token and key: each person connects a
 
 ## what is stored
 
-`stream_destinations` (migration `0024`), one row per connected account or custom server:
+`stream_destinations` (`api/schema.sql`), one row per connected account or custom server:
 
 | column | what |
 | --- | --- |
-| `platform` | `twitch`, `kick`, `youtube` or `custom` (migration `0027` adds youtube) |
+| `platform` | `twitch`, `kick`, `youtube` or `custom` |
 | `external_id`, `external_name` | the account on that platform. null for custom |
 | `access_token`, `refresh_token` | sealed |
 | `stream_url`, `stream_key` | sealed. twitch is always `rtmps://live.twitch.tv:443/app`. youtube is the ingest of the `slop` live stream |
@@ -55,10 +55,10 @@ sequenceDiagram
 - pkce s256 on both. kick requires it; twitch ignores it, the state cookie is what protects twitch
 - twitch asks `user:read:email channel:read:stream_key channel:manage:broadcast user:read:chat user:write:chat` and always shows its consent page (`force_verify`)
 - kick asks `user:read channel:read channel:write streamkey:read chat:write events:subscribe`
-- one destination per platform per user: one twitch, one kick, one custom rtmp (unique `(user_id, platform)`, migration `0026`, which kept the newest row of any duplicates and logged each one it removed as a postgres warning)
+- one destination per platform per user: one twitch, one kick, one custom rtmp (unique `(user_id, platform)`)
 - connecting again updates that row in place and keeps its switch. connecting a different account of the same platform takes the row over, switches it on and revokes the old account's token
 - adding a custom rtmp again replaces its url and key
-- one slop login per twitch or kick account: one another login has (as a destination or a login) is refused with "that twitch is already linked to another account" (`accounts.md`, migration `0025`)
+- one slop login per twitch or kick account: one another login has (as a destination or a login) is refused with "that twitch is already linked to another account" (`accounts.md`)
 - the live rail shows a switch per destination (`enabled`) and only the connect pills for platforms not yet connected
 - disconnecting lives in settings, security, stream destinations. it deletes the row and revokes the token with the platform
 
@@ -115,4 +115,4 @@ what it showed on 2026-11-27:
 ## what billy adds in prod
 
 `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET`, `STREAM_KEY_ENC`
-in `.env`, and `YOUTUBE_ENABLED=1` once the google cloud side is done. `docker-compose.yml` already passes them to the api. the migration runs when the api starts.
+in `.env`, and `YOUTUBE_ENABLED=1` once the google cloud side is done. `docker-compose.yml` already passes them to the api.

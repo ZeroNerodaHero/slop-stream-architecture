@@ -79,7 +79,7 @@ channel joins it; while in one, the header has mute, deafen and leave at the rig
 has the signal (how the call is getting through, the numbers on hover) at the very right. Who is in
 where is the room's `voice`, kept by the `voice` and `voice_left` facts; a ring on a face is
 that person speaking, for the channel you are in. Always there: every group has a voice
-channel (made with it, migration 0005 for the older ones). `onAdd`, given to the channels
+channel (made with it). `onAdd`, given to the channels
 power, puts an `add channel` row after the last channel; ServerRoom has the dialog. With
 `addFull` (the server has its 4 voice channels, VOICE_CHANNEL_CAP) the row stays, greyed,
 and says the cap on hover and focus. With

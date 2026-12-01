@@ -289,7 +289,7 @@ function LinkedLogins() {
   const shown = [...new Set([...(providers ?? []), ...mine])];
   if (!shown.length) return null;
   const lastWayIn = !!linked && !linked.has_password && mine.length <= 1;
-  const verified = linked ? (linked.oauth_verified ?? mine.length > 0) : false;
+  const verified = linked?.oauth_verified === true;
 
   async function unlink(p: string) {
     setBusy(true);

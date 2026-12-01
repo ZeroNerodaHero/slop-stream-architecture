@@ -5,7 +5,7 @@ the header comment of each file below and the doc comment of each top-level item
 ## `api/src/analytics.rs`
 
 Stream analytics, the first version (docs/analytics.md): what a streamer's streams did, for
-that streamer's eyes alone. Three tables (migration 0014): `stream_sessions` (one per stream
+that streamer's eyes alone. Three tables: `stream_sessions` (one per stream
 an account made, the `sessions` row's id), `viewer_samples` (the viewer count once a minute)
 and `watch_sessions` (one stretch of one viewer watching). Nothing here deletes.
 
@@ -167,8 +167,7 @@ Lax: a form on another site cannot post with it. No Domain: it sticks to this ho
 
 `pub`: A new login row, pointing at the account's id. The account's expired rows go at
 the same time: nothing else ever sweeps them. Live ones stay; a phone and a laptop
-are both you. The `name` column is still written while it exists (docs/ids.md): the
-previous image reads it, and a rename cascades into it.
+are both you. The `name` column is written too (docs/ids.md), and a rename cascades into it.
 
 `pub`: An account: the row id that never changes, and the name it has right now.
 
@@ -373,7 +372,7 @@ picture or a video" and "takedown".
 
 An upload is its uploader's alone until a line names it: only the uploader may put it on a
 line, and the first line that does (`mark_posted`) says where it lives, kept on its row
-(`posted_kind` and the rest, migration 0013). A stream's chat is public. A group's channel is
+(`posted_kind` and the rest). A stream's chat is public. A group's channel is
 for the group's members, and a direct message for its two; anyone else is refused, and those
 answers are `private, no-store`. Its uploader is always served it (the box's preview of an
 upload not posted yet, and a member who has since left).
@@ -630,7 +629,7 @@ outbound https calls. A person needs a handful.
 `pub`: A group's moderation and setup: kick, timeout, ban, roles, owners, channels, access.
 
 `pub`: Anything that puts a file in the bucket: avatar, card pictures, offline picture,
-scene assets, about page and its files, a group's icon and banner, a chat image, a group's emote.
+scene assets, about files, a group's icon and banner, a chat image, a group's emote.
 
 `pub`: A chat video (chat_videos.rs): up to 10 mb each into a bucket on the box's own disk, so far
 fewer than the other uploads, on top of the handler's own 5 per 10 minutes.
@@ -859,7 +858,7 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 
 ### `api/schema.sql`
 
-- The baseline: the whole database as of 2026-11-19. The api applies this file at boot to an empty database (one with no `streamers` table) in one transaction, then the migrations after it (api/migrations, listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`)
+- The baseline: the whole database as of 2026-11-30. The api applies this file at boot to an empty database (one with no `streamers` table) in one transaction, then the migrations after it (api/migrations, listed in api/src/schema.rs `MIGRATIONS`). Do not edit it: a change to the tables is a new migration, which reaches an existing database at its next boot, no reset. (at `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`)
 - the one group every database has: the fake streams' pretend chatters wear its badge (at `INSERT INTO groups (name, badge, color, about)`)
 
 ### `api/src/monitor.html`

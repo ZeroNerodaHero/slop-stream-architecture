@@ -40,9 +40,9 @@ sequenceDiagram
 
 **the chat's pictures, not a second kind.** a picture on a line is the same thing in a room and in a thread: shrunk by the page to about five lines tall, put up once as webp (jpeg when the browser cannot write it) to `POST /api/chat-images`, and named by id on the line. so the upload, the bucket key (`chat/<id>`), the `chat_images` row, the cap of ten, the id check before a line is kept and the grid the page draws (`ChatImages`) are the room chat's, and a thread's row keeps the ids joined by commas in `image` the way `chat_lines` does. `GET /api/chat-images/<id>` is public and cached a day, as it is for the rooms: a picture is as private as its uuid, which only the two of them are handed.
 
-**a video too, the room chat's** (`chat.md` "videos", a test version): one per line, an mp4 or webm of 10 mb and 30 seconds at most, put up by `POST /api/chat-videos` with its poster (a chat picture the page drew from a frame), and named on the line as `video`. the row keeps `<video>,<poster>` in `video` (migration `0012-chat-videos`); every line the api hands out (a page, a hit, the 201, the `dm` frame, the list's `last`) carries `video: { id, poster }` when it has one, a quote `video: true`. 400 `bad video`, `no such video`. `has:video` finds a thread's uploaded ones as well as its links to one.
+**a video too, the room chat's** (`chat.md` "videos", a test version): one per line, an mp4 or webm of 10 mb and 30 seconds at most, put up by `POST /api/chat-videos` with its poster (a chat picture the page drew from a frame), and named on the line as `video`. the row keeps `<video>,<poster>` in `video`; every line the api hands out (a page, a hit, the 201, the `dm` frame, the list's `last`) carries `video: { id, poster }` when it has one, a quote `video: true`. 400 `bad video`, `no such video`. `has:video` finds a thread's uploaded ones as well as its links to one.
 
-**a voice message too** (`chat.md` "voice messages"): one per line, recorded in the window (the + menu's `voice message`), put up by `POST /api/chat-audio` and named on the line as `audio`. the row keeps `<id>,<ms>` in `audio` (migration `0019-chat-audio`); every line the api hands out carries `audio: { id, duration_ms }` when it has one, a quote `audio: true`. 400 `bad voice message`, `no such voice message`, `not your voice message`.
+**a voice message too** (`chat.md` "voice messages"): one per line, recorded in the window (the + menu's `voice message`), put up by `POST /api/chat-audio` and named on the line as `audio`. the row keeps `<id>,<ms>` in `audio`; every line the api hands out carries `audio: { id, duration_ms }` when it has one, a quote `audio: true`. 400 `bad voice message`, `no such voice message`, `not your voice message`.
 
 ## the table
 
@@ -53,8 +53,8 @@ CREATE TABLE dms (
   to_id uuid NOT NULL REFERENCES streamers(id) ON DELETE CASCADE,
   text text NOT NULL,
   sent_at timestamptz NOT NULL DEFAULT now(),
-  image text,  -- schema.sql: the pictures' ids joined by commas, null for none
-  reply_to bigint,  -- migration 0002-replies: the line of the thread this one answers, null for none. no foreign key
+  image text,  -- the pictures' ids joined by commas, null for none
+  reply_to bigint,  -- the line of the thread this one answers, null for none. no foreign key
   CHECK (from_id <> to_id)
 );
 CREATE INDEX dms_thread_idx ON dms (LEAST(from_id, to_id), GREATEST(from_id, to_id), id DESC);  -- one thread, newest first
@@ -69,7 +69,7 @@ CREATE TABLE dm_reads (
   PRIMARY KEY (reader_id, peer_id)
 );
 
--- migration 0003-reactions: one login's one emoji on one line ("reactions" below)
+-- one login's one emoji on one line ("reactions" below)
 CREATE TABLE dm_reactions (
   dm_id bigint NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
   emoji text NOT NULL,
@@ -99,7 +99,7 @@ a line may answer another line of its thread (`chat.md` "replies", the same thin
 
 ### reactions
 
-a line wears emoji the room chat's way (`chat.md` "reactions": the same 32, the same once-per-emoji rule, 20 different at most, the same picker and chips in the window). `PUT /api/dm/:name/react` with `{ id, emoji, on }` puts the login's emoji on line `id` of the thread, or takes it off: 200 with `{ id, reactions }`, the line's reactions as they are now, which the window puts in at once (the socket may be down). 400 `not a reaction`, `no such line` (a line not of this pair), `too many reactions`; 403 in the friends' words for anyone who is not one, as a line is; 429 past 120 a minute (`rl:dmreact:name:`). a change is a `dm_react` fact to both; one that was so already (on twice, off of nothing) is none. the rows are `dm_reactions` (migration `0003-reactions`: the line, the emoji, the account, when; they go with the line and with the account), and every line the api hands out (a page, a search hit) has `reactions`, `[{ emoji, count, who }]` with the first 25 names as each is named now (`reactions::dm_reactions_sql!`, joined in `LINE_SELECT`). a new line's 201 and `dm` frame carry none; `lineOf` leaves `reactions` off such a line and `merge` keeps what the line had.
+a line wears emoji the room chat's way (`chat.md` "reactions": the same 32, the same once-per-emoji rule, 20 different at most, the same picker and chips in the window). `PUT /api/dm/:name/react` with `{ id, emoji, on }` puts the login's emoji on line `id` of the thread, or takes it off: 200 with `{ id, reactions }`, the line's reactions as they are now, which the window puts in at once (the socket may be down). 400 `not a reaction`, `no such line` (a line not of this pair), `too many reactions`; 403 in the friends' words for anyone who is not one, as a line is; 429 past 120 a minute (`rl:dmreact:name:`). a change is a `dm_react` fact to both; one that was so already (on twice, off of nothing) is none. the rows are `dm_reactions` (the line, the emoji, the account, when; they go with the line and with the account), and every line the api hands out (a page, a search hit) has `reactions`, `[{ emoji, count, who }]` with the first 25 names as each is named now (`reactions::dm_reactions_sql!`, joined in `LINE_SELECT`). a new line's 201 and `dm` frame carry none; `lineOf` leaves `reactions` off such a line and `merge` keeps what the line had.
 
 a reaction may be a group's custom emote by its id, for a member of its group (`chat.md` "emotes"); 403 `you can't use that emote` otherwise.
 
@@ -132,7 +132,7 @@ two friends can talk from their thread. a call is the group voice stack with a p
 | POST | `/api/dm/:name/call/decline` | `{ id }` → 204. the callee, while ringing |
 | POST | `/api/dm/:name/call/end` | `{ id }` → 204. either of the two, ringing or on. nothing on is 204 too |
 
-**the end** (`dm_calls::finish`): the hash is taken once, one line goes into the thread from the caller (`missed call`, or `call ended (m:ss)`, `h:mm:ss` past the hour) as a real `dms` row with `call` (jsonb, migration `0020-dm-calls`: `{ outcome: missed|declined|ended, secs }`), published as a `dm` frame with `call`, then the `call` frame, then both are dropped from the room. what ends a call: either side's end or decline; no answer in 30s (a timer, and the voice sweep for a timer lost to a restart); the voice server saying one of them left the room (`/api/voice/left`), once they are still out 8s later (a reconnect is back in time); the sweep finding one of them out of an answered call twice, 15s apart (a crash, a lost beat).
+**the end** (`dm_calls::finish`): the hash is taken once, one line goes into the thread from the caller (`missed call`, or `call ended (m:ss)`, `h:mm:ss` past the hour) as a real `dms` row with `call` (jsonb: `{ outcome: missed|declined|ended, secs }`), published as a `dm` frame with `call`, then the `call` frame, then both are dropped from the room. what ends a call: either side's end or decline; no answer in 30s (a timer, and the voice sweep for a timer lost to a restart); the voice server saying one of them left the room (`/api/voice/left`), once they are still out 8s later (a reconnect is back in time); the sweep finding one of them out of an answered call twice, 15s apart (a crash, a lost beat).
 
 | fact on `events` | the gateway | the frame |
 |---|---|---|

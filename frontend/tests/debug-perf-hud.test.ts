@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { DEBUG_KEYS, migrateDebugSettings, PERF_KEY, PERF_MODES, perfModeOf } from '../src/infra/debug-flag.ts';
+import { DEBUG_KEYS, PERF_KEY, PERF_MODES, perfModeOf } from '../src/infra/debug-flag.ts';
 import {
   busyOf,
   fpsOf,
@@ -245,26 +245,13 @@ test('20 start/stop cycles leave nothing running', () => {
   assert.equal(r.snaps.length, 20);
 });
 
-test('the old inspector migration leaves the perf switch alone', () => {
-  const data = new Map<string, string>([['settings.inspector', 'true']]);
-  const storage = {
-    getItem: (k: string) => data.get(k) ?? null,
-    setItem: (k: string, v: string) => void data.set(k, v),
-    removeItem: (k: string) => void data.delete(k)
-  };
-  migrateDebugSettings(storage);
-  assert.equal(Object.values(DEBUG_KEYS).includes('settings.debugPerf'), false);
-  assert.equal(data.has('settings.debugPerf'), false);
-});
-
-test('the perf setting reads the old switch as a mode', () => {
+test('the perf setting reads a mode and nothing else', () => {
   assert.equal(PERF_KEY, 'settings.debugPerf');
+  assert.equal(Object.values(DEBUG_KEYS).includes(PERF_KEY), false);
   assert.deepEqual(PERF_MODES, ['off', 'on', 'extended']);
-  assert.equal(perfModeOf(true), 'on');
-  assert.equal(perfModeOf(false), 'off');
   assert.equal(perfModeOf('on'), 'on');
   assert.equal(perfModeOf('extended'), 'extended');
-  for (const raw of ['off', 'true', 'ON', 1, 0, null, undefined, {}, []]) assert.equal(perfModeOf(raw), 'off');
+  for (const raw of ['off', 'true', 'ON', true, false, 1, 0, null, undefined, {}, []]) assert.equal(perfModeOf(raw), 'off');
 });
 
 function snapOf(i: number, extra: Partial<PerfSnapshot> = {}): PerfSnapshot {

@@ -20,8 +20,6 @@ import {
   overlaps,
   placeIn,
   placeShown,
-  migratedPreset,
-  migratedPresets,
   nextPresetName,
   PRESETS_MAX,
   presetForKey,
@@ -46,7 +44,6 @@ import {
   readPresets,
   readRail,
   readSlots,
-  seedSlots,
   START_GRID,
   starterPresets,
   withActive,
@@ -62,8 +59,7 @@ import {
   TILE_IDS,
   typingInto,
   unreadAfter,
-  unreadWords,
-  wasRetiredPreset
+  unreadWords
 } from '../src/infra/live-dock.ts';
 import { store } from '../src/infra/store.ts';
 
@@ -75,21 +71,6 @@ test('every module is shown until it is closed, and old fold flags are dropped',
   assert.deepEqual(readPanels({ rig: false, chat: false, thumbnail: false, dock: false }), ALL);
   assert.deepEqual(readPanels({ sources: false, hidden: ['source', 'nope', 'chat', 3] }), { hidden: ['source', 'chat'] });
   assert.deepEqual(readPanels({ hidden: 'rig' }), ALL);
-});
-
-test('the old face and rigging modules fold into source settings', () => {
-  assert.deepEqual(readPanels({ hidden: ['rig', 'chat'] }), { hidden: ['chat'] });
-  assert.deepEqual(readPanels({ hidden: ['face', 'chat'] }), { hidden: ['chat'] });
-  assert.deepEqual(readPanels({ hidden: ['face', 'rig', 'sound'] }), { hidden: ['source', 'sound'] });
-  assert.deepEqual(readGrid({ face: { x: 0, y: 3, w: 3, h: 3 }, rig: { x: 0, y: 6, w: 3, h: 3 } }).source, { x: 0, y: 3, w: 3, h: 6 });
-  assert.deepEqual(readGrid({ rig: { x: 5, y: 8, w: 2, h: 4 }, face: { x: 3, y: 8, w: 2, h: 4 } }).source, { x: 3, y: 8, w: 4, h: 4 });
-  assert.deepEqual(readGrid({ face: { x: 0, y: 0, w: 3, h: 3 }, rig: { x: 6, y: 6, w: 3, h: 3 } }).source, { x: 0, y: 0, w: 3, h: 3 });
-  assert.deepEqual(readGrid({ rig: { x: 6, y: 6, w: 3, h: 3 } }).source, { x: 6, y: 6, w: 3, h: 3 });
-  assert.deepEqual(readGrid({ source: { x: 1, y: 1, w: 2, h: 2 }, face: { x: 0, y: 0, w: 3, h: 3 } }).source, { x: 1, y: 1, w: 2, h: 2 });
-  assert.deepEqual(readGrid(null).source, DEFAULT_GRID.source);
-  assert.deepEqual(readPanels({ hidden: ['rig', 'face'] }), { hidden: ['source'] });
-  assert.equal(TILE_IDS.includes('face' as never), false);
-  assert.equal(TILE_IDS.includes('rig' as never), false);
 });
 
 test('nothing saved reads as the one default starter, and a saved list keeps its own order', () => {
@@ -163,18 +144,6 @@ test('a preset never keeps a layout or shown modules, even from an old save', ()
   assert.equal(readPreset([]), null);
 });
 
-test('an old yours preset moves into default once, keeping its name and setup', () => {
-  const stage = { scene: { cam: { box: { x: 0, y: 0, w: 0.5, h: 0.5 }, shown: true } } };
-  const moved = migratedPreset(null, { panels: ALL, layout: 'c2', name: 'stream', stage });
-  assert.equal(moved?.name, 'stream');
-  assert.deepEqual(moved?.stage?.scene.cam?.box, { x: 0, y: 0, w: 0.5, h: 0.5 });
-  assert.equal('layout' in (moved ?? {}), false);
-  assert.equal('panels' in (moved ?? {}), false);
-  assert.equal(migratedPreset({ name: 'kept' }, { name: 'stream', stage }), null);
-  assert.equal(migratedPreset(null, { panels: ALL, layout: 'obs' }), null);
-  assert.equal(migratedPreset(null, null), null);
-});
-
 test('an empty custom slot starts with the stream across the bottom and every module in a row along the top', () => {
   const modules = TILE_IDS.filter((id) => id !== 'preview');
   for (const id of modules) assert.equal(START_GRID[id].y, 0, id);
@@ -186,18 +155,13 @@ test('an empty custom slot starts with the stream across the bottom and every mo
   assert.deepEqual(START_GRID.preview, { x: 0, y: top, w: GRID_COLS, h: GRID_ROWS - top });
 });
 
-test('custom slots are read one by one, junk is empty, and an old custom grid seeds slot 1 once', () => {
+test('custom slots are read one by one, and junk is empty', () => {
   const custom = { ...DEFAULT_GRID, chat: { x: 8, y: 0, w: 4, h: 5 } };
   const empty = { c1: null, c2: null, c3: null, c4: null };
   assert.deepEqual(readSlots(null), empty);
   assert.deepEqual(readSlots('junk'), empty);
   assert.deepEqual(readSlots({ c2: custom, c3: 4, c9: custom }), { ...empty, c2: custom });
   assert.deepEqual(readSlots({ c1: { chat: { x: 'a' } } }).c1, DEFAULT_GRID);
-  assert.deepEqual(seedSlots(null, null), empty);
-  assert.deepEqual(seedSlots(custom, null), { ...empty, c1: custom });
-  assert.deepEqual(seedSlots(null, { layout: 5, grid: custom, panels: ALL }), { ...empty, c1: custom });
-  assert.deepEqual(seedSlots(null, { layout: 3, grid: custom, panels: ALL }), empty);
-  assert.deepEqual(seedSlots('junk', 'junk'), empty);
 });
 
 test('default takes a name, trimmed, and an empty one falls back to default', () => {
@@ -208,17 +172,6 @@ test('default takes a name, trimmed, and an empty one falls back to default', ()
   assert.equal(presetName({ id: 'default' }), 'default');
   assert.equal(presetName(null), 'default');
   assert.equal(presetName({ id: 'p3' }), 'preset');
-});
-
-test('modules kept by a retired built in preset are recognised, a hand picked set is not', () => {
-  assert.equal(wasRetiredPreset({ hidden: ['sound', 'sources'] }), true);
-  assert.equal(wasRetiredPreset({ hidden: ['rig', 'face'] }), true);
-  assert.equal(wasRetiredPreset({ hidden: ['sources', 'face', 'rig', 'sound'] }), true);
-  assert.equal(wasRetiredPreset({ hidden: ['sources', 'source', 'sound'] }), true);
-  assert.equal(wasRetiredPreset({ hidden: [] }), false);
-  assert.equal(wasRetiredPreset({ hidden: ['rig'] }), false);
-  assert.equal(wasRetiredPreset({ hidden: ['sources', 'sound', 'chat'] }), false);
-  assert.equal(wasRetiredPreset(null), false);
 });
 
 test('showing modules on a custom grid keeps every placed tile and only moves one that would overlap', () => {
@@ -314,20 +267,6 @@ test('renaming, deleting and saving touch only the named preset', () => {
   assert.equal(gone.active, 'default');
   assert.equal(withActive(presets, 'default').active, 'default');
   assert.equal(withActive(presets, 'p9').active, 'p2');
-});
-
-test('the old single default and the older mine preset move into the list without loss', () => {
-  assert.deepEqual(migratedPresets(null, { name: 'main', stage: stage(0.4) }, null), {
-    list: [{ id: 'default', name: 'main', stage: stage(0.4) }],
-    active: 'default'
-  });
-  assert.deepEqual(migratedPresets(null, null, { panels: { hidden: [] }, layout: 'c2', name: 'stream', stage: stage(0.5) }), {
-    list: [{ id: 'default', name: 'stream', stage: stage(0.5) }],
-    active: 'default'
-  });
-  assert.equal(migratedPresets({ list: [] }, { name: 'main' }, null), null);
-  assert.equal(migratedPresets(null, null, null), null);
-  assert.equal(migratedPresets(null, {}, null), null);
 });
 
 test('hotkeys stay out of the way while typing', () => {

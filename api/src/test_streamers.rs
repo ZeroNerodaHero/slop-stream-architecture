@@ -164,7 +164,7 @@ mod tests {
         let ok = Some("s3cret");
         assert!(skips_limits("dummy-", want, "/api/streamers/{name}", "dummy-mango", ok));
         assert!(skips_limits("dummy-", want, "/api/streamers/{name}/avatar", "dummy-mango", ok));
-        assert!(skips_limits("dummy-", want, "/api/streamers/{name}/about-page", "dummy-mango", ok));
+        assert!(skips_limits("dummy-", want, "/api/streamers/{name}/about-blocks", "dummy-mango", ok));
         assert!(skips_limits("dummy-", want, "/api/streams/{name}/go-live", "dummy-mango", ok));
         assert!(!skips_limits("dummy-", want, "/api/streams/{name}/go-live", "billy", ok));
         assert!(!skips_limits("dummy-", want, "/api/streamers/{name}", "billy", ok));

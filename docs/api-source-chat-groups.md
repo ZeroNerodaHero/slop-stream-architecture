@@ -4,36 +4,22 @@ the header comment of each file below and the doc comment of each top-level item
 
 ## `api/src/about_page.rs`
 
-The about tab's page (docs/about.md): a json document of blocks, each `type` plus where it
-sits (`x`, `y`, `z`) and how big it is (`w`, `h`). The bytes are in the bucket, not in the row. A picture, a clip or a
-track goes up on its own (`PUT .../about-file`) and the document names it by id. The text
-is html, cleaned here and cut at 10 000 characters, and that cleaned string is the object
-the document's text block points at. The row keeps only the layout.
-
-`const W_MIN`: The smallest a block can be dragged, and the largest. A missing size takes the kind's usual box.
+The about page's files (docs/about.md) and the html cleaning the block page renders through. A
+picture, a clip or a track goes up on its own (`PUT .../about-file`) and the block page
+(about_blocks.rs) names it by id. The bytes are in the bucket, not in the row.
 
 `const MAX_IMAGE`: A picture, the same ceiling as a scene picture.
 
 `const MAX_VIDEO`: A short clip on the page, not a stream.
 
-`const MAX_PAGE`: The document: forty texts at the cap, plus the layout.
+`fn about_key`: The bucket key. The row's uuid, so a rename does not move the object.
 
-`struct Paint`: How a block is painted. Fonts are css families already on the machine: nothing is fetched.
-A color is `#rrggbb` or it is dropped. A shape (`line`, `box`, `border`) has no file.
+`fn ext_of`: A file's extension from its kept mime, for the bucket key.
 
-`pub`: The bucket key. The row's uuid, so a rename does not move the object.
-
-`fn plan`: The layout as it will be kept. A text with id 0 is a new object. A picture, clip or track
-must already be one of this name's files, and the same kind.
-
-`fn clamp_size`: A missing size (an older page) takes the kind's usual box. A given size stays between the
-smallest a block can be and `SIZE_MAX`.
-
-`fn sanitize_html`: The text as it is kept: a fragment of the tags a line needs (`p`, `br`, `b`, `i`, `a`, a list,
-a heading), nothing else. A `div` becomes a `p` (that is what a text box writes for a new
-line). A link is http or https, or it is not a link. Script, style, and the rest are dropped
-with what is inside them. Cut at `TEXT_MAX` characters of text. The string is what the bucket
-stores, and what the page draws.
+`fn sanitize_html`: The html as it is drawn: a fragment of the tags a line needs (`p`, `br`, `b`, `i`, `a`, a list,
+a heading), nothing else. A `div` becomes a `p`. A link is http or https, or it is not a link.
+Script, style, and the rest are dropped with what is inside them. Cut at `TEXT_MAX` characters of
+text.
 
 ## `api/src/chat.rs`
 
@@ -411,7 +397,7 @@ The say checks this before it keeps a line that names a video, and puts both ids
 `async fn upload`: `POST /api/chat-videos`, the file as the body: 200 `{ id, poster, duration_ms }`, the poster
 a chat picture the api drew. 401 for nobody; 413 `video too big`; 400 `not an mp4 or webm`,
 the codecs' words, `video too long` or `could not tell how long that video is`; 429 past five
-in ten minutes. A query (an older page's `?poster=` and `?duration=`) is not read.
+in ten minutes. A query is not read.
 
 `async fn show`: `GET /api/chat-videos/:id`: the file, or the part of it a `Range` asks for (206, one range;
 several are answered with the whole, which the spec allows), so a player can seek, and
@@ -612,7 +598,7 @@ the last line, and how many of their lines are past what the login has read. 100
 
 A group's custom emotes, discord's server emoji (docs/chat.md "emotes").
 
-An emote is a picture under a name in one group (`group_emotes`, migration 0011): the name is
+An emote is a picture under a name in one group (`group_emotes`): the name is
 `[a-z0-9_]`, 2 to 32, once per group, and a group holds `MAX_PER_GROUP`. An owner manages
 them, and a role with the emotes power (group_mod.rs `EMOTES`), as it does the rest of a group.
 The upload is a png, jpeg or webp of `MAX_BYTES` at most; the api decodes it and draws it again
@@ -966,14 +952,14 @@ until it is under it again.
 `const MESSAGES_PER_CHANNEL`: Lines of each channel in `GET /api/groups/:group/messages`: what a room draws before its
 socket says more. The socket fills from the newest of these, so nothing falls between.
 
-`pub`: The name of the channel a group starts with, its home channel (`channels.home`, migration
-0006). The home channel is not deleted, never kept to a role, and always text; it may be
+`pub`: The name of the channel a group starts with, its home channel (`channels.home`).
+The home channel is not deleted, never kept to a role, and always text; it may be
 renamed, and keeps all that under its new name.
 
-`const VOICE_CHANNEL`: The voice channel a group starts with (migration 0005 gave every older group one). Unlike
+`const VOICE_CHANNEL`: The voice channel a group starts with. Unlike
 `general` it may be renamed or deleted, only not while it is the server's last voice channel.
 
-`const CHANNEL_KINDS`: A channel is one of these (migration 0004): text for lines, voice for talking. Text unless asked.
+`const CHANNEL_KINDS`: A channel is one of these: text for lines, voice for talking. Text unless asked.
 
 `const RESERVED_CHANNELS`: Words the chat history routes already use, so a channel cannot be one of them.
 
@@ -1321,8 +1307,7 @@ a monitor: the release deployed (`version`, release.rs) and when, video reachabl
 rooms live, uptimes (they go backwards after a restart), the build, reports the
 limits dropped. See docs/debugging.md.
 
-`const MAX_BIO_CHARS`: The status, in characters. A row saved before this was 500 keeps its longer one until the
-next save.
+`const MAX_BIO_CHARS`: The status, in characters.
 
 `fn clean_bio`: The status as kept: a chat line's cleaning (no control or invisible characters, no zalgo),
 one line (any run of whitespace is a space). 400 past MAX_BIO_CHARS, not cut: the page's
@@ -1448,20 +1433,17 @@ The picture is a small jpeg the browser makes from whatever file was picked
 keyed by the row's id (docs/ids.md), so a name can change and nothing moves.
 The streamers row only keeps when it was saved. That time is the `?v=` of the
 url, so it is cached for a day and still changes the moment a new one is saved.
-A picture saved before ids sits at `avatars/<name>.jpg`, and one saved before the
-bucket is bytes still in the row: either is served from where it is and copied to
-the id's key on that read. Only the name's owner may change it, the same rule as
-the bio.
+A name with no `avatar_at` has no picture. Only the name's owner may change it, the
+same rule as the bio.
 
 Thumbnails are the pictures on that name's card on home: up to six, each a
-960x540 jpeg the browser made, at `thumbs/<id>/<n>.jpg` (before ids:
-`thumbs/<name>/<n>.jpg`, lifted the same way). The row is written first and
+960x540 jpeg the browser made, at `thumbs/<id>/<n>.jpg`. The row is written first and
 dropped again if the bucket does not take the bytes. None means home shows the
 camera, the way it always has.
 
 The offline picture is what the watch page shows where the player would be while the
 name is not live: a 1920x1080 jpeg the browser made, at `offline/<id>.jpg`, its save time
-in `offline_at` as the `?v=`. Newer than ids, so there is no name key to lift. With it
+in `offline_at` as the `?v=`. With it
 goes a line under the word, `offline_note`. Both through the bio's gate.
 
 Socials are where else to find them (docs/socials.md): the `socials` tab under the player.
@@ -1526,19 +1508,6 @@ because the same strings appear in the pages (`Avatar.tsx`, `WatchPage.tsx`).
 `async fn ensure_row`: The id of the name's row, made bare if it had none: a picture needs a key before the
 bytes go up. The `DO UPDATE` is the idiom that makes `RETURNING` answer for a row already there.
 
-`fn legacy_avatar_key`: Where a picture saved before ids sits. Read from, lifted out of, never written.
-
-`async fn lift_object`: The bytes at `from`, if any, copied to `to` and gone from `from`. For the pictures saved
-before ids: a read serves them from where they are and moves them, so the next read, and
-a rename, find them under the id. The bucket has no copy, so this is a get and a put.
-
-`async fn lift_legacy`: A picture from before the bucket. Copy it up and drop the postgres bytes. A miss
-here still serves the row: the next read tries again.
-
-`pub`: Before a rename (auth.rs): every picture of this name that still sits at a name key moves
-to the id's, so nothing in the bucket says the name when it changes. Best effort: a miss
-is logged, and the read path lifts what is left on its next look.
-
 `pub`: Every key a row's pictures can sit under: for a rename that takes a free name's row away.
 `assets` are the scene pictures' ids with their mime, as `stream_assets` keeps them.
 
@@ -1549,8 +1518,6 @@ an oversized one already, and that reads as the same 413 here), and starting lik
 The page resizes before sending, so this is all the api ever checks of a picture.
 
 `async fn put_avatar`: The route's body limit stops reading at the ceiling, so an oversized upload costs nothing past it.
-
-`fn legacy_thumb_key`: Where a thumbnail saved before ids sits. Read from, lifted out of, never written.
 
 `fn checked_name`: A name from a path that also carries an id. `Name` only fits a path with the one segment.
 
@@ -1598,7 +1565,7 @@ zalgo, two newlines in a row at most), trimmed, MAX_ABOUT_CHARS at most. Paragra
 `async fn put_about`: `{ about }`: the words first on the about tab. Empty clears it. The bio's gate and the bio's
 upsert, so a name nobody saved anything for gets its row here too. → `{ name, about }` as kept.
 
-`const DEFAULT_WELCOME`: What `Eques` says until the streamer changes it: the column's default (0009-chat-welcome.sql).
+`const DEFAULT_WELCOME`: What `Eques` says until the streamer changes it: the column's default (api/schema.sql).
 
 `const MAX_WELCOME_CHARS`: The welcome as kept, at most. The page's box stops here too.
 
@@ -1679,8 +1646,8 @@ page's own "bad name" instead of json.
 
 ## `api/src/schema.rs`
 
-The database is `api/schema.sql`, the baseline (the whole database as of 2026-11-19), plus
-the migrations after it, `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS`. At boot the api
+The database is `api/schema.sql`, the baseline (the whole database as of 2026-11-30), plus
+the migrations after it, `api/migrations/NNNN-*.sql`, listed in `MIGRATIONS` (none yet). At boot the api
 applies the baseline to an empty database ("empty" is "no `streamers` table"), in one
 transaction, then each listed migration that `schema_migrations` does not have yet, in order,
 each in its own transaction with its row. A fresh database gets the baseline and every

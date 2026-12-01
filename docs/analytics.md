@@ -6,7 +6,7 @@ a stream with no account behind it (a free name, the dummy streams) is not recor
 
 ## tables
 
-migration `api/migrations/0014-stream-analytics.sql`. kept forever: nothing deletes from them, there is no cleanup job. the only way a row goes is its account being deleted (cascade).
+in `api/schema.sql`. kept forever: nothing deletes from them, there is no cleanup job. the only way a row goes is its account being deleted (cascade).
 
 | table | one row per | columns |
 |---|---|---|

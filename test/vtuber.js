@@ -455,11 +455,6 @@ function glb(json) {
         expect(marks.points === 0 && marks.zoom === 1 && numbers.every((n) => n === 0), `with no face the rigging draws ${marks.points} points, ${marks.zoom} times in, and says ${numbers.join()}`);
         said = '"no face in view", no points, every number at rest, the whole frame';
       }
-      await press(pub, '#rig-picture', false);
-      await waitRigPicture(pub, null);
-      expect((await pub.evaluate(() => localStorage.getItem('settings.rigPicture'))) === 'false', 'the eye is not kept');
-      await press(pub, '#rig-picture', true);
-      await waitRigPicture(pub, camera.label);
       const rigToggle = (await pub.$('#rig-toggle')) ? '#rig-toggle' : '#live-dock-toggle';
       const rigVideo = await pub.$('#rig-video');
       await pub.click(rigToggle);

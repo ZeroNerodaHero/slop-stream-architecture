@@ -86,7 +86,6 @@ fn is_upload(method: &Method, path: &str) -> bool {
                 | "/api/streamers/{name}/thumbs"
                 | "/api/streamers/{name}/offline"
                 | "/api/streamers/{name}/assets"
-                | "/api/streamers/{name}/about-page"
                 | "/api/streamers/{name}/about-file"
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"

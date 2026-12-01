@@ -1,7 +1,8 @@
 # migrations, from the baseline on
 
-`api/schema.sql` is the baseline: the whole database as of 2026-11-19, applied once to an empty
-database. Leave it alone from now on. A change to the tables is a new file here, and a line in
+`api/schema.sql` is the baseline: the whole database as of 2026-11-30, applied once to an empty
+database. The 29 migrations before it were folded into it when the deployment was wiped, so it
+starts clean. Leave it alone from now on. A change to the tables is a new file here, and a line in
 `MIGRATIONS` in `api/src/schema.rs`:
 
 - name it `NNNN-what.sql`, the next number (`0001-...`, `0002-...`), and never edit or rename one

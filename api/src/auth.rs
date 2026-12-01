@@ -578,11 +578,10 @@ fn rename_wait(last: Option<DateTime<Utc>>, returning: bool, now: DateTime<Utc>)
 pub(crate) async fn take_free_row(conn: &mut PgConnection, free: Uuid, me: Uuid, new: &str) -> Result<Vec<String>, ApiError> {
     let thumbs: Vec<i64> = sqlx::query_scalar("SELECT id FROM stream_thumbs WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
     let assets: Vec<(i64, String)> = sqlx::query_as("SELECT id, mime FROM stream_assets WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
-    let abouts: Vec<(i64, String, String)> =
-        sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
+    let abouts: Vec<(i64, String)> = sqlx::query_as("SELECT id, mime FROM about_files WHERE name = $1").bind(new).fetch_all(&mut *conn).await?;
     let mut orphaned = profile::picture_keys(free, &thumbs, &assets);
-    for (id, kind, mime) in &abouts {
-        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(kind, mime)));
+    for (id, mime) in &abouts {
+        orphaned.push(crate::about_page::about_key(free, *id, crate::about_page::ext_of(mime)));
     }
     sqlx::query("DELETE FROM stream_thumbs WHERE name = $1").bind(new).execute(&mut *conn).await?;
     sqlx::query("DELETE FROM stream_assets WHERE name = $1").bind(new).execute(&mut *conn).await?;
@@ -628,7 +627,6 @@ async fn change_name(
     if keyed || is_live(&s, &me.name).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, "stop the stream first"));
     }
-    profile::lift_pictures(&s, me.id, &me.name).await;
 
     let mut tx = s.db.begin().await?;
     let last: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT renamed_at FROM streamers WHERE id = $1 FOR UPDATE")

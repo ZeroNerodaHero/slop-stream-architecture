@@ -20,7 +20,7 @@ and for how long, is still the origin's `Cache-Control`:
 | public chat picture / video (`/api/chat-images/*`, `/api/chat-videos/*`) | `public, max-age=86400` |
 | private (group or DM) chat picture / video | `private, no-store` (never kept) |
 | `/api/emotes/*`, `/api/streamers/*/avatar`, `/api/streamers/*/thumbs/*` | `public, max-age=86400` |
-| `/api/models/*`, `/api/streamers/*/assets/*`, `/api/streamers/*/about-file/*` | `public, max-age=31536000, immutable` (about-page text files: `no-store`) |
+| `/api/models/*`, `/api/streamers/*/assets/*`, `/api/streamers/*/about-file/*` | `public, max-age=31536000, immutable` |
 | `/api/streams` | `public, max-age=5` |
 | html shell: `/`, `/groups`, `/groups/*`, `/live`, `/login`, `/signup` (`frontend/Caddyfile`) | `public, max-age=0, s-maxage=60, must-revalidate` |
 | `/watch/<name>`, a 200 render (`api/src/profile.rs`) | `public, max-age=0, s-maxage=15, must-revalidate` |
@@ -144,7 +144,7 @@ DM, request each url three ways, several times each:
 - [ ] `/api/streamers/<name>/avatar`
 - [ ] `/api/streamers/<name>/thumbs/<id>`
 - [ ] `/api/streamers/<name>/assets/<id>`
-- [ ] `/api/streamers/<name>/about-file/<id>` (a picture; a text file must stay uncached)
+- [ ] `/api/streamers/<name>/about-file/<id>`
 - [ ] `/api/streams`
 
   First: `cf-cache-status: MISS` (or `EXPIRED`). Second: `HIT`, with `cache-control` unchanged
@@ -184,7 +184,7 @@ leave Cloudflare serving it. `api/src/cf_purge.rs` purges those urls by url when
 something down:
 
 - Fires when the owner (uploader / streamer) **or an admin** deletes a public chat picture,
-  chat video, emote, avatar, thumbnail, streamer asset or about-page file.
+  chat video, emote, avatar, thumbnail, streamer asset or about file.
 - Calls `POST https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/purge_cache` with
   `{"files": [...]}`, 30 urls per call (the Free plan's limit), each url being
   `$PUBLIC_URL` + the path.

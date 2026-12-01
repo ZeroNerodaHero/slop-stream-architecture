@@ -239,7 +239,7 @@ export interface Channel {
   about: string;
   home?: boolean;
   can_delete: boolean;
-  can_edit?: boolean;
+  can_edit: boolean;
   made_by?: string | null;
   cooldown?: number;
   kind?: ChannelKind;
@@ -252,7 +252,7 @@ export const isVoice = (channel: { kind?: string }): boolean => channel.kind ===
 
 export const homeChannel = (channels: Channel[] | undefined): string => (channels ?? []).find((c) => c.home)?.name ?? 'general';
 
-export const canEditChannel = (channel: Channel): boolean => channel.can_edit ?? channel.can_delete;
+export const canEditChannel = (channel: Channel): boolean => channel.can_edit;
 
 export interface VoiceMember {
   name: string;
@@ -475,16 +475,16 @@ export interface MeInfo {
   id: string | null;
   name: string | null;
   renamed_at: string | null;
-  has_password?: boolean | null;
-  oauth_verified?: boolean | null;
-  held?: string[];
+  has_password: boolean | null;
+  oauth_verified: boolean | null;
+  held: string[];
 }
 
 export type OAuthProvider = string;
 
 export interface OAuthIdentities {
   has_password: boolean;
-  oauth_verified?: boolean;
+  oauth_verified: boolean;
   identities: { provider: OAuthProvider; linked_at: string; name?: string | null; avatar?: string | null }[];
 }
 
@@ -667,7 +667,7 @@ export interface Destinations {
   destinations: Destination[];
 }
 
-export type ExternalChat = 'off' | 'studio' | 'everyone';
+export type ExternalChat = 'studio' | 'everyone';
 
 export interface ChatSources {
   sources: unknown;

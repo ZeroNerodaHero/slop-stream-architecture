@@ -23,11 +23,11 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
-      TARGETS: ${STATS_TARGETS:-${TARGETS:-}}
+      TARGETS: ${STATS_TARGETS:-}
       PROBES: ${STATS_PROBES-relay=https://relay.nodentity.xyz}
-      OPS_TOKENS: ${STATS_TOKENS:-${OPS_TOKENS:-}}
+      OPS_TOKENS: ${STATS_TOKENS:-}
       OPS_TOKEN: ${OPS_TOKEN:-}
-      ALERT_WEBHOOK: ${STATS_ALERT_WEBHOOK:-${ALERT_WEBHOOK:-}}
+      ALERT_WEBHOOK: ${STATS_ALERT_WEBHOOK:-}
       STATS_USER: ${STATS_USER:-test}
       STATS_PASSWORD: ${STATS_PASSWORD:-test}
       RATE_LIMITS: ${RATE_LIMITS:-}

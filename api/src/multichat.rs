@@ -30,7 +30,7 @@ use crate::chat::Line;
 use crate::destinations::ChatSource;
 use crate::{ApiError, ApiResult, AppState, Name};
 
-pub(crate) const MODES: [&str; 3] = ["off", "studio", "everyone"];
+pub(crate) const MODES: [&str; 2] = ["studio", "everyone"];
 pub(crate) const DEFAULT_MODE: &str = "everyone";
 
 pub(crate) fn mode_from(raw: &str) -> &'static str {
@@ -478,7 +478,7 @@ pub(crate) async fn put_mode(State(s): State<AppState>, Me(me): Me, body: Result
     let me = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "not logged in"))?;
     let Json(body) = body?;
     if !MODES.contains(&body.mode.as_str()) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "mode is off, studio or everyone"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "mode is studio or everyone"));
     }
     let mode: String = sqlx::query_scalar("UPDATE streamers SET external_chat = $2, updated_at = now() WHERE id = $1 RETURNING external_chat")
         .bind(me.id)
@@ -1254,23 +1254,16 @@ mod tests {
         let owner = Uuid::from_u128(42);
         let everyone = Rule { owner: Some(owner), mode: "everyone".into() };
         let studio = Rule { owner: Some(owner), mode: "studio".into() };
-        let off = Rule { owner: Some(owner), mode: mode_from("off").into() };
         assert!(visible(&everyone, false, None));
         assert!(!visible(&studio, false, None));
         assert!(!visible(&studio, false, Some(Uuid::from_u128(7))));
         assert!(visible(&studio, false, Some(owner)));
         assert!(visible(&studio, true, None));
-        assert!(!visible(&off, false, None));
-        assert!(visible(&off, true, None));
-        assert!(visible(&off, false, Some(owner)));
-        assert_eq!(mode_from("off"), "studio");
         assert_eq!(mode_from("studio"), "studio");
         assert_eq!(mode_from("everyone"), "everyone");
         assert_eq!(sources_for("everyone", false, vec!["twitch", "kick"]), vec!["twitch", "kick"]);
         assert!(sources_for("studio", false, vec!["twitch"]).is_empty());
         assert_eq!(sources_for("studio", true, vec!["kick"]), vec!["kick"]);
-        assert_eq!(sources_for("off", true, vec!["kick"]), vec!["kick"]);
-        assert!(sources_for("off", false, vec!["kick"]).is_empty());
     }
 
     #[test]

@@ -3,37 +3,7 @@ use sqlx::{Connection, Executor};
 
 const SCHEMA: &str = include_str!("../schema.sql");
 
-const MIGRATIONS: &[(&str, &str)] = &[
-    ("0001-channel-pins", include_str!("../migrations/0001-channel-pins.sql")),
-    ("0002-replies", include_str!("../migrations/0002-replies.sql")),
-    ("0003-reactions", include_str!("../migrations/0003-reactions.sql")),
-    ("0004-voice-channels", include_str!("../migrations/0004-voice-channels.sql")),
-    ("0005-voice-for-every-group", include_str!("../migrations/0005-voice-for-every-group.sql")),
-    ("0006-channel-home", include_str!("../migrations/0006-channel-home.sql")),
-    ("0007-jannies", include_str!("../migrations/0007-jannies.sql")),
-    ("0008-oauth-identity-shown", include_str!("../migrations/0008-oauth-identity-shown.sql")),
-    ("0009-chat-welcome", include_str!("../migrations/0009-chat-welcome.sql")),
-    ("0010-timeout-reason", include_str!("../migrations/0010-timeout-reason.sql")),
-    ("0011-group-emotes", include_str!("../migrations/0011-group-emotes.sql")),
-    ("0012-chat-videos", include_str!("../migrations/0012-chat-videos.sql")),
-    ("0013-media-context", include_str!("../migrations/0013-media-context.sql")),
-    ("0014-stream-analytics", include_str!("../migrations/0014-stream-analytics.sql")),
-    ("0015-image-moderation", include_str!("../migrations/0015-image-moderation.sql")),
-    ("0016-people-index", include_str!("../migrations/0016-people-index.sql")),
-    ("0017-test-streamers", include_str!("../migrations/0017-test-streamers.sql")),
-    ("0018-mentions", include_str!("../migrations/0018-mentions.sql")),
-    ("0019-chat-audio", include_str!("../migrations/0019-chat-audio.sql")),
-    ("0020-dm-calls", include_str!("../migrations/0020-dm-calls.sql")),
-    ("0021-chat-audio-peaks", include_str!("../migrations/0021-chat-audio-peaks.sql")),
-    ("0022-about-blocks", include_str!("../migrations/0022-about-blocks.sql")),
-    ("0023-link-embeds", include_str!("../migrations/0023-link-embeds.sql")),
-    ("0024-stream-destinations", include_str!("../migrations/0024-stream-destinations.sql")),
-    ("0025-one-owner-per-stream-account", include_str!("../migrations/0025-one-owner-per-stream-account.sql")),
-    ("0026-one-destination-per-platform", include_str!("../migrations/0026-one-destination-per-platform.sql")),
-    ("0027-youtube-destinations", include_str!("../migrations/0027-youtube-destinations.sql")),
-    ("0028-external-chat", include_str!("../migrations/0028-external-chat.sql")),
-    ("0029-guest-bans", include_str!("../migrations/0029-guest-bans.sql")),
-];
+const MIGRATIONS: &[(&str, &str)] = &[];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     let mut conn = db.acquire().await?;

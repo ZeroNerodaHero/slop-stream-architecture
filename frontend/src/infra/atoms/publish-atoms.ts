@@ -212,7 +212,6 @@ const storedMicAtom = atomWithStorage<unknown>('settings.mic', '', undefined, { 
 const storedFaceMirrorAtom = atomWithStorage<unknown>('settings.faceMirror', true, undefined, { getOnInit: true });
 const storedFaceExpressionsAtom = atomWithStorage<unknown>('settings.faceExpressions', true, undefined, { getOnInit: true });
 const storedModelBackgroundAtom = atomWithStorage<unknown>('settings.modelBackground', NO_BACKING, undefined, { getOnInit: true });
-const storedRigPictureAtom = atomWithStorage<unknown>('settings.rigPicture', true, undefined, { getOnInit: true });
 export const faceCameraAtom = atom((get) => {
   const id = get(storedFaceCameraAtom);
   return typeof id === 'string' ? id : '';
@@ -223,7 +222,6 @@ const micPickAtom = atom((get) => {
 });
 export const faceMirrorAtom = atom((get) => get(storedFaceMirrorAtom) !== false);
 export const faceExpressionsAtom = atom((get) => get(storedFaceExpressionsAtom) !== false);
-export const rigPictureAtom = atom(() => true);
 export const modelBackgroundAtom = atom((get) => readModelBacking(get(storedModelBackgroundAtom)));
 export const modelSeeThroughAtom = atom((get) => get(modelAtom) !== null && isSeeThrough(get(modelBackgroundAtom)));
 const validModelChoice = (raw: unknown): ModelChoice | null => readModelChoice(raw);
@@ -1108,10 +1106,6 @@ export function watchFaceMarks(listener: (marks: FaceMarks) => void): () => void
     marksListeners.delete(listener);
     if (marksListeners.size === 0) modelSession?.setMarks(false);
   };
-}
-
-export function setRigPicture(on: boolean) {
-  store.set(storedRigPictureAtom, on);
 }
 
 export const cameraDeviceAtom = atom((get) => {

@@ -1120,7 +1120,7 @@ link, presets, destinations (when the api has them) and layout at the bottom. A 
 focuses its first control. The stage takes the freed width. Desktop only.
 Its sections (studio, layout, presets, thumbnail) each fold to their header row through
 `live/RailSection.tsx` (`RailSection`, `RailFold`), kept per browser in `settings.liveRailFolds`
-(`liveRailFoldsAtom` in `infra/live-dock.ts`). The modules (sources, face, rigging, sound, chat)
+(`liveRailFoldsAtom` in `infra/live-dock.ts`). The modules (sources, source, sound, chat)
 do not fold: a preset or edit mode shows or hides them. Start stays out of the studio fold.
 
 `export const ICON_BUTTON`: A small icon-only button in a panel's header or row: a square that gets the blue stroke on hover.

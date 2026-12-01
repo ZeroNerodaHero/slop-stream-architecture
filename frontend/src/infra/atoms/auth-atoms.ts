@@ -14,7 +14,7 @@ function setMeInfo(r: MeInfo) {
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);
   store.set(hasPasswordAtom, r.has_password !== false);
-  store.set(heldNamesAtom, r.held ?? []);
+  store.set(heldNamesAtom, r.held);
   store.set(oauthVerifiedAtom, r.oauth_verified === true);
 }
 export const authBusyAtom = atom(false);

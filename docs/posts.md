@@ -201,7 +201,7 @@ a post is a row of about a hundred bytes plus the text, and a jpeg of up to half
 - **fan-out on write.** a timeline per follower (a redis list, or a `timelines (user_id, post_id)` table) written at post time: twitter's shape, because twitter has names with a hundred million followers and a `WHERE author_id IN (…)` over them cannot answer in time. here it is 500 ids and two indexes. the write side would be 500 rows per post, a sweep, and a list redis loses on restart. the socket is already the fan-out on write that matters, to the people who are looking, and it writes nothing.
 - **the id alone on the stream.** above: a fetch per follower per post.
 - **posts as a redis stream, the chat's way.** a chat room is one key with an audience that is in the room; a post's audience is a set of followers spread over every page. and the chat keeps 500 lines for seven days; a post is kept for good. the stream is the bus, postgres the store, and the chat's own persistence (`history.rs`) is the same answer.
-- **a uuid id, a counter column, an array of likes, the jpeg in the row.** above; `follows.md` for the counter and the array; `profile.rs`'s `lift_legacy` for why bytes left the row once already.
+- **a uuid id, a counter column, an array of likes, the jpeg in the row.** above; `follows.md` for the counter and the array; the pictures live in the bucket, not in rows.
 - **a `replies` table, a `reposts` table.** a post with a pointer.
 - **a `notifications` table.** `follows.md`'s position: a frame was on screen or it was not. the `to` on a reply's frame is the whole of "someone answered you". an inbox is read state, a cap and a sweep; later, if ever.
 - **browser `Notification`s, email.** the frame is in the page.

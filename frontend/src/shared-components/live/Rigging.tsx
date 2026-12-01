@@ -8,7 +8,6 @@ import {
   modelAtom,
   type FaceReading,
   readerCameraAtom,
-  rigPictureAtom,
   screenMaySeePageAtom,
   watchFaceMarks
 } from '@/infra/atoms/publish-atoms';
@@ -52,7 +51,6 @@ function RigBody({ place }: { place: Place }) {
   const stream = useAtomValue(readerCameraAtom);
   const face = useAtomValue(faceAtom);
   const mirror = useAtomValue(faceMirrorAtom);
-  const picture = useAtomValue(rigPictureAtom);
   const sharing = useAtomValue(screenMaySeePageAtom);
   const lines = useAtomValue(faceLinesAtom);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -64,7 +62,7 @@ function RigBody({ place }: { place: Place }) {
   const readingRef = useRef(false);
   const repaintRef = useRef<() => void>(() => undefined);
   const reading = face === 'on';
-  const shown = picture && !sharing && stream !== null;
+  const shown = !sharing && stream !== null;
   const settings = stream?.getVideoTracks()[0]?.getSettings();
   const aspect = settings?.width && settings.height ? settings.width / settings.height : ASPECT;
 
@@ -235,10 +233,9 @@ function RigBody({ place }: { place: Place }) {
   const words = WORDS[face];
   const tall = place === 'phone';
   const compact = narrow && !tall;
-  const note =
-    sharing && picture
-      ? "only you see this. your camera's picture is hidden while you share a screen: a share of this page would send it."
-      : "only you see this. your camera's picture is not sent.";
+  const note = sharing
+    ? "only you see this. your camera's picture is hidden while you share a screen: a share of this page would send it."
+    : "only you see this. your camera's picture is not sent.";
   return (
     <div ref={rootRef} data-compact={compact || undefined} className="flex flex-col">
       <div className={cn('flex flex-wrap items-start gap-x-3 px-3 pb-1.5 pt-2', compact ? 'gap-y-1.5' : 'gap-y-2')}>

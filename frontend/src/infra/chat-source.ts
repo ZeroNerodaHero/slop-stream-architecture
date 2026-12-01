@@ -68,7 +68,7 @@ export function picksFor(sources: readonly ChatPlatform[]): ChatPick[] {
 
 export function picksOf(stored: unknown, sources: readonly ChatPlatform[]): ChatPick[] {
   const options = picksFor(sources);
-  const raw = Array.isArray(stored) ? stored : typeof stored === 'string' ? [stored] : null;
+  const raw = Array.isArray(stored) ? stored : null;
   if (!raw) return options;
   const kept = options.filter((option) => raw.includes(option));
   return kept.length > 0 ? kept : options;

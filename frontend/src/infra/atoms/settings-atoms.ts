@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
-import { DEBUG_KEYS, migrateDebugSettings, PERF_KEY, type PerfMode, perfModeOf } from '@/infra/debug-flag';
+import { DEBUG_KEYS, PERF_KEY, type PerfMode, perfModeOf } from '@/infra/debug-flag';
 import { applyShapeTo, DEFAULT_SHAPE, type Shape, shapeOf } from '@/infra/shape';
 import { store } from '@/infra/store';
 import {
@@ -183,11 +183,6 @@ export const revealHiddenDestinationsAtom = atom((get) => get(storedRevealHidden
 
 export function setRevealHiddenDestinations(on: boolean) {
   store.set(storedRevealHiddenDestinationsAtom, on);
-}
-
-try {
-  migrateDebugSettings(localStorage);
-} catch {
 }
 
 const storedMessagesAtom = atomWithStorage<unknown>(DEBUG_KEYS.messages, false, undefined, { getOnInit: true });

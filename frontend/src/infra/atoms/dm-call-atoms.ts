@@ -54,7 +54,7 @@ export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer'>, me
     banner: null,
     perms: { appearance: false, roles: false, channels: false, kick: false, ban: false },
     roles: [],
-    channels: [{ name: call.channel, about: '', can_delete: false, kind: 'voice' }],
+    channels: [{ name: call.channel, about: '', can_delete: false, can_edit: false, kind: 'voice' }],
     roster: [
       { name: me, owner: false, roles: [], avatar: myAvatar },
       { name: call.peer, owner: false, roles: [], avatar: avatarOf(call.peer) }

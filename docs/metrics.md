@@ -292,7 +292,7 @@ the monitor answers `/` with a sign-in form until the browser has a session, and
 - **sign out**: the button at the right of the header, `POST /api/monitor/logout`: the session is forgotten on the server and the cookie cleared.
 - **an expired session**: the next poll's 401 reloads the page, which is the form again; signing in puts the browser back on the same tab, since the url's `#` part is kept.
 - **wrong passwords**: 10 from one address in 10 minutes and that address gets `429` with `Retry-After` for the rest of the 10 minutes, the right password too. a right one clears its count. the address is the one caddy resolved from cloudflare's `CF-Connecting-IP`. on top, the monitor's per-ip limit (120 requests a minute) covers every route.
-- **`STATS_PUBLIC` and `STATS_BASIC_AUTH_*` are gone.** an old `.env` with them still deploys: `deploy.sh stats` notes the lines are not read any more, and the monitor logs that `PUBLIC=true` is ignored. error reports now always show on the page, since nobody sees it signed out.
+- **error reports** always show on the page, since nobody sees it signed out.
 
 ### set the login
 
@@ -417,14 +417,13 @@ in the root `.env` (`.env.example` has them all, empty):
 
 compose sets the rest on the services: `SAMPLE_EVERY_SECS` 15, `KEEP_SAMPLES` 240, `TIMINGS_FROM`, `HEALTH_FROM` and `COUNTS_FROM` on the agent, `CHECK_EVERY_SECS` 15, `METRICS_EVERY_SECS` 15 and `DOWN_AFTER` 3 on the monitor. `TIMINGS_PORT` (9300; 0 turns it off) is not set anywhere: the default is the one `TIMINGS_FROM` names.
 
-on a box of its own, `monitor/.env` (`monitor/.env.example`) takes the same `STATS_*` names, plus `MONITOR_IMAGE` (the api image to run), `STATS_HOST` (the site's name, `stats.nodentity.xyz`), `STATS_TLS` (`internal` or an acme email), `MONITOR_PORT` (the loopback port, 3002) and the `*_EVERY_SECS` and `DOWN_AFTER` above. the old names (`TARGETS`, `OPS_TOKENS`, `ALERT_WEBHOOK`) still work there.
+on a box of its own, `monitor/.env` (`monitor/.env.example`) takes the same `STATS_*` names, plus `MONITOR_IMAGE` (the api image to run), `STATS_HOST` (the site's name, `stats.nodentity.xyz`), `STATS_TLS` (`internal` or an acme email), `MONITOR_PORT` (the loopback port, 3002) and the `*_EVERY_SECS` and `DOWN_AFTER` above.
 
 ## deploy
 
 - a full `./scripts/deploy.sh`, `--pull` and `api` bring up and swap `agent` with the stack and the api image. none of them touch the monitor (the rule above).
 - `./scripts/deploy.sh stats` checks the `STATS_*` values, recreates caddy and the agent, then brings the monitor (project `monitor`) to the api image and the `.env`, with `monitor-caddy` when `STATS_HTTPS_PORT` is set, and waits for it to be healthy. stats off: the monitor is left as it is.
-- the first `./scripts/deploy.sh stats` after this change moves the monitor out of the app's project, once: the old `stats` container stops (writing its history), the history is copied from `stream_stats-data` to `monitor_monitor-data`, the old container goes, the new one starts. `stream_stats-data` is left as it was; `docker volume rm stream_stats-data` once the page looks right. until then the old `stats` container keeps running beside the app, untouched by app deploys too (compose calls it an orphan and leaves it).
-- the summary prints a `Stats:` line (public, the user, or off and why) and a `Monitor:` line (running since when, or not here).
+- the summary prints a `Stats:` line (the user, or off and why) and a `Monitor:` line (running since when, or not here).
 
 ## cost
 
