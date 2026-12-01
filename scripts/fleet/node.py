@@ -5,6 +5,8 @@ import hmac
 import json
 import os
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,7 @@ REPLICA_URL = "postgres://stream:{}@database-replica:5432/stream"
 DRAIN_SECS = 30
 ROUTED = {"api", "chat", "events", "home", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
+DOCKER = os.environ.get("SLOP_DOCKER", "docker")
 
 
 def read_env(path):
@@ -45,6 +48,55 @@ def read_env(path):
                     out[k.strip()] = v
     except FileNotFoundError:
         pass
+    return out
+
+
+def git(*args):
+    try:
+        r = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", ROOT, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def registry_from_remote(url):
+    m = re.match(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+)/", url.strip())
+    return f"ghcr.io/{m.group(1).lower()}/" if m else ""
+
+
+def image_paths():
+    try:
+        with open(os.path.join(ROOT, "image-paths")) as f:
+            lines = [line.rstrip() for line in f.read().replace("\r", "").splitlines()]
+    except FileNotFoundError:
+        return []
+    return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def image_commit():
+    paths = image_paths()
+    return git("log", "-1", "--format=%h", "--abbrev=7", "--", *paths) if paths else ""
+
+
+def docker_problem():
+    if not shutil.which(DOCKER):
+        return "docker is not installed. on debian or ubuntu: sudo apt-get install docker.io, then the compose plugin (docker-compose-v2 on ubuntu, docker-compose on debian)"
+    try:
+        if subprocess.run([DOCKER, "compose", "version"], capture_output=True, timeout=15).returncode != 0:
+            return "docker compose is missing. on ubuntu: sudo apt-get install docker-compose-v2. on debian: sudo apt-get install docker-compose"
+        if subprocess.run([DOCKER, "info", "--format", "{{.ServerVersion}}"], capture_output=True, timeout=15).returncode != 0:
+            return "the docker daemon is not running. sudo systemctl enable --now docker"
+    except (OSError, subprocess.TimeoutExpired):
+        return "docker does not answer. sudo systemctl restart docker"
+    return None
+
+
+def kv_lines(text):
+    out = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
     return out
 
 
@@ -67,6 +119,21 @@ class Node:
         self.trusted = self.pair.get("NODE_TRUSTED") == "yes"
         self.replica = self.trusted and self.pair.get("NODE_REPLICA") == "yes"
         self.state = read_env(os.path.join(NODE_DIR, "node.env"))
+        self.images, self.tag = self.resolve_images()
+
+    def resolve_images(self):
+        images = os.environ.get("IMAGES") or self.state.get("IMAGES") or registry_from_remote(git("remote", "get-url", "origin"))
+        tag = os.environ.get("TAG") or self.state.get("TAG") or image_commit() or "latest"
+        if images and not images.endswith("/"):
+            images += "/"
+        return images, tag
+
+    def image(self):
+        return f"{self.images}stream-api:{self.tag}"
+
+    def save_state(self):
+        if not self.dry:
+            write_private(os.path.join(NODE_DIR, "node.env"), "".join(f"{k}={v}\n" for k, v in self.state.items()))
 
     def chosen(self):
         raw = self.state.get("NODE_SERVICES", "")
@@ -79,6 +146,8 @@ class Node:
             "HUB_IP": self.pair["HUB_IP"],
             "NODE_DIR": NODE_DIR,
             "CTL_CHECK_SOURCE": "0" if platform.system() == "Darwin" else "1",
+            "IMAGES": self.images,
+            "TAG": self.tag,
         }
         try:
             with open(os.path.join(NODE_DIR, "ops_token")) as f:
@@ -144,7 +213,10 @@ class Node:
             print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
 
     def defined(self):
-        r = self.compose(sorted(ALWAYS), "config", "--services", capture=True)
+        try:
+            r = self.compose(sorted(ALWAYS), "config", "--services", capture=True)
+        except OSError:
+            return set()
         return set(r.stdout.split()) if r.returncode == 0 else set()
 
     def blocked(self, svc, allow_primary, defined):
@@ -160,16 +232,26 @@ class Node:
             return "needs --allow-primary"
         return None
 
-    def pair_sh(self, *args):
+    def pair_sh(self, *args, capture=False):
         cmd = [os.path.join(ROOT, "scripts", "pair.sh"), *args]
         if self.dry:
             cmd.append("--dry-run")
         user = os.environ.get("SLOP_NODE_USER")
-        if user and user != "root" and os.geteuid() == 0:
+        if user and user != "root" and os.geteuid() == 0 and not capture:
             cmd = ["sudo", "-u", user, *cmd]
+        if capture:
+            try:
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
         return subprocess.run(cmd).returncode == 0
 
     def apply(self, wanted, allow_primary=False, refresh=False):
+        problem = docker_problem()
+        if problem and not self.dry:
+            sys.exit(problem)
+        if not self.images:
+            sys.exit("can't tell where the images live: the git remote is not on github. pass --images <registry>/<owner>/")
         defined = self.defined()
         wanted = sorted(set(wanted) | ALWAYS)
         for s in wanted:
@@ -187,16 +269,15 @@ class Node:
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
-        r = self.compose(wanted, "up", "-d", "--no-deps", *wanted)
+        r = self.compose(wanted, "up", "-d", "--no-deps", "--no-build", *wanted)
         if r.returncode != 0:
-            sys.exit("docker compose up failed")
+            sys.exit(f"docker compose up failed. the images are {self.images}stream-<x>:{self.tag}: 'manifest unknown' means that tag isn't pushed, pass --tag <the hub's tag>")
         self.register(wanted)
         for s in gone:
             if s in PRIMARY:
                 self.pair_sh("--primary", "release", s)
         self.state["NODE_SERVICES"] = ",".join(wanted)
-        if not self.dry:
-            write_private(os.path.join(NODE_DIR, "node.env"), "".join(f"{k}={v}\n" for k, v in self.state.items()))
+        self.save_state()
         print(f"running: {', '.join(wanted)}")
 
     def stop(self, services, off=False):
@@ -214,6 +295,27 @@ class Node:
             time.sleep(DRAIN_SECS)
         print(f"stopping {', '.join(services)}")
         self.compose(services, "stop", "-t", str(DRAIN_SECS), *services)
+
+    def restart(self, svc):
+        if svc not in self.chosen():
+            sys.exit(f"{svc} is not running here. start it first")
+        r = self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", "--force-recreate", svc)
+        if r.returncode != 0:
+            sys.exit(f"restarting {svc} failed")
+        if svc in ROUTED:
+            self.register(self.chosen())
+        print(f"restarted {svc}")
+
+    def logs(self, svc, tail=300):
+        r = self.compose(self.chosen(), "logs", "--no-color", "--timestamps", "--tail", str(tail), svc, capture=True)
+        text = (r.stdout or "") + (r.stderr or "")
+        return text.splitlines() or [f"no logs for {svc}"]
+
+    def hub_view(self):
+        r = self.pair_sh("--whoami", capture=True)
+        if r is None or r.returncode != 0:
+            return {"error": "the hub didn't answer whoami"}
+        return kv_lines(r.stdout)
 
     def stop_all(self):
         self.stop(self.chosen(), off=True)
@@ -233,7 +335,13 @@ class Node:
             return "tunnel down"
 
     def containers(self):
-        r = self.compose(self.chosen(), "ps", "--all", "--format", "json", capture=True)
+        return {s: f"{row.get('State', '?')} {row.get('Health', '')}".strip() for s, row in self.container_rows().items()}
+
+    def container_rows(self):
+        try:
+            r = self.compose(self.chosen(), "ps", "--all", "--format", "json", capture=True)
+        except OSError:
+            return {}
         rows = []
         for line in r.stdout.splitlines():
             line = line.strip()
@@ -244,15 +352,19 @@ class Node:
             except json.JSONDecodeError:
                 continue
             rows.extend(v if isinstance(v, list) else [v])
-        return {row.get("Service"): f"{row.get('State', '?')} {row.get('Health', '')}".strip() for row in rows}
+        return {row.get("Service"): row for row in rows if isinstance(row, dict)}
 
     def status_lines(self):
         lines = [
             f"{self.name}  {self.pair['NODE_IP']}  {'trusted' if self.trusted else 'not trusted'}",
             f"tunnel to {self.pair['HUB_IP']}: last handshake {self.handshake()}",
             f"cpu {cpu_pct():.0f}%  ram {ram()}",
+            f"images {self.images}stream-<x>:{self.tag}",
             "",
         ]
+        problem = docker_problem()
+        if problem:
+            lines += [problem, ""]
         ps = self.containers()
         for s in self.chosen():
             lines.append(f"  {s:<18} {ps.get(s, 'not running')}")
@@ -290,10 +402,9 @@ def ram():
     return f"{used / 2**30:.1f} / {m.get('MemTotal', 0) / 2**30:.1f} GiB"
 
 
-def menu(node, allow_primary):
+def pick(scr, node, allow_primary, defined):
     import curses
 
-    defined = node.defined()
     rows = []
     for group, names in GROUPS:
         if group == "primary data" and not allow_primary:
@@ -301,84 +412,291 @@ def menu(node, allow_primary):
         rows.append(("group", group))
         rows.extend(("svc", n) for n in names)
     picked = set(node.chosen()) | ALWAYS
+    cur = next(i for i, r in enumerate(rows) if r[0] == "svc")
+    help_line = "space: pick   a: apply   q: back"
+    msg = help_line
+    while True:
+        scr.erase()
+        h, w = scr.getmaxyx()
+        scr.addnstr(0, 0, f"slop node: {node.name} ({node.pair['NODE_IP']}): pick services", w - 1, curses.A_BOLD)
+        for i, (kind, val) in enumerate(rows):
+            y = i + 2
+            if y >= h - 2:
+                break
+            if kind == "group":
+                scr.addnstr(y, 0, val, w - 1, curses.A_UNDERLINE)
+                continue
+            why = node.blocked(val, allow_primary, defined)
+            box = "[x]" if val in picked else "[ ]"
+            text = f"  {box} {val}" + (f"  ({why})" if why else "") + ("  (always on)" if val in ALWAYS else "")
+            attr = curses.A_REVERSE if i == cur else 0
+            if why:
+                attr |= curses.A_DIM
+            scr.addnstr(y, 0, text, w - 1, attr)
+        scr.addnstr(h - 1, 0, msg, w - 1)
+        k = scr.getch()
+        svc_rows = [i for i, r in enumerate(rows) if r[0] == "svc"]
+        if k in (curses.KEY_UP, ord("k")):
+            cur = max([i for i in svc_rows if i < cur], default=cur)
+        elif k in (curses.KEY_DOWN, ord("j")):
+            cur = min([i for i in svc_rows if i > cur], default=cur)
+        elif k == ord(" "):
+            val = rows[cur][1]
+            if val in ALWAYS or node.blocked(val, allow_primary, defined):
+                msg = f"{val} can't be changed here"
+            else:
+                picked.symmetric_difference_update({val})
+                msg = help_line
+        elif k == ord("a"):
+            return sorted(picked)
+        elif k in (ord("q"), 27):
+            return None
+
+
+def menu(node, allow_primary):
+    import curses
+
+    defined = node.defined()
     result = {}
 
     def draw(scr):
         curses.curs_set(0)
-        cur = next(i for i, r in enumerate(rows) if r[0] == "svc")
-        msg = "space: pick   a: apply   s: status   q: quit"
-        while True:
-            scr.erase()
-            h, w = scr.getmaxyx()
-            scr.addnstr(0, 0, f"slop node: {node.name} ({node.pair['NODE_IP']})", w - 1, curses.A_BOLD)
-            for i, (kind, val) in enumerate(rows):
-                y = i + 2
-                if y >= h - 2:
-                    break
-                if kind == "group":
-                    scr.addnstr(y, 0, val, w - 1, curses.A_UNDERLINE)
-                    continue
-                why = node.blocked(val, allow_primary, defined)
-                box = "[x]" if val in picked else "[ ]"
-                text = f"  {box} {val}" + (f"  ({why})" if why else "") + ("  (always on)" if val in ALWAYS else "")
-                attr = curses.A_REVERSE if i == cur else 0
-                if why:
-                    attr |= curses.A_DIM
-                scr.addnstr(y, 0, text, w - 1, attr)
-            scr.addnstr(h - 1, 0, msg, w - 1)
-            k = scr.getch()
-            svc_rows = [i for i, r in enumerate(rows) if r[0] == "svc"]
-            if k in (curses.KEY_UP, ord("k")):
-                cur = max([i for i in svc_rows if i < cur], default=cur)
-            elif k in (curses.KEY_DOWN, ord("j")):
-                cur = min([i for i in svc_rows if i > cur], default=cur)
-            elif k == ord(" "):
-                val = rows[cur][1]
-                if val in ALWAYS or node.blocked(val, allow_primary, defined):
-                    msg = f"{val} can't be changed here"
-                else:
-                    picked.symmetric_difference_update({val})
-                    msg = "space: pick   a: apply   s: status   q: quit"
-            elif k == ord("s"):
-                scr.erase()
-                for i, line in enumerate(node.status_lines()[: h - 2]):
-                    scr.addnstr(i, 0, line, w - 1)
-                scr.addnstr(h - 1, 0, "any key: back", w - 1)
-                scr.getch()
-            elif k == ord("a"):
-                result["apply"] = sorted(picked)
-                return
-            elif k in (ord("q"), 27):
-                return
+        result["apply"] = pick(scr, node, allow_primary, defined)
 
     curses.wrapper(draw)
-    if "apply" in result:
+    if result.get("apply") is not None:
         node.apply(result["apply"], allow_primary)
 
 
+def manager_rows(node, allow_primary, defined, ps):
+    chosen = set(node.chosen())
+    rows = []
+    for _, names in GROUPS:
+        for svc in names:
+            if svc in PRIMARY and not allow_primary and svc not in chosen:
+                continue
+            row = ps.get(svc) or {}
+            why = node.blocked(svc, allow_primary, defined)
+            if row:
+                state = f"{row.get('State', '?')} {row.get('Health', '')}".strip()
+            elif svc in chosen:
+                state = "not running"
+            else:
+                state = "off"
+            rows.append({
+                "svc": svc,
+                "container": row.get("Name") or f"{svc}-{node.name}",
+                "state": state,
+                "picked": svc in chosen,
+                "why": why,
+            })
+    return rows
+
+
+def hub_lines(node, hub):
+    if not hub:
+        return ["hub: h to ask"]
+    if "error" in hub:
+        return [f"hub: {hub['error']}"]
+    trusted = hub.get("trusted", "?")
+    prio = hub.get("priority")
+    prio_text = f"priority {prio}" if prio else f"priority: on the hub, sudo slop-fleet-hub priority {node.name}"
+    out = [f"hub: {hub.get('name', node.name)} {hub.get('ip', '')}  trusted {trusted}  replica {hub.get('replica', '?')}  {prio_text}"]
+    if trusted != "yes":
+        out.append("not trusted: only stats and control run here, no site traffic. to serve api, chat, events, home: re-pair with --invite --trusted")
+    return out
+
+
+def pager(scr, title, lines):
+    import curses
+
+    top = max(0, len(lines) - 1)
+    first = True
+    while True:
+        h, w = scr.getmaxyx()
+        body = max(1, h - 2)
+        if first:
+            top = max(0, len(lines) - body)
+            first = False
+        top = max(0, min(top, max(0, len(lines) - body)))
+        scr.erase()
+        scr.addnstr(0, 0, title, w - 1, curses.A_BOLD)
+        for i, line in enumerate(lines[top:top + body]):
+            scr.addnstr(i + 1, 0, line.expandtabs(), w - 1)
+        scr.addnstr(h - 1, 0, f"j/k pgup/pgdn g/G: scroll   q: back   {top + 1}-{min(len(lines), top + body)}/{len(lines)}", w - 1)
+        k = scr.getch()
+        if k in (curses.KEY_DOWN, ord("j")):
+            top += 1
+        elif k in (curses.KEY_UP, ord("k")):
+            top -= 1
+        elif k in (curses.KEY_NPAGE, ord(" ")):
+            top += body
+        elif k == curses.KEY_PPAGE:
+            top -= body
+        elif k == ord("g"):
+            top = 0
+        elif k == ord("G"):
+            top = len(lines)
+        elif k in (ord("q"), 27, 10, curses.KEY_ENTER):
+            return
+
+
+def outside(scr, fn):
+    import curses
+
+    curses.def_prog_mode()
+    curses.endwin()
+    note = ""
+    try:
+        fn()
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            note = str(e.code)
+            print(note)
+    try:
+        input("\nenter: back to the node manager ")
+    except EOFError:
+        pass
+    curses.reset_prog_mode()
+    scr.refresh()
+    return note
+
+
+def manager(node, allow_primary):
+    import curses
+
+    state = {"hub": None, "defined": node.defined(), "msg": ""}
+
+    def draw(scr):
+        curses.curs_set(0)
+        scr.timeout(2000)
+        cur = 0
+        state["hub"] = node.hub_view()
+        while True:
+            node.state = read_env(os.path.join(NODE_DIR, "node.env"))
+            ps = node.container_rows()
+            rows = manager_rows(node, allow_primary, state["defined"], ps)
+            cur = max(0, min(cur, len(rows) - 1))
+            problem = docker_problem()
+            head = [
+                (f"slop node: {node.name}  {node.pair['NODE_IP']}  {'trusted' if node.trusted else 'not trusted'}", curses.A_BOLD),
+                (f"tunnel {IFACE} to {node.pair['HUB_IP']}: last handshake {node.handshake()}", 0),
+                (f"cpu {cpu_pct():.0f}%  ram {ram()}  images {node.images}stream-<x>:{node.tag}", 0),
+            ]
+            head += [(line, 0) for line in hub_lines(node, state["hub"])]
+            if problem:
+                head.append((problem, curses.A_BOLD))
+            scr.erase()
+            h, w = scr.getmaxyx()
+            y = 0
+            for text, attr in head:
+                if y < h - 2:
+                    scr.addnstr(y, 0, text, w - 1, attr)
+                y += 1
+            y += 1
+            if y < h - 2:
+                scr.addnstr(y, 0, f"  {'service':<18} {'container':<36} state", w - 1, curses.A_UNDERLINE)
+            y += 1
+            for i, r in enumerate(rows):
+                if y >= h - 2:
+                    break
+                mark = "*" if r["picked"] else " "
+                state_text = r["state"] if not r["why"] or r["picked"] else f"{r['state']} ({r['why']})"
+                attr = curses.A_REVERSE if i == cur else 0
+                if r["why"] and not r["picked"]:
+                    attr |= curses.A_DIM
+                scr.addnstr(y, 0, f"{mark} {r['svc']:<18} {r['container']:<36} {state_text}", w - 1, attr)
+                y += 1
+            scr.addnstr(h - 2, 0, state["msg"], w - 1)
+            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  h: hub  q: quit", w - 1)
+            k = scr.getch()
+            if k == -1:
+                continue
+            row = rows[cur] if rows else None
+            if k in (curses.KEY_UP, ord("k")):
+                cur -= 1
+            elif k in (curses.KEY_DOWN, ord("j")):
+                cur += 1
+            elif k in (ord("q"), 27):
+                return
+            elif k == ord("h"):
+                state["hub"] = node.hub_view()
+                state["msg"] = "asked the hub"
+            elif not row:
+                continue
+            elif k in (10, 13, curses.KEY_ENTER, ord("l")):
+                scr.timeout(-1)
+                pager(scr, f"logs: {row['container']}", node.logs(row["svc"]))
+                scr.timeout(2000)
+            elif k == ord("s"):
+                if row["picked"]:
+                    state["msg"] = f"{row['svc']} is already on. r restarts it"
+                elif row["why"]:
+                    state["msg"] = f"can't run {row['svc']} here: {row['why']}"
+                else:
+                    state["msg"] = outside(scr, lambda: node.apply(node.chosen() + [row["svc"]], allow_primary)) or f"started {row['svc']}"
+            elif k == ord("x"):
+                if row["svc"] in ALWAYS:
+                    state["msg"] = f"{row['svc']} is always on. r restarts it"
+                elif not row["picked"]:
+                    state["msg"] = f"{row['svc']} is already off"
+                else:
+                    state["msg"] = outside(scr, lambda: node.apply([s for s in node.chosen() if s != row["svc"]], allow_primary)) or f"stopped {row['svc']}"
+            elif k == ord("r"):
+                state["msg"] = outside(scr, lambda: node.restart(row["svc"])) or f"restarted {row['svc']}"
+            elif k == ord("p"):
+                scr.timeout(-1)
+                picked = pick(scr, node, allow_primary, state["defined"])
+                scr.timeout(2000)
+                if picked is not None:
+                    state["msg"] = outside(scr, lambda: node.apply(picked, allow_primary)) or "applied"
+
+    curses.wrapper(draw)
+
+
 def main():
-    p = argparse.ArgumentParser(description="pick which services this paired machine runs (docs/fleet.md)")
+    p = argparse.ArgumentParser(description="see and manage what this paired machine runs (docs/fleet.md)")
     p.add_argument("--services", help="comma list, e.g. api,chat. agent is always on")
+    p.add_argument("--start", action="store_true", help="start what this machine is set to run (agent and node-ctl at first)")
     p.add_argument("--status", action="store_true")
+    p.add_argument("--pick", action="store_true", help="open only the service picker")
     p.add_argument("--stop-all", action="store_true")
     p.add_argument("--allow-primary", action="store_true", help="show database, redis and s3. the hub refuses a second primary")
     p.add_argument("--refresh-secrets", action="store_true", help="fetch every picked service's variables again")
+    p.add_argument("--images", help="registry prefix, e.g. ghcr.io/zeronerodahero/. saved for next time, auto goes back to the git remote")
+    p.add_argument("--tag", help="image tag to run, e.g. the hub's. saved for next time, auto goes back to this checkout's")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     node = Node(dry=a.dry_run)
+    for key, val in (("IMAGES", a.images), ("TAG", a.tag)):
+        if val is None:
+            continue
+        if val == "auto":
+            node.state.pop(key, None)
+        elif not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,200}$", val):
+            sys.exit(f"bad --{key.lower()} '{val}'")
+        else:
+            node.state[key] = val
+        node.save_state()
+        node.images, node.tag = node.resolve_images()
     if a.stop_all:
         node.stop_all()
     elif a.status:
         print("\n".join(node.status_lines()))
     elif a.services is not None:
         node.apply([s.strip() for s in a.services.split(",") if s.strip()], a.allow_primary, a.refresh_secrets)
-    elif a.refresh_secrets:
-        node.apply(node.chosen(), a.allow_primary, True)
+    elif a.refresh_secrets or a.start:
+        node.apply(node.chosen(), a.allow_primary, a.refresh_secrets)
+    elif a.images is not None or a.tag is not None:
+        print(f"images {node.images}stream-<x>:{node.tag}. ./scripts/slop-node r restarts a service on them")
     elif sys.stdin.isatty() and sys.stdout.isatty():
-        menu(node, a.allow_primary)
+        if a.pick:
+            menu(node, a.allow_primary)
+        else:
+            manager(node, a.allow_primary)
     else:
         print("\n".join(node.status_lines()))
-        print("\nno terminal: pass --services api,chat to pick, or --status")
+        print("\nno terminal: pass --services api,chat to pick, --start, or --status")
 
 
 if __name__ == "__main__":

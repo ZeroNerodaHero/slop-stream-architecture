@@ -19,6 +19,7 @@ every part has a container test under `test/fleet/` that never touches a real VM
 | `pair-test.sh` | invite and join, isolation, bad input, reserved names, parallel joins, the one-primary lock, unpair, revoke and bans, that a node has no login on the hub, node priority, node ports and services, node container names |
 | `fleet-test.sh` | routing: signing, health, Caddy upstreams, nodes before the hub and failover to it |
 | `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
+| `node-test.sh` | the node manager with a fake docker: images from ghcr and never built, `--start`, `--tag`, docker problems, rows, the hub view, restart (runs on the host, no engine) |
 | `ctl-test.sh` | node-ctl and both socket proxies, no shell in a socket holder (`DOCKER_SOCK=` a podman or docker socket) |
 | `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets` and the monitor reading it, the audit log, no shell into a socket proxy |
 | `dbpass-test.sh` | `deploy.sh` making and migrating the database password |
@@ -104,7 +105,12 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 
 ## 2. node manager (PR b)
 
-`scripts/node.sh` (runs `scripts/fleet/node.py`, Python curses; plain flags when there is no terminal). Re-runnable anytime. `pair.sh` opens it after pairing.
+`scripts/slop-node` (same as `scripts/node.sh`; runs `scripts/fleet/node.py`, Python curses; plain flags when there is no terminal). Re-runnable anytime. After the tunnel is up, `pair.sh --join` starts the always-on services (`node.sh --start`: `agent`, `agent-docker`, `node-ctl`, `ctl-docker`) and then opens the manager.
+
+- The manager: the tunnel's last handshake, CPU and RAM, the images it runs, what the hub knows about this node (`pair.sh --whoami`: address, trusted, replica, priority; `h` asks again), and one row per service with its container (`<service>-<node>`), state and health. Keys: `enter` logs, `s` start, `x` stop (drained, like the picker), `r` restart (recreated with fresh variables), `p` the picker below, `q` quit. `--pick` opens only the picker.
+- An untrusted node runs only the stats and control services, so it takes no site traffic. To serve `api`, `chat`, `events` and `home` it has to be invited with `--trusted` (there is no way to trust a paired node later, on purpose): `pair.sh --unpair` on it, `pair.sh --invite <name> --trusted` on your computer, `pair.sh --join` again.
+- Images: the node pulls the same images as the VM, `${IMAGES}stream-<x>:${TAG}`, and never builds. `IMAGES` comes from the git remote (`ghcr.io/<owner>/`), `TAG` is this checkout's image commit, like `deploy.sh --images`. `--tag <tag>` pins one (the hub's, say) in `node.env`, `--tag auto` drops the pin; `--images` works the same. Before this the node had no `IMAGES`, so compose looked for `stream-api:latest` on Docker Hub and nothing started.
+- `pair.sh --join` installs the compose plugin under whichever name the distro has (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian) and starts docker. The manager says plainly when docker, compose or the daemon is missing.
 
 - Groups: stateless (`api`, `chat`, `events`, `home`), stats (`agent`, always on), replicas (`database-replica`, `redis-replica`, added in PR d), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
 - `frontend` stays on the hub: the hub's Caddy is the only front door. Video (`video`, `voice`, `dummy`, the restream `relay`) stays on the hub too for now (see 3, video). `node.py` refuses any service outside the four groups (`--services frontend` fails with "not a node service"), and `fleet/node.yml` also rebinds the ports of `frontend` (80, 443), `video` (7882/udp), `voice` (7883/udp) and `relay` (8189/udp) to the node's WireGuard address with `!override`, so even a hand-run `docker compose up frontend` can't publish on `0.0.0.0` (Red Team F18).
@@ -115,7 +121,7 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - `fleet/hub.yml` is the hub's side: it publishes postgres 5432, redis 6379, video 7880 and s3 8333 on `10.66.0.1` only. Use it on the hub with `docker compose -f docker-compose.yml -f fleet/hub.yml up -d database redis video s3`. `slop-fleet-hub init` sets `net.ipv4.ip_nonlocal_bind=1` and orders docker after `wg-quick@wg0`, so those ports can't stop the database from starting after a reboot.
 - Status (`s` in the menu, or `--status`): tunnel and last handshake, each picked service's state and health, CPU and RAM.
 - Stopping: `docker compose stop -t 30`, so requests in flight get 30 s. PR (c) adds "deregister from routing first".
-- Flags: `--services api,chat`, `--status`, `--stop-all`, `--allow-primary`, `--refresh-secrets`, `--dry-run`.
+- Flags: `--services api,chat`, `--start`, `--status`, `--pick`, `--stop-all`, `--allow-primary`, `--refresh-secrets`, `--tag`, `--images`, `--dry-run`.
 
 ## 3. routing and health (PR c)
 
