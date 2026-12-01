@@ -29,6 +29,12 @@ pub(crate) const UP_AFTER: u32 = 2;
 const MAX_BODY: usize = 16 * 1024;
 const PIN_TTL_SECS: u64 = 30;
 pub(crate) const REREGISTER_EVERY: Duration = Duration::from_secs(60);
+pub(crate) const LEASE_SECS: i64 = 180;
+const EVENTS_KEPT: usize = 200;
+const ROLL_STALE_SECS: i64 = 600;
+const DONE_WITHIN: Duration = Duration::from_secs(15);
+pub(crate) const HUB_MACHINE: &str = "hub";
+const ROLL_PHASES: &[&str] = &["restarting", "removing", "done", "rolled-back"];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Svc {
@@ -240,11 +246,64 @@ pub(crate) struct RelayLoad {
     pub(crate) at: i64,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct DrainLease {
+    pub(crate) machine: String,
+    pub(crate) service: String,
+    pub(crate) i: u8,
+    pub(crate) roll: String,
+    pub(crate) since: i64,
+    pub(crate) until: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct Roll {
+    pub(crate) id: String,
+    pub(crate) machine: String,
+    pub(crate) service: String,
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
+    pub(crate) n: u8,
+    pub(crate) k: u8,
+    pub(crate) phase: String,
+    pub(crate) instance: u8,
+    pub(crate) started: i64,
+    pub(crate) updated: i64,
+    pub(crate) error: Option<String>,
+}
+
+impl Roll {
+    pub(crate) fn active(&self, now: i64) -> bool {
+        now - self.updated < ROLL_STALE_SECS && (matches!(self.phase.as_str(), "restarting" | "removing") || (self.phase == "done" && self.k < self.n))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct RollEvent {
+    pub(crate) at: i64,
+    pub(crate) machine: String,
+    pub(crate) service: String,
+    pub(crate) i: u8,
+    pub(crate) k: u8,
+    pub(crate) n: u8,
+    pub(crate) phase: String,
+    pub(crate) build: Option<String>,
+}
+
+pub(crate) fn drain_key(machine: &str, service: &str, i: u8) -> String {
+    format!("{machine}/{}", check_key(service, i))
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct Fleet {
     pub(crate) nodes: BTreeMap<String, NodeInfo>,
     pub(crate) hub: BTreeMap<String, Check>,
+    pub(crate) drains: BTreeMap<String, DrainLease>,
+    pub(crate) rolls: BTreeMap<String, Roll>,
+    pub(crate) events: std::collections::VecDeque<RollEvent>,
     #[serde(skip)]
     pub(crate) hub_replicas: BTreeMap<String, u8>,
 }
@@ -278,6 +337,74 @@ impl Fleet {
         }
     }
 
+    pub(crate) fn draining(&self, machine: &str, service: &str, i: u8) -> bool {
+        self.drains.contains_key(&drain_key(machine, service, i))
+    }
+
+    pub(crate) fn healthy_instances(&self, registry: &[Node], scale_realtime: bool, service: &str) -> Vec<String> {
+        let Some(s) = svc(service) else { return Vec::new() };
+        let mut out = Vec::new();
+        if !(s.realtime && !scale_realtime) {
+            for node in registry {
+                let Some(info) = self.nodes.get(&node.name) else { continue };
+                if info.off || !info.services.contains(s.name) || (s.trusted && !node.trusted) {
+                    continue;
+                }
+                for i in 1..=info.replicas_of(s.name) {
+                    if info.checks.get(&check_key(s.name, i)).is_some_and(|c| c.healthy) && !self.draining(&node.name, s.name, i) {
+                        out.push(drain_key(&node.name, s.name, i));
+                    }
+                }
+            }
+        }
+        for i in 1..=self.hub_replicas_of(s.name) {
+            if self.hub_healthy(s.name, i) && !self.draining(HUB_MACHINE, s.name, i) {
+                out.push(drain_key(HUB_MACHINE, s.name, i));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn registered(&self, machine: &str, service: &str, i: u8) -> bool {
+        if !replicable(service) || i == 0 {
+            return false;
+        }
+        if machine == HUB_MACHINE {
+            return i <= self.hub_replicas_of(service);
+        }
+        self.nodes.get(machine).is_some_and(|n| !n.off && n.services.contains(service) && i <= n.replicas_of(service))
+    }
+
+    pub(crate) fn may_drain(&self, registry: &[Node], scale_realtime: bool, machine: &str, service: &str, i: u8) -> Result<bool, String> {
+        if !self.registered(machine, service, i) {
+            return Err(format!("{} isn't registered on {machine}", check_key(service, i)));
+        }
+        let key = drain_key(machine, service, i);
+        if self.drains.contains_key(&key) {
+            return Ok(false);
+        }
+        if let Some(other) = self.drains.values().find(|d| d.service == service) {
+            return Err(format!("{} on {} is already draining: one drain per service", check_key(&other.service, other.i), other.machine));
+        }
+        if !self.healthy_instances(registry, scale_realtime, service).iter().any(|k| *k != key) {
+            return Err(format!("draining {} on {machine} would leave no healthy {service}", check_key(service, i)));
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn expire(&mut self, now: i64) -> Vec<DrainLease> {
+        let gone: Vec<String> = self.drains.iter().filter(|(_, d)| d.until <= now).map(|(k, _)| k.clone()).collect();
+        gone.into_iter().filter_map(|k| self.drains.remove(&k)).collect()
+    }
+
+    pub(crate) fn note(&mut self, ev: RollEvent) {
+        log::info!("roll {} {} {}/{} {} (instance {}){}", ev.machine, ev.service, ev.k, ev.n, ev.phase, ev.i, ev.build.as_deref().map(|b| format!(" {b}")).unwrap_or_default());
+        self.events.push_back(ev);
+        while self.events.len() > EVENTS_KEPT {
+            self.events.pop_front();
+        }
+    }
+
     pub(crate) fn upstreams(&self, registry: &[Node], scale_realtime: bool, relay_forward: Option<&str>) -> BTreeMap<&'static str, Vec<String>> {
         let mut out: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
         for s in SERVICES.iter().filter(|s| !s.local.is_empty()) {
@@ -298,13 +425,12 @@ impl Fleet {
                 }
                 for i in 1..=info.replicas_of(s.name) {
                     let Some(port) = port_of(s.name, i) else { continue };
-                    if info.checks.get(&check_key(s.name, i)).is_some_and(|c| c.healthy) {
+                    if info.checks.get(&check_key(s.name, i)).is_some_and(|c| c.healthy) && !self.draining(&node.name, s.name, i) {
                         tiers.entry(node.priority).or_default().push(format!("{}:{port}", node.ip));
                     }
                 }
             }
-            let hub_n = if spread { self.hub_replicas_of(s.name) } else { 1 };
-            for i in (1..=hub_n).filter(|i| self.hub_healthy(s.name, *i)) {
+            for i in (1..=self.hub_replicas_of(s.name)).filter(|i| self.hub_healthy(s.name, *i) && !self.draining(HUB_MACHINE, s.name, *i)) {
                 tiers.entry(HUB_PRIORITY).or_default().push(if i == 1 { HUB_UPSTREAM.to_owned() } else { hub_dial(s, i) });
             }
             match tiers.into_values().next() {
@@ -569,6 +695,8 @@ async fn register(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketA
         info.replicas = replicas.clone();
         let keep = info.check_keys();
         info.checks.retain(|k, _| keep.contains(k));
+        let name = node.name.clone();
+        f.drains.retain(|_, d| d.machine != name || keep.contains(&check_key(&d.service, d.i)));
         changed
     };
     if changed {
@@ -606,7 +734,10 @@ async fn deregister(State(app): State<App>, ConnectInfo(peer): ConnectInfo<Socke
         }
         let keep = info.check_keys();
         info.checks.retain(|k, _| keep.contains(k));
-        info.services.clone()
+        let left = info.services.clone();
+        let name = node.name.clone();
+        f.drains.retain(|_, d| d.machine != name || keep.contains(&check_key(&d.service, d.i)));
+        left
     };
     save(&app).await;
     sync_caddy(&app).await;
@@ -625,6 +756,8 @@ async fn off(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>,
         info.off = true;
         info.services.clear();
         info.checks.clear();
+        let name = node.name.clone();
+        f.drains.retain(|_, d| d.machine != name);
     }
     save(&app).await;
     sync_caddy(&app).await;
@@ -818,11 +951,224 @@ async fn check_once(app: &App) -> bool {
             log::info!("{node} {what} {}", if ok { "up" } else { "down" });
         }
     }
+    {
+        let mut f = app.fleet.lock().await;
+        for d in f.expire(t) {
+            let roll = f.rolls.entry(format!("{}/{}", d.machine, d.service)).or_default();
+            roll.phase = "lease-expired".into();
+            roll.updated = t;
+            roll.error = Some(format!("the drain of {} passed its {LEASE_SECS}s lease", check_key(&d.service, d.i)));
+            let ev = RollEvent { at: t, machine: d.machine.clone(), service: d.service.clone(), i: d.i, k: roll.k, n: roll.n, phase: "lease-expired".into(), build: None };
+            f.note(ev);
+            changed = true;
+        }
+    }
     if changed {
         save(app).await;
         app.kick.notify_one();
     }
     true
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RollReq {
+    #[serde(default)]
+    roll: String,
+    service: String,
+    i: u8,
+    #[serde(default)]
+    k: u8,
+    #[serde(default)]
+    n: u8,
+    phase: String,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+pub(crate) fn roll_problem(r: &RollReq) -> Option<String> {
+    let word = |w: &str, max: usize| !w.is_empty() && w.len() <= max && w.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    if !replicable(&r.service) {
+        return Some(format!("fleet doesn't roll '{}'", r.service));
+    }
+    if !(1..=MAX_REPLICAS).contains(&r.i) {
+        return Some(format!("instance 1 to {MAX_REPLICAS}"));
+    }
+    if !ROLL_PHASES.contains(&r.phase.as_str()) {
+        return Some(format!("phase is one of {}", ROLL_PHASES.join(", ")));
+    }
+    if !r.roll.is_empty() && !word(&r.roll, 64) {
+        return Some("bad roll id".into());
+    }
+    if r.from.as_deref().is_some_and(|b| !word(b, 64)) || r.to.as_deref().is_some_and(|b| !word(b, 64)) {
+        return Some("bad build".into());
+    }
+    if r.n > MAX_REPLICAS || r.k > r.n {
+        return Some("k of n, n at most 8".into());
+    }
+    None
+}
+
+pub(crate) fn passed_twice(results: &[bool]) -> bool {
+    results.windows(2).any(|w| w[0] && w[1])
+}
+
+async fn instance_ready(app: &App, url: &str) -> (bool, Option<String>) {
+    let deadline = tokio::time::Instant::now() + DONE_WITHIN;
+    let mut seen = Vec::new();
+    let mut build = None;
+    loop {
+        let p = probe(&app.http, url, None).await;
+        if p.build.is_some() {
+            build = p.build;
+        }
+        seen.push(p.ok);
+        if passed_twice(&seen) {
+            return (true, build);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return (false, build);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+async fn roll_step(app: &App, machine: &str, ip: Option<&str>, r: RollReq) -> Response {
+    if let Some(why) = roll_problem(&r) {
+        return refuse(StatusCode::BAD_REQUEST, &why);
+    }
+    let reg = match registry(&app.cfg.dir) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    let Some(s) = svc(&r.service) else { return refuse(StatusCode::BAD_REQUEST, "unknown service") };
+    let t = now();
+    let key = format!("{machine}/{}", r.service);
+    if matches!(r.phase.as_str(), "restarting" | "removing") {
+        let mut f = app.fleet.lock().await;
+        let fresh = match f.may_drain(&reg, app.cfg.scale_realtime, machine, &r.service, r.i) {
+            Ok(fresh) => fresh,
+            Err(why) => {
+                drop(f);
+                return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": why }))).into_response();
+            }
+        };
+        if fresh {
+            f.drains.insert(drain_key(machine, &r.service, r.i), DrainLease { machine: machine.to_owned(), service: r.service.clone(), i: r.i, roll: r.roll.clone(), since: t, until: t + LEASE_SECS });
+        }
+        let roll = f.rolls.entry(key).or_default();
+        if roll.id != r.roll || roll.machine.is_empty() {
+            *roll = Roll { id: r.roll.clone(), machine: machine.to_owned(), service: r.service.clone(), started: t, ..Default::default() };
+        }
+        roll.from = r.from.clone().or(roll.from.take());
+        roll.to = r.to.clone().or(roll.to.take());
+        roll.n = r.n.max(1);
+        roll.k = r.k;
+        roll.phase = r.phase.clone();
+        roll.instance = r.i;
+        roll.updated = t;
+        roll.error = None;
+        let ev = RollEvent { at: t, machine: machine.to_owned(), service: r.service.clone(), i: r.i, k: r.k, n: r.n, phase: r.phase.clone(), build: r.from.clone() };
+        if fresh {
+            f.note(ev);
+        }
+        drop(f);
+        save(app).await;
+        sync_caddy(app).await;
+        return Json(json!({ "ok": true, "draining": true, "lease_secs": LEASE_SECS })).into_response();
+    }
+    let registered = app.fleet.lock().await.registered(machine, &r.service, r.i);
+    if !registered {
+        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": format!("{} isn't registered on {machine}", check_key(&r.service, r.i)) }))).into_response();
+    }
+    let url = match ip {
+        Some(ip) => match instance_check_port(&s, r.i) {
+            Some(port) => format!("http://{ip}:{port}{}", s.health),
+            None => return refuse(StatusCode::BAD_REQUEST, "no port for that instance"),
+        },
+        None => hub_probe_url(&s, r.i, &app.cfg.hub_probe_hosts),
+    };
+    let (healthy, build) = instance_ready(app, &url).await;
+    let mut f = app.fleet.lock().await;
+    let roll = f.rolls.entry(key).or_default();
+    if roll.machine.is_empty() {
+        *roll = Roll { id: r.roll.clone(), machine: machine.to_owned(), service: r.service.clone(), started: t, ..Default::default() };
+    }
+    roll.updated = now();
+    roll.instance = r.i;
+    roll.n = r.n.max(roll.n).max(1);
+    if !healthy {
+        roll.error = Some(format!("{} wasn't healthy twice in {}s", check_key(&r.service, r.i), DONE_WITHIN.as_secs()));
+        drop(f);
+        save(app).await;
+        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "healthy": false, "error": format!("not healthy within {}s: the drain stays until done or its lease", DONE_WITHIN.as_secs()) }))).into_response();
+    }
+    roll.k = r.k;
+    roll.phase = r.phase.clone();
+    roll.error = (r.phase == "rolled-back").then(|| format!("{} went back to the image it ran before", check_key(&r.service, r.i)));
+    f.drains.remove(&drain_key(machine, &r.service, r.i));
+    let ck = check_key(&r.service, r.i);
+    let at = now();
+    let check = if machine == HUB_MACHINE { Some(f.hub.entry(ck).or_default()) } else { f.nodes.get_mut(machine).map(|n| n.checks.entry(ck).or_default()) };
+    if let Some(c) = check {
+        if !c.healthy {
+            c.since = Some(at);
+        }
+        c.healthy = true;
+        c.fails = 0;
+        c.passes = c.passes.max(UP_AFTER);
+        c.last_ok = Some(at);
+        if build.is_some() {
+            c.build = build.clone();
+        }
+    }
+    let ev = RollEvent { at, machine: machine.to_owned(), service: r.service.clone(), i: r.i, k: r.k, n: r.n, phase: r.phase.clone(), build: build.clone().or(r.to.clone()) };
+    f.note(ev);
+    drop(f);
+    save(app).await;
+    sync_caddy(app).await;
+    Json(json!({ "ok": true, "healthy": true, "build": build })).into_response()
+}
+
+async fn node_roll(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let node = match signed_node(&app, &method, &uri, &headers, peer, &body).await {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
+    if !node.trusted {
+        return refuse(StatusCode::FORBIDDEN, "only trusted nodes run what fleet rolls");
+    }
+    let Ok(r) = serde_json::from_slice::<RollReq>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
+    roll_step(&app, &node.name, Some(&node.ip), r).await
+}
+
+async fn hub_roll(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
+    if !hub_authorized(&app, &headers) {
+        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
+    }
+    let Ok(r) = serde_json::from_slice::<RollReq>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
+    roll_step(&app, HUB_MACHINE, None, r).await
+}
+
+async fn hub_kick(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !hub_authorized(&app, &headers) {
+        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
+    }
+    sync_caddy(&app).await;
+    Json(json!({ "ok": true, "ready": app.ready.load(Ordering::Relaxed) })).into_response()
+}
+
+async fn rolls_view(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !targets_authorized(&app, &headers) && !hub_authorized(&app, &headers) {
+        return refuse(StatusCode::UNAUTHORIZED, "needs the monitor's TARGETS_TOKEN or the hub's OPS_TOKEN");
+    }
+    let t = now();
+    let f = app.fleet.lock().await;
+    let active: Vec<&Roll> = f.rolls.values().filter(|r| r.active(t)).collect();
+    let recent: Vec<&RollEvent> = f.events.iter().rev().collect();
+    let draining: Vec<&DrainLease> = f.drains.values().collect();
+    Json(json!({ "active": active, "recent": recent, "draining": draining })).into_response()
 }
 
 async fn check_loop(app: App) {
@@ -1057,6 +1403,10 @@ fn router(app: App) -> Router {
         .route("/node/deregister", post(deregister))
         .route("/node/off", post(off))
         .route("/node/relay", post(relay_load))
+        .route("/node/roll", post(node_roll))
+        .route("/hub/roll", post(hub_roll))
+        .route("/hub/kick", post(hub_kick))
+        .route("/rolls", get(rolls_view))
         .route("/pin", post(pin))
         .route("/routes", get(routes_view))
         .merge(crate::fleet_ui::routes())
@@ -1507,14 +1857,124 @@ mod tests {
     }
 
     #[test]
-    fn realtime_stays_on_the_hub_s_first_instance_until_it_is_turned_on() {
+    fn realtime_stays_on_the_hub_until_nodes_are_turned_on() {
         let reg = vec![node("thinkpad", "10.66.0.3", true)];
         let mut f = Fleet::default();
         f.nodes.insert("thinkpad".into(), with_instances(&["chat"], &[("chat", 2)], &["chat", "chat-2"]));
+        assert_eq!(f.upstreams(&reg, false, None).get("chat"), None, "FLEET_SCALE_REALTIME off: no node gets chat");
         f.hub_replicas.insert("chat".into(), 2);
         f.hub.insert("chat-2".into(), healthy());
-        assert_eq!(f.upstreams(&reg, false, None).get("chat"), None);
+        assert_eq!(f.upstreams(&reg, false, None)["chat"], [HUB_UPSTREAM, "chat-2:4100"], "the hub's own count is CHAT_REPLICAS, so a roll can surge it");
         assert_eq!(f.upstreams(&reg, true, None)["chat"], ["10.66.0.3:4100", "10.66.0.3:4022"]);
+    }
+
+    fn rolling_fleet() -> (Vec<Node>, Fleet) {
+        let reg = vec![node("thinkpad", "10.66.0.3", true)];
+        let mut f = Fleet::default();
+        f.nodes.insert("thinkpad".into(), with_instances(&["api", "home"], &[("api", 3)], &["api", "api-2", "api-3", "home"]));
+        (reg, f)
+    }
+
+    fn lease(f: &mut Fleet, machine: &str, service: &str, i: u8, until: i64) {
+        f.drains.insert(drain_key(machine, service, i), DrainLease { machine: machine.into(), service: service.into(), i, roll: "r1".into(), since: 0, until });
+    }
+
+    #[test]
+    fn one_drain_per_service_and_a_drained_instance_leaves_caddy() {
+        let (reg, mut f) = rolling_fleet();
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "api", 2), Ok(true));
+        lease(&mut f, "thinkpad", "api", 2, 1000);
+        assert_eq!(f.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"], "the drained one is out of caddy's list");
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "api", 2), Ok(false), "asking again for the same one is fine");
+        let second = f.may_drain(&reg, false, "thinkpad", "api", 3).unwrap_err();
+        assert!(second.contains("already draining"), "{second}");
+        assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_err(), "one drain per service, fleet-wide, the hub too");
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "home", 1), Ok(true), "another service may drain at the same time");
+        assert!(f.may_drain(&reg, false, "thinkpad", "api", 4).unwrap_err().contains("isn't registered"));
+        assert!(f.may_drain(&reg, false, "elsewhere", "api", 1).is_err());
+        assert!(f.may_drain(&reg, false, "thinkpad", "relay", 1).is_err(), "relay isn't rolled");
+    }
+
+    #[test]
+    fn the_last_healthy_instance_is_never_drained() {
+        let (reg, mut f) = rolling_fleet();
+        for k in ["api-2", "api-3"] {
+            f.nodes.get_mut("thinkpad").unwrap().checks.insert(k.into(), Check::default());
+        }
+        assert_eq!(f.may_drain(&reg, false, "thinkpad", "api", 1), Ok(true), "the hub's api still counts while it is healthy");
+        f.hub.insert("api".into(), Check::default());
+        let why = f.may_drain(&reg, false, "thinkpad", "api", 1).unwrap_err();
+        assert!(why.contains("no healthy api"), "{why}");
+        assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_ok(), "the hub's own api may drain while the node's is healthy");
+        f.nodes.get_mut("thinkpad").unwrap().checks.insert("api".into(), Check::default());
+        f.hub.insert("api".into(), healthy());
+        assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).unwrap_err().contains("no healthy api"), "a single hub instance with nothing else: deploy.sh surges first");
+        f.hub_replicas.insert("api".into(), 2);
+        f.hub.insert("api-2".into(), healthy());
+        assert_eq!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1), Ok(true), "with the surge instance up it may");
+        lease(&mut f, HUB_MACHINE, "api", 1, 1000);
+        assert_eq!(f.upstreams(&reg, false, None)["api"], ["api-2:4000"], "the hub's first instance out, its surge in");
+    }
+
+    #[test]
+    fn a_drain_past_its_lease_is_cleared() {
+        let (reg, mut f) = rolling_fleet();
+        lease(&mut f, "thinkpad", "api", 2, 500);
+        assert!(f.expire(499).is_empty());
+        let gone = f.expire(500);
+        assert_eq!(gone.len(), 1);
+        assert_eq!((gone[0].machine.as_str(), gone[0].i), ("thinkpad", 2));
+        assert!(f.drains.is_empty());
+        assert_eq!(f.upstreams(&reg, false, None)["api"].len(), 3, "health decides again");
+    }
+
+    #[test]
+    fn done_needs_two_passes_in_a_row() {
+        assert!(!passed_twice(&[]));
+        assert!(!passed_twice(&[true]));
+        assert!(!passed_twice(&[true, false, true, false]));
+        assert!(passed_twice(&[false, true, true]));
+    }
+
+    #[test]
+    fn a_fleet_restart_keeps_a_drain_and_the_roll() {
+        let (reg, mut f) = rolling_fleet();
+        lease(&mut f, "thinkpad", "api", 2, 1000);
+        f.rolls.insert("thinkpad/api".into(), Roll { id: "r1".into(), machine: "thinkpad".into(), service: "api".into(), n: 3, k: 2, phase: "restarting".into(), instance: 2, started: 1, updated: 900, ..Default::default() });
+        f.note(RollEvent { at: 900, machine: "thinkpad".into(), service: "api".into(), i: 2, k: 2, n: 3, phase: "restarting".into(), build: Some("a3f8c53".into()) });
+        let dir = scratch("rolls");
+        write_state(&dir, &serde_json::to_vec_pretty(&f).unwrap()).unwrap();
+        let back = load(&dir);
+        assert!(back.draining("thinkpad", "api", 2));
+        assert_eq!(back.upstreams(&reg, false, None)["api"], ["10.66.0.3:4000", "10.66.0.3:4013"]);
+        assert_eq!(back.rolls["thinkpad/api"].phase, "restarting");
+        assert!(back.rolls["thinkpad/api"].active(950));
+        assert!(!back.rolls["thinkpad/api"].active(900 + ROLL_STALE_SECS), "a roll nobody touched for 10 minutes isn't active");
+        assert_eq!(back.events.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_event_ring_keeps_the_last_200() {
+        let mut f = Fleet::default();
+        for at in 0..250 {
+            f.note(RollEvent { at, ..Default::default() });
+        }
+        assert_eq!(f.events.len(), EVENTS_KEPT);
+        assert_eq!(f.events.front().map(|e| e.at), Some(50));
+    }
+
+    #[test]
+    fn a_roll_request_is_checked_before_anything_moves() {
+        let ok = |j: &str| roll_problem(&serde_json::from_str::<RollReq>(j).unwrap());
+        assert_eq!(ok(r#"{"roll":"r-1","service":"api","i":2,"k":2,"n":3,"phase":"restarting","from":"a3f8c53","to":"9d01e22"}"#), None);
+        assert_eq!(ok(r#"{"service":"home","i":1,"phase":"done"}"#), None);
+        assert!(ok(r#"{"service":"relay","i":1,"phase":"restarting"}"#).is_some());
+        assert!(ok(r#"{"service":"api","i":9,"phase":"restarting"}"#).is_some());
+        assert!(ok(r#"{"service":"api","i":1,"phase":"exploding"}"#).is_some());
+        assert!(ok(r#"{"service":"api","i":1,"k":4,"n":3,"phase":"done"}"#).is_some());
+        assert!(ok(r#"{"service":"api","i":1,"phase":"done","to":"$(reboot)"}"#).is_some());
+        assert!(ok(r#"{"roll":"a/b","service":"api","i":1,"phase":"done"}"#).is_some());
     }
 
     #[test]

@@ -169,7 +169,8 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - **Graceful drain.** `node.sh` deregisters first (fleet drops the node from Caddy right away), waits 30 s for requests in flight, then stops the containers. `node.sh --stop-all` sends `/node/off`, which makes the node `offline-expected` instead of `unreachable`.
 - **chat and events.** fleet only routes them to nodes with `FLEET_SCALE_REALTIME=1`. Their fanout looks like it goes through redis, but that hasn't been proven with two instances, so it's off until someone tests it.
 - **Video room pins.** `POST /pin {"room": ...}` (needs the hub's `OPS_TOKEN`) keeps `fleet:room:<id>:relay` in redis for 30 s and picks the relay node with the most spare upload (`upload_bps - forwarded_bps` from its signed `/node/relay` reports), not the lowest CPU. Nothing calls it yet: the video SFU stays on the hub by default. Home relays would either hand out the home IP in ICE (viewers learn where Billy lives) or hairpin media through the hub (an extra hop plus GCP egress). Turning them on is a separate, opt-in change.
-- `GET /routes` (hub `OPS_TOKEN`) shows every node, its state, its checks and the upstreams fleet wants.
+- `GET /routes` (hub `OPS_TOKEN`) shows every node, its state, its checks and the upstreams fleet wants, and the hub's own checks.
+- **Rolls.** `POST /node/roll` (signed) and `POST /hub/roll` (`OPS_TOKEN`) drain one instance at a time for a rolling restart, `GET /rolls` shows them, `POST /hub/kick` pushes caddy now (docs/rolling-deploys.md, the daisy chain).
 
 On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `deploy.sh` and every `docker compose` keep `fleet` and the Caddy socket. `deploy.sh` keeps lines it doesn't own.
 

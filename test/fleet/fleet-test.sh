@@ -63,6 +63,9 @@ wait_field() {
   is "$what" "$got" "$want"
 }
 spread() { for _ in $(seq 1 60); do curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health"; echo; done | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+rolls_field() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/rolls" | python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
+roll() { sign /node/roll pc1 "$S1" "{\"roll\":\"t1\",\"service\":\"api\",\"i\":$1,\"k\":$1,\"n\":3,\"phase\":\"$2\",\"from\":\"old\",\"to\":\"new\"}" ${3:-}; }
+hub_roll() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer ${2:-hubtok}" -H 'content-type: application/json' -d "{\"roll\":\"h1\",\"service\":\"api\",\"i\":1,\"k\":1,\"n\":1,\"phase\":\"$1\"}" "http://127.0.0.1:$PORT/hub/roll"; }
 set_priority() { awk -F'\t' -v OFS='\t' -v p="$1" '$1 == "pc1" { while (NF < 7) $(NF + 1) = "no"; $7 = p } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"; }
 
 cleanup() {
@@ -256,6 +259,47 @@ is "and its other checks are gone" "$(routes_field '" ".join(sorted(d["nodes"][0
 printf '{"services":["agent","api","relay"],"replicas":{"api":3}}\n' > "$D/wanted.json"
 sign /node/register pc1 "$S1" '{"services":["agent","api","relay"],"replicas":{"api":3}}' >/dev/null
 wait_order "three again" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+
+echo "== rolls: one drain at a time, never the last healthy instance"
+is "an unsigned roll is refused" "$(roll 2 restarting unsigned)" 401
+is "pc1's roll from pc2's address is refused" "$(roll 2 restarting from2)" 403
+is "untrusted pc2 can't roll anything" "$(python3 -c "
+import sys; sys.path.insert(0, '$ROOT/test/fleet'); import sign
+print(sign.call($PORT, '/node/roll', 'pc2', '$S2', {'service': 'api', 'i': 1, 'phase': 'restarting'}, source='127.0.0.2')[0])")" 403
+is "a roll of an instance pc1 didn't register is refused" "$(roll 4 restarting)" 409
+is "pc1 drains api-2" "$(roll 2 restarting)" 200
+is "and api-2 left caddy before the answer came back" "$(order)" "127.0.0.1:4000 127.0.0.1:4013 least_conn"
+is "a second drain of api is refused while one is draining" "$(roll 3 restarting)" 409
+is "/rolls shows it active" "$(rolls_field '[(r["service"], r["k"], r["n"], r["phase"], r["instance"]) for r in d["active"]]')" "[('api', 2, 3, 'restarting', 2)]"
+is "and the drain with its lease" "$(rolls_field '[(x["machine"], x["i"], x["until"] - x["since"]) for x in d["draining"]]')" "[('pc1', 2, 180)]"
+is "/rolls needs a token" "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/rolls")" 401
+stop_fleet
+start_fleet
+wait_field "fleet came back and finished a check round" 'd["ready"]' True
+sleep 1
+is "a fleet restart keeps api-2 drained" "$(order)" "127.0.0.1:4000 127.0.0.1:4013 least_conn"
+is "done brings api-2 back once fleet sees it pass twice" "$(roll 2 done)" 200
+is "in the same push" "$(order)" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+is "pc1 drains api-3" "$(roll 3 restarting)" 200
+touch "$D/down-4013"
+is "done while api-3 fails its health is refused, after 15s" "$(roll 3 done)" 409
+is "and api-3 stays out" "$(order)" "127.0.0.1:4000 127.0.0.1:4012 least_conn"
+rm -f "$D/down-4013"
+is "done once it is healthy again" "$(roll 3 done)" 200
+is "and all three are back" "$(order)" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+is "/rolls has nothing active once 3/3 is done" "$(rolls_field 'len(d["active"]), d["recent"][0]["phase"], d["recent"][0]["k"]')" "0 done 3"
+touch "$D/hub-down" "$D/down-4012" "$D/down-4013"
+wait_order "with api-2, api-3 and the hub's api failing, pc1's first instance is all that is left" "127.0.0.1:4000 least_conn"
+wait_field "and fleet sees the hub's api down" 'd["hub"]["checks"]["api"]["healthy"]' False
+is "so draining it is refused" "$(roll 1 restarting)" 409
+rm -f "$D/hub-down" "$D/down-4012" "$D/down-4013"
+wait_order "everything back" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+wait_field "the hub's api too" 'd["hub"]["checks"]["api"]["healthy"]' True
+is "/hub/roll needs the hub's token" "$(hub_roll restarting wrong)" 401
+is "the hub drains its own api while pc1's three are healthy" "$(hub_roll restarting)" 200
+is "and finishes it" "$(hub_roll done)" 200
+is "/hub/kick pushes now" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/hub/kick")" 200
+is "/rolls keeps every step" "$(rolls_field '" ".join(e["phase"] for e in reversed(d["recent"]))')" "restarting done restarting done restarting done"
 
 echo "== builds"
 is "fleet's health says its build" "$(curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import sys,json; print(json.load(sys.stdin)["build"])')" newbuild
