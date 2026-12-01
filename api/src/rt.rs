@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::auth::{whoami, whoami_readonly, Account};
-use crate::chat::{self, ChatState, Event, Hello, Joined, Lease, Line, React, Speaker, Unknown, Who};
+use crate::chat::{self, ChatState, Chatter, Event, Hello, Joined, Lease, Line, React, Speaker, Unknown, Who};
 use crate::events::{Frame, Seat};
 use crate::socket::{first_text, frame_of, ping, send, send_frame, Beat, Heartbeat, PING_EVERY, SEND_TIMEOUT};
 use crate::valid_name;
@@ -136,6 +136,8 @@ pub(crate) enum RtOut<'a> {
     Ready {
         v: u32,
         beat: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        guest: Option<&'a str>,
     },
     Subbed {
         rev: u64,
@@ -166,6 +168,15 @@ pub(crate) enum RtOut<'a> {
         #[serde(flatten)]
         update: &'a crate::chat::EmbedUpdate,
     },
+    Mode {
+        topic: &'a str,
+        mode: crate::chat::ChatMode,
+    },
+    Standing {
+        topic: &'a str,
+        #[serde(flatten)]
+        standing: &'a crate::chat::Standing,
+    },
     Gap {
         topic: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,6 +203,8 @@ pub(crate) enum RtOut<'a> {
         name: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        guest: Option<&'a str>,
     },
     Error {
         error: &'a str,
@@ -241,6 +254,8 @@ enum In {
         ticket: String,
         #[serde(default)]
         nick: Option<String>,
+        #[serde(default)]
+        guest: Option<String>,
     },
     Beat,
 }
@@ -510,10 +525,22 @@ impl Drop for Forward {
     }
 }
 
-fn forward(topic: Arc<str>, mut rx: broadcast::Receiver<Event>, out: Outbox, gate: Option<crate::multichat::Gate>) -> Forward {
+type Hearer = Arc<std::sync::RwLock<Chatter>>;
+
+fn hears(hearer: &Hearer, to: &Chatter) -> bool {
+    hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).hears(to)
+}
+
+fn forward(topic: Arc<str>, mut rx: broadcast::Receiver<Event>, out: Outbox, gate: Option<crate::multichat::Gate>, hearer: Hearer) -> Forward {
     Forward(tokio::spawn(async move {
         loop {
             let f = match rx.recv().await {
+                Ok(Event::Standing(to, _, f)) => {
+                    if !hears(&hearer, &to) {
+                        continue;
+                    }
+                    f
+                }
                 Ok(Event::Line(line, _, f)) => {
                     if line.source.is_some() {
                         if let Some(gate) = &gate {
@@ -524,7 +551,7 @@ fn forward(topic: Arc<str>, mut rx: broadcast::Receiver<Event>, out: Outbox, gat
                     }
                     f
                 }
-                Ok(Event::React(.., f) | Event::Delete(.., f) | Event::Embed(.., f)) => f,
+                Ok(Event::React(.., f) | Event::Delete(.., f) | Event::Embed(.., f) | Event::Mode(.., f)) => f,
                 Ok(Event::Count(count, _)) => frame_of(&RtOut::Count { topic: &topic, count }),
                 Err(broadcast::error::RecvError::Lagged(n)) => frame_of(&RtOut::Gap { topic: &topic, missed: Some(n) }),
                 Err(broadcast::error::RecvError::Closed) => return,
@@ -557,6 +584,7 @@ struct Conn {
     rooms: HashMap<String, Held>,
     peeks: HashSet<Topic>,
     gate: SubGate,
+    hearer: Hearer,
 }
 
 type Broken = ();
@@ -635,13 +663,44 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
         .into_response()
 }
 
+async fn guest_token(s: &ChatState, guest: bool, hello: &mut Hello) -> Option<String> {
+    if !guest {
+        return None;
+    }
+    match crate::guests::confirm(&s.db, hello.guest.as_deref()).await {
+        Ok(token) => {
+            hello.guest = Some(token.clone());
+            Some(token)
+        }
+        Err(e) => {
+            log::warn!("rt: cannot sign the guest: {e}");
+            None
+        }
+    }
+}
+
+async fn hearer_of(s: &ChatState, me: Option<&Account>, hello: &Hello, ip: &str) -> Chatter {
+    if let Some(me) = me {
+        return Chatter { user: Some(me.id), ..Chatter::default() };
+    }
+    let Some(token) = hello.guest.as_deref() else { return Chatter::default() };
+    match crate::guests::peek(&s.db, token, ip).await {
+        Ok(Some((guest, ip_hash))) => Chatter { user: None, guest: Some(guest), ip_hash },
+        Ok(None) => Chatter::default(),
+        Err(e) => {
+            log::warn!("rt: cannot read the guest: {e}");
+            Chatter::default()
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSocket) {
     let Some(first) = first_text(&mut socket).await else { return };
-    let Ok(In::Hello(hello)) = serde_json::from_str::<In>(&first) else {
+    let Ok(In::Hello(mut hello)) = serde_json::from_str::<In>(&first) else {
         let _ = send(&mut socket, &RtOut::Error { error: "say hello first" }).await;
         return;
     };
@@ -653,7 +712,9 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
             return;
         }
     };
-    if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64 }).await.is_err() {
+    let guest = guest_token(&s, name.is_some() && account.is_none(), &mut hello).await;
+    let hearer: Hearer = Arc::new(std::sync::RwLock::new(hearer_of(&s, me.as_ref().ok().and_then(Option::as_ref), &hello, &ip).await));
+    if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64, guest: guest.as_deref() }).await.is_err() {
         return;
     }
     let (out, mut rx) = Outbox::new();
@@ -676,6 +737,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
         rooms: HashMap::new(),
         peeks: HashSet::new(),
         gate: SubGate::new(now),
+        hearer,
     };
     let mut beat = Heartbeat::standard();
     loop {
@@ -742,7 +804,7 @@ impl Conn {
                 let answer = self.react(&topic, &id, &emoji, on).await.map(|()| None);
                 self.answer(socket, &rid, answer).await?;
             }
-            Ok(In::Auth { ticket, nick }) => self.auth(socket, &ticket, nick).await?,
+            Ok(In::Auth { ticket, nick, guest }) => self.auth(socket, &ticket, (nick, guest)).await?,
             Ok(In::Hello(_)) | Ok(In::Beat) => {}
             Err(_) => send(socket, &RtOut::Error { error: "bad frame" }).await.map_err(|_| ())?,
         }
@@ -811,7 +873,14 @@ impl Conn {
             let Some(Joined { rx, lease }) = self.s.join_as(&r.room, &self.ip, peek).await else { return Err(TOO_MANY_TABS) };
             let topic: Arc<str> = chat_topic(&r.room).into();
             let gate = r.server.is_none().then(|| crate::multichat::Gate::new(self.s.db.clone(), &r.room, self.viewer().0));
-            self.rooms.insert(r.room.clone(), Held { _forward: forward(topic, rx, self.out.clone(), gate), lease });
+            if r.server.is_none() {
+                let mode = chat::mode_now(&self.s.db, &r.room).await;
+                self.out.put(frame_of(&RtOut::Mode { topic: &topic, mode }));
+                let who = self.hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                let standing = chat::standing_now(&self.s.db, &r.room, &who).await.unwrap_or_default();
+                self.out.put(frame_of(&RtOut::Standing { topic: &topic, standing: &standing }));
+            }
+            self.rooms.insert(r.room.clone(), Held { _forward: forward(topic, rx, self.out.clone(), gate, self.hearer.clone()), lease });
         }
         Ok(())
     }
@@ -951,12 +1020,18 @@ impl Conn {
             return Ok(());
         }
         let me = self.me().await;
-        let who = match chat::identify_as(&self.s, &r.room, me, &self.hello).await {
+        let who = match chat::identify_as(&self.s, &r.room, me, &self.hello, &self.ip).await {
             Ok(who) => who,
             Err(Unknown::Refused(why)) => return Err((why, None)),
             Err(Unknown::Busy) => return Err((BUSY, None)),
             Err(Unknown::Reader) => return Err((chat::READING_ONLY, None)),
         };
+        if let Some(guest) = &who.guest {
+            self.hello.guest = Some(guest.token.clone());
+        }
+        if r.server.is_none() {
+            *self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Chatter::of(&who);
+        }
         let test_room = chat::test_room_of(&self.s, &r.room, r.server.as_deref()).await;
         let speaker = Speaker::of(Some(&who), &self.hello, &self.ip, test_room);
         self.speaking.insert(r.room.clone(), Speaking { who, speaker });
@@ -1001,24 +1076,30 @@ impl Conn {
         chat::react(&self.s, &r.room, r.server.as_deref(), &sp.who, id, &emoji, on).await.map_err(|why| (why, None))
     }
 
-    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str, nick: Option<String>) -> Result<(), Broken> {
+    async fn auth(&mut self, socket: &mut WebSocket, ticket: &str, (nick, guest): (Option<String>, Option<String>)) -> Result<(), Broken> {
         let account = match redeem(&self.s, ticket).await {
             Ok(account) => account,
-            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why) }).await.map_err(|_| ()),
+            Err(why) => return send(socket, &RtOut::Authed { ok: false, name: None, error: Some(why), guest: None }).await.map_err(|_| ()),
         };
+        if nick.is_some() || guest.is_some() {
+            self.hello.guest = guest;
+        }
         if let Some(nick) = nick {
             self.hello.nick = Some(nick);
         }
         self.me = Ok(account.clone());
         self.speaking.clear();
         let (name, id) = self.s.gateway.identity(Ok(account), self.hello.nick.as_deref()).await.unwrap_or((None, None));
+        let guest = guest_token(&self.s, name.is_some() && id.is_none(), &mut self.hello).await;
+        let heard = hearer_of(&self.s, self.account(), &self.hello, &self.ip).await;
+        *self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner) = heard;
         self.s.gateway.reseat(&self.seat, name.clone(), id).await;
         let mut refused = Vec::new();
         for t in self.topics.gated() {
             self.recheck(t, &mut refused).await;
         }
         self.prune();
-        send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None }).await.map_err(|_| ())?;
+        send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None, guest: guest.as_deref() }).await.map_err(|_| ())?;
         self.subbed(socket, refused).await
     }
 }
@@ -1257,7 +1338,7 @@ mod tests {
         let mut outs = Vec::new();
         for _ in 0..3 {
             let (out, rx) = Outbox::new();
-            held.push(forward("chat:a".into(), tx.subscribe(), out, None));
+            held.push(forward("chat:a".into(), tx.subscribe(), out, None, Hearer::default()));
             outs.push(rx);
         }
         let f: Frame = frame_of(&RtOut::Delete { topic: "chat:a", id: "1-0" });
@@ -1277,7 +1358,7 @@ mod tests {
         let mut handles = Vec::new();
         for room in ["a", "b", "c"] {
             let Joined { rx, lease } = rooms.enter_for_test(room, "1.1.1.1");
-            let f = forward(chat_topic(room).into(), rx, out.clone(), None);
+            let f = forward(chat_topic(room).into(), rx, out.clone(), None, Hearer::default());
             handles.push(f.0.abort_handle());
             held.insert(room.to_owned(), Held { _forward: f, lease });
         }
@@ -1362,12 +1443,33 @@ mod tests {
         for i in 0..10 {
             assert!(tx.send(Event::count(i)).is_ok());
         }
-        let _held = forward("chat:a".into(), sub, out, None);
+        let _held = forward("chat:a".into(), sub, out, None, Hearer::default());
         let first = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap().unwrap();
         let v: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(v["type"], "gap");
         assert_eq!(v["topic"], "chat:a");
         assert_eq!(v["missed"], 6);
+    }
+
+    #[tokio::test]
+    async fn a_standing_is_forwarded_only_to_the_chatter_it_is_for() {
+        use crate::chat::{Standing, StandingPush};
+        let (tx, _) = broadcast::channel::<Event>(16);
+        let ann = Chatter { user: Some(Uuid::from_u128(1)), ..Chatter::default() };
+        let guest = Chatter { user: None, guest: Some("g1".into()), ip_hash: Some("h1".into()) };
+        let (to_ann, mut ann_rx) = Outbox::new();
+        let (to_guest, mut guest_rx) = Outbox::new();
+        let hearer: Hearer = Arc::new(std::sync::RwLock::new(Chatter::default()));
+        let _a = forward("chat:a".into(), tx.subscribe(), to_ann, None, Arc::new(std::sync::RwLock::new(ann.clone())));
+        let _g = forward("chat:a".into(), tx.subscribe(), to_guest, None, hearer.clone());
+        *hearer.write().unwrap() = guest.clone();
+        let banned = Standing { banned: true, ..Standing::default() };
+        assert!(tx.send(Event::standing(StandingPush { to: guest.clone(), is: banned }, "chat:a")).is_ok());
+        assert!(tx.send(Event::count(3)).is_ok());
+        let first = tokio::time::timeout(Duration::from_secs(1), guest_rx.recv()).await.unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&first).unwrap(), json!({"type":"standing","topic":"chat:a","banned":true}), "the hearer set after joining still hears");
+        let first = tokio::time::timeout(Duration::from_secs(1), ann_rx.recv()).await.unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&first).unwrap()["type"], "count", "ann never hears the guest's ban");
     }
 
     #[test]

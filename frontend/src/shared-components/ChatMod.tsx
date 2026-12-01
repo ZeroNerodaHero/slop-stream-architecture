@@ -15,6 +15,8 @@ type Ask = 'delete' | 'timeout' | 'ban';
 export function ChatModActions({ name, line, me }: { name: string; line: ChatLine; me: string | null }) {
   const [ask, setAsk] = useState<Ask | null>(null);
   if (line.streamer || (me !== null && line.verified && line.from === me)) return null;
+  const guest = line.verified ? undefined : line.guest;
+  const held = line.verified || Boolean(guest);
   const room = chatRoomFor(name);
   const run = async (what: Ask) => {
     try {
@@ -22,10 +24,10 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
         await api.deleteChatLine(name, line.id);
         room.removeLine(line.id);
       } else if (what === 'timeout') {
-        await api.timeoutInChat(name, line.from, LINE_TIMEOUT_SECS);
+        await api.timeoutInChat(name, line.from, LINE_TIMEOUT_SECS, guest);
         room.showNotice(`${line.from} is timed out for 10 minutes`);
       } else {
-        await api.banFromChat(name, line.from);
+        await api.banFromChat(name, line.from, '', guest);
         room.showNotice(`${line.from} is banned from this chat`);
       }
     } catch (err) {
@@ -47,8 +49,8 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
   return (
     <>
       {button('delete', 'delete line', <RiDeleteBinLine aria-hidden size={14} />)}
-      {line.verified && button('timeout', 'time out 10 minutes', <RiTimerLine aria-hidden size={14} />)}
-      {line.verified && button('ban', 'ban from this chat', <RiForbidLine aria-hidden size={14} />)}
+      {held && button('timeout', 'time out 10 minutes', <RiTimerLine aria-hidden size={14} />)}
+      {held && button('ban', 'ban from this chat', <RiForbidLine aria-hidden size={14} />)}
       {ask && (
         <ConfirmDialog
           id={`chat-mod-${ask}`}

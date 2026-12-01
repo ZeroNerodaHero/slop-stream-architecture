@@ -1,5 +1,5 @@
 import type { AboutBlock, AboutPage } from '@/infra/about-blocks';
-import type { ChatLine } from '@/infra/atoms/chat-atoms';
+import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
@@ -448,8 +448,8 @@ export interface Janny {
 }
 
 export interface StreamBans {
-  bans: { name: string; by: string | null; reason: string; at: string }[];
-  timeouts: { name: string; by: string | null; until: string }[];
+  bans: { kind?: 'ban' | 'ip ban'; name: string; guest?: string; by: string | null; reason: string; at: string; ends?: string | null }[];
+  timeouts: { kind?: 'timeout'; name: string; guest?: string; by: string | null; until: string; reason?: string; at?: string }[];
 }
 
 export interface ModLogRow {
@@ -457,6 +457,7 @@ export interface ModLogRow {
   actor: string;
   action: 'delete' | 'ban' | 'unban' | 'timeout' | 'untimeout' | 'janny' | 'unjanny' | string;
   target: string;
+  guest?: string;
   line_id: string | null;
   snapshot: (Partial<ChatLine> & { reason?: string; seconds?: number }) | null;
 }
@@ -812,10 +813,16 @@ export const api = {
   hideStreamEmbed: (name: string, id: string) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/chat/${encodeURIComponent(id)}/embed/hide`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
     request<null>('POST', `/api/groups/${encodeURIComponent(group)}/channels/${encodeURIComponent(channel)}/messages/${encodeURIComponent(id)}/embed/hide`),
-  banFromChat: (name: string, who: string, reason = '') => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/bans`, { name: who, reason }),
+  banFromChat: (name: string, who: string, reason = '', guest?: string) =>
+    request<null>('POST', `/api/streams/${encodeURIComponent(name)}/bans`, { name: who, reason, ...(guest ? { guest } : {}) }),
   unbanFromChat: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/bans/${encodeURIComponent(who)}`),
-  timeoutInChat: (name: string, who: string, seconds: number) => request<null>('POST', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds }),
+  unbanGuestFromChat: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/bans/guest/${encodeURIComponent(guest)}`),
+  timeoutInChat: (name: string, who: string, seconds: number, guest?: string, reason = '') =>
+    request<null>('POST', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds, reason, ...(guest ? { guest } : {}) }),
   liftChatTimeout: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/${encodeURIComponent(who)}`),
+  liftGuestChatTimeout: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/guest/${encodeURIComponent(guest)}`),
+  chatMode: (name: string) => request<{ mode: ChatMode }>('GET', `/api/streams/${encodeURIComponent(name)}/chat-mode`),
+  setChatMode: (name: string, mode: ChatMode) => request<null>('PUT', `/api/streams/${encodeURIComponent(name)}/chat-mode`, { mode }),
   chatBans: (name: string) => request<StreamBans>('GET', `/api/streams/${encodeURIComponent(name)}/bans`),
   modLog: (name: string) => request<ModLogRow[]>('GET', `/api/streams/${encodeURIComponent(name)}/mod-log`),
   streamJannies: (name: string) => request<Janny[]>('GET', `/api/streams/${encodeURIComponent(name)}/jannies`),
