@@ -11,6 +11,7 @@ export const ANSWER_MS = 10_000;
 export const RETRY_FIRST_MS = 250;
 export const RETRY_MAX_MS = 30_000;
 export const RESTART_SPREAD_MS = 1_500;
+export const HOLD_MS = 3_000;
 export const WORKER_WAIT_MS = 2_000;
 
 export type RtPhase = 'off' | 'connecting' | 'open' | 'closed';
@@ -136,6 +137,10 @@ export function retryDelay(failures: number, random: () => number): number {
 
 export function restartDelay(random: () => number): number {
   return Math.round(RESTART_SPREAD_MS * random());
+}
+
+export function jittered(ms: number, random: () => number): number {
+  return Math.round(ms + ms * 0.5 * random());
 }
 
 export function rtSocketUrl(href: string): string {

@@ -42,6 +42,7 @@ export type RtListener = (frame: RtFrame) => void;
 const byTopic = new Map<string, Set<RtListener>>();
 const everyFrame = new Set<RtListener>();
 const phaseListeners = new Set<(phase: RtPhase) => void>();
+const resumeListeners = new Set<() => void>();
 const answers = new Map<string, (answer: Answer) => void>();
 let rids = 0;
 let send: ((msg: ToCore) => void) | null = null;
@@ -81,6 +82,9 @@ function deliver(msg: FromCore) {
     }
     case 'tap':
       record(SOURCE, msg.dir, msg.frame);
+      return;
+    case 'resumed':
+      for (const l of resumeListeners) l();
       return;
     case 'stale':
       return;
@@ -207,6 +211,11 @@ export function onRtFrame(listener: RtListener): () => void {
 export function onRtPhase(listener: (phase: RtPhase) => void): () => void {
   phaseListeners.add(listener);
   return () => phaseListeners.delete(listener);
+}
+
+export function onRtResume(listener: () => void): () => void {
+  resumeListeners.add(listener);
+  return () => resumeListeners.delete(listener);
 }
 
 export function rtAsk(ask: Ask): Promise<Answer> {

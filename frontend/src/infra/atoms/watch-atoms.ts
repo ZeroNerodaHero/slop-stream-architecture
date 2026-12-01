@@ -11,6 +11,7 @@ import { isValidName } from '@/infra/names';
 import { onPrefetch, prefetch, PREFETCH_TTL_MS, takePrefetched } from '@/infra/prefetch';
 import { connectRelay, isVideoLayer, type Layer, type RelayReply, relayUrl, type Scene, sceneOf, SCREEN_SLOTS, type SlotInfo, slotsOf, viewersOf } from '@/infra/relay';
 import { reportPeerFailure } from '@/infra/report';
+import { jittered } from '@/infra/rt/wire';
 import { cleanSocials, EMPTY_SOCIALS } from '@/infra/socials';
 import { type StreamStats, startSampler } from '@/infra/stream-stats';
 import { store } from '@/infra/store';
@@ -275,7 +276,7 @@ function waitForLive(message: string) {
 function retryLater(message: string) {
   setPhase('waiting', message);
   if (retryTimer) clearTimeout(retryTimer);
-  const wait = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** failures);
+  const wait = jittered(Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** failures), Math.random);
   failures++;
   retryTimer = setTimeout(() => {
     retryTimer = null;
