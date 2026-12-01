@@ -114,6 +114,7 @@
   .host > .grip { left: auto; right: calc(var(--side-w, 360px) - 0.5px); }
   .host .hcharts { container: hcharts / inline-size; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
   .host .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; min-width: 0; }
+  @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 1 1 140px; width: auto; min-width: 0; } }
   @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
   .back { flex: none; display: flex; align-items: center; gap: 5px; height: 27px; padding: 0 10px 0 8px; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t1); font-size: 13px; white-space: nowrap; }
   .back:hover { border-color: var(--blue); }
@@ -132,6 +133,27 @@
   .meter { height: 4px; background: var(--bg3); }
   .meter i { display: block; height: 100%; background: var(--blue); }
   .meter i.hot { background: var(--warn); } .meter i.full { background: var(--down); }
+  .fleet { align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+  .fcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--bg2); border: 1px solid var(--stroke); }
+  .fcard.down { border-color: rgb(248 81 73 / .55); }
+  .fcard .mtop { flex-wrap: wrap; gap: 6px 10px; }
+  .fcard button.name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; text-align: left; }
+  .fdown { font-size: 12px; color: var(--down); overflow-wrap: anywhere; }
+  .ffacts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 12px; }
+  .ffacts > span:nth-child(odd) { color: var(--t3); }
+  .ffacts > span:nth-child(even) { min-width: 0; overflow-wrap: anywhere; }
+  .fhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 6px; border-top: 1px solid var(--stroke); font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .fctrs { display: flex; flex-direction: column; }
+  .fcard.stale .fctrs, .fcard.stale .fhead { opacity: .5; }
+  .fctr { display: grid; grid-template-columns: 8px minmax(0, 1fr) max-content; align-items: center; gap: 1px 8px; padding: 4px 4px; margin: 0 -4px; border-top: 1px solid var(--stroke); color: var(--t1); }
+  .fctr:first-child { border-top: 0; }
+  .fctr:hover, .fctr:focus-visible { background: var(--bg3); text-decoration: none; outline: none; }
+  .fctr.bad { background: rgb(248 81 73 / .08); }
+  .fctr .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fctr .fst { font-size: 12px; text-align: right; white-space: nowrap; }
+  .fctr .fmeta { grid-column: 2 / -1; min-width: 0; font-size: 11px; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .fctr .fmeta > span { white-space: nowrap; }
+  .fctr .fmeta .mono { font-size: 11px; color: var(--t2); }
   @container hcharts (max-width: 699px) { .host .charts { grid-template-columns: minmax(0, 1fr); } }
   .host .charts > .meta { grid-column: 1 / -1; }
   .host .charts > .tile { aspect-ratio: 2 / 1; overflow: hidden; }
@@ -551,7 +573,7 @@
   const cardId = (r) => `${r.dir}|${cardKey(r)}`;
   const kindLabel = (k) => KIND_LABEL[k] || k;
 
-  const sel = { box: null, range: '1h', tab: 'host', cview: 'table', ctr: null, cq: '' };
+  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '' };
   const views = {
     endpoints: { name: 'endpoints', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
     calls: { name: 'calls', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
@@ -565,6 +587,8 @@
   const hostBuilt = new Map();
   const ctrBuilt = new Map();
   const tm = { data: null, error: null, at: 0, key: '' };
+  const mc = { data: null, error: null, at: 0 };
+  const MACHINES_EVERY = 5000;
   let state = null, stateError = null, pageBuild = null;
   const charts = [];
   const tcharts = [];
@@ -664,7 +688,7 @@
       tab = kind && kind !== 'http' ? 'calls' : p.has('q') || kind === 'http' ? 'endpoints' : 'host';
     }
     sel.tab = tab;
-    sel.cview = p.get('view') === 'arch' ? 'arch' : 'table';
+    sel.cview = ['arch', 'table'].includes(p.get('view')) ? p.get('view') : tab === 'containers' && p.has('q') ? 'table' : 'machines';
     if (tab === 'containers') sel.cq = p.get('q') || '';
     const v = views[tab];
     if (v) {
@@ -688,7 +712,7 @@
     if (sel.box !== null) p.set('box', sel.box);
     if (sel.tab !== 'host') p.set('tab', sel.tab);
     if (sel.range !== '1h') p.set('range', sel.range);
-    if (sel.tab === 'containers' && sel.cview === 'arch') p.set('view', 'arch');
+    if (sel.tab === 'containers' && sel.cview !== 'machines') p.set('view', sel.cview);
     if (sel.tab === 'containers' && sel.cview === 'table' && sel.cq) p.set('q', sel.cq);
     const v = views[sel.tab];
     if (v) {
@@ -1248,7 +1272,7 @@
     const seg = el('div', 'seg');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'containers view');
-    for (const [id, label] of [['table', 'table and graphs'], ['arch', 'architecture']]) {
+    for (const [id, label] of [['machines', 'machines'], ['table', 'table and graphs'], ['arch', 'architecture']]) {
       const b = button(null, label, () => choose({ cview: id }));
       b.setAttribute('aria-pressed', String(sel.cview === id));
       seg.append(b);
@@ -1258,7 +1282,107 @@
       const t = state.targets.find((x) => x.name === shown) || state.targets[0];
       return [bar, guard(`architecture · ${t.name}`, () => archSection(t, now, bar))];
     }
+    if (sel.cview === 'machines') return [bar, guard('machines', () => machinesView(shown, now))];
     return [bar, guard('containers', () => containerTable(now))];
+  }
+
+  const normMachines = (d) => ({
+    ...d,
+    machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ ...m, containers: list(m.containers).filter((c) => c && typeof c === 'object' && c.name) })),
+  });
+  const FLEET_TIP = {
+    online: 'fleet on the hub gets answers from this node\u2019s agent',
+    unreachable: 'fleet on the hub gets no answer from this node\u2019s agent, so it routes nothing to it',
+    'offline-expected': 'switched off on purpose in fleet, so nothing is routed to it and it is not counted as down',
+    unknown: 'fleet has not heard from this node yet',
+  };
+  function machinesView(shown, now) {
+    const pane = el('div', 'pane grow');
+    pane.dataset.scroll = 'machines';
+    if (mc.error) pane.append(el('p', 'note', mc.error));
+    if (!mc.data) {
+      if (!mc.error) pane.append(el('p', 'empty', 'loading'));
+      return pane;
+    }
+    const picked = mc.data.machines.filter((m) => shown === ALL || m.name === shown);
+    const grid = el('div', 'machines fleet');
+    grid.append(...picked.map((m) => guard(m.name, () => fleetCard(m, now))));
+    pane.append(picked.length ? grid : el('p', 'empty', shown === ALL ? 'no machines yet' : `${shown} is not in the list yet`));
+    return pane;
+  }
+  function fleetCard(m, now) {
+    const status = ['up', 'down', 'off', 'unknown'].includes(m.status) ? m.status : 'unknown';
+    const stale = status === 'down' || status === 'off';
+    const card = el('section', `fcard ${status}${stale ? ' stale' : ''}`);
+    card.dataset.box = m.name;
+    const top = el('div', 'mtop');
+    const name = button('name', m.name, () => choose({ box: m.name }));
+    name.setAttribute('aria-label', `show only ${m.name}`);
+    top.append(name, el('span', `pill ${status}`, status));
+    card.append(top);
+    const seen = m.seen || null;
+    const seenWord = seen ? agoWord(agoSecs(now, seen)) : m.last_ok ? agoWord(agoSecs(now, m.last_ok)) : 'never';
+    if (status === 'down') card.append(el('div', 'fdown', `down · last seen ${seenWord}${m.reason ? ` · ${m.reason}` : ''}`));
+    if (status === 'off') card.append(el('div', 'msub', 'switched off on purpose, not checked'));
+    const facts = el('div', 'ffacts');
+    const fact = (k, v) => facts.append(el('span', null, k), v instanceof Node ? v : el('span', null, v));
+    const role = m.role === 'hub'
+      ? tipped('hub', 'the main machine: caddy, video, voice, pages, fleet, the monitor and the data, plus the fallback api, chat, events and home')
+      : m.role === 'node'
+        ? tipped(`node${m.trusted === true ? ', trusted' : m.trusted === false ? ', not trusted' : ''}`, m.trusted === true ? 'a fleet node over wireguard, trusted: it may run the services that hold keys, like the relay' : m.trusted === false ? 'a fleet node over wireguard, not trusted: it runs only the services that hold no keys' : 'a fleet node over wireguard; fleet did not say whether it is trusted')
+        : tipped('box', 'a box in STATS_TARGETS that is not the hub and not a fleet node');
+    fact('role', role);
+    if (m.ip) fact('wireguard', el('span', 'mono', m.ip));
+    if (m.role !== 'box') fact('priority', has(m.priority) ? tipped(String(m.priority), 'fleet tries the lowest number first; the hub is 100, so a node under 100 is tried before it') : el('span', 'dim', 'unknown'));
+    if (m.role === 'node') {
+      const fs = m.fleet_state || 'unknown';
+      const t = tipped(fs, FLEET_TIP[fs] || 'what fleet on the hub says about this node');
+      t.classList.add(fs === 'online' ? 'yes' : fs === 'unreachable' ? 'no' : 'dim');
+      fact('fleet', t);
+    }
+    fact('last seen', seen ? tipped(seenWord, `its newest sample from its agent, ${clock(seen)}`) : el('span', 'dim', m.metrics_status || 'no sample yet'));
+    fact('agent', m.agent_build ? el('span', 'mono', m.agent_build) : el('span', 'dim', 'unknown'));
+    card.append(facts);
+    const cs = m.containers.slice().sort((a, b) => str(a.service || a.name).localeCompare(str(b.service || b.name)));
+    const at = seen ? Date.parse(seen) : NaN;
+    const rows = cs.map((c) => ({ c, dh: dockerHealth(c, at, now) }));
+    const running = cs.filter((c) => c.state === 'running').length;
+    const sick = rows.filter((r) => r.dh.g === 'bad').length;
+    const head = el('div', 'fhead');
+    if (stale && cs.length) head.append(el('span', null, 'last known'));
+    head.append(el('span', null, `${cs.length} container${cs.length === 1 ? '' : 's'}`), el('span', null, `${running} running`));
+    if (sick) head.append(el('span', 'ht-bad', `${sick} unhealthy`));
+    card.append(head);
+    const list2 = el('div', 'fctrs');
+    if (!cs.length) list2.append(el('div', 'empty', m.metrics_status ? `no containers: ${m.metrics_status}` : 'no containers reported yet'));
+    for (const { c, dh } of rows) {
+      const a = el('a', `fctr${dh.g === 'bad' ? ' bad' : ''}`);
+      a.href = `#${new URLSearchParams({ box: m.name, tab: 'containers', view: 'table', q: c.name })}`;
+      a.dataset.ctr = c.name;
+      a.setAttribute('aria-label', `${c.name} on ${m.name}: ${c.state}${c.health ? `, ${c.health}` : ''}. open it in the table`);
+      a.addEventListener('click', (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        choose({ box: m.name, cview: 'table', cq: c.name, ctr: `${m.name}\u0000${c.name}` });
+      });
+      const nm = el('span', 'fn', c.service || c.name);
+      if (c.service && c.service !== c.name) nm.append(el('span', 'dim', ` ${c.name}`));
+      const st = c.state === 'running'
+        ? el('span', `fst ht-${dh.g}`, dh.word)
+        : el('span', `fst ${c.state === 'exited' && c.exit_code === 0 ? 'dim' : `st-${c.state}`}`, c.state + (c.state === 'exited' && has(c.exit_code) ? ` (${c.exit_code})` : ''));
+      const meta = el('span', 'fmeta');
+      const bits = [];
+      if (c.tag) bits.push(el('span', 'mono', c.tag));
+      if (c.up_since && c.state === 'running') bits.push(`up ${human(secsSince(c.up_since, stale && has(at) ? at : now))}`);
+      if (c.restarts > 0) bits.push(el('span', 'note', `${c.restarts} restart${c.restarts > 1 ? 's' : ''}`));
+      if (has(c.cpu_pct)) bits.push(`cpu ${pct1(c.cpu_pct)}`);
+      if (has(c.mem_bytes)) bits.push(`mem ${tightBytes(c.mem_bytes)}${c.mem_limit ? ` / ${tightBytes(c.mem_limit)}` : ''}`);
+      bits.forEach((b, i) => meta.append(...(i ? [document.createTextNode(' · ')] : []), b instanceof Node ? b : el('span', null, b)));
+      a.append(healthDot('docker health', dh), nm, st, meta);
+      list2.append(a);
+    }
+    card.append(list2);
+    return card;
   }
 
   const SLOW_MS = { agent: 500, monitor: 1500 };
@@ -3045,7 +3169,7 @@
     renderSite(shown);
     renderPicker(shown);
     $back.hidden = shown === ALL;
-    $ranges.hidden = sel.tab === 'containers' && sel.cview === 'arch';
+    $ranges.hidden = sel.tab === 'containers' && sel.cview !== 'table';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
       $ranges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -3247,6 +3371,21 @@
     return true;
   }
 
+  async function loadMachines(force) {
+    if (!force && Date.now() - mc.at < MACHINES_EVERY) return false;
+    mc.at = Date.now();
+    try {
+      mc.data = normMachines(await getJson('/api/monitor/machines'));
+      mc.error = null;
+      problems.delete('machines');
+    } catch (e) {
+      mc.at = 0;
+      mc.error = `could not load the machines: ${e.message}`;
+      problems.set('machines', mc.error);
+    }
+    return true;
+  }
+
   async function loadTimings(force) {
     if (!force && tm.key === sel.range && Date.now() - tm.at < RANGES[sel.range].every) return false;
     tm.key = sel.range;
@@ -3290,6 +3429,7 @@
     if (sel.tab === 'host' && shown !== ALL) jobs.push(loadSeries(shown, force));
     if (sel.tab === 'containers') {
       if (sel.cview === 'arch') jobs.push(loadArch(shown, force), loadSpark(shown, false));
+      else if (sel.cview === 'machines') jobs.push(loadMachines(force));
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
     const v = views[sel.tab];
