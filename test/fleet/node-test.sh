@@ -27,7 +27,7 @@ done
 case " $* " in
   *" compose version "*) [ -z "${FAKE_NO_COMPOSE:-}" ] || exit 1; echo "Docker Compose version v2" ;;
   *" info "*) [ -z "${FAKE_NO_DAEMON:-}" ] || exit 1; echo 27 ;;
-  *" config --services "*) printf '%s\n' api chat events home relay agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
+  *" config --services "*) printf '%s\n' api chat events home relay dummy agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
   *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s-node9","State":"running","Health":"healthy"}\n' "$s" "$s"; done ;;
   *" logs "*) echo "log line from the fake" ;;
 esac
@@ -161,12 +161,47 @@ check "relay was stopped" grep -q 'stop -t 30 relay$' "$T/docker.log"
 is_eq "and compose falls back to the tunnel address for relay's ports when it isn't picked" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 10.66.0.9
 check "--check-ip has nothing to check without relay" node --check-ip
 unset SLOP_IP_CHECK_URL
+
+echo "== fake streams on a node"
+out="$(node --services api,chat,dummy 2>&1 || true)"
+check "dummy waits for a stream count" sh -c "printf '%s' \"\$1\" | grep -q -- 'set --dummy-streams first'" _ "$out"
+refuse "a stream count that isn't a number" node --dummy-streams many
+refuse "or too many" node --dummy-streams 99
+refuse "text that would break ffmpeg or the env file" node --dummy-text "it's \$HOME: 100%"
+refuse "a resolution it doesn't know" node --dummy-resolution 4k
+refuse "a group with a dash" node --dummy-group think-pad
+check "--dummy-streams, --dummy-text, --dummy-resolution and --dummy-group are saved" node --dummy-streams 5 --dummy-text "hello this is thinkpad" --dummy-resolution 1080P --dummy-group ThinkPad
+is_eq "count in node.env" "$(awk -F= '$1 == "DUMMY_STREAMS" { print $2 }' "$T/node/node.env")" 5
+is_eq "text in node.env" "$(awk -F= '$1 == "DUMMY_TEXT" { print $2 }' "$T/node/node.env")" "hello this is thinkpad"
+is_eq "resolution in node.env" "$(awk -F= '$1 == "DUMMY_RESOLUTION" { print $2 }' "$T/node/node.env")" 1080p
+is_eq "group in node.env" "$(awk -F= '$1 == "DUMMY_GROUP" { print $2 }' "$T/node/node.env")" thinkpad
+printf 'POSTGRES_PASSWORD=p\n' > "$T/node/secrets/chat.env"
+out="$(node --services api,dummy 2>&1 || true)"
+check "dummy needs api and chat on the same machine" sh -c "printf '%s' \"\$1\" | grep -q 'pick api and chat too'" _ "$out"
+out="$(node --services api,chat,dummy 2>&1 || true)"
+check "and the hub's DUMMY_PASSWORD" sh -c "printf '%s' \"\$1\" | grep -q 'no DUMMY_PASSWORD'" _ "$out"
+printf 'POSTGRES_PASSWORD=p\nDUMMY_PASSWORD=dpw\n' > "$T/node/secrets/api.env"
+: > "$T/docker.log"
+check "a trusted node starts api, chat and dummy" node --services api,chat,dummy
+check "dummy comes up with the rest" grep -q 'up -d --no-deps --no-build agent agent-docker api chat ctl-docker dummy node-ctl$' "$T/docker.log"
+is_eq "compose gets the count" "$(awk -F= '$1 == "NODE_DUMMY_STREAMS" { print $2 }' "$T/env")" 5
+is_eq "the text" "$(awk -F= '$1 == "NODE_DUMMY_TEXT" { print $2 }' "$T/env")" "hello this is thinkpad"
+is_eq "the resolution" "$(awk -F= '$1 == "NODE_DUMMY_RESOLUTION" { print $2 }' "$T/env")" 1080p
+is_eq "the group" "$(awk -F= '$1 == "NODE_DUMMY_GROUP" { print $2 }' "$T/env")" thinkpad
+is_eq "and the dummy password from api's secrets" "$(awk -F= '$1 == "DUMMY_PASSWORD" { print $2 }' "$T/env")" dpw
+out="$(node --status)"
+check "status says what the dummies run" sh -c "printf '%s' \"\$1\" | grep -q 'dummy: 5 stream(s) dummy-thinkpad-\\*  1080p  hello this is thinkpad'" _ "$out"
+check "--dummy-group '' goes back to node<octet>" node --dummy-group ''
+check "which names them after the tunnel address" sh -c "python3 -B '$ROOT/scripts/fleet/node.py' --status | grep -q 'dummy-node9-'"
+: > "$T/docker.log"
+check "dropping dummy keeps api and chat" node --services api,chat
+check "dummy was stopped" grep -q 'stop -t 30 dummy$' "$T/docker.log"
 node --services agent >/dev/null 2>&1 || true
 cp "$T/pair.untrusted" "$T/node/pair.env"
 
 echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
-  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\nRELAY_PUBLIC_IP=35.146.62.110\nRELAY_BIND_IP=192.168.1.50\n' > "$T/compose.env"
+  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\nRELAY_PUBLIC_IP=35.146.62.110\nRELAY_BIND_IP=192.168.1.50\nNODE_DUMMY_STREAMS=5\nNODE_DUMMY_TEXT=hello this is thinkpad\nNODE_DUMMY_RESOLUTION=1080p\nNODE_DUMMY_GROUP=thinkpad\n' > "$T/compose.env"
   "$REAL_DOCKER" compose -p stream --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
   check "api finds s3 on the hub: the api waits for the bucket before it listens, and s3 is the hub's container" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -196,6 +231,15 @@ ports = sorted((p.get("host_ip"), int(p["published"]), p.get("protocol")) for p 
 want = [("10.66.0.9", 8889, "tcp"), ("10.66.0.9", 9300, "tcp"), ("192.168.1.50", 8189, "udp")]
 ok = ports == want and r["environment"]["API_URL"] == "http://api:4000" and r["environment"]["PUBLIC_IP"] == "35.146.62.110" and r["container_name"] == "relay-node9" and not r.get("profiles")
 print(ports, r["environment"])
+sys.exit(0 if ok else 1)
+PY2
+  check "dummy: named for the node, publishes to the hub's video over the tunnel, the node's own api and chat, no hub dependencies" python3 -B - "$T/config.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+d = svc["dummy"]
+e = d["environment"]
+ok = d["container_name"] == "dummy-node9" and e["MACHINE_NAME"] == "node9" and e["VIDEO_WS_URL"] == "ws://10.66.0.1:7880/ws" and e["API_URL"] == "http://api:4000" and e["CHAT_WS_URL"] == "ws://chat:4100" and e["DUMMY_STREAMS"] == "5" and e["DUMMY_TEXT"] == "hello this is thinkpad" and e["DUMMY_RESOLUTION"] == "1080p" and e["DUMMY_GROUP"] == "thinkpad" and not d.get("depends_on") and not d.get("ports")
+print(e)
 sys.exit(0 if ok else 1)
 PY2
   check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"

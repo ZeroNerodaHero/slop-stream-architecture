@@ -197,8 +197,30 @@ n.trusted = n.replica = True
 n.pair = {"NODE_IP": "10.66.0.3"}
 n.state = {}
 everything = {"frontend", "video", "voice", "relay", "dummy", "api", "chat"}
-refused = [s for s in ["frontend", "video", "voice", "dummy"] if not n.blocked(s, True, everything)]
+refused = [s for s in ["frontend", "video", "voice"] if not n.blocked(s, True, everything)]
 sys.exit(1 if refused or n.blocked("api", True, everything) or n.blocked("chat", True, everything) else 0)
+PY
+check "node.py runs the fake streams only on a trusted node that set a count, and they publish no ports" python3 - "$ROOT/scripts/fleet" "$ROOT/fleet/node.yml" <<'PY'
+import sys, yaml
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import node
+for tag in ("!override", "!reset"):
+    yaml.SafeLoader.add_constructor(tag, lambda loader, n: loader.construct_sequence(n) if isinstance(n, yaml.SequenceNode) else None)
+d = yaml.safe_load(open(sys.argv[2]))["services"]["dummy"]
+n = node.Node.__new__(node.Node)
+n.trusted = n.replica = True
+n.pair = {"NODE_IP": "10.66.0.3"}
+everything = {"dummy", "api", "chat"}
+n.state = {}
+unset = n.blocked("dummy", False, everything)
+n.state = {"DUMMY_STREAMS": "0"}
+zero = n.blocked("dummy", False, everything)
+n.state = {"DUMMY_STREAMS": "5"}
+good = n.blocked("dummy", False, everything)
+n.trusted = False
+untrusted = n.blocked("dummy", False, everything)
+sys.exit(0 if unset and zero and good is None and untrusted and not d.get("ports") and d["environment"]["VIDEO_WS_URL"] == "ws://${HUB_IP:?}:7880/ws" else 1)
 PY
 check "node.py runs relay only on a trusted node with a public ip and a lan bind address that aren't the tunnel's (F18)" python3 - "$ROOT/scripts/fleet" <<'PY'
 import sys
