@@ -74,7 +74,7 @@
   button.name { background: none; border: 0; padding: 0; }
   button.name:hover { color: var(--blue); }
   .pill { padding: 1px 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: rgb(15 17 21); }
-  .pill.up, .pill.ok { background: var(--up); } .pill.down, .pill.bad { background: var(--down); } .pill.unknown, .pill.done, .pill.outside, .pill.none { background: var(--t3); } .pill.warn { background: var(--warn); }
+  .pill.up, .pill.ok { background: var(--up); } .pill.down, .pill.bad { background: var(--down); } .pill.unknown, .pill.off, .pill.done, .pill.outside, .pill.none { background: var(--t3); } .pill.warn { background: var(--warn); }
   .bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin: 10px 0 4px; }
   .bar i { display: block; height: 8px; background: var(--bg3); }
   .bar i.ok { background: var(--up); } .bar i.some { background: var(--warn); } .bar i.bad { background: var(--down); }
@@ -232,7 +232,7 @@
   .dr-body .tile canvas { flex: none; height: 110px; }
   .dr-body .tile.wide canvas { height: 180px; }
   .flist { max-height: 260px; overflow: auto; margin-top: 4px; font-size: 12px; }
-  .frow { display: grid; grid-template-columns: max-content 52px minmax(0, 1fr) max-content; gap: 10px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--stroke); }
+  .frow { display: grid; grid-template-columns: max-content max-content 52px minmax(0, 1fr) max-content; gap: 10px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--stroke); }
   .frow .fmsg { overflow-wrap: anywhere; user-select: text; }
   .frow .fms { text-align: right; }
   .fbar { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--t3); }
@@ -962,6 +962,7 @@
     if (has(t.latency_ms)) top.append(el('span', 'dim mono', `${t.latency_ms} ms`));
     if (t.status === 'up' && t.failures > 0) top.append(el('span', 'note', `${t.failures} missed check${t.failures > 1 ? 's' : ''}: ${t.reason || ''}`));
     if (t.status === 'down' && t.reason) top.append(el('span', 'no', t.reason));
+    if (t.status === 'off') top.append(el('span', 'muted', 'switched off on purpose, not checked'));
     if (t.status === 'down') top.append(el('span', 'muted', `last seen ${agoWord(agoSecs(now, t.last_ok))}`));
     card.append(top);
     const own = state.probes.find((p) => p.name === t.name);
@@ -1015,7 +1016,7 @@
       const ul = el('ul');
       for (const e of overview ? t.events.slice(0, 6) : t.events) {
         const li = el('li', `ev-${e.kind}`);
-        li.append(el('span', 'when mono', clock(e.at)), el('span', null, e.text));
+        li.append(el('span', 'when mono', clock(e.at)), el('span', 'when mono', e.machine || t.name), el('span', null, e.text));
         ul.append(li);
       }
       card.append(ul);
@@ -1029,11 +1030,11 @@
       for (const r of overview ? t.errors.slice(0, 6) : t.errors) {
         const tr = el('tr', 'err');
         const where = r.page + (r.stream ? ` [${r.stream}${r.phase ? ' · ' + r.phase : ''}]` : '');
-        tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
+        tr.append(el('td', 'mono dim', clock(r.at)), el('td', 'mono', r.machine || r.env || t.name), el('td', 'mono', r.kind), el('td', 'mono', where), el('td', null, r.message));
         const detail = el('tr');
         detail.hidden = true;
         const td = el('td');
-        td.colSpan = 4;
+        td.colSpan = 5;
         const lines = [r.build && `build ${r.build}`, r.env && `env ${r.env}`, r.me && `login ${r.me}`, r.ip && `ip ${r.ip}`, r.ua && `ua ${r.ua}`, r.stack, r.extra && JSON.stringify(r.extra, null, 2)];
         td.append(el('pre', 'mono', lines.filter(Boolean).join('\n')));
         detail.append(td);
@@ -2453,8 +2454,9 @@
       const msg = typeof f.msg === 'string' ? f.msg : '';
       const key = `${code}\u0000${normMsg(msg)}`;
       let g = by.get(key);
-      if (!g) { g = { key, code, msgs: new Set(), occ: [], n: 0, first: null, last: null }; by.set(key, g); }
+      if (!g) { g = { key, code, msgs: new Set(), machines: new Set(), occ: [], n: 0, first: null, last: null }; by.set(key, g); }
       g.n += 1;
+      if (f.machine) g.machines.add(f.machine);
       g.msgs.add(msg);
       g.occ.push(f);
       if (has(f.at)) { g.first = g.first === null ? f.at : Math.min(g.first, f.at); g.last = g.last === null ? f.at : Math.max(g.last, f.at); }
@@ -2462,10 +2464,11 @@
     return [...by.values()].map((g) => {
       const lat = g.occ.map((f) => f.ms).filter(has).sort((a, b) => a - b);
       const newest = g.occ.reduce((a, f) => (has(f.at) && (!has(a.at) || f.at > a.at) ? f : a), g.occ[0]);
-      return { ...g, label: g.msgs.size === 1 ? [...g.msgs][0] : normMsg(newest.msg), min: lat.length ? lat[0] : null, max: lat.length ? lat[lat.length - 1] : null, p50: lat.length ? lat[Math.floor((lat.length - 1) / 2)] : null, four: g.code.startsWith('4') };
+      return { ...g, machine: [...g.machines].sort().join(', '), label: g.msgs.size === 1 ? [...g.msgs][0] : normMsg(newest.msg), min: lat.length ? lat[0] : null, max: lat.length ? lat[lat.length - 1] : null, p50: lat.length ? lat[Math.floor((lat.length - 1) / 2)] : null, four: g.code.startsWith('4') };
     });
   }
   const ERR_COLS = [
+    { id: 'machine', label: 'machine', get: (g) => g.machine },
     { id: 'msg', label: 'message', get: (g) => g.label },
     { id: 'code', label: 'status', get: (g) => g.code },
     { id: 'n', label: 'count', num: true, get: (g) => g.n },
@@ -2521,7 +2524,7 @@
         n.append(badge);
         const lat = el('td', 'num mono dim', latRange(g));
         lat.title = `p50 ${ms(g.p50)} · min ${ms(g.min)} · max ${ms(g.max)}`;
-        tr.append(msg, el('td', `mono ${g.four ? 'note' : 'no'}`, g.code || '—'), n,
+        tr.append(el('td', 'mono', g.machine || '—'), msg, el('td', `mono ${g.four ? 'note' : 'no'}`, g.code || '—'), n,
           seenCell(g.last), seenCell(g.first), lat);
         const toggle = () => { if (open) errOpen.delete(id); else errOpen.add(id); redraw(); };
         tr.addEventListener('click', (e) => { if (!window.getSelection().toString()) toggle(); else e.preventDefault(); });
@@ -2588,6 +2591,7 @@
         row.setAttribute('role', 'listitem');
         row.append(
           el('span', 'mono dim', has(f.at) ? faultTime(f.at) : '—'),
+          el('span', 'mono', f.machine || F.machine || '—'),
           el('span', `mono ${code.startsWith('4') ? 'note' : 'no'}`, code || '—'),
           el('span', 'fmsg', typeof f.msg === 'string' && f.msg ? f.msg : '—'),
           el('span', 'fms mono dim', has(f.ms) ? ms(f.ms) : '—'));

@@ -33,21 +33,67 @@ const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
 const KEEP_ERRORS: usize = 100;
 const ERRORS_PULL: usize = 50;
+pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
 const TIERS: [(&str, i64, usize); 3] = [("1h", 15, 240), ("24h", 120, 720), ("7d", 900, 672)];
 const HOST_SERIES: [&str; 12] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io"];
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Target {
     name: String,
     url: String,
     token: Option<String>,
+    #[serde(default)]
+    off: bool,
+    #[serde(default)]
+    fleet: bool,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("token", &self.token.as_ref().map(|_| "<set>"))
+            .field("off", &self.off)
+            .field("fleet", &self.fleet)
+            .finish()
+    }
+}
+
+const FLEET_EVERY: Duration = Duration::from_secs(30);
+const FLEET_FILE: &str = "fleet-targets.json";
+const FLEET_NET: &str = "10.66.0.0/16";
+const FLEET_AGENT_PORT: u16 = 4300;
+const FLEET_DROP_AFTER: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Net {
+    base: u32,
+    mask: u32,
+}
+
+impl Net {
+    fn parse(s: &str) -> Option<Net> {
+        let (addr, bits) = s.trim().split_once('/')?;
+        let ip: std::net::Ipv4Addr = addr.parse().ok()?;
+        let bits: u32 = bits.parse().ok().filter(|b| *b <= 32)?;
+        let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+        Some(Net { base: u32::from(ip) & mask, mask })
+    }
+
+    fn contains(&self, ip: std::net::Ipv4Addr) -> bool {
+        u32::from(ip) & self.mask == self.base
+    }
 }
 
 struct Config {
     targets: Vec<Target>,
+    targets_url: Option<String>,
+    targets_token: Option<String>,
+    fleet_net: Net,
     probes: Vec<Target>,
     webhook: Option<String>,
     check_every: Duration,
@@ -62,11 +108,13 @@ struct Config {
 #[derive(Clone)]
 struct App {
     cfg: Arc<Config>,
+    targets: Arc<std::sync::RwLock<Arc<Vec<Target>>>>,
     store: Arc<Mutex<Store>>,
     metrics: Arc<Mutex<HashMap<String, History>>>,
     faults: Arc<Mutex<crate::fault_log::Log>>,
     started: Instant,
     boxes: reqwest::Client,
+    fleet_http: reqwest::Client,
     reach: reqwest::Client,
     hooks: reqwest::Client,
     gate: Arc<Gate>,
@@ -86,6 +134,7 @@ enum Status {
     Unknown,
     Up,
     Down,
+    Off,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -635,8 +684,314 @@ fn reconcile(stored: Store, targets: &[Target], probes: &[Target]) -> Store {
     Store { targets: out, probes: line_up("PROBES", stored.probes, probes) }
 }
 
-fn box_names(cfg: &Config) -> Vec<String> {
-    let mut names: Vec<String> = cfg.targets.iter().map(|t| t.name.clone()).collect();
+impl App {
+    fn client(&self, t: &Target) -> reqwest::Client {
+        if t.fleet { self.fleet_http.clone() } else { self.boxes.clone() }
+    }
+
+    fn targets(&self) -> Arc<Vec<Target>> {
+        self.targets.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+fn mark_off(states: &mut [TargetState], targets: &[Target], now: DateTime<Utc>) {
+    for s in states.iter_mut() {
+        let off = targets.iter().any(|t| t.name == s.name && t.off);
+        if off && s.status != Status::Off {
+            s.status = Status::Off;
+            s.since = Some(now);
+            s.failures = 0;
+            s.failing_since = None;
+            push_event(s, now, "off", format!("{} switched off on purpose", s.name));
+        } else if !off && s.status == Status::Off {
+            s.status = Status::Unknown;
+            s.since = Some(now);
+            push_event(s, now, "on", format!("{} switched back on", s.name));
+        }
+    }
+}
+
+fn fleet_url(raw: &str, net: &Net) -> Result<String, &'static str> {
+    let u = url::Url::parse(raw).map_err(|_| "not a url")?;
+    if u.scheme() != "http" {
+        return Err("not http");
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("has a login in it");
+    }
+    if u.query().is_some() || u.fragment().is_some() {
+        return Err("has a query");
+    }
+    if !matches!(u.path(), "" | "/") {
+        return Err("has a path");
+    }
+    let Some(url::Host::Ipv4(ip)) = u.host() else { return Err("not an ipv4 address") };
+    if !net.contains(ip) {
+        return Err("outside STATS_FLEET_NET");
+    }
+    if u.port() != Some(FLEET_AGENT_PORT) {
+        return Err("not the agent port 4300");
+    }
+    Ok(format!("http://{ip}:{FLEET_AGENT_PORT}"))
+}
+
+fn fleet_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[derive(Debug, PartialEq)]
+struct FleetRow {
+    target: Target,
+    state: String,
+}
+
+#[derive(Default)]
+struct FleetTracker {
+    current: Vec<Target>,
+    missing: HashMap<String, u32>,
+    seen_online: HashSet<String>,
+    warned: HashSet<String>,
+}
+
+impl FleetTracker {
+    fn warn_once(&mut self, key: String, msg: impl FnOnce() -> String) {
+        if self.warned.insert(key) {
+            log::warn!("{}", msg());
+        }
+    }
+
+    fn rows(&mut self, body: &[u8], net: &Net) -> Result<Vec<FleetRow>, String> {
+        #[derive(Deserialize)]
+        struct Row {
+            name: String,
+            url: String,
+            token: Option<String>,
+            #[serde(default)]
+            state: String,
+        }
+        let rows: Vec<Row> = serde_json::from_slice(body).map_err(|e| format!("bad json: {e}"))?;
+        let mut out: Vec<FleetRow> = Vec::new();
+        for r in rows {
+            if !fleet_name_ok(&r.name) {
+                self.warn_once(format!("name\u{1f}{}", r.name), || format!("STATS_TARGETS_URL: skipping a machine with a bad name {:?}", r.name));
+                continue;
+            }
+            let url = match fleet_url(&r.url, net) {
+                Ok(u) => u,
+                Err(why) => {
+                    self.warn_once(format!("url\u{1f}{}", r.name), || format!("STATS_TARGETS_URL: skipping {}: its url {why}", r.name));
+                    continue;
+                }
+            };
+            if out.iter().any(|o| o.target.name == r.name) {
+                continue;
+            }
+            if out.len() >= MAX_FLEET_TARGETS {
+                self.warn_once(format!("cap\u{1f}{}", r.name), || format!("STATS_TARGETS_URL: skipping {}: past the {MAX_FLEET_TARGETS}-machine cap", r.name));
+                continue;
+            }
+            out.push(FleetRow { target: Target { name: r.name, url, token: r.token.filter(|t| !t.is_empty()), off: false, fleet: true }, state: r.state });
+        }
+        Ok(out)
+    }
+
+    fn seed(&mut self, saved: Vec<Target>, net: &Net) {
+        self.current = saved
+            .into_iter()
+            .filter(|t| fleet_name_ok(&t.name) && fleet_url(&t.url, net).is_ok())
+            .take(MAX_FLEET_TARGETS)
+            .map(|t| Target { fleet: true, ..t })
+            .collect();
+    }
+
+    fn update(&mut self, rows: Vec<FleetRow>) -> Vec<Target> {
+        let known: HashSet<String> = self.current.iter().map(|t| t.name.clone()).collect();
+        let mut kept = Vec::new();
+        for old in std::mem::take(&mut self.current) {
+            if rows.iter().any(|r| r.target.name == old.name) {
+                continue;
+            }
+            let n = self.missing.entry(old.name.clone()).or_insert(0);
+            *n += 1;
+            if *n < FLEET_DROP_AFTER {
+                kept.push(old);
+            } else {
+                log::info!("{}: missing from STATS_TARGETS_URL {FLEET_DROP_AFTER} times in a row, its history goes", old.name);
+                self.missing.remove(&old.name);
+                self.seen_online.remove(&old.name);
+            }
+        }
+        let mut room = MAX_FLEET_TARGETS.saturating_sub(kept.len());
+        let mut new_room = room.saturating_sub(rows.iter().filter(|r| known.contains(&r.target.name)).count());
+        let mut out = Vec::with_capacity(MAX_FLEET_TARGETS);
+        for r in rows {
+            let is_new = !known.contains(&r.target.name);
+            if room == 0 || (is_new && new_room == 0) {
+                self.warn_once(format!("cap\u{1f}{}", r.target.name), || format!("STATS_TARGETS_URL: {} waits, {MAX_FLEET_TARGETS} machines are already watched", r.target.name));
+                continue;
+            }
+            room -= 1;
+            if is_new {
+                new_room -= 1;
+            }
+            let mut t = r.target;
+            if r.state == "online" {
+                self.seen_online.insert(t.name.clone());
+            }
+            t.off = r.state == "offline-expected" || (r.state == "unknown" && !self.seen_online.contains(&t.name));
+            self.missing.remove(&t.name);
+            out.push(t);
+        }
+        out.extend(kept);
+        self.current = out.clone();
+        out
+    }
+
+    fn with_static(&mut self, fixed: &[Target], fleet: &[Target]) -> Vec<Target> {
+        let mut out = fixed.to_vec();
+        for t in fleet {
+            if out.iter().any(|o| o.name == t.name) {
+                self.warn_once(format!("clash\u{1f}{}", t.name), || format!("STATS_TARGETS_URL: {} is also in STATS_TARGETS, the static one wins", t.name));
+            } else {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+}
+
+fn fleet_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()
+}
+
+async fn fetch_fleet(client: &reqwest::Client, url: &str, token: &str) -> Result<Vec<u8>, String> {
+    let r = client.get(url).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("{} answered {}", url, r.status().as_u16()));
+    }
+    Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
+}
+
+async fn write_private(path: &Path, bytes: Vec<u8>) -> std::io::Result<()> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+async fn save_fleet(dir: &Path, fleet: &[Target]) {
+    let path = dir.join(FLEET_FILE);
+    if let Err(e) = write_private(&path, serde_json::to_vec(fleet).unwrap_or_default()).await {
+        log::error!("could not write {}: {e}", path.display());
+    }
+}
+
+async fn first_fleet(cfg: &Config, client: &reqwest::Client, tracker: &mut FleetTracker) -> Vec<Target> {
+    let (Some(url), Some(token)) = (&cfg.targets_url, &cfg.targets_token) else { return vec![] };
+    let saved: Vec<Target> = tokio::fs::read(cfg.data_dir.join(FLEET_FILE)).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    tracker.seed(saved, &cfg.fleet_net);
+    let rows = match fetch_fleet(client, url, token).await {
+        Ok(body) => tracker.rows(&body, &cfg.fleet_net),
+        Err(e) => Err(e),
+    };
+    match rows {
+        Ok(rows) => {
+            let fleet = tracker.update(rows);
+            save_fleet(&cfg.data_dir, &fleet).await;
+            fleet
+        }
+        Err(e) => {
+            log::warn!("STATS_TARGETS_URL: {e}. using the last list it gave");
+            tracker.current.clone()
+        }
+    }
+}
+
+fn fleet_source(url: Option<String>, token: Option<String>, ops: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(url) = url else { return (None, None) };
+    match token {
+        None => {
+            log::error!("STATS_TARGETS_URL is set but STATS_TARGETS_TOKEN (TARGETS_TOKEN here) is empty: not watching paired machines");
+            (None, None)
+        }
+        Some(t) if Some(t.as_str()) == ops => {
+            log::error!("STATS_TARGETS_TOKEN is the same as OPS_TOKEN: give it its own token. not watching paired machines until then");
+            (None, None)
+        }
+        Some(t) => (Some(url), Some(t)),
+    }
+}
+
+fn keep_metrics(m: &mut HashMap<String, History>, names: &[String]) {
+    m.retain(|name, _| names.contains(name));
+    for name in names {
+        m.entry(name.clone()).or_default();
+    }
+}
+
+async fn fleet_loop(app: App, mut tracker: FleetTracker) {
+    let (Some(url), Some(token)) = (app.cfg.targets_url.clone(), app.cfg.targets_token.clone()) else { return };
+    let mut failing = false;
+    let mut tick = tokio::time::interval(FLEET_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let rows = match fetch_fleet(&app.fleet_http, &url, &token).await {
+            Ok(body) => tracker.rows(&body, &app.cfg.fleet_net),
+            Err(e) => Err(e),
+        };
+        let rows = match rows {
+            Ok(r) => {
+                if failing {
+                    log::info!("STATS_TARGETS_URL answers again");
+                }
+                failing = false;
+                r
+            }
+            Err(e) => {
+                if !failing {
+                    log::warn!("STATS_TARGETS_URL: {e}. keeping the last list");
+                }
+                failing = true;
+                continue;
+            }
+        };
+        let fleet = tracker.update(rows);
+        let want = tracker.with_static(&app.cfg.targets, &fleet);
+        if *app.targets() == want {
+            continue;
+        }
+        save_fleet(&app.cfg.data_dir, &fleet).await;
+        let now = Utc::now();
+        let names = box_names(&want, &app.cfg);
+        {
+            let mut store = app.store.lock().await;
+            let stored = std::mem::take(&mut *store);
+            *store = reconcile(stored, &want, &app.cfg.probes);
+            mark_off(&mut store.targets, &want, now);
+            *app.targets.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(want);
+            if let Err(e) = save(&store, &app.cfg.data_dir).await {
+                log::error!("could not write {}: {e}", app.cfg.data_dir.join(STORE_FILE).display());
+            }
+        }
+        keep_metrics(&mut *app.metrics.lock().await, &names);
+        app.faults.lock().await.keep_boxes(&names, now.timestamp_millis());
+    }
+}
+
+fn box_names(targets: &[Target], cfg: &Config) -> Vec<String> {
+    let mut names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
     for p in &cfg.probes {
         if !names.contains(&p.name) {
             names.push(p.name.clone());
@@ -651,16 +1006,17 @@ async fn check_loop(app: App) {
     loop {
         tick.tick().await;
         let now = Utc::now();
-        let paths: Vec<Option<String>> = app.store.lock().await.targets.iter().map(|t| t.health_path.clone()).collect();
+        let targets = app.targets();
+        let paths: HashMap<String, Option<String>> = app.store.lock().await.targets.iter().map(|t| (t.name.clone(), t.health_path.clone())).collect();
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate() {
-            let (client, url, first) = (app.boxes.clone(), t.url.clone(), paths.get(i).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
+        for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
+            let (client, url, first) = (app.client(t), t.url.clone(), paths.get(&t.name).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
             set.spawn(async move {
                 let (p, path) = probe(&client, &url, &first).await;
                 (i, p, Some(path))
             });
         }
-        let probes = app.cfg.targets.len();
+        let probes = targets.len();
         for (i, t) in app.cfg.probes.iter().enumerate() {
             let (client, url) = (app.reach.clone(), t.url.clone());
             set.spawn(async move { (probes + i, reach(&client, &url).await, None) });
@@ -676,7 +1032,10 @@ async fn check_loop(app: App) {
                     alerts.extend(apply_as(&mut store.probes[i - probes], &format!("{} probe", t.name), p, now, app.cfg.down_after));
                     continue;
                 }
-                let t = &mut store.targets[i];
+                let Some(t) = store.targets.iter_mut().find(|s| s.name == targets[i].name) else { continue };
+                if t.status == Status::Off {
+                    continue;
+                }
                 if p.ok {
                     t.health_path = path.map(str::to_owned);
                 }
@@ -691,10 +1050,11 @@ async fn check_loop(app: App) {
             let mut log = app.faults.lock().await;
             let now_ms = now.timestamp_millis();
             for (name, row, why, ms) in reached {
+                let Some(h) = m.get_mut(&name) else { continue };
                 if let Some(why) = why {
                     log.merge(&name, &row.key(), &[timings::Fault { at: now_ms, code: "down".into(), msg: why, ms: ms as f64 }], now_ms);
                 }
-                m.entry(name).or_default().timings.add(now.timestamp(), &[row]);
+                h.timings.add(now.timestamp(), &[row]);
             }
         }
         for text in alerts {
@@ -710,14 +1070,14 @@ async fn errors_loop(app: App) {
     loop {
         tick.tick().await;
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate().filter(|(_, t)| t.token.is_some()) {
-            let (client, t) = (app.boxes.clone(), t.clone());
-            set.spawn(async move { (i, pull_errors(&client, &t).await) });
+        for t in app.targets().iter().filter(|t| t.token.is_some() && !t.off) {
+            let (client, t) = (app.client(t), t.clone());
+            set.spawn(async move { (t.name.clone(), pull_errors(&client, &t).await) });
         }
         let now = Utc::now();
         let mut store = app.store.lock().await;
-        while let Some(Ok((i, result))) = set.join_next().await {
-            let t = &mut store.targets[i];
+        while let Some(Ok((name, result))) = set.join_next().await {
+            let Some(t) = store.targets.iter_mut().find(|s| s.name == name) else { continue };
             t.errors_at = Some(now);
             match result {
                 Ok(rows) => {
@@ -736,13 +1096,14 @@ async fn metrics_loop(app: App) {
     let mut saved = Instant::now();
     loop {
         tick.tick().await;
+        let targets = app.targets();
         let since: Vec<Option<DateTime<Utc>>> = {
             let m = app.metrics.lock().await;
-            app.cfg.targets.iter().map(|t| m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|s| s.at)).collect()
+            targets.iter().map(|t| m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|s| s.at)).collect()
         };
         let mut set = JoinSet::new();
-        for (i, t) in app.cfg.targets.iter().enumerate() {
-            let (client, t, since) = (app.boxes.clone(), t.clone(), since[i]);
+        for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
+            let (client, t, since) = (app.client(t), t.clone(), since[i]);
             set.spawn(async move { (t.name.clone(), pull_metrics(&client, &t, since).await) });
         }
         let mut results = vec![];
@@ -755,8 +1116,8 @@ async fn metrics_loop(app: App) {
         {
             let mut m = app.metrics.lock().await;
             for (name, result) in results {
-                let has_token = app.cfg.targets.iter().any(|t| t.name == name && t.token.is_some());
-                let h = m.entry(name.clone()).or_default();
+                let has_token = targets.iter().any(|t| t.name == name && t.token.is_some());
+                let Some(h) = m.get_mut(&name) else { continue };
                 h.checked_at = Some(now);
                 if has_token {
                     if let Some(change) = agent_check(h, &name, result.as_ref().map(|_| ()).map_err(String::as_str), app.cfg.down_after) {
@@ -824,9 +1185,9 @@ fn fault_rows(v: &Value) -> Vec<timings::Fault> {
 async fn capture_faults(app: &App, wanted: Vec<(String, Vec<(String, u64)>)>) {
     let mut set = JoinSet::new();
     for (name, lines) in wanted {
-        let Some(t) = app.cfg.targets.iter().find(|t| t.name == name && t.token.is_some()) else { continue };
+        let Some(t) = app.targets().iter().find(|t| t.name == name && t.token.is_some()).cloned() else { continue };
         for (key, _) in lines {
-            let (client, t, name) = (app.boxes.clone(), t.clone(), name.clone());
+            let (client, t, name) = (app.client(&t), t.clone(), name.clone());
             set.spawn(async move {
                 let got = pull_faults(&client, &t, &key).await;
                 (name, key, got)
@@ -880,7 +1241,7 @@ async fn icon_large() -> impl IntoResponse {
 }
 
 async fn monitor_health(State(app): State<App>) -> Json<Value> {
-    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.cfg.targets.len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
+    Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
 }
 
 async fn state(State(app): State<App>) -> Json<Value> {
@@ -981,7 +1342,7 @@ async fn architecture(State(app): State<App>, Query(q): Query<TargetQuery>) -> R
         (polled(&app, &store, &q.target), probed(&store))
     };
     let m = app.metrics.lock().await;
-    let Some(h) = m.get(&q.target).filter(|_| app.cfg.targets.iter().any(|t| t.name == q.target)) else {
+    let Some(h) = m.get(&q.target).filter(|_| app.targets().iter().any(|t| t.name == q.target)) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     };
     let mut out = match &h.latest {
@@ -1022,7 +1383,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
     let mut totals = vec![];
     let mut all = timings::Totals::default();
     let mut dropped = serde_json::Map::new();
-    for name in box_names(&app.cfg).iter().filter(|n| q.target.as_ref().is_none_or(|want| want == *n)) {
+    for name in box_names(&app.targets(), &app.cfg).iter().filter(|n| q.target.as_ref().is_none_or(|want| want == *n)) {
         if let Some(h) = m.get(name) {
             let (r, kinds) = h.timings.table(tier, now, name);
             rows.extend(r);
@@ -1038,7 +1399,7 @@ async fn timing_table(State(app): State<App>, Query(q): Query<TimingQuery>) -> R
         "range": range,
         "bucket_secs": timings::TIERS[tier].1,
         "now": Utc::now(),
-        "targets": app.cfg.targets.iter().map(|t| &t.name).collect::<Vec<_>>(),
+        "targets": app.targets().iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
         "dropped": dropped,
         "rows": rows,
         "totals": totals,
@@ -1083,7 +1444,7 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     let (Some(name), Some(key)) = (q.target.as_ref(), q.key.as_ref()) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "target and key" }))).into_response();
     };
-    let target = app.cfg.targets.iter().find(|t| t.name == *name);
+    let target = app.targets().iter().find(|t| t.name == *name).cloned();
     if target.is_none() && !app.cfg.probes.iter().any(|p| p.name == *name) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such box" }))).into_response();
     }
@@ -1093,7 +1454,7 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     };
     let (_, width, count) = timings::TIERS[tier];
     let live = match target {
-        Some(t) if !key.starts_with("monitor\u{1f}") => pull_faults(&app.boxes, t, key).await,
+        Some(t) if !key.starts_with("monitor\u{1f}") => pull_faults(&app.client(&t), &t, key).await,
         _ => Ok(json!({ "rows": [] })),
     };
     let now = Utc::now().timestamp_millis();
@@ -1103,6 +1464,8 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     }
     let mut out = log.answer(name, key, now - width * count as i64 * 1000);
     drop(log);
+    let machine = live.as_ref().ok().and_then(|v| v.get("machine")).and_then(Value::as_str).map(|m| crate::machine::clean(Some(m))).unwrap_or_else(|| name.clone());
+    tag_machine(&mut out, &machine);
     match live {
         Ok(v) => out["started"] = v.get("started").cloned().unwrap_or(Value::Null),
         Err(e) if out["kept"].as_u64().unwrap_or(0) > 0 || out["since"].is_number() => out["live_error"] = json!(e),
@@ -1112,6 +1475,26 @@ async fn timing_faults(State(app): State<App>, Query(q): Query<TimingQuery>) -> 
     out["key"] = json!(key);
     out["range"] = json!(range);
     Json(out).into_response()
+}
+
+fn with_machine(row: &Value, fallback: &str) -> Value {
+    let mut r = row.clone();
+    if r.is_object() && r.get("machine").and_then(Value::as_str).is_none_or(str::is_empty) {
+        let from = r.get("env").and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or(fallback).to_owned();
+        r["machine"] = json!(from);
+    }
+    r
+}
+
+fn tag_machine(out: &mut Value, machine: &str) {
+    out["machine"] = json!(machine);
+    if let Some(rows) = out.get_mut("rows").and_then(Value::as_array_mut) {
+        for r in rows.iter_mut().filter(|r| r.is_object()) {
+            if r.get("machine").and_then(Value::as_str).is_none_or(str::is_empty) {
+                r["machine"] = json!(machine);
+            }
+        }
+    }
 }
 
 fn view(t: &TargetState) -> Value {
@@ -1131,8 +1514,8 @@ fn view(t: &TargetState) -> Value {
         "uptime_24h": uptime(&t.hours, 24),
         "uptime_7d": uptime(&t.hours, KEEP_HOURS),
         "hours": t.hours.iter().rev().take(24).collect::<Vec<_>>(),
-        "events": t.events.iter().rev().take(30).collect::<Vec<_>>(),
-        "errors": t.errors.iter().take(ERRORS_PULL).collect::<Vec<_>>(),
+        "events": t.events.iter().rev().take(30).map(|e| json!({ "at": e.at, "kind": e.kind, "text": e.text, "machine": t.name })).collect::<Vec<_>>(),
+        "errors": t.errors.iter().take(ERRORS_PULL).map(|r| with_machine(r, &t.name)).collect::<Vec<_>>(),
         "errors_status": t.errors_status,
         "errors_at": t.errors_at,
     })
@@ -1203,12 +1586,25 @@ fn config() -> Config {
         .into_iter()
         .map(|(name, url)| {
             let token = tokens.iter().find(|(n, _)| *n == name).map(|(_, t)| t.clone()).or_else(|| one_token.clone());
-            Target { name, url, token }
+            Target { name, url, token, off: false, fleet: false }
         })
         .collect();
-    let probes = urls("PROBES", &env::var("PROBES").unwrap_or_default()).into_iter().map(|(name, url)| Target { name, url, token: None }).collect();
+    let probes = urls("PROBES", &env::var("PROBES").unwrap_or_default()).into_iter().map(|(name, url)| Target { name, url, token: None, off: false, fleet: false }).collect();
+    let targets_url = env::var("TARGETS_URL").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
+    let targets_token = env::var("TARGETS_TOKEN").ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let (targets_url, targets_token) = fleet_source(targets_url, targets_token, one_token.as_deref());
+    let fleet_net = match env::var("STATS_FLEET_NET").ok().filter(|v| !v.trim().is_empty()) {
+        None => Net::parse(FLEET_NET).unwrap_or(Net { base: 0x0a42_0000, mask: 0xffff_0000 }),
+        Some(v) => Net::parse(&v).unwrap_or_else(|| {
+            log::error!("STATS_FLEET_NET={v} is not an ipv4 a.b.c.d/n; using {FLEET_NET}");
+            Net::parse(FLEET_NET).unwrap_or(Net { base: 0x0a42_0000, mask: 0xffff_0000 })
+        }),
+    };
     Config {
         targets,
+        targets_url,
+        targets_token,
+        fleet_net,
         probes,
         webhook: env::var("ALERT_WEBHOOK").ok().map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()),
         check_every: env_secs("CHECK_EVERY_SECS", 15),
@@ -1245,9 +1641,18 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     tokio::fs::create_dir_all(&cfg.data_dir).await?;
-    let store = reconcile(load(&cfg.data_dir).await, &cfg.targets, &cfg.probes);
+    let boxes = reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?;
+    if let Some(url) = &cfg.targets_url {
+        log::info!("also watching the paired machines {url} lists, re-read every {}s", FLEET_EVERY.as_secs());
+    }
+    let fleet_http = fleet_client()?;
+    let mut tracker = FleetTracker::default();
+    let fleet = first_fleet(&cfg, &fleet_http, &mut tracker).await;
+    let targets = tracker.with_static(&cfg.targets, &fleet);
+    let mut store = reconcile(load(&cfg.data_dir).await, &targets, &cfg.probes);
+    mark_off(&mut store.targets, &targets, Utc::now());
     save(&store, &cfg.data_dir).await?;
-    let names = box_names(&cfg);
+    let names = box_names(&targets, &cfg);
     let metrics = load_metrics(&cfg.data_dir, &names).await;
     let mut faults = crate::fault_log::load(&cfg.data_dir).await;
     let now_ms = Utc::now().timestamp_millis();
@@ -1256,11 +1661,13 @@ pub async fn run() -> anyhow::Result<()> {
 
     let app = App {
         cfg: cfg.clone(),
+        targets: Arc::new(std::sync::RwLock::new(Arc::new(targets))),
         store: Arc::new(Mutex::new(store)),
         metrics: Arc::new(Mutex::new(metrics)),
         faults: Arc::new(Mutex::new(faults)),
         started: Instant::now(),
-        boxes: reqwest::Client::builder().timeout(PROBE_TIMEOUT).danger_accept_invalid_certs(true).build()?,
+        boxes,
+        fleet_http,
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
         gate,
@@ -1268,6 +1675,7 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
+    tokio::spawn(fleet_loop(app.clone(), tracker));
 
     let router = router(app.clone());
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
@@ -1308,6 +1716,269 @@ fn router(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tgt(name: &str, url: &str) -> Target {
+        Target { name: name.into(), url: url.into(), token: None, off: false, fleet: false }
+    }
+
+    fn net() -> Net {
+        Net::parse(FLEET_NET).unwrap()
+    }
+
+    fn rows(t: &mut FleetTracker, body: Value) -> Vec<FleetRow> {
+        t.rows(&serde_json::to_vec(&body).unwrap(), &net()).unwrap()
+    }
+
+    fn feed(t: &mut FleetTracker, body: Value) -> Vec<Target> {
+        let r = rows(t, body);
+        t.update(r)
+    }
+
+    fn row(name: &str, ip: &str, state: &str) -> Value {
+        json!({ "name": name, "url": format!("http://{ip}:4300"), "token": "t", "state": state })
+    }
+
+    fn names(t: &[Target]) -> Vec<&str> {
+        t.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    #[test]
+    fn fleet_urls_must_be_plain_agents_on_the_tunnel() {
+        let n = net();
+        assert_eq!(fleet_url("http://10.66.0.2:4300", &n), Ok("http://10.66.0.2:4300".into()));
+        assert_eq!(fleet_url("http://10.66.3.9:4300/", &n), Ok("http://10.66.3.9:4300".into()));
+        for (bad, why) in [
+            ("https://10.66.0.2:4300", "not http"),
+            ("file:///etc/passwd", "not http"),
+            ("gopher://10.66.0.2:4300", "not http"),
+            ("http://user:pw@10.66.0.2:4300", "has a login in it"),
+            ("http://user@10.66.0.2:4300", "has a login in it"),
+            ("http://10.66.0.2:4300/?x=1", "has a query"),
+            ("http://10.66.0.2:4300/#x", "has a query"),
+            ("http://10.66.0.2:4300/api/errors", "has a path"),
+            ("http://169.254.169.254:4300", "outside STATS_FLEET_NET"),
+            ("http://127.0.0.1:4300", "outside STATS_FLEET_NET"),
+            ("http://10.67.0.2:4300", "outside STATS_FLEET_NET"),
+            ("http://metadata.google.internal:4300", "not an ipv4 address"),
+            ("http://[::1]:4300", "not an ipv4 address"),
+            ("http://10.66.0.2", "not the agent port 4300"),
+            ("http://10.66.0.2:80", "not the agent port 4300"),
+            ("http://10.66.0.2:2375", "not the agent port 4300"),
+            ("not a url", "not a url"),
+        ] {
+            assert_eq!(fleet_url(bad, &n), Err(why), "{bad}");
+        }
+        let wide = Net::parse("127.0.0.0/8").unwrap();
+        assert!(fleet_url("http://127.0.0.1:4300", &wide).is_ok());
+        assert!(Net::parse("10.66.0.0/33").is_none() && Net::parse("10.66.0.0").is_none() && Net::parse("x/8").is_none());
+    }
+
+    #[test]
+    fn fleet_lists_machines_and_their_state() {
+        let mut t = FleetTracker::default();
+        let body = json!([
+            {"name":"pc1","url":"http://10.66.0.2:4300/","token":"t1","state":"online"},
+            {"name":"pc2","url":"http://10.66.0.3:4300","token":null,"state":"offline-expected"},
+            {"name":"pc3","url":"http://10.66.0.4:4300","token":"","state":"unknown"},
+            {"name":"","url":"http://10.66.0.5:4300","token":"x","state":"online"},
+            {"name":"Bad Name","url":"http://10.66.0.5:4300","token":"x","state":"online"},
+            {"name":"bad","url":"file:///etc/passwd","token":"x","state":"online"},
+            {"name":"meta","url":"http://169.254.169.254:4300","token":"x","state":"online"}
+        ]);
+        let got = feed(&mut t, body.clone());
+        assert_eq!(got, vec![
+            Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: Some("t1".into()), off: false, fleet: true },
+            Target { name: "pc2".into(), url: "http://10.66.0.3:4300".into(), token: None, off: true, fleet: true },
+            Target { name: "pc3".into(), url: "http://10.66.0.4:4300".into(), token: None, off: true, fleet: true },
+        ]);
+        assert_eq!(t.warned.len(), 4);
+        rows(&mut t, body);
+        assert_eq!(t.warned.len(), 4, "each drop warns once per name");
+        assert!(t.rows(b"{}", &net()).is_err());
+    }
+
+    #[test]
+    fn a_new_machine_is_off_until_its_first_online_then_unknown_is_on() {
+        let mut t = FleetTracker::default();
+        assert!(feed(&mut t, json!([row("pc1", "10.66.0.2", "unknown")]))[0].off);
+        assert!(!feed(&mut t, json!([row("pc1", "10.66.0.2", "online")]))[0].off);
+        assert!(!feed(&mut t, json!([row("pc1", "10.66.0.2", "unknown")]))[0].off);
+        assert!(!feed(&mut t, json!([row("pc1", "10.66.0.2", "unreachable")]))[0].off);
+        assert!(feed(&mut t, json!([row("pc1", "10.66.0.2", "offline-expected")]))[0].off);
+    }
+
+    #[test]
+    fn the_fleet_cap_is_twenty_and_warns_once_per_name() {
+        let mut t = FleetTracker::default();
+        let many: Vec<Value> = (0..25).map(|i| row(&format!("n{i}"), &format!("10.66.0.{}", i + 2), "online")).collect();
+        let got = feed(&mut t, json!(many));
+        assert_eq!(got.len(), MAX_FLEET_TARGETS);
+        assert_eq!(t.warned.iter().filter(|w| w.starts_with("cap")).count(), 5);
+    }
+
+    #[test]
+    fn at_the_cap_a_missing_machine_still_gets_three_strikes() {
+        let mut t = FleetTracker::default();
+        let list = |r: std::ops::Range<usize>| json!(r.map(|i| row(&format!("n{i}"), &format!("10.66.0.{}", i + 2), "online")).collect::<Vec<_>>());
+        assert_eq!(feed(&mut t, list(0..20)).len(), MAX_FLEET_TARGETS);
+        for strike in 1..FLEET_DROP_AFTER {
+            let got = feed(&mut t, list(1..21));
+            assert_eq!(got.len(), MAX_FLEET_TARGETS);
+            assert!(names(&got).contains(&"n0"), "strike {strike}: n0 is kept");
+            assert!(!names(&got).contains(&"n20"), "strike {strike}: the new machine waits for room");
+        }
+        let got = feed(&mut t, list(1..21));
+        assert_eq!(got.len(), MAX_FLEET_TARGETS);
+        assert!(!names(&got).contains(&"n0"), "third strike: n0 goes");
+        assert!(names(&got).contains(&"n20"), "and the new machine takes its place");
+        assert_eq!(t.warned.iter().filter(|w| w.starts_with("cap")).count(), 1);
+    }
+
+    #[test]
+    fn an_empty_or_short_list_drops_nobody_until_three_in_a_row() {
+        let mut t = FleetTracker::default();
+        let both = json!([row("pc1", "10.66.0.2", "online"), row("pc2", "10.66.0.3", "online")]);
+        assert_eq!(names(&feed(&mut t, both.clone())), ["pc1", "pc2"]);
+        assert_eq!(names(&t.update(vec![])), ["pc1", "pc2"], "one empty list right after a full one changes nothing");
+        assert_eq!(names(&t.update(vec![])), ["pc1", "pc2"], "nor does a second");
+        assert_eq!(names(&feed(&mut t, both.clone())), ["pc1", "pc2"], "coming back resets the count");
+        let one = json!([row("pc1", "10.66.0.2", "online")]);
+        assert_eq!(names(&feed(&mut t, one.clone())), ["pc1", "pc2"]);
+        assert_eq!(names(&feed(&mut t, one.clone())), ["pc1", "pc2"]);
+        assert_eq!(names(&feed(&mut t, one)), ["pc1"], "gone from three lists in a row: dropped");
+        assert_eq!(names(&t.update(vec![])), ["pc1"]);
+        assert_eq!(names(&t.update(vec![])), ["pc1"]);
+        assert!(t.update(vec![]).is_empty());
+    }
+
+    #[test]
+    fn a_saved_list_is_checked_again_before_it_is_used() {
+        let mut t = FleetTracker::default();
+        t.seed(vec![tgt("pc1", "http://10.66.0.2:4300"), tgt("evil", "http://169.254.169.254:4300"), tgt("x y", "http://10.66.0.3:4300")], &net());
+        assert_eq!(names(&t.current), ["pc1"]);
+        assert!(t.current[0].fleet);
+        assert_eq!(names(&t.update(vec![])), ["pc1"]);
+    }
+
+    #[test]
+    fn static_targets_win_over_a_fleet_name() {
+        let mut t = FleetTracker::default();
+        let fixed = vec![tgt("test-machine", "https://frontend"), tgt("relay", "http://10.128.0.3:4300")];
+        let fleet = vec![tgt("relay", "http://10.66.0.9:4300"), tgt("pc1", "http://10.66.0.2:4300")];
+        let all = t.with_static(&fixed, &fleet);
+        assert_eq!(all.iter().map(|t| (t.name.as_str(), t.url.as_str())).collect::<Vec<_>>(), vec![
+            ("test-machine", "https://frontend"),
+            ("relay", "http://10.128.0.3:4300"),
+            ("pc1", "http://10.66.0.2:4300"),
+        ]);
+        t.with_static(&fixed, &fleet);
+        assert_eq!(t.warned.len(), 1);
+        assert_eq!(t.with_static(&fixed, &[]), fixed);
+    }
+
+    #[test]
+    fn the_fleet_token_must_be_its_own() {
+        let url = Some("http://10.66.0.1:4400/stats-targets".to_owned());
+        assert_eq!(fleet_source(url.clone(), Some("fleet-only".into()), Some("ops")), (url.clone(), Some("fleet-only".into())));
+        assert_eq!(fleet_source(url.clone(), None, Some("ops")), (None, None));
+        assert_eq!(fleet_source(url, Some("ops".into()), Some("ops")), (None, None));
+        assert_eq!(fleet_source(None, Some("t".into()), None), (None, None));
+    }
+
+    #[test]
+    fn every_error_fault_and_event_names_its_machine() {
+        assert_eq!(with_machine(&json!({ "machine": "pc1", "env": "x" }), "prod")["machine"], "pc1");
+        assert_eq!(with_machine(&json!({ "machine": "", "env": "pc2" }), "prod")["machine"], "pc2");
+        assert_eq!(with_machine(&json!({ "message": "boom" }), "prod")["machine"], "prod");
+        let mut out = json!({ "rows": [{ "code": "500" }, { "code": "502", "machine": "pc9" }] });
+        tag_machine(&mut out, "pc1");
+        assert_eq!(out["machine"], "pc1");
+        assert_eq!(out["rows"][0]["machine"], "pc1");
+        assert_eq!(out["rows"][1]["machine"], "pc9");
+        let mut t = TargetState { name: "pc1".into(), ..Default::default() };
+        push_event(&mut t, at(100), "down", "pc1 is down".into());
+        t.errors.push(json!({ "id": 1, "env": "hubbox", "machine": "hub", "message": "x" }));
+        let v = view(&t);
+        assert_eq!(v["events"][0]["machine"], "pc1");
+        assert_eq!(v["errors"][0]["machine"], "hub");
+    }
+
+    #[test]
+    fn debug_never_prints_a_token() {
+        let t = Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: Some("s3cret-token".into()), off: false, fleet: true };
+        let shown = format!("{t:?} {:?}", vec![t.clone()]);
+        assert!(!shown.contains("s3cret-token") && shown.contains("<set>"), "{shown}");
+        assert!(format!("{:?}", tgt("a", "b")).contains("token: None"));
+    }
+
+    #[tokio::test]
+    async fn the_fleet_file_is_private_and_replaced_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("monitor-fleet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FLEET_FILE), "old").unwrap();
+        std::fs::set_permissions(dir.join(FLEET_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let t = Target { name: "pc1".into(), url: "http://10.66.0.2:4300".into(), token: Some("tok".into()), off: false, fleet: true };
+        save_fleet(&dir, std::slice::from_ref(&t)).await;
+        let meta = std::fs::metadata(dir.join(FLEET_FILE)).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let back: Vec<Target> = serde_json::from_slice(&std::fs::read(dir.join(FLEET_FILE)).unwrap()).unwrap();
+        assert_eq!(back, vec![t]);
+        assert!(!dir.join(format!("{FLEET_FILE}.tmp")).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn metrics_follow_the_target_list() {
+        let mut m: HashMap<String, History> = HashMap::new();
+        m.insert("pc1".into(), History::default());
+        m.insert("gone".into(), History::default());
+        keep_metrics(&mut m, &["pc1".to_owned(), "pc2".to_owned()]);
+        let mut keys: Vec<&String> = m.keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["pc1", "pc2"]);
+    }
+
+    #[tokio::test]
+    async fn fleet_targets_are_polled_without_following_redirects() {
+        let base = serve(Router::new().route("/health", get(|| async { (StatusCode::FOUND, [(axum::http::header::LOCATION, "http://169.254.169.254/")], "") }))).await;
+        let r = fleet_client().unwrap().get(format!("{base}/health")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::FOUND);
+        let app = gated(Gate::new("billy", "hunter2"));
+        let fleet = Target { fleet: true, ..tgt("pc1", "http://10.66.0.2:4300") };
+        let r = app.client(&fleet).get(format!("{base}/health")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::FOUND);
+    }
+
+    #[test]
+    fn a_machine_switched_off_on_purpose_is_off_not_down_and_comes_back_unknown() {
+        let mut targets = vec![tgt("pc1", "http://10.66.0.2:4300")];
+        let mut store = reconcile(Store::default(), &targets, &[]);
+        store.targets[0].status = Status::Down;
+        targets[0].off = true;
+        mark_off(&mut store.targets, &targets, at(100));
+        assert_eq!(store.targets[0].status, Status::Off);
+        assert_eq!(store.targets[0].events.back().map(|e| e.kind.as_str()), Some("off"));
+        mark_off(&mut store.targets, &targets, at(200));
+        assert_eq!(store.targets[0].since, Some(at(100)));
+        targets[0].off = false;
+        mark_off(&mut store.targets, &targets, at(300));
+        assert_eq!(store.targets[0].status, Status::Unknown);
+        assert_eq!(serde_json::to_value(Status::Off).unwrap(), json!("off"));
+    }
+
+    #[test]
+    fn a_fleet_change_keeps_the_history_of_machines_that_stay() {
+        let a = vec![tgt("test-machine", "https://frontend"), tgt("pc1", "http://10.66.0.2:4300")];
+        let mut store = reconcile(Store::default(), &a, &[]);
+        store.targets[1].last_ok = Some(at(5));
+        let b = vec![tgt("test-machine", "https://frontend"), tgt("pc2", "http://10.66.0.3:4300"), tgt("pc1", "http://10.66.0.2:4300")];
+        let store = reconcile(store, &b, &[]);
+        assert_eq!(store.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["test-machine", "pc2", "pc1"]);
+        assert_eq!(store.targets[2].last_ok, Some(at(5)));
+        let store = reconcile(store, &a[..1], &[]);
+        assert_eq!(store.targets.len(), 1);
+    }
 
     #[test]
     fn the_icons_are_pngs_the_page_links() {
@@ -1408,12 +2079,15 @@ mod tests {
     }
 
     fn gated(gate: Gate) -> App {
-        let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None };
+        let target = Target { name: "prod".into(), url: "http://127.0.0.1:9".into(), token: None, off: false, fleet: false };
         let mut t = TargetState { name: "prod".into(), url: target.url.clone(), ..Default::default() };
         merge_errors(&mut t, vec![json!({ "id": 1, "ip": "203.0.113.9", "name": "billy" })]);
         App {
             cfg: Arc::new(Config {
-                targets: vec![target],
+                targets: vec![target.clone()],
+                targets_url: None,
+                targets_token: None,
+                fleet_net: Net::parse(FLEET_NET).unwrap(),
                 probes: vec![],
                 webhook: None,
                 check_every: Duration::from_secs(15),
@@ -1424,11 +2098,13 @@ mod tests {
                 port: 0,
                 build: "b1".into(),
             }),
+            targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
             metrics: Arc::default(),
             faults: Arc::default(),
             started: Instant::now(),
-            boxes: quick(false),
+            boxes: quick(true),
+            fleet_http: fleet_client().unwrap(),
             reach: quick(false),
             hooks: quick(false),
             gate: Arc::new(gate),
@@ -1526,8 +2202,8 @@ mod tests {
     fn reconcile_keeps_history_by_name() {
         let stored = Store { targets: vec![TargetState { name: "prod".into(), url: "https://old".into(), failures: 2, ..Default::default() }], probes: vec![] };
         let targets = vec![
-            Target { name: "dev".into(), url: "https://d".into(), token: None },
-            Target { name: "prod".into(), url: "https://new".into(), token: Some("t".into()) },
+            Target { name: "dev".into(), url: "https://d".into(), token: None, off: false, fleet: false },
+            Target { name: "prod".into(), url: "https://new".into(), token: Some("t".into()), off: false, fleet: false },
         ];
         let out = reconcile(stored, &targets, &[]);
         assert_eq!(out.targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["dev", "prod"]);
@@ -1666,7 +2342,7 @@ mod tests {
     #[test]
     fn probes_keep_their_history_and_a_last_seen() {
         let stored = Store { targets: vec![], probes: vec![TargetState { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), failures: 1, ..Default::default() }] };
-        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None }];
+        let probes = vec![Target { name: "relay".into(), url: "https://relay.nodentity.xyz".into(), token: None, off: false, fleet: false }];
         let mut out = reconcile(stored, &[], &probes);
         assert_eq!(out.probes[0].failures, 1);
         let t = &mut out.probes[0];

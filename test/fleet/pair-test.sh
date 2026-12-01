@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+read -r -a ENGINE <<<"${ENGINE:-docker}"
+NET=slop-fleet-test
+SUBNET=172.31.66.0/24
+HUB=172.31.66.10
+IMAGE=slop-fleet-test:latest
+PASS=0
+FAIL=0
+
+e() { "${ENGINE[@]}" "$@"; }
+x() { local c="$1"; shift; e exec "$c" "$@"; }
+ok() { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
+check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
+is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
+refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
+
+cleanup() {
+  e rm -f -t 1 hub node1 node2 node3 >/dev/null 2>&1 || true
+  e network rm "$NET" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+echo "== build"
+e build -q --network host -t "$IMAGE" "$ROOT/test/fleet" >/dev/null
+cleanup
+e network create --subnet "$SUBNET" "$NET" >/dev/null
+
+start() {
+  local name="$1" ip="$2"
+  e run -d --name "$name" --hostname "$name" --network "$NET" --ip "$ip" \
+    --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 \
+    -v "$ROOT:/repo:ro" "$IMAGE" sleep infinity >/dev/null
+}
+start hub "$HUB"
+start node1 172.31.66.21
+start node2 172.31.66.22
+start node3 172.31.66.23
+x hub sh -c 'mkdir -p /root/.ssh && chmod 700 /root/.ssh && /usr/sbin/sshd'
+
+invite() { x hub /repo/scripts/pair.sh --remote "bash -s" --endpoint "$HUB" --invite "$@" | awk '$1 == "./scripts/pair.sh" && $2 == "--join" { print $3 }'; }
+join() { x "$1" /repo/scripts/pair.sh --join "$2" --yes --tunnel-only; }
+hub_ssh() { local n="$1"; shift; x "$n" timeout 15 ssh -T -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$@"; }
+
+echo "== pair with one-time join tokens"
+tok1="$(invite node1)"
+tok2="$(invite node2 --trusted)"
+check "the admin side prints a join token" test -n "$tok1" -a -n "$tok2"
+check "node1 joins with its token" join node1 "$tok1"
+check "node2 joins as trusted" join node2 "$tok2"
+refuse "a used token does not work again (F14)" join node3 "$tok1"
+refuse "joining again while paired is refused" join node1 "$tok1"
+refuse "a name that is reserved can't be invited (F16)" invite hub
+refuse "or added by hand (F16)" x hub slop-fleet-hub add hub "$(x hub wg genkey | x -i hub wg pubkey)"
+tok3="$(invite node3)"
+x hub sh -c "awk -F'\t' -v OFS='\t' '\$2 == \"node3\" { \$5 = 1 } { print }' /etc/slop-fleet/invites.tsv > /tmp/i && cat /tmp/i > /etc/slop-fleet/invites.tsv"
+refuse "an expired token does not work (F14)" join node3 "$tok3"
+check "the expired token's key is gone from the hub" sh -c "! ${ENGINE[*]} exec hub grep -q slop-invite- /var/lib/slop-fleet/.ssh/authorized_keys"
+refuse "a made-up token does not work" join node3 "$(printf 'v=1\nname=node3\nendpoint=%s\nssh_port=22\nssh_user=slop-fleet\nhost_key=ssh-ed25519 AAAA\nkey=QUFBQQ==\n' "$HUB" | base64 | tr -d '\n')"
+
+echo "== nodes get no login on the hub (F14)"
+refuse "node1 can't ssh to the hub as root" hub_ssh node1 -i /etc/slop-node/hub_ssh "root@$HUB" id
+out="$(hub_ssh node1 -i /etc/slop-node/hub_ssh "slop-fleet@$HUB" 'id; cat /etc/shadow' </dev/null 2>&1 || true)"
+check "node1's key runs only the forced command, not a shell" sh -c "! printf '%s' '$out' | grep -qE 'uid=|root:'"
+refuse "node1's key can't forward ports" hub_ssh node1 -i /etc/slop-node/hub_ssh -W 127.0.0.1:22 "slop-fleet@$HUB"
+check "every hub key for nodes is restricted" sh -c "! ${ENGINE[*]} exec hub grep -v '^restrict,command=\"sudo -n /usr/local/sbin/slop-fleet-hub ' /var/lib/slop-fleet/.ssh/authorized_keys | grep -q ."
+check "node1 asks the hub who it is" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx name=node1"
+check "the node pinned the hub's host key from the token" x node1 grep -q '^slop-fleet-hub ssh-ed25519 ' /etc/slop-node/known_hosts
+ip1="$(x hub awk -F'\t' '$1=="node1"{print $2}' /etc/slop-fleet/registry.tsv)"
+ip2="$(x hub awk -F'\t' '$1=="node2"{print $2}' /etc/slop-fleet/registry.tsv)"
+key1="$(x node1 sh -c 'wg pubkey < /etc/slop-node/wg.key')"
+check "the two nodes got different addresses ($ip1, $ip2)" test -n "$ip1" -a -n "$ip2" -a "$ip1" != "$ip2"
+check "hub has both peers live" sh -c "[ \"\$(${ENGINE[*]} exec hub wg show wg0 peers | wc -l)\" -eq 2 ]"
+check "each peer is a /32 on the hub" sh -c "${ENGINE[*]} exec hub wg show wg0 allowed-ips | awk '{print \$2}' | grep -vq '/32\$' && exit 1 || exit 0"
+check "the private key never left node1" sh -c "! ${ENGINE[*]} exec hub grep -rqF \"\$(${ENGINE[*]} exec node1 cat /etc/slop-node/wg.key)\" /etc/slop-fleet /etc/wireguard"
+check "node files are 0600" sh -c "[ \"\$(${ENGINE[*]} exec node1 stat -c %a /etc/slop-node/node_secret /etc/wireguard/wg-slop.conf | sort -u)\" = 600 ]"
+check "hub registry is 0600" sh -c "[ \"\$(${ENGINE[*]} exec hub stat -c %a /etc/slop-fleet/registry.tsv)\" = 600 ]"
+check "node1 reaches the hub over the tunnel" x node1 ping -c1 -W2 10.66.0.1
+
+echo "== isolation"
+for n in node1 node2; do
+  for port in 4300 4301; do
+    x -d "$n" sh -c "ip=\$(awk -F= '\$1==\"NODE_IP\"{print \$2}' /etc/slop-node/pair.env); exec python3 -m http.server $port --bind \$ip" >/dev/null
+  done
+done
+sleep 1
+check "the hub reaches node1's agent port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4300/"
+check "the hub reaches node1's node-ctl port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4301/"
+x node2 sh -c "wg set wg-slop peer \$(wg show wg-slop peers) allowed-ips 10.66.0.0/24 && ip route add 10.66.0.0/24 dev wg-slop" || true
+refuse "node2 can't reach node1's agent port even after widening its own AllowedIPs" x node2 curl -s -m 3 -o /dev/null "http://$ip1:4300/"
+refuse "node2 can't reach node1's node-ctl port either" x node2 curl -s -m 3 -o /dev/null "http://$ip1:4301/"
+refuse "node2 can't ping node1" x node2 ping -c1 -W2 "$ip1"
+refuse "node1 can't reach a hub host port over the tunnel (ssh)" x node1 sh -c "exec 3<>/dev/tcp/10.66.0.1/22"
+x hub sh -c 'iptables -N DOCKER-USER 2>/dev/null; true'
+check "hub drops wg0->wg0 forwarding" x hub sh -c 'iptables -S FORWARD | grep -q -- "-i wg0 -o wg0 -j DROP"'
+
+echo "== node priority"
+reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }
+is_eq "a new node is ahead of the hub by default" "$(x hub slop-fleet-hub priority node1 | grep '^priority=')" priority=10
+check "priority first is saved" x hub slop-fleet-hub priority node1 first
+is_eq "and lands in the registry" "$(reg7)" 1
+check "priority backup is saved" x hub slop-fleet-hub priority node1 backup
+is_eq "as 200, behind the hub" "$(reg7)" 200
+refuse "the hub's own priority" x hub slop-fleet-hub priority node1 100
+refuse "a priority that isn't a number" x hub slop-fleet-hub priority node1 '1;rm'
+refuse "a priority of zero" x hub slop-fleet-hub priority node1 0
+refuse "a priority for a node that isn't paired" x hub slop-fleet-hub priority ghost first
+check "priority default puts it back" x hub slop-fleet-hub priority node1 default
+is_eq "as 10" "$(reg7)" 10
+
+echo "== published ports stay on the tunnel"
+check "every hub port in fleet/hub.yml binds the tunnel address only" python3 - "$ROOT/fleet/hub.yml" "\${HUB_WG_IP:-10.66.0.1}:" <<'PY'
+import sys, yaml
+for tag in ("!override", "!reset"):
+    yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
+svcs = yaml.safe_load(open(sys.argv[1]))["services"]
+bad = [p for s in svcs.values() for p in (s or {}).get("ports") or [] if not str(p).startswith(sys.argv[2])]
+sys.exit(1 if bad else 0)
+PY
+check "every node port in fleet/node.yml binds the node's tunnel address only" python3 - "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
+import sys, yaml
+for tag in ("!override", "!reset"):
+    yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
+svcs = yaml.safe_load(open(sys.argv[1]))["services"]
+ports = [p for s in svcs.values() for p in (s or {}).get("ports") or []]
+sys.exit(1 if not ports or any(not str(p).startswith(sys.argv[2]) for p in ports) else 0)
+PY
+
+check "every base port a node could start is replaced with one on the node's tunnel address (F18)" python3 - "$ROOT/docker-compose.yml" "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
+import sys, yaml
+class Over(list):
+    pass
+class Loader(yaml.SafeLoader):
+    pass
+Loader.add_constructor("!override", lambda loader, node: Over(loader.construct_sequence(node)))
+Loader.add_constructor("!reset", lambda loader, node: None)
+base = yaml.load(open(sys.argv[1]), Loader)["services"]
+node = yaml.load(open(sys.argv[2]), Loader)["services"]
+published = [n for n, s in base.items() if (s or {}).get("ports")]
+bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not str(p).startswith(sys.argv[3]) for p in node[n]["ports"])]
+print(published, bad)
+sys.exit(1 if bad or not published else 0)
+PY
+check "node.py refuses services that aren't node services (F18)" python3 - "$ROOT/scripts/fleet" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node.__new__(node.Node)
+n.trusted = n.replica = True
+everything = {"frontend", "video", "voice", "relay", "dummy", "api", "chat"}
+refused = [s for s in ["frontend", "video", "voice", "relay", "dummy"] if not n.blocked(s, True, everything)]
+sys.exit(1 if refused or n.blocked("api", True, everything) or n.blocked("chat", True, everything) else 0)
+PY
+check "node containers are named <service>-<node name> and know their machine" python3 - "$ROOT/fleet/node.yml" <<'PY'
+import sys, yaml
+for tag in ("!override", "!reset"):
+    yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
+svcs = yaml.safe_load(open(sys.argv[1]))["services"]
+names = {n: (s or {}).get("container_name") for n, s in svcs.items() if (s or {}).get("container_name")}
+named = all(v == f"{n}-${{NODE_NAME:?}}" for n, v in names.items()) and {"api", "chat", "events", "home", "agent", "node-ctl"} <= set(names)
+tagged = all((svcs[n].get("environment") or {}).get("MACHINE_NAME") == "${NODE_NAME:?}" for n in ["api", "chat", "events", "home", "agent", "node-ctl"])
+sys.exit(0 if named and tagged else 1)
+PY
+
+echo "== hub refuses bad input"
+refuse "a key with a newline (config injection)" x hub slop-fleet-hub add evil "$(printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAllowedIPs = 0.0.0.0/0')"
+refuse "a key with the wrong length" x hub slop-fleet-hub add evil abc=
+refuse "a bad name" x hub slop-fleet-hub add 'Bad Name;rm' "$(x hub wg genkey | x -i hub wg pubkey)"
+refuse "node1's name with another key" x hub slop-fleet-hub add node1 "$(x hub wg genkey | x -i hub wg pubkey)"
+refuse "node1's key under another name" x hub slop-fleet-hub add other "$key1"
+refuse "a redis grant for an untrusted node" x hub slop-fleet-hub grant node1 6379
+refuse "a postgres grant by hand (F13: it skipped the pg_hba reject)" x hub slop-fleet-hub grant node1 5432
+
+refuse "so postgres is not open to node1" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip1/32 -p tcp -m tcp --dport 5432'"
+refuse "an untrusted node can't get a database replica (F15)" x node1 /repo/scripts/pair.sh --fetch-secrets database-replica
+refuse "nor can a trusted node that was not allowed one (F15)" x hub slop-fleet-hub replica add node2
+refuse "replica allow is refused for an untrusted node (F15)" x hub slop-fleet-hub replica allow node1
+refuse "no stray AllowedIPs in wg0.conf" x hub grep -q '0.0.0.0/0' /etc/wireguard/wg0.conf
+
+echo "== secrets and the primary lock"
+x hub sh -c 'mkdir -p /root/slop-stream-architecture && printf "ADMIN_NAMES=billy\nCHAT_PERSIST=1\nOPENAI_API_KEY=sk-not-for-chat\nOPS_TOKEN=hub-only\n" > /root/slop-stream-architecture/.env'
+check "trusted node2 fetches chat's variables" x node2 /repo/scripts/pair.sh --fetch-secrets chat
+check "chat gets what it needs" x node2 sh -c 'grep -q "^CHAT_PERSIST=1$" /etc/slop-node/secrets/chat.env && grep -q "^ADMIN_NAMES=billy$" /etc/slop-node/secrets/chat.env'
+refuse "chat doesn't get the openai key" x node2 grep -q OPENAI /etc/slop-node/secrets/chat.env
+refuse "chat doesn't get the hub's ops token" x node2 grep -q hub-only /etc/slop-node/secrets/chat.env
+check "the secrets file is 0600" sh -c "[ \"\$(${ENGINE[*]} exec node2 stat -c %a /etc/slop-node/secrets/chat.env)\" = 600 ]"
+refuse "untrusted node1 can't fetch api's variables" x node1 /repo/scripts/pair.sh --fetch-secrets api
+check "trusted node2 may reach redis on the hub" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip2/32 -p tcp -m tcp --dport 6379 -j RETURN'"
+refuse "untrusted node1 may not" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip1/32 -p tcp -m tcp --dport 6379'"
+refuse "node1 can't claim the database primary while the hub has it" x node1 /repo/scripts/pair.sh --primary claim database
+x hub slop-fleet-hub primary release database hub >/dev/null
+check "after the hub releases it, node1 can" x node1 /repo/scripts/pair.sh --primary claim database
+check "the lock holds node1's key, not its name (F16)" x hub grep -qxF "$(printf 'database\t%s' "$key1")" /etc/slop-fleet/primaries.tsv
+check "show names the holder" sh -c "${ENGINE[*]} exec node2 /repo/scripts/pair.sh --primary show database | grep -qx database=node1"
+refuse "and node2 then can't" x node2 /repo/scripts/pair.sh --primary claim database
+refuse "node2 can't release node1's lock" x node2 /repo/scripts/pair.sh --primary release database
+x node1 /repo/scripts/pair.sh --primary release database >/dev/null
+x hub slop-fleet-hub primary claim database hub >/dev/null
+fake="$(x hub wg genkey | x -i hub wg pubkey)"
+x hub sh -c "printf 'hub\t10.66.0.250\t%s\tno\t0\tno\n' '$fake' >> /etc/slop-fleet/registry.tsv"
+refuse "an old node literally named hub can't release the hub's lock (F16)" x hub sh -c "printf 'primary release database\n' | slop-fleet-hub as-node hub"
+check "the hub still holds it" sh -c "${ENGINE[*]} exec hub slop-fleet-hub primary show database hub | grep -qx database=hub"
+x hub slop-fleet-hub revoke hub >/dev/null
+old_secret="$(x node2 cat /etc/slop-node/node_secret)"
+check "node2 rotates its secret" x node2 /repo/scripts/pair.sh --rotate
+check "and gets a new one" sh -c "[ \"\$(${ENGINE[*]} exec node2 cat /etc/slop-node/node_secret)\" != '$old_secret' ]"
+check "that matches the hub's" sh -c "[ \"\$(${ENGINE[*]} exec node2 cat /etc/slop-node/node_secret)\" = \"\$(${ENGINE[*]} exec hub cat /etc/slop-fleet/nodes/node2/secret)\" ]"
+
+echo "== parallel pairing"
+x hub sh -c 'for i in 1 2 3 4 5 6; do (slop-fleet-hub add par$i "$(wg genkey | wg pubkey)" >/dev/null) & done; wait'
+check "six parallel adds got six different addresses" sh -c "[ \"\$(${ENGINE[*]} exec hub sh -c \"awk -F'\t' '/^par/{print \\\$2}' /etc/slop-fleet/registry.tsv | sort -u | wc -l\")\" -eq 6 ]"
+check "and all six are live" sh -c "[ \"\$(${ENGINE[*]} exec hub wg show wg0 peers | wc -l)\" -eq 8 ]"
+for i in 1 2 3 4 5 6; do x hub slop-fleet-hub remove "par$i" >/dev/null; done
+
+echo "== init again keeps peers"
+x hub slop-fleet-hub init >/dev/null
+check "peers survive a second init" sh -c "[ \"\$(${ENGINE[*]} exec hub wg show wg0 peers | wc -l)\" -eq 2 ]"
+check "the firewall jump is there once" sh -c "[ \"\$(${ENGINE[*]} exec hub iptables -S FORWARD | grep -c -- '-i wg0 -o wg0 -j DROP')\" -eq 1 ]"
+
+echo "== unpair"
+check "node1 unpairs" x node1 /repo/scripts/pair.sh --unpair
+refuse "node1's key is gone from wg show right away" sh -c "${ENGINE[*]} exec hub wg show wg0 peers | grep -qxF '$key1'"
+refuse "node1 is gone from the registry" x hub grep -q '^node1' /etc/slop-fleet/registry.tsv
+refuse "node1's secrets are gone on the hub" x hub test -e /etc/slop-fleet/nodes/node1
+refuse "node1's grants are gone" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q '$ip1'"
+refuse "node1's secrets are gone on node1" x node1 test -e /etc/slop-node/node_secret
+refuse "node1 can't reach the hub any more" x node1 ping -c1 -W2 10.66.0.1
+refuse "node1's ssh key is gone from the hub" x hub grep -q slop-node-node1 /var/lib/slop-fleet/.ssh/authorized_keys
+check "a new machine doesn't get node1's old address" sh -c "[ \"\$(${ENGINE[*]} exec hub slop-fleet-hub add fresh \"\$(${ENGINE[*]} exec hub sh -c 'wg genkey | wg pubkey')\" | awk -F= '\$1==\"ip\"{print \$2}')\" != '$ip1' ]"
+check "reclaim frees it on purpose" x hub slop-fleet-hub reclaim "$ip1"
+x hub slop-fleet-hub remove fresh >/dev/null
+
+echo "== hub-side revoke (stolen node)"
+key2="$(x node2 sh -c 'wg pubkey < /etc/slop-node/wg.key')"
+check "revoke node2 from the hub alone" x hub slop-fleet-hub revoke node2
+refuse "node2 is gone from wg show" sh -c "${ENGINE[*]} exec hub wg show wg0 peers | grep -qxF '$key2'"
+refuse "node2 can't reach the hub with its old key" x node2 ping -c1 -W2 10.66.0.1
+refuse "node2 can't ask the hub for anything any more (F14)" x node2 /repo/scripts/pair.sh --rotate
+refuse "node2 can't log in to the hub as root (F14)" hub_ssh node2 -i /etc/slop-node/hub_ssh "root@$HUB" id
+refuse "node2 can't re-pair with its old token" x node2 sh -c "rm -f /etc/slop-node/pair.env && /repo/scripts/pair.sh --join '$tok2' --yes --tunnel-only"
+tok4="$(invite node2b)"
+refuse "node2 can't re-pair with its revoked keys even with a new invite (F14)" x node2 sh -c "rm -f /etc/slop-node/pair.env && /repo/scripts/pair.sh --join '$tok4' --yes --tunnel-only"
+check "a fresh machine can use a new invite" join node3 "$(invite node3)"
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

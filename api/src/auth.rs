@@ -124,6 +124,12 @@ async fn verify_blocking(password: String, hash: Option<String>) -> Verdict {
     .unwrap_or(Verdict::Wrong)
 }
 
+pub(crate) async fn password_matches(db: &PgPool, id: Uuid, password: &str) -> bool {
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM streamers WHERE id = $1").bind(id).fetch_optional(db).await.ok().flatten().flatten();
+    let stored = stored.filter(|h| is_password(h));
+    matches!(verify_blocking(password.to_owned(), stored).await, Verdict::Right { .. })
+}
+
 async fn upgrade_hash(db: &PgPool, id: Uuid, old: &str, new: &str) {
     let result = sqlx::query("UPDATE streamers SET password_hash = $3 WHERE id = $1 AND password_hash = $2")
         .bind(id)

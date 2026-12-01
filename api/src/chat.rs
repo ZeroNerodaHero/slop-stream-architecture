@@ -652,6 +652,7 @@ fn router(state: ChatState, limits: crate::ratelimit::ByIp) -> Router {
         .merge(history::routes())
         .route_layer(axum::middleware::from_fn_with_state(limits, crate::ratelimit::by_ip))
         .layer(axum::middleware::map_response(crate::media::no_store_by_default))
+        .layer(axum::middleware::map_response(crate::machine::served_by))
         .layer(axum::middleware::from_fn(crate::timings::http))
         .with_state(state)
 }

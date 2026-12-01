@@ -17,16 +17,22 @@ mod dms;
 mod emotes;
 mod events;
 mod fault_log;
+mod fleet;
+mod fleet_gate;
+mod fleet_sign;
+mod fleet_ui;
 mod follows;
 mod group_mod;
 mod groups;
 mod guests;
 mod history;
 mod home;
+mod machine;
 mod janny;
 mod media;
 mod mentions;
 mod multichat;
+mod node_ctl;
 mod schema;
 mod models;
 mod moderate;
@@ -41,6 +47,7 @@ mod profile;
 mod ratelimit;
 mod reactions;
 mod relay;
+mod replica;
 mod release;
 mod rt;
 mod s3;
@@ -50,6 +57,7 @@ mod test_streamers;
 mod timings;
 mod turnstile;
 mod unfurl;
+mod unix_http;
 mod voice;
 mod wiki;
 
@@ -111,6 +119,7 @@ pub(crate) struct AppState {
     pub(crate) destinations: Arc<destinations::Config>,
     pub(crate) relay: Arc<relay::Config>,
     pub(crate) turnstile: Arc<turnstile::Config>,
+    pub(crate) replica: Option<Arc<replica::Replica>>,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -499,16 +508,33 @@ async fn last_live(db: &PgPool, name: &str) -> Result<Option<DateTime<Utc>>, sql
     .await
 }
 
-async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+type StreamerReads = (profile::Profile, Vec<i64>, follows::Stats, Option<DateTime<Utc>>, Option<groups::Badge>);
+
+async fn streamer_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<StreamerReads, ApiError> {
+    let p = profile::load_profile(db, name).await?;
+    let thumbs = profile::thumb_ids(db, &[name.to_owned()]).await?.remove(name).unwrap_or_default();
+    let follows = follows::stats(db, name, viewer).await?;
+    let last_live = last_live(db, name).await?;
+    let badge = if p.verified { groups::badge_of(db, name).await? } else { None };
+    Ok((p, thumbs, follows, last_live, badge))
+}
+
+async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
     if test_streamers::hidden(&s.db, s.hide_test, &name).await? {
         return Err(test_streamers::not_found());
     }
-    let p = profile::load_profile(&s.db, &name).await?;
+    let viewer = me.0.as_ref().map(|a| a.id);
+    let (p, thumbs, follows, last_live, badge) = match replica::reads(&s, &headers).await {
+        Some(r) => match streamer_reads(&r.pool, &name, viewer).await {
+            Ok(v) => v,
+            Err(_) => {
+                replica::failed(&r);
+                streamer_reads(&s.db, &name, viewer).await?
+            }
+        },
+        None => streamer_reads(&s.db, &name, viewer).await?,
+    };
     let presence = presence::presence(&s, &name).await?;
-    let thumbs = profile::thumb_ids(&s.db, std::slice::from_ref(&name)).await?.remove(&name).unwrap_or_default();
-    let follows = follows::stats(&s.db, &name, me.0.as_ref().map(|a| a.id)).await?;
-    let last_live = last_live(&s.db, &name).await?;
-    let badge = if p.verified { groups::badge_of(&s.db, &name).await? } else { None };
     Ok(Json(json!({
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence, "thumbs": thumbs,
         "offline": p.offline, "offline_note": p.offline_note, "socials": p.socials, "about": p.about,
@@ -874,8 +900,10 @@ fn router(state: AppState) -> Router {
         .route("/api/streams/{name}/stop", post(stop))
         .route("/api/streams/{name}/watch", post(watch))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), ratelimit::api))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), replica::remember_writes))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route") })
         .layer(axum::middleware::map_response(media::no_store_by_default))
+        .layer(axum::middleware::map_response(machine::served_by))
         .layer(axum::middleware::from_fn(timings::http))
         .with_state(state)
 }
@@ -934,6 +962,25 @@ async fn main() {
         return;
     }
 
+    if env::args().nth(1).as_deref() == Some("fleet") {
+        fleet::run().await.expect("fleet");
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("fleet-totp") {
+        let name = env::args().nth(2).unwrap_or_default();
+        if let Err(e) = fleet::totp_setup(&name).await {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("node-ctl") {
+        node_ctl::run().await.expect("node-ctl");
+        return;
+    }
+
     if env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = env::args().skip(2).collect();
         if let Err(e) = models::upload(&args).await {
@@ -943,8 +990,10 @@ async fn main() {
         return;
     }
 
-    let database_url = env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://stream:stream@database:5432/stream".into());
+    let Ok(database_url) = env::var("DATABASE_URL") else {
+        log::error!("DATABASE_URL is not set");
+        std::process::exit(1);
+    };
     let redis_url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://redis:6379/0".into());
     let video_url = env::var("VIDEO_URL").unwrap_or_else(|_| "http://video:7880".into());
     let port = env::var("PORT")
@@ -1001,11 +1050,13 @@ async fn main() {
         .build()
         .expect("http client");
 
-    let debug_url = env::var("DEBUG_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://stream:stream@database:5432/debug".into());
-    let debug = debug::connect(&db, &debug_url).await;
-    if let Some(pool) = &debug {
-        debug::housekeeping(db.clone(), pool.clone(), debug_url.clone());
+    let debug_url = env::var("DEBUG_DATABASE_URL").ok();
+    let debug = match &debug_url {
+        Some(url) => debug::connect(&db, url).await,
+        None => None,
+    };
+    if let (Some(pool), Some(url)) = (&debug, &debug_url) {
+        debug::housekeeping(db.clone(), pool.clone(), url.clone());
     }
     let admin_names: Vec<String> = env::var("ADMIN_NAMES")
         .unwrap_or_default()
@@ -1064,6 +1115,7 @@ async fn main() {
         destinations: Arc::new(destinations::Config::from_env()),
         relay: Arc::new(relay::Config::from_env()),
         turnstile: Arc::new(turnstile::Config::from_env()),
+        replica: replica::Replica::from_env(),
     };
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
