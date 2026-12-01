@@ -167,10 +167,11 @@ async function machineListAndSidebar(browser, MON) {
     const names = state.targets.map((t) => t.name);
     expect(names.length > 0, 'the monitor watches no box');
     await page.goto(MON, { waitUntil: 'domcontentloaded' });
-    if (names.length === 1) {
+    const many = names.length > 1;
+    if (!many) {
       await page.waitForSelector('.host > .grip', { timeout: 20000 });
-      expect(await page.isVisible('#back'), 'one box opens straight to it, but there is no back button');
-      await page.click('#back');
+      expect(!(await page.$('#back')), 'one box shows a back button');
+      await page.goto(`${MON}/#box=`, { waitUntil: 'domcontentloaded' });
     }
     await page.waitForSelector('#app .machines .mcard', { timeout: 20000 });
     const cards = await page.$$eval('.mcard[data-box]', (as) => as.map((a) => a.dataset.box));
@@ -181,12 +182,17 @@ async function machineListAndSidebar(browser, MON) {
     await page.click(`.mcard[data-box="${pick}"]`);
     await page.waitForSelector('.host > .grip', { timeout: 10000 });
     expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `opening ${pick} gave ${page.url()}`);
-    expect(await page.isVisible('#back'), 'a box shows no back button');
-    await page.click('#back');
-    await page.waitForSelector('.machines .mcard', { timeout: 10000 });
-    await page.goBack();
-    await page.waitForSelector('.host > .grip', { timeout: 10000 });
-    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `browser back went to ${page.url()}`);
+    expect(!(await page.$('header #back')), 'the back button is in the header');
+    if (many) {
+      expect(await page.isVisible('.host .charts > .meta > #back'), 'a box shows no back button on its host line');
+      await page.click('#back');
+      await page.waitForSelector('.machines .mcard', { timeout: 10000 });
+      await page.goBack();
+      await page.waitForSelector('.host > .grip', { timeout: 10000 });
+      expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `browser back went to ${page.url()}`);
+    } else {
+      expect(!(await page.$('#back')), 'one box shows a back button');
+    }
     await page.goBack();
     await page.waitForSelector('.machines .mcard', { timeout: 10000 });
     await page.goForward();
@@ -226,7 +232,7 @@ async function machineListAndSidebar(browser, MON) {
     await page.waitForTimeout(200);
     expect(!(await page.isVisible('.host > .grip')), 'the grip shows on a narrow screen');
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${names.length} machine cards, open ${pick}, back button and browser back, drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
+    return `${names.length} machine cards, open ${pick}, ${many ? 'back button on the host line and ' : ''}browser back, drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
   } finally {
     await context.close();
   }
