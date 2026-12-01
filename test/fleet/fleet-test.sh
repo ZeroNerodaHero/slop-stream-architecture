@@ -106,6 +106,17 @@ cat > "$D/Caddyfile" <<CADDY
 	handle /ws-nodelay {
 		reverse_proxy video:17880
 	}
+	handle_errors {
+		@api_down {
+			path /api/*
+			expression \`{err.status_code} in [502, 503]\`
+		}
+		handle @api_down {
+			reverse_proxy api:4000 {
+				stream_close_delay 1h
+			}
+		}
+	}
 }
 CADDY
 
@@ -305,9 +316,15 @@ echo "== builds"
 is "fleet's health says its build" "$(curl -s "http://127.0.0.1:$PORT/health" | python3 -c 'import sys,json; print(json.load(sys.stdin)["build"])')" newbuild
 is "/routes flags a node on an older image than the hub" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; n=json.load(sys.stdin)["nodes"][0]; print(n["stale"], n["agent_build"], n["stale_builds"])')" "True oldbuild {'agent': 'oldbuild'}"
 
-sudo kill "$NODE_PID"
-wait_order "a node that dies is taken out by fleet" "api:4000 least_conn"
-lands "and the hub answers" hub-api
+echo "== the Caddyfile's hub fallback (handle_errors)"
+is "fleet never rewrites the fallback" "$(caddy_config | python3 "$ROOT/test/fleet/caddy_routes.py" errors 4000)" "api:4000"
+is "pc1's three instances are the tier" "$(order)" "127.0.0.1:4000 127.0.0.1:4012 127.0.0.1:4013 least_conn"
+sudo kill -9 "$NODE_PID"
+got=""
+for _ in $(seq 1 10); do got="$got $(curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health" || echo failed)"; done
+is "pc1 killed between checks: every request still answers, from the hub" "$got" " hub-api hub-api hub-api hub-api hub-api hub-api hub-api hub-api hub-api hub-api"
+wait_order "and fleet takes the dead node out" "api:4000 least_conn"
+is "the fallback is still the hub's" "$(caddy_config | python3 "$ROOT/test/fleet/caddy_routes.py" errors 4000)" "api:4000"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

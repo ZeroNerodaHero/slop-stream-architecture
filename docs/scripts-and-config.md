@@ -156,6 +156,7 @@ the `https://stats.nodentity.xyz` block (`docs/metrics.md`):
 `handle_errors`:
 
 - `/watch/*` with a 502, 503 or 504 (the api is down: `./scripts/deploy.sh api`, a crash) serves the plain `index.html` from the volume instead of a bare 502, so the spa boots and keeps checking on its own. that one fetch has no preview tags; a bot that unfurls right then gets the generic card. every other route keeps its error.
+- `/api/streams`, `/api/*` (not `/api/metrics`), `/chat/*`, `/rt` and `/events` with caddy's own 502 or 503 (every upstream fleet pushed refused the dial or is marked down: a node lost power) are proxied to the hub's `home`, `api`, `chat` and `events` instead, so the request answers in the seconds before fleet notices and pushes the hub (docs/rolling-deploys.md, a hub fallback inside the request). an app answering 503 itself doesn't come here: caddy passes that through. fleet never rewrites anything under `handle_errors`.
 - a missing `/assets/*` file (a tab on an old build asking for a chunk the new publish removed) is a `no-store` 404, so the next publish or a rollback is asked again. with the catch-all's fallback instead, that tab would cache `index.html` as immutable for a year.
 
 ## the monitor (`monitor/`)

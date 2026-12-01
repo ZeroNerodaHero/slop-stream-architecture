@@ -139,6 +139,47 @@ https://relay.nodentity.xyz {
 				file_server
 			}
 		}
+		@streams_down {
+			path /api/streams
+			expression `{err.status_code} in [502, 503]`
+		}
+		handle @streams_down {
+			reverse_proxy home:4100 {
+				stream_close_delay 1h
+				import real_ip
+			}
+		}
+		@api_down {
+			path /api/*
+			not path /api/streams /api/metrics
+			expression `{err.status_code} in [502, 503]`
+		}
+		handle @api_down {
+			reverse_proxy api:4000 {
+				stream_close_delay 1h
+				import real_ip
+			}
+		}
+		@chat_down {
+			path /chat/* /rt /rt/*
+			expression `{err.status_code} in [502, 503]`
+		}
+		handle @chat_down {
+			reverse_proxy chat:4100 {
+				stream_close_delay 1h
+				import real_ip
+			}
+		}
+		@events_down {
+			path /events
+			expression `{err.status_code} in [502, 503]`
+		}
+		handle @events_down {
+			reverse_proxy events:4100 {
+				stream_close_delay 1h
+				import real_ip
+			}
+		}
 		handle /assets/* {
 			header Cache-Control "no-store"
 			respond "{err.status_code} {err.status_text}"
