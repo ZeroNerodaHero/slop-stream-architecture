@@ -326,6 +326,13 @@ impl Fleet {
         self.hub_replicas.get(service).copied().filter(|n| (1..=MAX_REPLICAS).contains(n)).unwrap_or(1)
     }
 
+    pub(crate) fn set_hub_replicas(&mut self, service: &str, n: u8) {
+        self.hub_replicas.insert(service.to_owned(), n);
+        let keep = self.hub_keys();
+        self.hub.retain(|k, _| keep.contains(k));
+        self.drains.retain(|_, d| d.machine != HUB_MACHINE || keep.contains(&check_key(&d.service, d.i)));
+    }
+
     pub(crate) fn hub_keys(&self) -> BTreeSet<String> {
         SERVICES.iter().filter(|s| !s.local.is_empty()).flat_map(|s| (1..=self.hub_replicas_of(s.name)).map(move |i| check_key(s.name, i))).collect()
     }
@@ -1159,6 +1166,31 @@ async fn hub_kick(State(app): State<App>, headers: HeaderMap) -> Response {
     Json(json!({ "ok": true, "ready": app.ready.load(Ordering::Relaxed) })).into_response()
 }
 
+#[derive(Deserialize)]
+struct HubReplicas {
+    service: String,
+    n: u8,
+}
+
+async fn hub_replicas_set(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
+    if !hub_authorized(&app, &headers) {
+        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
+    }
+    let Ok(r) = serde_json::from_slice::<HubReplicas>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
+    if !replicable(&r.service) || !(1..=MAX_REPLICAS).contains(&r.n) {
+        return refuse(StatusCode::BAD_REQUEST, &format!("api, chat, events or home, 1 to {MAX_REPLICAS} instances"));
+    }
+    let replicas = {
+        let mut f = app.fleet.lock().await;
+        f.set_hub_replicas(&r.service, r.n);
+        f.hub_replicas.clone()
+    };
+    log::info!("hub instances: {} {}", r.service, r.n);
+    save(&app).await;
+    sync_caddy(&app).await;
+    Json(json!({ "ok": true, "replicas": replicas })).into_response()
+}
+
 async fn rolls_view(State(app): State<App>, headers: HeaderMap) -> Response {
     if !targets_authorized(&app, &headers) && !hub_authorized(&app, &headers) {
         return refuse(StatusCode::UNAUTHORIZED, "needs the monitor's TARGETS_TOKEN or the hub's OPS_TOKEN");
@@ -1406,6 +1438,7 @@ fn router(app: App) -> Router {
         .route("/node/roll", post(node_roll))
         .route("/hub/roll", post(hub_roll))
         .route("/hub/kick", post(hub_kick))
+        .route("/hub/replicas", post(hub_replicas_set))
         .route("/rolls", get(rolls_view))
         .route("/pin", post(pin))
         .route("/routes", get(routes_view))
@@ -1866,6 +1899,23 @@ mod tests {
         f.hub.insert("chat-2".into(), healthy());
         assert_eq!(f.upstreams(&reg, false, None)["chat"], [HUB_UPSTREAM, "chat-2:4100"], "the hub's own count is CHAT_REPLICAS, so a roll can surge it");
         assert_eq!(f.upstreams(&reg, true, None)["chat"], ["10.66.0.3:4100", "10.66.0.3:4022"]);
+    }
+
+    #[test]
+    fn a_surge_raises_the_hubs_count_and_lowering_it_forgets_the_extra_instance() {
+        let reg: Vec<Node> = Vec::new();
+        let mut f = Fleet::default();
+        assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).unwrap_err().contains("no healthy"), "a lone hub api can't drain");
+        f.set_hub_replicas("api", 2);
+        assert!(f.registered(HUB_MACHINE, "api", 2));
+        assert!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1).is_err(), "the surge instance counts only once fleet saw it healthy");
+        f.hub.insert("api-2".into(), healthy());
+        assert_eq!(f.may_drain(&reg, false, HUB_MACHINE, "api", 1), Ok(true));
+        assert_eq!(f.upstreams(&reg, false, None)["api"], [HUB_UPSTREAM, "api-2:4000"]);
+        lease(&mut f, HUB_MACHINE, "api", 2, 1000);
+        f.set_hub_replicas("api", 1);
+        assert!(!f.hub.contains_key("api-2") && f.drains.is_empty(), "the removed instance's check and drain go with it");
+        assert_eq!(f.upstreams(&reg, false, None).get("api"), None);
     }
 
     fn rolling_fleet() -> (Vec<Node>, Fleet) {

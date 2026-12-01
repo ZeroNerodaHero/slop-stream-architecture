@@ -448,7 +448,7 @@ srv.serve_forever()
 PY2
 python3 -B "$T/fakefleet.py" "$S" "$T/rdocker.log" &
 FLEET_PID=$!
-trap 'kill "$FLEET_PID" 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill "$FLEET_PID" 2>/dev/null && wait "$FLEET_PID" 2>/dev/null; rm -rf "${T:?}"' EXIT
 for _ in $(seq 1 50); do [ -s "$S/port" ] && break; sleep 0.1; done
 FPORT="$(cat "$S/port")"
 rnode() { SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" "$@"; }

@@ -56,7 +56,7 @@ def counts_text(counts):
 
 
 def merged(docker, project, root, files, services, env_file=None):
-    cmd = [docker, "compose", "-p", project, "--project-directory", root]
+    cmd = [*docker.split(), "compose", "-p", project, "--project-directory", root]
     for f in files:
         cmd += ["-f", f]
     if env_file:
