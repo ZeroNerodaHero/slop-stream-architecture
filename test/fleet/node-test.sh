@@ -14,6 +14,7 @@ check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else
 is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
 
+REAL_DOCKER="$(command -v docker || true)"
 mkdir -p "$T/bin" "$T/node"
 cat > "$T/bin/docker" <<'SH'
 #!/usr/bin/env bash
@@ -121,6 +122,35 @@ node.Node().restart('node-ctl')
 PY
 grep -q 'up -d --no-deps --no-build --force-recreate node-ctl$' '$T/docker.log'"
 refuse "restart refuses a service that isn't on" python3 -B -c "import sys; sys.path.insert(0, '$ROOT/scripts/fleet'); import node; node.Node().restart('api')"
+
+echo "== node compose file"
+if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
+  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
+  "$REAL_DOCKER" compose -p stream --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
+  check "api finds s3 on the hub: the api waits for the bucket before it listens, and s3 is the hub's container" python3 -B - "$T/config.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+hosts = svc["api"].get("extra_hosts") or []
+if isinstance(hosts, dict):
+    hosts = [f"{k}={v[0] if isinstance(v, list) else v}" for k, v in hosts.items()]
+sys.exit(0 if any(h.replace(":", "=", 1) == "s3=10.66.0.1" for h in hosts) else 1)
+PY2
+  check "node-ctl's healthcheck asks node-ctl on 4301, not the image's api check on 4000" python3 -B - "$T/config.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+test = " ".join(svc["node-ctl"]["healthcheck"]["test"])
+sys.exit(0 if "127.0.0.1/4301" in test and "/health" in test and "4000" not in test else 1)
+PY2
+  check "agent-docker has a healthcheck its acl allows" python3 -B - "$T/config.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+test = " ".join(svc["agent-docker"]["healthcheck"]["test"])
+sys.exit(0 if "127.0.0.1:2375/_ping" in test else 1)
+PY2
+  check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"
+else
+  echo "  skip (no docker compose here)"
+fi
 
 echo "== scripts"
 check "scripts/slop-node is executable" test -x "$ROOT/scripts/slop-node"
