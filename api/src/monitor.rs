@@ -67,6 +67,8 @@ const FLEET_EVERY: Duration = Duration::from_secs(30);
 const FLEET_FILE: &str = "fleet-targets.json";
 const FLEET_NET: &str = "10.66.0.0/16";
 const FLEET_AGENT_PORT: u16 = 4300;
+const FLEET_API_PORT: u16 = 4000;
+const OVERVIEW: [&str; 13] = ["version", "deployed_at", "build", "env", "live", "video", "postgres", "redis", "debug_db", "errors_dropped", "up_secs", "video_up_secs", "video_build"];
 const FLEET_DROP_AFTER: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -453,6 +455,24 @@ fn describe_failure(status: u16, body: Option<&Value>) -> String {
     }
 }
 
+fn fleet_api_url(agent: &str) -> Option<String> {
+    url_ip(agent).map(|ip| format!("http://{ip}:{FLEET_API_PORT}"))
+}
+
+fn with_api(p: &mut Probe, api: Probe) {
+    let Some(Value::Object(body)) = p.body.as_mut() else { return };
+    if let Some(Value::Object(a)) = &api.body {
+        for k in OVERVIEW {
+            if let Some(v) = a.get(k) {
+                body.insert(k.into(), v.clone());
+            }
+        }
+    }
+    if !api.ok {
+        body.insert("api_reason".into(), json!(api.reason.unwrap_or_else(|| "no answer".into())));
+    }
+}
+
 fn apply(t: &mut TargetState, p: Probe, now: DateTime<Utc>, down_after: u32) -> Vec<String> {
     let who = t.name.clone();
     apply_as(t, &who, p, now, down_after)
@@ -679,7 +699,10 @@ fn line_up(what: &str, mut stored: Vec<TargetState>, want: &[Target]) -> Vec<Tar
 fn reconcile(stored: Store, targets: &[Target], probes: &[Target]) -> Store {
     let mut out = line_up("TARGETS", stored.targets, targets);
     for (s, t) in out.iter_mut().zip(targets) {
-        if t.token.is_none() {
+        if t.fleet {
+            s.errors.clear();
+            s.errors_status = None;
+        } else if t.token.is_none() {
             s.errors_status = Some("no OPS_TOKEN for this box".into());
         }
     }
@@ -1056,8 +1079,12 @@ async fn check_loop(app: App) {
         let mut set = JoinSet::new();
         for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
             let (client, url, first) = (app.client(t), t.url.clone(), paths.get(&t.name).cloned().flatten().unwrap_or_else(|| POLL_PATH.into()));
+            let api = if t.fleet { fleet_api_url(&t.url) } else { None };
             set.spawn(async move {
-                let (p, path) = probe(&client, &url, &first).await;
+                let (mut p, path) = probe(&client, &url, &first).await;
+                if let Some(api) = api.filter(|_| p.ok) {
+                    with_api(&mut p, health_at(&client, &api, POLL_PATH).await);
+                }
                 (i, p, Some(path))
             });
         }
@@ -1115,7 +1142,7 @@ async fn errors_loop(app: App) {
     loop {
         tick.tick().await;
         let mut set = JoinSet::new();
-        for t in app.targets().iter().filter(|t| t.token.is_some() && !t.off) {
+        for t in app.targets().iter().filter(|t| t.token.is_some() && !t.off && !t.fleet) {
             let (client, t) = (app.client(t), t.clone());
             set.spawn(async move { (t.name.clone(), pull_errors(&client, &t).await) });
         }
@@ -1289,14 +1316,34 @@ async fn monitor_health(State(app): State<App>) -> Json<Value> {
     Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build }))
 }
 
+fn hub_errors(v: &mut Value, name: &str, hubs: &[&TargetState]) {
+    let mut rows: Vec<Value> = hubs.iter().flat_map(|h| h.errors.iter().map(|r| with_machine(r, &h.name))).filter(|r| r["machine"] == name).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.get("id").and_then(Value::as_i64).unwrap_or(0)));
+    rows.truncate(ERRORS_PULL);
+    let read: Vec<&&TargetState> = hubs.iter().filter(|h| h.errors_status.is_none() && h.errors_at.is_some()).collect();
+    v["fleet"] = json!(true);
+    v["errors"] = json!(rows);
+    v["errors_at"] = json!(read.iter().filter_map(|h| h.errors_at).max());
+    v["errors_status"] = match (read.is_empty(), hubs.iter().find_map(|h| h.errors_status.as_deref())) {
+        (false, _) => Value::Null,
+        (true, Some(why)) => json!(format!("this machine's reports are kept with the hub's, and those can't be read: {why}")),
+        (true, None) => json!("this machine's reports are kept with the hub's, not read yet"),
+    };
+}
+
 async fn state(State(app): State<App>) -> Json<Value> {
     let store = app.store.lock().await;
     let metrics = app.metrics.lock().await;
+    let fleet: HashSet<String> = app.targets().iter().filter(|t| t.fleet).map(|t| t.name.clone()).collect();
+    let hubs: Vec<&TargetState> = store.targets.iter().filter(|t| !fleet.contains(&t.name)).collect();
     let targets: Vec<Value> = store
         .targets
         .iter()
         .map(|t| {
             let mut v = view(t);
+            if fleet.contains(&t.name) {
+                hub_errors(&mut v, &t.name, &hubs);
+            }
             v["metrics"] = metrics.get(&t.name).map(History::summary).unwrap_or(Value::Null);
             v
         })
@@ -2601,6 +2648,68 @@ mod tests {
         assert_eq!(v["last_ok"], json!(at(0)));
         let back: Store = serde_json::from_str(r#"{"targets":[]}"#).unwrap();
         assert!(back.probes.is_empty(), "a store from before probes still reads");
+    }
+
+    #[tokio::test]
+    async fn a_fleet_node_gets_its_overview_from_its_own_api_next_to_the_agent() {
+        assert_eq!(fleet_api_url("http://10.66.0.3:4300").as_deref(), Some("http://10.66.0.3:4000"));
+        assert_eq!(fleet_api_url("https://frontend"), None);
+        let agent = serve(Router::new().route("/health", get(|| async { Json(json!({ "ok": true, "up_secs": 9, "build": "a1", "samples": 3 })) }))).await;
+        let api = serve(Router::new().route(
+            "/api/health",
+            get(|| async { Json(json!({ "ok": true, "build": "229a6f8", "env": "eve-thinkpad-t490", "version": "v462", "up_secs": 60, "postgres": true, "redis": true, "debug_db": true, "video": true, "live": 1, "video_build": "v1", "video_up_secs": 70, "errors_dropped": 0, "s3_bucket": "media" })) }),
+        ))
+        .await;
+        let (mut p, path) = probe(&quick(false), &agent, POLL_PATH).await;
+        assert_eq!(path, AGENT_PATH);
+        with_api(&mut p, health_at(&quick(false), &api, POLL_PATH).await);
+        let b = p.body.unwrap();
+        assert_eq!((b["build"].as_str(), b["env"].as_str(), b["version"].as_str(), b["live"].as_u64()), (Some("229a6f8"), Some("eve-thinkpad-t490"), Some("v462"), Some(1)));
+        assert_eq!((b["agent_build"].as_str(), b["postgres"].as_bool(), b["video_up_secs"].as_u64()), (Some("a1"), Some(true), Some(70)));
+        assert!(b.get("s3_bucket").is_none() && b.get("api_reason").is_none(), "{b}");
+
+        let (mut p, _) = probe(&quick(false), &agent, AGENT_PATH).await;
+        let gone = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap()
+        };
+        with_api(&mut p, health_at(&quick(false), &format!("http://{gone}"), POLL_PATH).await);
+        assert!(p.ok, "the agent decides up and down, not the api");
+        let b = p.body.unwrap();
+        assert!(b.get("build").is_none() && b["api_reason"].as_str().is_some_and(|r| !r.is_empty()), "{b}");
+    }
+
+    #[tokio::test]
+    async fn a_fleet_node_shows_its_reports_from_the_hub_and_never_a_404() {
+        let app = gated(Gate::new("billy", "hunter2"));
+        let node = Target { name: "eve-thinkpad-t490".into(), url: "http://10.66.0.3:4300".into(), token: Some("node-token".into()), off: false, fleet: true };
+        let hub = app.cfg.targets[0].clone();
+        *app.targets.write().unwrap() = Arc::new(vec![hub.clone(), node.clone()]);
+        {
+            let mut store = app.store.lock().await;
+            let stored = std::mem::take(&mut *store);
+            let mut stale = TargetState { name: node.name.clone(), errors_status: Some("404: that box has no ADMIN_NAMES and no OPS_TOKEN, so the route is off".into()), ..Default::default() };
+            merge_errors(&mut stale, vec![json!({ "id": 7, "message": "old" })]);
+            *store = reconcile(Store { targets: vec![stored.targets[0].clone(), stale], probes: vec![] }, &[hub.clone(), node.clone()], &[]);
+            let h = &mut store.targets[0];
+            h.errors_status = None;
+            h.errors_at = Some(at(50));
+            merge_errors(h, vec![json!({ "id": 2, "machine": "eve-thinkpad-t490", "message": "on the node" }), json!({ "id": 3, "machine": "hub", "message": "on the hub" })]);
+        }
+        let Json(v) = state(State(app.clone())).await;
+        let (h, n) = (&v["targets"][0], &v["targets"][1]);
+        assert_eq!(n["fleet"], true);
+        assert!(h.get("fleet").is_none());
+        assert_eq!(n["errors_status"], Value::Null);
+        assert_eq!(n["errors_at"], json!(at(50)));
+        let msgs: Vec<&str> = n["errors"].as_array().unwrap().iter().filter_map(|r| r["message"].as_str()).collect();
+        assert_eq!(msgs, vec!["on the node"]);
+        assert_eq!(h["errors"].as_array().unwrap().len(), 3, "the hub keeps every row");
+
+        app.store.lock().await.targets[0].errors_status = Some("401: token refused".into());
+        let Json(v) = state(State(app)).await;
+        let why = v["targets"][1]["errors_status"].as_str().unwrap();
+        assert!(why.contains("hub") && why.contains("401") && !why.contains("ADMIN_NAMES"), "{why}");
     }
 
     #[test]

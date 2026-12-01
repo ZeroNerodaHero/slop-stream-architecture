@@ -1089,13 +1089,23 @@
     if (m.status) card.append(el('div', 'note', `host numbers: ${m.status}`));
 
     const h = t.health || {};
+    if (h.api_reason) card.append(el('div', 'note', `api: ${h.api_reason}`));
+    const agentOnly = !t.fleet && t.health_path === '/health' && h.build == null;
+    const val = (v, show) => (agentOnly ? 'n/a' : v == null ? (show === yn ? yn(v) : '—') : show ? show(v) : v);
+    const hub = (v, show) => {
+      if (!t.fleet || v == null) return val(v, show);
+      const s = el('span');
+      const shown = show ? show(v) : v;
+      s.append(shown instanceof Node ? shown : el('span', null, shown), el('span', 'dim', ' · hub'));
+      return s;
+    };
     const grid = el('div', 'grid');
     grid.append(
-      field('release', h.version), field('build', h.build), field('env', h.env), field('live', h.live),
-      field('video', yn(h.video)), field('postgres', yn(h.postgres)), field('redis', yn(h.redis)), field('debug db', yn(h.debug_db)),
-      field('reports dropped', h.errors_dropped),
-      field('api up', h.up_secs != null ? human(h.up_secs) : '—'), field('video up', h.video_up_secs != null ? human(h.video_up_secs) : '—'),
-      field('video build', h.video_build)
+      field('release', val(h.version)), field('build', val(h.build)), field('env', val(h.env)), field('live', hub(h.live)),
+      field('video', hub(h.video, yn)), field('postgres', hub(h.postgres, yn)), field('redis', hub(h.redis, yn)), field('debug db', hub(h.debug_db, yn)),
+      field('reports dropped', val(h.errors_dropped)),
+      field('api up', val(h.up_secs, human)), field('video up', hub(h.video_up_secs, human)),
+      field('video build', hub(h.video_build))
     );
     card.append(grid);
     if (t.status === 'down' && t.health) card.append(el('div', 'dim', 'the numbers above are from its last answer'));
@@ -1113,7 +1123,8 @@
     }
 
     card.append(el('h3', null, 'error reports from the pages'));
-    if (t.errors_status) card.append(el('div', 'empty', t.errors_status));
+    if (agentOnly && !t.errors.length) card.append(el('div', 'empty', 'n/a: no api on this box'));
+    else if (t.errors_status) card.append(el('div', 'empty', t.errors_status));
     else if (!t.errors.length) card.append(el('div', 'empty', `none stored · checked ${ago(t.errors_at, now)}`));
     else {
       const table = el('table');
