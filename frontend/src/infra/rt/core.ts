@@ -59,7 +59,7 @@ export function openBrowserSocket(url: string): SocketLike {
 }
 
 export type ToCore =
-  | { kind: 'attach'; build: string; nick: string | null }
+  | { kind: 'attach'; build: string; nick: string | null; guest?: string | null }
   | { kind: 'set'; topics: string[]; peek?: string[] }
   | { kind: 'ping' }
   | { kind: 'focus' }
@@ -67,7 +67,7 @@ export type ToCore =
   | { kind: 'ask'; rid: string; ask: Ask }
   | { kind: 'fill'; since: Record<string, string> }
   | { kind: 'fresh'; topic: string }
-  | { kind: 'identify'; nick: string | null }
+  | { kind: 'identify'; nick: string | null; guest?: string | null }
   | { kind: 'debug'; on: boolean };
 
 export type FromCore =
@@ -124,6 +124,7 @@ export class RtCore {
   private readonly sweep: unknown;
 
   private nick: string | null = null;
+  private guest: string | null = null;
   private rev = 0;
   private union: string[] = [];
   private peek: string[] = [];
@@ -160,7 +161,10 @@ export class RtCore {
         tab = { port, topics: new Set(), peek: new Set(), heard: this.clock.now(), debug: false };
         this.tabs.set(port, tab);
         this.retap();
+        const changed = this.nick !== msg.nick || this.guest !== (msg.guest ?? null);
         this.nick = msg.nick;
+        this.guest = msg.guest ?? null;
+        if (changed) this.identify();
         port.post({ kind: 'phase', phase: this.phase });
         if (this.subbed && this.ready) port.post({ kind: 'frame', frame: this.subbed as unknown as RtFrame });
         if (this.me) port.post({ kind: 'frame', frame: this.me });
@@ -203,6 +207,7 @@ export class RtCore {
           break;
         case 'identify':
           this.nick = msg.nick;
+          this.guest = msg.guest ?? null;
           this.identify();
           break;
         case 'debug':
@@ -328,6 +333,7 @@ export class RtCore {
       if (this.ws !== socket) return;
       const hello: HelloOut = { type: 'hello', v: RT_VERSION };
       if (this.nick) hello.nick = this.nick;
+      if (this.nick && this.guest) hello.guest = this.guest;
       if (this.tapping) this.tap('out', hello);
       socket.send(JSON.stringify(hello));
     };
@@ -397,6 +403,10 @@ export class RtCore {
         this.ready = true;
         this.failures = 0;
         this.setPhase('open');
+        if (typeof frame.guest === 'string') {
+          this.guest = frame.guest;
+          this.toAll(frame);
+        }
         this.sendSub(true);
         return;
       case 'subbed':
@@ -413,6 +423,7 @@ export class RtCore {
       case 'beat':
         return;
       case 'authed':
+        if (typeof frame.guest === 'string') this.guest = frame.guest;
         this.toAll(frame);
         if (frame.ok !== true && this.ws) this.closed(1001);
         return;
@@ -553,6 +564,7 @@ export class RtCore {
         if (this.ws !== socket || !this.ready || socket.readyState !== OPEN) return;
         const auth: Record<string, unknown> = { type: 'auth', ticket };
         if (this.nick) auth.nick = this.nick;
+        if (this.nick && this.guest) auth.guest = this.guest;
         if (this.tapping) this.tap('out', auth);
         socket.send(JSON.stringify(auth));
         if (this.identifyAgain) {

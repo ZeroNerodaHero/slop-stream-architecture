@@ -1,15 +1,18 @@
-import { type RemixiconComponentType, RiForbidLine, RiIndeterminateCircleLine, RiSearchLine, RiShieldUserLine, RiTimerLine } from '@remixicon/react';
+import { type RemixiconComponentType, RiForbidLine, RiIndeterminateCircleLine, RiSearchLine, RiShieldUserLine } from '@remixicon/react';
 import { type UseQueryResult, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type Janny, type ModLogRow, type SearchHit, type StreamBans, api, messageOf } from '@/infra/api';
+import type { ChatMode } from '@/infra/atoms/chat-atoms';
 import { PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile } from '@/infra/atoms/profile-atoms';
 import { usePeopleSearch } from '@/infra/people-search';
 import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { INPUT } from '@/shared-components/input';
 import { WELCOME_TIP, WelcomeEditor } from '@/shared-components/WelcomeEditor';
@@ -75,7 +78,7 @@ function detailOf(row: ModLogRow): string {
 }
 
 function chipColor(action: string): string {
-  if (action === 'ban') return 'border-decrease/60 text-decrease';
+  if (action === 'ban' || action === 'ip ban') return 'border-decrease/60 text-decrease';
   if (action === 'timeout') return 'border-caution/60 text-caution';
   return 'border-primaryStroke text-textTertiary';
 }
@@ -215,11 +218,34 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
 
 const LIST_TIPS = {
   jannies: 'jannies can delete lines, time out and ban. not you, not each other',
-  banned: 'who cannot talk in your chat until you lift their ban',
-  timeouts: 'who cannot talk in your chat for now. a timeout ends on its own'
+  banned: 'who cannot talk in your chat: a ban until you lift it, a timeout until it ends. an ip ban also keeps out a guest from the same place for a day'
 } as const;
 type List = keyof typeof LIST_TIPS;
-const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine, timeouts: RiTimerLine };
+const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine };
+
+interface HeldRow {
+  lift: 'ban' | 'timeout';
+  kind: string;
+  name: string;
+  guest?: string;
+  by: string | null;
+  at?: string;
+  reason: string;
+  left: number | null;
+}
+
+function heldRows(bans: StreamBans | undefined, now: number): HeldRow[] {
+  if (!bans) return [];
+  const banned: HeldRow[] = bans.bans.map((b) => ({ lift: 'ban', kind: b.kind ?? 'ban', name: b.name, guest: b.guest, by: b.by, at: b.at, reason: b.reason, left: b.ends ? Math.max(0, secsLeft(b.ends, now)) : null }));
+  const timed: HeldRow[] = bans.timeouts.map((t): HeldRow => ({ lift: 'timeout', kind: 'timeout', name: t.name, guest: t.guest, by: t.by, at: t.at, reason: t.reason ?? '', left: secsLeft(t.until, now) })).filter((t) => (t.left ?? 0) > 0);
+  return [...banned, ...timed].sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
+}
+
+function liftOf(name: string, row: HeldRow): Promise<unknown> {
+  if (row.lift === 'ban') return row.guest ? api.unbanGuestFromChat(name, row.guest) : api.unbanFromChat(name, row.name);
+  return row.guest ? api.liftGuestChatTimeout(name, row.guest) : api.liftChatTimeout(name, row.name);
+}
+
 const COUNT = 'text-sm tabular-nums text-textTertiary';
 const LOG_TIP = 'what you and your jannies did in your chat, newest first';
 
@@ -260,8 +286,48 @@ const ROW_FACE = 'h-6 w-6 shrink-0 text-[10px]';
 const ROW_TEXT = 'flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-stretch max-md:gap-0';
 const ROW_NAME = 'min-w-0 truncate text-sm font-semibold';
 const ROW_WHAT = 'min-w-0 flex-1 truncate text-sm text-textSecondary max-md:text-[13px]';
+const GUEST = 'shrink-0 text-xs text-textTertiary';
+
+function ListedName({ name, guest, className }: { name: string; guest?: string; className?: string }) {
+  if (!guest) return <span className={cn(ROW_NAME, className)}>{name}</span>;
+  return (
+    <span className={cn('flex min-w-0 items-baseline gap-1.5', className)}>
+      <span className={ROW_NAME}>{name}</span>
+      <span className={GUEST}>guest</span>
+    </span>
+  );
+}
+
 const INSET = 'md:bubble:bg-backgroundSecondary';
 const ROWS = cn('rounded-control border border-primaryStroke bg-background bubble:rounded-card bubble:border-transparent', INSET);
+
+const MODE_OPTIONS: readonly SegmentedOption<ChatMode>[] = [
+  { value: 'everyone', label: 'everyone' },
+  { value: 'accounts', label: 'accounts only' },
+  { value: 'followers', label: 'followers only' }
+];
+const MODE_TIP = 'who may talk in your chat. you and your jannies always can';
+
+function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run: Run }) {
+  const mode = useQuery({ queryKey: ['chat-mode', name], queryFn: () => api.chatMode(name), retry: false });
+  const [picked, setPicked] = useState<ChatMode | null>(null);
+  const value = picked ?? mode.data?.mode ?? 'everyone';
+  const pick = (next: ChatMode) => {
+    if (busy || next === value) return;
+    setPicked(next);
+    const label = MODE_OPTIONS.find((o) => o.value === next)?.label ?? next;
+    void run(() => api.setChatMode(name, next), `chat is ${label} now`).then(() => setPicked(null));
+  };
+  return (
+    <Card id="mod-chat-mode" title="chat mode" tip={MODE_TIP}>
+      {mode.isError ? (
+        <p className="text-sm text-decrease">{messageOf(mode.error)}</p>
+      ) : (
+        <Segmented id="mod-chat-mode-pick" label="who may talk" options={MODE_OPTIONS} value={value} onChange={pick} className="self-start" />
+      )}
+    </Card>
+  );
+}
 
 function WelcomeSection() {
   useEffect(() => {
@@ -280,10 +346,11 @@ function WelcomeSection() {
 function standing(rows: ModLogRow[], banned: Set<string>, timedOut: Set<string>, jannies: Set<string>): Set<ModLogRow> {
   const newest = new Map<string, ModLogRow>();
   for (const row of rows) {
+    const who = row.guest ?? row.target;
     const still =
-      (row.action === 'ban' && banned.has(row.target)) || (row.action === 'timeout' && timedOut.has(row.target)) || (row.action === 'janny' && jannies.has(row.target));
+      (row.action === 'ban' && banned.has(who)) || (row.action === 'timeout' && timedOut.has(who)) || (row.action === 'janny' && jannies.has(row.target));
     if (!still) continue;
-    const key = `${row.action}:${row.target}`;
+    const key = `${row.action}:${who}`;
     const had = newest.get(key);
     if (!had || new Date(row.at).getTime() > new Date(had.at).getTime()) newest.set(key, row);
   }
@@ -333,13 +400,13 @@ function ListsCard({
   run: Run;
 }) {
   const [list, setList] = useState<List>('jannies');
-  const now = useNow((bans.data?.timeouts.length ?? 0) > 0);
+  const [asking, setAsking] = useState<HeldRow | null>(null);
+  const now = useNow((bans.data?.timeouts.length ?? 0) > 0 || (bans.data?.bans ?? []).some((b) => b.ends));
   const skip = new Set([name, ...(jannies.data ?? []).map((j) => j.name)]);
-  const timeouts = (bans.data?.timeouts ?? []).map((t) => ({ ...t, left: secsLeft(t.until, now) })).filter((t) => t.left > 0);
+  const held = heldRows(bans.data, now);
   const counts: Record<List, number | undefined> = {
     jannies: jannies.data?.length,
-    banned: bans.data?.bans.length,
-    timeouts: bans.data ? timeouts.length : undefined
+    banned: bans.data ? held.length : undefined
   };
   const words = Object.keys(LIST_TIPS) as List[];
 
@@ -360,7 +427,10 @@ function ListsCard({
                   aria-selected={on}
                   aria-controls={on ? `mod-lists-panel-${word}` : undefined}
                   tabIndex={on ? 0 : -1}
-                  onClick={() => setList(word)}
+                  onClick={() => {
+                    setList(word);
+                    if (word === 'banned') void bans.refetch();
+                  }}
                   className={cn(TAB, on ? TAB_ON : TAB_OFF, 'flex shrink-0 items-center gap-1.5 whitespace-nowrap')}
                 >
                   <Icon aria-hidden size={14} className="shrink-0" />
@@ -408,59 +478,37 @@ function ListsCard({
           {list === 'banned' &&
             (bans.isError ? (
               <p className="text-sm text-decrease">{messageOf(bans.error)}</p>
-            ) : bans.data && bans.data.bans.length === 0 ? (
-              <Empty id="mod-bans-none">no bans.</Empty>
+            ) : bans.data && held.length === 0 ? (
+              <Empty id="mod-bans-none">no bans or timeouts.</Empty>
             ) : (
-              <ul id="mod-bans" aria-label="banned" className={cn(ROWS, !bans.data && 'hidden')}>
-                {(bans.data?.bans ?? []).map((b) => (
-                  <li key={b.name} className={ROW}>
-                    <Face name={b.name} version={faces.get(b.name) ?? null} className={ROW_FACE} />
+              <ul id="mod-bans" aria-label="banned and timed out" className={cn(ROWS, !bans.data && 'hidden')}>
+                {held.map((h) => (
+                  <li key={`${h.lift}:${h.guest ?? h.name}`} data-kind={h.kind} data-guest={h.guest} className={ROW}>
+                    <Face name={h.name} version={h.guest ? null : (faces.get(h.name) ?? null)} className={ROW_FACE} />
                     <div className={ROW_TEXT}>
-                      <span className={ROW_NAME}>{b.name}</span>
+                      <ListedName name={h.name} guest={h.guest} />
                       <span className={ROW_WHAT}>
-                        banned{b.by ? ` by ${b.by}` : ''}
-                        {b.reason && <span className="text-textTertiary"> · {b.reason}</span>}
+                        <Chip action={h.kind} />
+                        {h.by ? ` by ${h.by}` : ''}
+                        {h.at && (
+                          <>
+                            {' · '}
+                            <When at={h.at} />
+                          </>
+                        )}
+                        {h.reason && <span className="text-textTertiary"> · {h.reason}</span>}
                       </span>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void run(() => api.unbanFromChat(name, b.name), `${b.name}'s ban is lifted`)}
-                      className="shrink-0"
-                    >
-                      unban
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ))}
-
-          {list === 'timeouts' &&
-            (bans.isError ? (
-              <p className="text-sm text-decrease">{messageOf(bans.error)}</p>
-            ) : bans.data && timeouts.length === 0 ? (
-              <Empty id="mod-timeouts-none">no timeouts.</Empty>
-            ) : (
-              <ul id="mod-timeouts" aria-label="timed out" className={cn(ROWS, !bans.data && 'hidden')}>
-                {timeouts.map((t) => (
-                  <li key={t.name} className={ROW}>
-                    <Face name={t.name} version={faces.get(t.name) ?? null} className={ROW_FACE} />
-                    <span className={cn(ROW_NAME, 'flex-1')}>{t.name}</span>
-                    <Tooltip content={`timed out${t.by ? ` by ${t.by}` : ''} until ${new Date(t.until).toLocaleTimeString()}`}>
-                      <span tabIndex={0} className="relative shrink-0 text-sm tabular-nums text-caution outline-none focus-visible:underline">
+                    {h.left === null ? (
+                      <span className="shrink-0 text-sm text-textTertiary">until lifted</span>
+                    ) : (
+                      <span data-left={h.left} className="relative shrink-0 text-sm tabular-nums text-caution">
                         <span className="sr-only">time left </span>
-                        {countdown(t.left)}
+                        {countdown(h.left)}
                       </span>
-                    </Tooltip>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void run(() => api.liftChatTimeout(name, t.name), `${t.name}'s timeout is lifted`)}
-                      className="shrink-0"
-                    >
-                      untimeout
+                    )}
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(h)} className="shrink-0">
+                      {h.lift === 'ban' ? 'unban' : 'end timeout'}
                     </Button>
                   </li>
                 ))}
@@ -468,6 +516,20 @@ function ListsCard({
             ))}
         </div>
       </div>
+      {asking && (
+        <ConfirmDialog
+          id="mod-lift"
+          title={asking.lift === 'ban' ? `unban ${asking.name}?` : `end ${asking.name}'s timeout?`}
+          message={asking.lift === 'ban' ? 'they can talk in this chat again.' : 'they can talk in this chat again right away.'}
+          yes={asking.lift === 'ban' ? 'yes, unban' : 'yes, end it'}
+          onYes={() => {
+            const row = asking;
+            setAsking(null);
+            void run(() => liftOf(name, row), row.lift === 'ban' ? `${row.name}'s ban is lifted` : `${row.name}'s timeout is over`);
+          }}
+          onNo={() => setAsking(null)}
+        />
+      )}
     </section>
   );
 }
@@ -481,14 +543,14 @@ export function ModTab({ name }: { name: string }) {
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
 
-  const listed = [...(jannies.data ?? []).map((j) => j.name), ...(bans.data?.bans ?? []).map((b) => b.name), ...(bans.data?.timeouts ?? []).map((t) => t.name)];
+  const listed = [...(jannies.data ?? []).map((j) => j.name), ...(bans.data?.bans ?? []).flatMap((b) => (b.guest ? [] : [b.name])), ...(bans.data?.timeouts ?? []).flatMap((t) => (t.guest ? [] : [t.name]))];
   const faces = useFaces([...new Set(listed)]);
   const live =
     filter === 'active'
       ? standing(
           log.data ?? [],
-          new Set((bans.data?.bans ?? []).map((b) => b.name)),
-          new Set((bans.data?.timeouts ?? []).map((t) => t.name)),
+          new Set((bans.data?.bans ?? []).map((b) => b.guest ?? b.name)),
+          new Set((bans.data?.timeouts ?? []).map((t) => t.guest ?? t.name)),
           new Set((jannies.data ?? []).map((j) => j.name))
         )
       : null;
@@ -508,6 +570,7 @@ export function ModTab({ name }: { name: string }) {
       void client.invalidateQueries({ queryKey: ['jannies', name] });
       void client.invalidateQueries({ queryKey: ['chat-bans', name] });
       void client.invalidateQueries({ queryKey: ['mod-log', name] });
+      void client.invalidateQueries({ queryKey: ['chat-mode', name] });
     }
   };
 
@@ -522,6 +585,8 @@ export function ModTab({ name }: { name: string }) {
 
         <ListsCard name={name} jannies={jannies} bans={bans} faces={faces} busy={busy} run={run} />
       </div>
+
+      <ChatModeSection name={name} busy={busy} run={run} />
 
       {status && (
         <p id="mod-status" aria-live="polite" className="text-sm text-textSecondary">
@@ -566,7 +631,10 @@ export function ModTab({ name }: { name: string }) {
                     <td className="py-2 pr-3">
                       <Chip action={row.action} />
                     </td>
-                    <td className="truncate py-2 pr-3">{row.target}</td>
+                    <td className="truncate py-2 pr-3">
+                      {row.target}
+                      {row.guest && <span className={cn(GUEST, 'ml-1.5')}>guest</span>}
+                    </td>
                     <td className="py-2 pr-3 text-textSecondary">
                       <Detail text={detailOf(row)} />
                     </td>
@@ -586,6 +654,7 @@ export function ModTab({ name }: { name: string }) {
                   </div>
                   <p className="truncate text-textSecondary">
                     {row.target}
+                    {row.guest && <span className={cn(GUEST, 'ml-1.5')}>guest</span>}
                     {detailOf(row) && ` · ${detailOf(row)}`}
                   </p>
                 </li>

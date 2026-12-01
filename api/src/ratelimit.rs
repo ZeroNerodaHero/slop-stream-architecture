@@ -103,7 +103,7 @@ fn is_moderation(method: &Method, path: &str) -> bool {
         return true;
     }
     if let Some(rest) = path.strip_prefix("/api/streams/{name}/") {
-        return rest.starts_with("chat/") || rest.starts_with("bans") || rest.starts_with("timeouts") || rest.starts_with("jannies");
+        return rest.starts_with("chat/") || rest.starts_with("bans") || rest.starts_with("timeouts") || rest.starts_with("jannies") || rest == "chat-mode";
     }
     let Some(rest) = path.strip_prefix("/api/groups/{group}") else { return false };
     match rest {
@@ -414,6 +414,10 @@ mod tests {
         assert_eq!(api_rule(&del, "/api/streams/{name}/chat/{id}"), MODERATE);
         assert_eq!(api_rule(&post, "/api/streams/{name}/bans"), MODERATE);
         assert_eq!(api_rule(&del, "/api/streams/{name}/timeouts/{user}"), MODERATE);
+        assert_eq!(api_rule(&del, "/api/streams/{name}/bans/guest/{guest}"), MODERATE);
+        assert_eq!(api_rule(&del, "/api/streams/{name}/timeouts/guest/{guest}"), MODERATE);
+        assert_eq!(api_rule(&put, "/api/streams/{name}/chat-mode"), MODERATE);
+        assert_eq!(api_rule(&get, "/api/streams/{name}/chat-mode"), READ);
         assert_eq!(api_rule(&post, "/api/streams/{name}/jannies"), MODERATE);
         assert_eq!(api_rule(&post, "/api/jannies"), MODERATE);
         assert_eq!(api_rule(&get, "/api/streams/{name}/mod-log"), READ);

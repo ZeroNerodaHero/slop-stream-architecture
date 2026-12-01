@@ -191,7 +191,7 @@ Redis:
 - The web shell websocket checks `Origin` against fleet's own address, needs the session on the upgrade, and takes a one-time exec ticket (60 s) from a CSRF-protected POST. 10 min idle timeout. When the socket drops, fleet tells node-ctl to kill the exec.
 - Container names and ids are escaped in the UI (React does this; nothing goes through `innerHTML`).
 
-**Audit log:** fleet records every exec session (who, when, machine, container, start, end) and the full raw input stream, asciinema style, in a Postgres table `fleet_audit` on the hub (migration `0029`). Triggers refuse every `UPDATE`, `DELETE` and `TRUNCATE`, so rows can only be added. Logins, failed logins and actions go there too. If a row can't be written, the action or keystroke is refused (fails closed). Not split into lines on the client. Nothing from it goes to the stats stack.
+**Audit log:** fleet records every exec session (who, when, machine, container, start, end) and the full raw input stream, asciinema style, in a Postgres table `fleet_audit` on the hub (migration `0030`). Triggers refuse every `UPDATE`, `DELETE` and `TRUNCATE`, so rows can only be added. Logins, failed logins and actions go there too. If a row can't be written, the action or keystroke is refused (fails closed). Not split into lines on the client. Nothing from it goes to the stats stack.
 
 **UI**: a `/fleet` page in the normal frontend build, served only by fleet itself (fleet mounts the built pages read-only). On the public site the page shows "fleet is only reachable over wireguard". Machine list (online state, CPU, RAM, last seen), per machine containers (CPU, memory, network, status, restarts), start/stop/restart, and a web shell (xterm.js, loaded only on that page). Follows the site UI rules.
 

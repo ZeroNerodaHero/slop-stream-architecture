@@ -208,6 +208,58 @@ pub(crate) enum Event {
     React(Arc<React>, Utf8Bytes, Frame),
     Delete(Arc<str>, Utf8Bytes, Frame),
     Embed(Arc<EmbedUpdate>, Utf8Bytes, Frame),
+    Mode(Utf8Bytes, Frame),
+    Standing(Arc<Chatter>, Utf8Bytes, Frame),
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ChatMode {
+    Everyone,
+    Accounts,
+    Followers,
+}
+
+impl ChatMode {
+    pub(crate) fn parse(raw: &str) -> Option<ChatMode> {
+        match raw {
+            "everyone" => Some(ChatMode::Everyone),
+            "accounts" => Some(ChatMode::Accounts),
+            "followers" => Some(ChatMode::Followers),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            ChatMode::Everyone => "everyone",
+            ChatMode::Accounts => "accounts",
+            ChatMode::Followers => "followers",
+        }
+    }
+}
+
+pub(crate) async fn chat_mode_of(db: &PgPool, room: &str) -> Result<ChatMode, sqlx::Error> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT chat_mode FROM streamers WHERE name = $1").bind(room).fetch_optional(db).await?;
+    Ok(raw.as_deref().and_then(ChatMode::parse).unwrap_or(ChatMode::Everyone))
+}
+
+pub(crate) async fn mode_now(db: &PgPool, room: &str) -> ChatMode {
+    chat_mode_of(db, room).await.unwrap_or_else(|e| {
+        log::warn!("{room}: cannot read the chat mode: {e}");
+        ChatMode::Everyone
+    })
+}
+
+pub(crate) async fn publish_mode(r: &mut Redis, room: &str, mode: ChatMode) -> Result<(), crate::ApiError> {
+    let key = react_key(room);
+    let _: (Option<String>, bool) = redis::pipe()
+        .atomic()
+        .xadd_maxlen(&key, StreamMaxlen::Approx(KEEP_REACTS), "*", &[("mode", mode.word())])
+        .expire(&key, ROOM_TTL_SECS)
+        .query_async(r)
+        .await?;
+    Ok(())
 }
 
 impl Event {
@@ -235,6 +287,16 @@ impl Event {
         let legacy = frame_of(&Out::Embed(&update));
         let rt = frame_of(&RtOut::Embed { topic, update: &update });
         Event::Embed(Arc::new(update), legacy, rt)
+    }
+
+    pub(crate) fn mode(mode: ChatMode, topic: &str) -> Self {
+        Event::Mode(frame_of(&Out::Mode { mode }), frame_of(&RtOut::Mode { topic, mode }))
+    }
+
+    pub(crate) fn standing(push: StandingPush, topic: &str) -> Self {
+        let legacy = frame_of(&Out::Standing(&push.is));
+        let rt = frame_of(&RtOut::Standing { topic, standing: &push.is });
+        Event::Standing(Arc::new(push.to), legacy, rt)
     }
 }
 
@@ -275,6 +337,8 @@ pub(crate) struct Line {
     pub(crate) embed: Option<crate::unfurl::Embed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<crate::multichat::External>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guest: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -463,6 +527,8 @@ pub(crate) struct Hello {
     pub(crate) bot: Option<bool>,
     #[serde(default)]
     pub(crate) since: Option<String>,
+    #[serde(default)]
+    pub(crate) guest: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -471,7 +537,15 @@ enum Out<'a> {
     Ready {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         reader: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        guest: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mode: Option<ChatMode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        standing: Option<&'a Standing>,
     },
+    Mode { mode: ChatMode },
+    Standing(&'a Standing),
     Message(&'a Line),
     Count { count: usize },
     #[serde(rename = "message")]
@@ -656,6 +730,7 @@ pub(crate) struct Who {
     pub(crate) verified: bool,
     groups: Vec<Badge>,
     pub(crate) user_id: Option<Uuid>,
+    pub(crate) guest: Option<crate::guests::Guest>,
 }
 
 impl Who {
@@ -673,11 +748,11 @@ pub(crate) enum Unknown {
 const BAD_NICK: &str = "bad nick. 1 to 24 letters, digits, _ -";
 pub(crate) const READING_ONLY: &str = "reading only. pick a name to talk";
 
-async fn identify(s: &ChatState, room: &str, headers: &HeaderMap, hello: &Hello) -> Result<Who, Unknown> {
-    identify_as(s, room, whoami(&s.db, headers).await, hello).await
+async fn identify(s: &ChatState, room: &str, headers: &HeaderMap, hello: &Hello, ip: &str) -> Result<Who, Unknown> {
+    identify_as(s, room, whoami(&s.db, headers).await, hello, ip).await
 }
 
-pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<crate::auth::Account>, sqlx::Error>, hello: &Hello) -> Result<Who, Unknown> {
+pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<crate::auth::Account>, sqlx::Error>, hello: &Hello, ip: &str) -> Result<Who, Unknown> {
     let me = match me {
         Ok(me) => me,
         Err(e) => {
@@ -735,7 +810,18 @@ pub(crate) async fn identify_as(s: &ChatState, room: &str, me: Result<Option<cra
         Vec::new()
     };
     let user_id = if verified { me.as_ref().map(|a| a.id) } else { None };
-    Ok(Who { from, streamer, verified, groups, user_id })
+    let guest = if !streamer && me.is_none() {
+        match crate::guests::identify(&s.db, hello.guest.as_deref(), &from, ip).await {
+            Ok(guest) => Some(guest),
+            Err(e) => {
+                log::warn!("{room}: cannot keep the guest {from}: {e}");
+                return Err(Unknown::Busy);
+            }
+        }
+    } else {
+        None
+    };
+    Ok(Who { from, streamer, verified, groups, user_id, guest })
 }
 
 async fn face_now(db: &PgPool, room: &str, w: &Who) -> Face {
@@ -841,7 +927,7 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let (mut who, reader) = match identify(&s, &name, &headers, &hello).await {
+    let (mut who, reader) = match identify(&s, &name, &headers, &hello, &ip).await {
         Ok(who) => (Some(who), false),
         Err(Unknown::Refused(why)) => {
             let _ = send(&mut socket, &Out::Error { error: why }).await;
@@ -871,7 +957,11 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
         let _ = send(&mut socket, &Out::Error { error: "too many tabs" }).await;
         return;
     };
-    if send(&mut socket, &Out::Ready { reader }).await.is_err() {
+    let mode = if server.is_none() { Some(mode_now(&s.db, &name).await).filter(|m| *m != ChatMode::Everyone) } else { None };
+    let hearer = who.as_ref().map(Chatter::of).unwrap_or_default();
+    let standing = if server.is_none() { standing_now(&s.db, &name, &hearer).await } else { None };
+    let guest = who.as_ref().and_then(|w| w.guest.as_ref()).map(|g| g.token.as_str());
+    if send(&mut socket, &Out::Ready { reader, guest, mode, standing: standing.as_ref() }).await.is_err() {
         return;
     }
     let mut last_seen = (0, 0);
@@ -914,7 +1004,11 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                     if line.source.is_some() && !crate::multichat::shows(&s.db, &name, who.as_ref().is_some_and(|w| w.streamer), viewer_of(&who)).await { continue; }
                     if send_frame(&mut socket, frame).await.is_err() { break; }
                 }
-                Ok(Event::Count(_, frame) | Event::React(_, frame, _) | Event::Delete(_, frame, _) | Event::Embed(_, frame, _)) => {
+                Ok(Event::Standing(to, frame, _)) => {
+                    if !who.as_ref().map(Chatter::of).unwrap_or_default().hears(&to) { continue; }
+                    if send_frame(&mut socket, frame).await.is_err() { break; }
+                }
+                Ok(Event::Count(_, frame) | Event::React(_, frame, _) | Event::Delete(_, frame, _) | Event::Embed(_, frame, _) | Event::Mode(frame, _)) => {
                     if send_frame(&mut socket, frame).await.is_err() { break; }
                 }
                 Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -975,7 +1069,7 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                     continue;
                 }
                 if who.is_none() {
-                    match identify(&s, &name, &headers, &hello).await {
+                    match identify(&s, &name, &headers, &hello, &ip).await {
                         Ok(w) => {
                             who = Some(w);
                             speaker = Speaker::of(who.as_ref(), &hello, &ip, test_room);
@@ -1257,7 +1351,7 @@ const TIMED_OUT: &str = "timed out";
 const COOLDOWN: &str = "cooldown";
 const CHANNEL_COOLDOWN: &str = "channel cooldown";
 
-type Standing = (bool, bool, Option<i64>, i32, i32);
+type Membership = (bool, bool, Option<i64>, i32, i32);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Option<String>, Refused> {
@@ -1265,7 +1359,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     if let Some(server) = server {
         let Some(id) = w.user_id else { return Err("join the server first".into()) };
         let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-        let standing: Result<Option<Standing>, sqlx::Error> = sqlx::query_as(
+        let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
             "SELECT m.owner,
                     EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
                              WHERE rm.user_id = $1 AND r.group_name = $2 AND (r.perms & 4) <> 0),
@@ -1397,6 +1491,10 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     if !named.is_empty() {
         fields.push(("m", named.as_str()));
     }
+    let guest = w.guest.as_ref().filter(|_| server.is_none()).map(|g| g.id.as_str());
+    if let Some(guest) = guest {
+        fields.push(("gid", guest));
+    }
     let key = room_key(room);
     let added: Result<(Option<String>, bool), _> = redis::pipe()
         .atomic()
@@ -1414,7 +1512,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     let named = if w.verified { mentions.clone() } else { Vec::new() };
     if s.persist {
         if let Some(id) = &id {
-            remember(s, room, id, w, text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
+            remember(s, room, id, (w, guest), text, images, (vid.as_deref(), aud.as_deref()), reply, mentions);
         }
     }
     if let (Some(id), Some(user)) = (&id, w.user_id.filter(|_| w.verified)) {
@@ -1431,25 +1529,174 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
 
 const BANNED: &str = "you are banned from this chat";
 
+pub(crate) const IP_BAN_SECS: i64 = 24 * 3600;
+pub(crate) const ACCOUNTS_ONLY: &str = "chat is accounts only · log in";
+pub(crate) const FOLLOWERS_ONLY: &str = "chat is followers only · follow to talk";
+
+type StandingRow = (bool, Option<i64>, Option<String>, Option<String>, bool, bool);
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Chatter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) user: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ip_hash: Option<String>,
+}
+
+impl Chatter {
+    pub(crate) fn of(w: &Who) -> Chatter {
+        if w.streamer {
+            return Chatter::default();
+        }
+        match (w.user_id.filter(|_| w.verified), &w.guest) {
+            (Some(user), _) => Chatter { user: Some(user), ..Chatter::default() },
+            (None, Some(guest)) => Chatter { user: None, guest: Some(guest.id.clone()), ip_hash: guest.ip_hash.clone() },
+            (None, None) => Chatter::default(),
+        }
+    }
+
+    pub(crate) fn hears(&self, target: &Chatter) -> bool {
+        match target.user {
+            Some(user) => self.user == Some(user),
+            None => self.user.is_none() && ((self.guest.is_some() && self.guest == target.guest) || (self.ip_hash.is_some() && self.ip_hash == target.ip_hash)),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Standing {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) banned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) reason: String,
+}
+
+impl Standing {
+    pub(crate) fn is_clear(&self) -> bool {
+        !self.banned && self.timeout_ms.is_none()
+    }
+
+    fn of_row((banned, wait, reason, ..): &StandingRow) -> Standing {
+        match (banned, wait) {
+            (true, _) => Standing { banned: true, ..Standing::default() },
+            (false, Some(ms)) => Standing { banned: false, timeout_ms: Some((*ms).max(1) as u64), reason: reason.clone().unwrap_or_default() },
+            (false, None) => Standing::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StandingPush {
+    pub(crate) to: Chatter,
+    pub(crate) is: Standing,
+}
+
+pub(crate) async fn publish_standing(r: &mut Redis, room: &str, push: &StandingPush) -> Result<(), crate::ApiError> {
+    let stored = serde_json::to_string(push).unwrap_or_default();
+    let key = react_key(room);
+    let _: (Option<String>, bool) = redis::pipe()
+        .atomic()
+        .xadd_maxlen(&key, StreamMaxlen::Approx(KEEP_REACTS), "*", &[("st", stored.as_str())])
+        .expire(&key, ROOM_TTL_SECS)
+        .query_async(r)
+        .await?;
+    Ok(())
+}
+
 async fn stream_refusal(s: &ChatState, room: &str, w: &Who) -> Option<Refused> {
-    let user = w.user_id.filter(|_| w.verified && !w.streamer)?;
-    let standing: Result<(bool, Option<i64>), sqlx::Error> = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM stream_bans b JOIN streamers r ON r.id = b.stream_id WHERE r.name = $1 AND b.user_id = $2),
-                (SELECT (EXTRACT(EPOCH FROM (t.until - now())) * 1000)::bigint FROM stream_timeouts t JOIN streamers r ON r.id = t.stream_id
-                  WHERE r.name = $1 AND t.user_id = $2 AND t.until > now())",
-    )
-    .bind(room)
-    .bind(user)
-    .fetch_one(&s.db)
-    .await;
-    match standing {
-        Ok((true, _)) => Some(BANNED.into()),
-        Ok((false, Some(ms))) => Some(Refused::Wait(TIMED_OUT, ms.max(1) as u64)),
-        Ok((false, None)) => None,
+    match standing_in(&s.db, room, w, s.is_admin(Some(w))).await {
+        Ok(refused) => refused,
         Err(e) => {
             log::warn!("{room}: bans: {e}");
             Some("chat is busy, try again".into())
         }
+    }
+}
+
+pub(crate) async fn standing_of(db: &PgPool, room: &str, who: &Chatter) -> Result<Standing, sqlx::Error> {
+    Ok(standing_row(db, room, who).await?.as_ref().map(Standing::of_row).unwrap_or_default())
+}
+
+pub(crate) async fn standing_now(db: &PgPool, room: &str, who: &Chatter) -> Option<Standing> {
+    match standing_of(db, room, who).await {
+        Ok(standing) => Some(standing).filter(|s| !s.is_clear()),
+        Err(e) => {
+            log::warn!("{room}: cannot read the standing: {e}");
+            None
+        }
+    }
+}
+
+pub(crate) async fn standing_in(db: &PgPool, room: &str, w: &Who, admin: bool) -> Result<Option<Refused>, sqlx::Error> {
+    let who = Chatter::of(w);
+    let Some(row) = standing_row(db, room, &who).await? else { return Ok(None) };
+    let standing = Standing::of_row(&row);
+    if standing.banned {
+        return Ok(Some(BANNED.into()));
+    }
+    if let Some(ms) = standing.timeout_ms {
+        return Ok(Some(Refused::Wait(TIMED_OUT, ms)));
+    }
+    let (_, _, _, mode, moderates, follows) = row;
+    let mode = mode.as_deref().and_then(ChatMode::parse).unwrap_or(ChatMode::Everyone);
+    Ok(mode_refusal(mode, who.user.is_some(), admin || moderates, follows).map(Refused::from))
+}
+
+async fn standing_row(db: &PgPool, room: &str, who: &Chatter) -> Result<Option<StandingRow>, sqlx::Error> {
+    let row: StandingRow = if let Some(user) = who.user {
+        sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM stream_bans b JOIN streamers r ON r.id = b.stream_id WHERE r.name = $1 AND b.user_id = $2),
+                    (SELECT (EXTRACT(EPOCH FROM (t.until - now())) * 1000)::bigint FROM stream_timeouts t JOIN streamers r ON r.id = t.stream_id
+                      WHERE r.name = $1 AND t.user_id = $2 AND t.until > now()),
+                    (SELECT t.reason FROM stream_timeouts t JOIN streamers r ON r.id = t.stream_id
+                      WHERE r.name = $1 AND t.user_id = $2 AND t.until > now()),
+                    (SELECT r.chat_mode FROM streamers r WHERE r.name = $1),
+                    (EXISTS (SELECT 1 FROM streamers r WHERE r.name = $1 AND r.id = $2)
+                      OR EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = $2)
+                      OR EXISTS (SELECT 1 FROM stream_jannies j JOIN streamers r ON r.id = j.stream_id WHERE r.name = $1 AND j.user_id = $2)),
+                    EXISTS (SELECT 1 FROM follows f JOIN streamers r ON r.id = f.followed_id WHERE r.name = $1 AND f.follower_id = $2)",
+        )
+        .bind(room)
+        .bind(user)
+        .fetch_one(db)
+        .await?
+    } else if let Some(guest) = &who.guest {
+        sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM stream_guest_bans b JOIN streamers r ON r.id = b.stream_id
+                             WHERE r.name = $1 AND (b.guest_id = $2 OR (b.ip_hash = $3 AND b.banned_at > now() - make_interval(secs => $4)))),
+                    (SELECT max((EXTRACT(EPOCH FROM (t.until - now())) * 1000)::bigint) FROM stream_guest_timeouts t JOIN streamers r ON r.id = t.stream_id
+                      WHERE r.name = $1 AND (t.guest_id = $2 OR t.ip_hash = $3) AND t.until > now()),
+                    (SELECT t.reason FROM stream_guest_timeouts t JOIN streamers r ON r.id = t.stream_id
+                      WHERE r.name = $1 AND (t.guest_id = $2 OR t.ip_hash = $3) AND t.until > now() ORDER BY t.until DESC LIMIT 1),
+                    (SELECT r.chat_mode FROM streamers r WHERE r.name = $1),
+                    false,
+                    false",
+        )
+        .bind(room)
+        .bind(guest)
+        .bind(&who.ip_hash)
+        .bind(IP_BAN_SECS as f64)
+        .fetch_one(db)
+        .await?
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(row))
+}
+
+fn mode_refusal(mode: ChatMode, account: bool, moderates: bool, follows: bool) -> Option<&'static str> {
+    if moderates {
+        return None;
+    }
+    match mode {
+        ChatMode::Everyone => None,
+        _ if !account => Some(ACCOUNTS_ONLY),
+        ChatMode::Followers if !follows => Some(FOLLOWERS_ONLY),
+        _ => None,
     }
 }
 
@@ -1512,7 +1759,7 @@ async fn on_react(
         return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
     }
     if who.is_none() {
-        if let Ok(w) = identify(s, at, headers, hello).await {
+        if let Ok(w) = identify(s, at, headers, hello, ip).await {
             *speaker = Speaker::of(Some(&w), hello, ip, test_room);
             *who = Some(w);
         }
@@ -1691,7 +1938,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
         let _ = send(&mut socket, &Out::Error { error: "say hello first" }).await;
         return;
     };
-    let mut who = match identify(&s, &name, &headers, &hello).await {
+    let mut who = match identify(&s, &name, &headers, &hello, &ip).await {
         Ok(who) => Some(who),
         Err(Unknown::Refused(why)) => {
             let _ = send(&mut socket, &Out::Error { error: why }).await;
@@ -1753,6 +2000,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                 Some((channel, Ok(Event::Embed(update, ..)))) => {
                     if send(&mut socket, &Out::ChannelEmbed { channel: &channel, update: &update }).await.is_err() { break; }
                 }
+                Some((_, Ok(Event::Mode(..) | Event::Standing(..)))) => {}
                 Some((_, Err(n))) => {
                     let missed = format!("missed {n} lines");
                     if send(&mut socket, &Out::Error { error: &missed }).await.is_err() { break; }
@@ -1841,7 +2089,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         }
                         if who.is_none() {
-                            match identify(&s, &name, &headers, &hello).await {
+                            match identify(&s, &name, &headers, &hello, &ip).await {
                                 Ok(w) => {
                                     who = Some(w);
                                     speaker = Speaker::of(who.as_ref(), &hello, &ip, test_room);
@@ -1878,7 +2126,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
 }
 
 #[allow(clippy::too_many_arguments)]
-fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<Reply>, mentions: Vec<String>) {
+fn remember(s: &ChatState, room: &str, id: &str, (w, guest): (&Who, Option<&str>), text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<Reply>, mentions: Vec<String>) {
     let db = s.db.clone();
     let room = room.to_owned();
     let id = id.to_owned();
@@ -1891,10 +2139,11 @@ fn remember(s: &ChatState, room: &str, id: &str, w: &Who, text: &str, images: &[
     let streamer = w.streamer;
     let verified = w.verified;
     let groups = w.groups.clone();
+    let guest = guest.map(str::to_owned);
     tokio::spawn(async move {
         let inserted = tokio::time::timeout(
             Duration::from_secs(2),
-            history::store(&db, &room, &id, &speaker, user_id, &text, image.as_deref(), (video.as_deref(), audio.as_deref()), streamer, verified, &groups, reply.as_ref(), &mentions),
+            history::store(&db, &room, &id, (&speaker, user_id, guest.as_deref()), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), streamer, verified, &groups, reply.as_ref(), &mentions),
         )
         .await;
         match inserted {
@@ -1978,6 +2227,10 @@ async fn reader(client: redis::Client, name: String, start: Option<String>, reac
                     } else if let Some(id) = entry.get::<String>("emb") {
                         let embed = crate::unfurl::parse_stored(entry.get::<String>("e").as_deref());
                         let _ = tx.send(Event::embed(EmbedUpdate { id, embed }, &topic));
+                    } else if let Some(mode) = entry.get::<String>("mode").as_deref().and_then(ChatMode::parse) {
+                        let _ = tx.send(Event::mode(mode, &topic));
+                    } else if let Some(push) = entry.get::<String>("st").and_then(|raw| serde_json::from_str::<StandingPush>(&raw).ok()) {
+                        let _ = tx.send(Event::standing(push, &topic));
                     } else if let Some(react) = react_from(&entry) {
                         let _ = tx.send(Event::react(react, &topic));
                     }
@@ -2094,6 +2347,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
     let reply: Option<Reply> = entry.get::<String>("r").and_then(|r| serde_json::from_str(&r).ok());
     let mentions = crate::mentions::from_field(entry.get::<String>("m"));
     let source = crate::multichat::external_from(&entry);
+    let guest = entry.get::<String>("gid").filter(|g| crate::guests::valid_id(g));
     Some(Line {
         at: id_parts(&entry.id).0,
         id: entry.id,
@@ -2114,6 +2368,7 @@ pub(crate) fn line_from(entry: StreamId) -> Option<Line> {
         reactions: Vec::new(),
         embed: None,
         source,
+        guest,
     })
 }
 
@@ -2218,6 +2473,7 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             source: None,
+            guest: None,
         };
         let text = serde_json::to_string(&Out::ChannelMessage { channel: "general", line: &line }).unwrap();
         let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -2254,6 +2510,7 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             source: None,
+            guest: None,
         };
         let quote = Reply::of(&line);
         assert_eq!(quote.text.chars().count(), REPLY_QUOTE_CHARS);
@@ -2557,7 +2814,7 @@ mod tests {
         let alice = Speaker::Nick("1.2.3.4".into(), "alice".into());
         assert!(limiter.take_at(&alice, "room", now).is_ok());
         assert!(limiter.take_at(&alice, "room", now).is_ok());
-        assert!(limiter.take_at(&Speaker::of(None, &Hello { nick: Some("Alice".into()), session: None, token: None, bot: None, since: None }, "1.2.3.4", false), "room", now).is_err());
+        assert!(limiter.take_at(&Speaker::of(None, &Hello { nick: Some("Alice".into()), session: None, token: None, bot: None, since: None, guest: None }, "1.2.3.4", false), "room", now).is_err());
         assert!(limiter.take_at(&alice, "other", now).is_ok());
         assert!(limiter.take_at(&Speaker::Nick("1.2.3.4".into(), "bob".into()), "room", now).is_ok());
         let bob = Speaker::Account(Uuid::nil());
@@ -2588,18 +2845,18 @@ mod tests {
 
     #[test]
     fn who_draws_on_which_bucket() {
-        let hello = Hello { nick: Some(" Bob ".into()), session: None, token: None, bot: None, since: None };
+        let hello = Hello { nick: Some(" Bob ".into()), session: None, token: None, bot: None, since: None, guest: None };
         let id = Uuid::nil();
-        let login = Who { from: "bob".into(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id) };
+        let login = Who { from: "bob".into(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id), guest: None };
         assert_eq!(Speaker::of(Some(&login), &hello, "1.2.3.4", false), Speaker::Account(id));
-        let streamer = Who { from: "room".into(), streamer: true, verified: false, groups: Vec::new(), user_id: None };
+        let streamer = Who { from: "room".into(), streamer: true, verified: false, groups: Vec::new(), user_id: None, guest: None };
         assert_eq!(Speaker::of(Some(&streamer), &hello, "1.2.3.4", false), Speaker::Streamer("room".into()));
-        let own = Who { from: "room".into(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(id) };
+        let own = Who { from: "room".into(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(id), guest: None };
         assert_eq!(Speaker::of(Some(&own), &hello, "1.2.3.4", false), Speaker::Account(id));
-        let nick = Who { from: "Bob".into(), streamer: false, verified: false, groups: Vec::new(), user_id: None };
+        let nick = Who { from: "Bob".into(), streamer: false, verified: false, groups: Vec::new(), user_id: None, guest: None };
         assert_eq!(Speaker::of(Some(&nick), &hello, "1.2.3.4", false), Speaker::Nick("1.2.3.4".into(), "bob".into()));
         assert_eq!(Speaker::of(None, &hello, "1.2.3.4", false), Speaker::Nick("1.2.3.4".into(), "bob".into()));
-        assert_eq!(Speaker::of(None, &Hello { nick: None, session: None, token: None, bot: None, since: None }, "1.2.3.4", false), Speaker::Nick("1.2.3.4".into(), String::new()));
+        assert_eq!(Speaker::of(None, &Hello { nick: None, session: None, token: None, bot: None, since: None, guest: None }, "1.2.3.4", false), Speaker::Nick("1.2.3.4".into(), String::new()));
         assert_eq!(Speaker::Account(id).tier(), LOGIN_TIER);
         assert_eq!(Speaker::Streamer("room".into()).tier(), LOGIN_TIER);
         assert_eq!(Speaker::Nick("1.2.3.4".into(), "bob".into()).tier(), ANON_TIER);
@@ -2607,11 +2864,11 @@ mod tests {
 
     #[test]
     fn only_a_test_streams_own_session_chats_fast() {
-        let hello = Hello { nick: Some("pixelfan".into()), session: Some(1), token: Some(2), bot: Some(true), since: None };
+        let hello = Hello { nick: Some("pixelfan".into()), session: Some(1), token: Some(2), bot: Some(true), since: None, guest: None };
         let id = Uuid::nil();
-        let owner = Who { from: "dummy-mango".into(), streamer: true, verified: false, groups: Vec::new(), user_id: None };
-        let guest = Who { from: "pixelfan".into(), streamer: false, verified: false, groups: Vec::new(), user_id: None };
-        let login = Who { from: "bob".into(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id) };
+        let owner = Who { from: "dummy-mango".into(), streamer: true, verified: false, groups: Vec::new(), user_id: None, guest: None };
+        let guest = Who { from: "pixelfan".into(), streamer: false, verified: false, groups: Vec::new(), user_id: None, guest: None };
+        let login = Who { from: "bob".into(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id), guest: None };
         let room = is_test_room("dummy-", false, "dummy-mango", true);
         assert!(room);
         assert_eq!(Speaker::of(Some(&owner), &hello, "1.2.3.4", room).tier(), TEST_OWNER_TIER);
@@ -2804,7 +3061,7 @@ mod tests {
     #[tokio::test]
     async fn a_face_at_the_say_waits_two_seconds_at_most() {
         let pool = pool_that_never_answers();
-        let who = Who { from: "bob".to_owned(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(Uuid::nil()) };
+        let who = Who { from: "bob".to_owned(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(Uuid::nil()), guest: None };
         let started = Instant::now();
         let face = face_now(&pool, "room", &who).await;
         let took = started.elapsed();
@@ -2835,6 +3092,7 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             source: None,
+            guest: None,
         }];
         let started = Instant::now();
         with_faces(&pool, &mut lines).await;
@@ -2874,6 +3132,7 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             source: None,
+            guest: None,
         }];
         with_faces(&pool, &mut lines).await;
         assert_eq!(lines[0].avatar, Some(1690000000));
@@ -2914,8 +3173,77 @@ mod tests {
 
     #[test]
     fn a_socket_opens_with_ready_and_a_hello_can_name_its_last_line() {
-        assert_eq!(serde_json::to_string(&Out::Ready { reader: false }).unwrap(), r#"{"type":"ready"}"#);
-        assert_eq!(serde_json::to_string(&Out::Ready { reader: true }).unwrap(), r#"{"type":"ready","reader":true}"#);
+        assert_eq!(serde_json::to_string(&Out::Ready { reader: false, guest: None, mode: None, standing: None }).unwrap(), r#"{"type":"ready"}"#);
+        assert_eq!(serde_json::to_string(&Out::Ready { reader: true, guest: None, mode: None, standing: None }).unwrap(), r#"{"type":"ready","reader":true}"#);
+        assert_eq!(serde_json::to_string(&Out::Ready { reader: false, guest: Some("g.s"), mode: None, standing: None }).unwrap(), r#"{"type":"ready","guest":"g.s"}"#);
+        assert_eq!(serde_json::to_string(&Out::Ready { reader: false, guest: None, mode: Some(ChatMode::Followers), standing: None }).unwrap(), r#"{"type":"ready","mode":"followers"}"#);
+        let timed = Standing { banned: false, timeout_ms: Some(9000), reason: "calm down".into() };
+        assert_eq!(serde_json::to_string(&Out::Ready { reader: false, guest: None, mode: None, standing: Some(&timed) }).unwrap(), r#"{"type":"ready","standing":{"timeout_ms":9000,"reason":"calm down"}}"#);
+        assert_eq!(serde_json::to_string(&Out::Mode { mode: ChatMode::Accounts }).unwrap(), r#"{"type":"mode","mode":"accounts"}"#);
+        let Event::Mode(_, rt) = Event::mode(ChatMode::Everyone, "chat:bob") else { panic!("not a mode") };
+        assert_eq!(rt.as_str(), r#"{"type":"mode","topic":"chat:bob","mode":"everyone"}"#);
+    }
+
+    #[test]
+    fn a_standing_push_reaches_only_its_target() {
+        let ann = Uuid::from_u128(1);
+        let bob = Uuid::from_u128(2);
+        let account = |id| Chatter { user: Some(id), ..Chatter::default() };
+        let guest = |id: &str, hash: Option<&str>| Chatter { user: None, guest: Some(id.into()), ip_hash: hash.map(str::to_owned) };
+        assert!(account(ann).hears(&account(ann)));
+        assert!(!account(bob).hears(&account(ann)), "another account");
+        assert!(!guest("g1", Some("h1")).hears(&account(ann)), "a guest never hears an account's push");
+        assert!(guest("g1", Some("h1")).hears(&guest("g1", Some("h1"))));
+        assert!(guest("g2", Some("h1")).hears(&guest("g1", Some("h1"))), "the same ip hash, another id");
+        assert!(guest("g1", None).hears(&guest("g1", Some("h1"))), "the same id, no ip");
+        assert!(!guest("g2", Some("h2")).hears(&guest("g1", Some("h1"))));
+        assert!(!guest("g2", None).hears(&guest("g1", None)), "no ip on either side matches nothing by ip");
+        assert!(!account(ann).hears(&guest("g1", Some("h1"))), "an account never hears a guest's push");
+        assert!(!Chatter::default().hears(&guest("g1", Some("h1"))), "a reader hears nothing");
+
+        let push = StandingPush { to: guest("g1", Some("h1")), is: Standing { banned: false, timeout_ms: Some(60_000), reason: "spam".into() } };
+        let stored = serde_json::to_string(&push).unwrap();
+        assert_eq!(serde_json::from_str::<StandingPush>(&stored).unwrap(), push, "the push survives redis");
+        let Event::Standing(to, legacy, rt) = Event::standing(push.clone(), "chat:bob") else { panic!("not a standing") };
+        assert_eq!(*to, push.to);
+        assert_eq!(legacy.as_str(), r#"{"type":"standing","timeout_ms":60000,"reason":"spam"}"#);
+        assert_eq!(rt.as_str(), r#"{"type":"standing","topic":"chat:bob","timeout_ms":60000,"reason":"spam"}"#);
+        assert!(!legacy.as_str().contains("h1") && !legacy.as_str().contains("g1"), "the target is never on the wire");
+        let Event::Standing(_, cleared, _) = Event::standing(StandingPush { to: account(ann), is: Standing::default() }, "chat:bob") else { panic!() };
+        assert_eq!(cleared.as_str(), r#"{"type":"standing"}"#, "an empty standing lifts it");
+        let banned = Standing::of_row(&(true, Some(5), Some("x".into()), None, false, false));
+        assert_eq!(banned, Standing { banned: true, ..Standing::default() }, "a ban outranks a timeout");
+        assert_eq!(Standing::of_row(&(false, Some(0), None, None, false, false)).timeout_ms, Some(1));
+        assert!(Standing::of_row(&(false, None, None, None, false, false)).is_clear());
+
+        let streamer = Who { from: "room".into(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(ann), guest: None };
+        assert_eq!(Chatter::of(&streamer), Chatter::default(), "the streamer is never banned");
+        let login = Who { from: "bob".into(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(bob), guest: None };
+        assert_eq!(Chatter::of(&login), account(bob));
+    }
+
+    #[test]
+    fn a_chat_mode_is_one_of_three_words() {
+        for mode in [ChatMode::Everyone, ChatMode::Accounts, ChatMode::Followers] {
+            assert_eq!(ChatMode::parse(mode.word()), Some(mode));
+            assert_eq!(serde_json::to_value(mode).unwrap(), mode.word());
+        }
+        for bad in ["", "Everyone", "account", "follower", " accounts", "off"] {
+            assert_eq!(ChatMode::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn who_may_talk_in_each_chat_mode() {
+        assert_eq!(mode_refusal(ChatMode::Everyone, false, false, false), None);
+        assert_eq!(mode_refusal(ChatMode::Accounts, false, false, false), Some(ACCOUNTS_ONLY));
+        assert_eq!(mode_refusal(ChatMode::Accounts, true, false, false), None);
+        assert_eq!(mode_refusal(ChatMode::Followers, false, false, true), Some(ACCOUNTS_ONLY), "a guest is told to log in first");
+        assert_eq!(mode_refusal(ChatMode::Followers, true, false, false), Some(FOLLOWERS_ONLY));
+        assert_eq!(mode_refusal(ChatMode::Followers, true, false, true), None);
+        for mode in [ChatMode::Accounts, ChatMode::Followers] {
+            assert_eq!(mode_refusal(mode, true, true, false), None, "a janny always talks");
+        }
         match serde_json::from_str::<In>(r#"{"type":"hello","nick":"bob","since":"1729000000000-3"}"#).unwrap() {
             In::Hello(hello) => assert_eq!(hello.since.as_deref(), Some("1729000000000-3")),
             _ => panic!("not a hello"),
@@ -2948,6 +3276,7 @@ mod tests {
             reactions: Vec::new(),
             embed: None,
             source: None,
+            guest: None,
         };
         let written = serde_json::to_string(&Out::Message(&line)).unwrap();
         let (tx, mut a) = broadcast::channel(4);
@@ -3132,6 +3461,91 @@ mod tests {
         frames
     }
 
+    async fn rt_socket(rig: &Rig, ip: &str, hello: serde_json::Value) -> Client {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut ask = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
+        ask.headers_mut().insert("x-forwarded-for", ip.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+        ws.send(tokio_tungstenite::tungstenite::Message::text(hello.to_string())).await.unwrap();
+        ws
+    }
+
+    async fn rt_say(ws: &mut Client, frame: serde_json::Value) {
+        use futures_util::SinkExt;
+        ws.send(tokio_tungstenite::tungstenite::Message::text(frame.to_string())).await.unwrap();
+    }
+
+    fn standing_frame<'a>(frames: &'a [serde_json::Value], topic: &str) -> Option<&'a serde_json::Value> {
+        frames.iter().rev().find(|f| f["type"] == "standing" && f["topic"] == topic)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_fresh_guest_on_the_rt_socket_from_a_banned_ip_is_banned_on_join_and_refused() {
+        use crate::auth::tests::row;
+        use crate::janny::{ban_guest, stream, Rank};
+
+        let rig = rig().await;
+        let run = std::process::id();
+        let room = format!("rtban{run}");
+        let topic = format!("chat:{room}");
+        let owner = row(&rig.pool, &room, Some("h")).await;
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let stream = stream(&rig.pool, &room).await.unwrap().unwrap();
+        let ip = format!("198.51.100.{}", 1 + run % 200);
+        let banned = crate::guests::identify(&rig.pool, None, "first", &ip).await.unwrap();
+        ban_guest(&rig.pool, &stream, &me, Rank::Owner, &banned.id, "").await.unwrap();
+        let wait = Duration::from_millis(700);
+
+        let mut ws = rt_socket(&rig, &ip, serde_json::json!({ "type": "hello", "v": 1 })).await;
+        let frames = heard(&mut ws, wait).await;
+        assert_eq!(frames[0]["type"], "ready");
+        assert!(frames[0].get("guest").is_none(), "no nick yet, so no guest yet");
+        rt_say(&mut ws, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut ws, wait).await;
+        let first = standing_frame(&frames, &topic).expect("a standing on joining a stream's room");
+        assert!(first.get("banned").is_none(), "a reader with no identity is not banned yet: {first}");
+
+        let ticket: serde_json::Value = reqwest::Client::new()
+            .post(format!("http://{}/rt/ticket", rig.addr))
+            .header("x-forwarded-for", &ip)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        rt_say(&mut ws, serde_json::json!({ "type": "auth", "ticket": ticket["ticket"], "nick": "freshrt" })).await;
+        let frames = heard(&mut ws, wait).await;
+        let authed = frames.iter().find(|f| f["type"] == "authed").expect("authed");
+        let token = authed["guest"].as_str().expect("the new guest is handed a token").to_owned();
+        let fresh = token.split_once('.').unwrap().0.to_owned();
+        assert_ne!(fresh, banned.id, "a fresh guest id");
+        assert_eq!(standing_frame(&frames, &topic).map(|f| f["banned"].clone()), Some(serde_json::json!(true)), "picking a nick tells the held room its standing: {frames:?}");
+        let kept: Option<String> = sqlx::query_scalar("SELECT ip_hash FROM chat_guests WHERE id = $1").bind(&fresh).fetch_one(&rig.pool).await.unwrap();
+        assert_eq!(kept, banned.ip_hash, "the fresh guest is kept with its ip hash");
+
+        rt_say(&mut ws, serde_json::json!({ "type": "say", "rid": "r1", "topic": topic, "text": "let me in" })).await;
+        let frames = heard(&mut ws, wait).await;
+        let answer = frames.iter().find(|f| f["rid"] == "r1").expect("an answer to the say");
+        assert_eq!((answer["type"].as_str(), answer["error"].as_str()), (Some("nack"), Some(BANNED)), "the say is refused");
+
+        let mut named = rt_socket(&rig, &ip, serde_json::json!({ "type": "hello", "v": 1, "nick": "freshrt2" })).await;
+        let frames = heard(&mut named, wait).await;
+        assert!(frames[0]["guest"].as_str().is_some(), "a nick on hello mints at once");
+        rt_say(&mut named, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut named, wait).await;
+        assert_eq!(standing_frame(&frames, &topic).map(|f| f["banned"].clone()), Some(serde_json::json!(true)), "banned on join by the ip hash");
+
+        let mut elsewhere = rt_socket(&rig, "203.0.113.9", serde_json::json!({ "type": "hello", "v": 1, "nick": "freshrt3" })).await;
+        heard(&mut elsewhere, wait).await;
+        rt_say(&mut elsewhere, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut elsewhere, wait).await;
+        assert!(standing_frame(&frames, &topic).is_some_and(|f| f.get("banned").is_none()), "another ip talks");
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+    }
+
     fn texts(frames: &[serde_json::Value]) -> Vec<&str> {
         frames.iter().filter(|f| f["type"] == "message").map(|f| f["text"].as_str().unwrap_or("")).collect()
     }
@@ -3151,7 +3565,9 @@ mod tests {
 
         let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "plain" })).await;
         let first = heard(&mut plain, Duration::from_millis(500)).await;
-        assert_eq!(first, vec![serde_json::json!({ "type": "ready" })], "no history on the socket: the lines are the http answer's");
+        assert_eq!(first.len(), 1, "no history on the socket: the lines are the http answer's");
+        assert_eq!(first[0]["type"], "ready");
+        assert!(first[0]["guest"].as_str().is_some_and(|t| t.contains('.')), "a guest gets its token on ready");
 
         let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "late", "since": a })).await;
         let frames = heard(&mut caught, Duration::from_millis(500)).await;
@@ -3180,6 +3596,255 @@ mod tests {
         assert_eq!(heard(&mut bad, Duration::from_millis(500)).await[0]["error"], BAD_NICK, "a nick that is there but bad is still refused");
 
         let mut odd = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "odd", "since": "garbage" })).await;
-        assert_eq!(heard(&mut odd, Duration::from_millis(500)).await, vec![serde_json::json!({ "type": "ready" })], "a since that is no id fills nothing");
+        let frames = heard(&mut odd, Duration::from_millis(500)).await;
+        assert_eq!(frames.len(), 1, "a since that is no id fills nothing");
+        assert_eq!(frames[0]["type"], "ready");
+        let token = frames[0]["guest"].as_str().expect("a guest is handed its token");
+        let mut again = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "odd", "guest": token })).await;
+        assert_eq!(heard(&mut again, Duration::from_millis(500)).await[0]["guest"], token, "a good token is kept");
+    }
+
+    fn guest_who(nick: &str, guest: &crate::guests::Guest) -> Who {
+        Who { from: nick.to_owned(), streamer: false, verified: false, groups: Vec::new(), user_id: None, guest: Some(guest.clone()) }
+    }
+
+    async fn standing(pool: &PgPool, room: &str, who: &Who) -> Option<(&'static str, bool)> {
+        standing_in(pool, room, who, false).await.unwrap().map(|r| match r {
+            Refused::Words(words) => (words, false),
+            Refused::Wait(words, ms) => (words, ms > 0),
+        })
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_guest_is_banned_and_timed_out_by_id_and_by_ip_hash() {
+        use crate::auth::tests::{row, test_db};
+        use crate::guests::identify;
+        use crate::janny::{ban_guest, bans_of, lift_guest_timeout, log_of, stream, timeout_guest, unban_guest, Rank};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("gban{run}");
+        let owner = row(&pool, &room, Some("h")).await;
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let stream = stream(&pool, &room).await.unwrap().unwrap();
+        let (home, away) = (format!("198.51.100.{}", run % 200), format!("203.0.113.{}", run % 200));
+
+        let pix = identify(&pool, None, "pix", &home).await.unwrap();
+        assert!(pix.ip_hash.is_some() && pix.ip_hash.as_deref() != Some(home.as_str()), "the ip is kept only as its hash");
+        assert_eq!(identify(&pool, Some(&pix.token), "pix", &home).await.unwrap().id, pix.id, "a good token is the same guest");
+        assert_ne!(identify(&pool, Some(&format!("{}x", pix.token)), "pix", &home).await.unwrap().id, pix.id, "a bad token is a new guest");
+        let (seen_nick, seen_hash): (String, Option<String>) = sqlx::query_as("SELECT nick, ip_hash FROM chat_guests WHERE id = $1").bind(&pix.id).fetch_one(&pool).await.unwrap();
+        assert_eq!((seen_nick.as_str(), seen_hash.as_deref()), ("pix", pix.ip_hash.as_deref()));
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, None);
+
+        assert_eq!(ban_guest(&pool, &stream, &me, Rank::Owner, "nobodyAtAllxxxxxxxxxxx", "").await.unwrap_err().status(), axum::http::StatusCode::NOT_FOUND);
+        assert_eq!(ban_guest(&pool, &stream, &me, Rank::StreamJanny, &pix.id, "spam").await.unwrap(), "pix", "any moderator may ban a guest");
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, Some((BANNED, false)));
+        let fresh = identify(&pool, None, "pix2", &home).await.unwrap();
+        assert_ne!(fresh.id, pix.id);
+        assert_eq!(standing(&pool, &room, &guest_who("pix2", &fresh)).await, Some((BANNED, false)), "cleared storage, same ip hash: still banned");
+        let elsewhere = identify(&pool, None, "pix3", &away).await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest_who("pix3", &elsewhere)).await, None, "another ip hash and another id is let in");
+        let unknown = identify(&pool, None, "pix4", "?").await.unwrap();
+        assert_eq!(unknown.ip_hash, None, "no ip, no hash");
+        assert_eq!(standing(&pool, &room, &guest_who("pix4", &unknown)).await, None);
+        assert_eq!(standing(&pool, &format!("other{run}"), &guest_who("pix", &pix)).await, None, "a ban is one stream's");
+
+        let bans = bans_of(&pool, &stream).await.unwrap();
+        let ban = bans["bans"].as_array().unwrap().iter().find(|b| b["guest"] == pix.id.as_str()).expect("the guest is on the list");
+        assert_eq!((ban["name"].as_str(), ban["reason"].as_str(), ban["by"].as_str()), (Some("pix"), Some("spam"), Some(room.as_str())));
+
+        assert_eq!(unban_guest(&pool, &stream, &me, &pix.id).await.unwrap().as_deref(), Some("pix"));
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, None, "unbanned");
+        assert_eq!(standing(&pool, &room, &guest_who("pix2", &fresh)).await, None);
+        assert_eq!(unban_guest(&pool, &stream, &me, &pix.id).await.unwrap(), None, "nothing left to lift");
+
+        assert_eq!(timeout_guest(&pool, &stream, &me, Rank::Owner, &pix.id, 600, "").await.unwrap(), "pix");
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, Some((TIMED_OUT, true)), "timed out, with the time left");
+        assert_eq!(standing(&pool, &room, &guest_who("pix2", &fresh)).await, Some((TIMED_OUT, true)), "the same ip hash waits too");
+        let listed = bans_of(&pool, &stream).await.unwrap();
+        assert!(listed["timeouts"].as_array().unwrap().iter().any(|t| t["guest"] == pix.id.as_str() && t["name"] == "pix"));
+        sqlx::query("UPDATE stream_guest_timeouts SET until = now() - interval '1 second' WHERE stream_id = $1").bind(stream.id).execute(&pool).await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, None, "an expired timeout is none");
+        assert_eq!(lift_guest_timeout(&pool, &stream, &me, &pix.id).await.unwrap(), None, "an expired timeout is not lifted twice");
+
+        timeout_guest(&pool, &stream, &me, Rank::Owner, &pix.id, 600, "").await.unwrap();
+        assert_eq!(lift_guest_timeout(&pool, &stream, &me, &pix.id).await.unwrap().as_deref(), Some("pix"));
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, None, "lifted");
+
+        let log = log_of(&pool, &stream).await.unwrap();
+        let mine: Vec<&str> = log.as_array().unwrap().iter().filter(|e| e["guest"] == pix.id.as_str()).map(|e| e["action"].as_str().unwrap()).collect();
+        assert_eq!(mine, vec!["untimeout", "timeout", "timeout", "unban", "ban"]);
+        assert!(log.as_array().unwrap().iter().all(|e| e["target"] == "pix"));
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM mod_log WHERE stream_id = $1 AND target_guest = $2 AND target_id IS NULL").bind(stream.id).bind(&pix.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(kept, 5);
+
+        ban_guest(&pool, &stream, &me, Rank::Owner, &pix.id, "").await.unwrap();
+        sqlx::query("UPDATE stream_guest_bans SET banned_at = now() - interval '23 hours' WHERE stream_id = $1").bind(stream.id).execute(&pool).await.unwrap();
+        let later = identify(&pool, None, "pix5", &home).await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest_who("pix5", &later)).await, Some((BANNED, false)), "inside a day the ip hash is still banned");
+        sqlx::query("UPDATE stream_guest_bans SET banned_at = now() - interval '25 hours' WHERE stream_id = $1").bind(stream.id).execute(&pool).await.unwrap();
+        let next_day = identify(&pool, None, "pix6", &home).await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest_who("pix6", &next_day)).await, None, "after a day a fresh id from the same ip hash talks");
+        assert_eq!(standing(&pool, &room, &guest_who("pix", &pix)).await, Some((BANNED, false)), "the banned guest id is banned until lifted");
+        let ban_row: i64 = sqlx::query_scalar("SELECT count(*) FROM stream_guest_bans WHERE stream_id = $1").bind(stream.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(ban_row, 1, "nothing is deleted to expire the ip hash");
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(owner).execute(&pool).await.unwrap();
+    }
+
+    fn account_who(name: &str, id: Uuid) -> Who {
+        Who { from: name.to_owned(), streamer: false, verified: true, groups: Vec::new(), user_id: Some(id), guest: None }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_chat_mode_keeps_guests_or_strangers_out_but_never_the_streamer_or_a_janny() {
+        use crate::auth::tests::{row, test_db};
+        use crate::janny::{log_of, set_chat_mode, stream};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("cmode{run}");
+        let owner = row(&pool, &room, Some("h")).await;
+        let stream = stream(&pool, &room).await.unwrap().unwrap();
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let (fan_name, stranger_name, janny_name) = (format!("cmfan{run}"), format!("cmstr{run}"), format!("cmjan{run}"));
+        let fan = row(&pool, &fan_name, Some("h")).await;
+        let stranger = row(&pool, &stranger_name, Some("h")).await;
+        let janny = row(&pool, &janny_name, Some("h")).await;
+        sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(fan).bind(owner).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_jannies (stream_id, user_id) VALUES ($1, $2)").bind(owner).bind(janny).execute(&pool).await.unwrap();
+        let guest = crate::guests::identify(&pool, None, "cmguest", "198.51.100.77").await.unwrap();
+        let (guest, fan_who, stranger_who, janny_who) = (guest_who("cmguest", &guest), account_who(&fan_name, fan), account_who(&stranger_name, stranger), account_who(&janny_name, janny));
+        let streamer = Who { from: room.clone(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(owner), guest: None };
+
+        assert_eq!(chat_mode_of(&pool, &room).await.unwrap(), ChatMode::Everyone, "everyone by default");
+        assert_eq!(standing(&pool, &room, &guest).await, None, "a guest talks by default");
+        assert_eq!(standing(&pool, &room, &stranger_who).await, None);
+
+        assert_eq!(set_chat_mode(&pool, &[], &stream, &crate::auth::Account { id: stranger, name: stranger_name.clone() }, "accounts").await.unwrap_err().status(), axum::http::StatusCode::FORBIDDEN, "not a janny");
+        assert_eq!(set_chat_mode(&pool, &[], &stream, &me, "nobody").await.unwrap_err().status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(chat_mode_of(&pool, &room).await.unwrap(), ChatMode::Everyone, "a refused change changes nothing");
+
+        assert_eq!(set_chat_mode(&pool, &[], &stream, &crate::auth::Account { id: janny, name: janny_name.clone() }, "accounts").await.unwrap(), ChatMode::Accounts, "a stream janny sets it");
+        assert_eq!(standing(&pool, &room, &guest).await, Some((ACCOUNTS_ONLY, false)));
+        assert_eq!(standing(&pool, &room, &stranger_who).await, None, "any account talks");
+        assert_eq!(standing(&pool, &room, &fan_who).await, None);
+
+        set_chat_mode(&pool, &[], &stream, &me, "followers").await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest).await, Some((ACCOUNTS_ONLY, false)), "a guest is told to log in");
+        assert_eq!(standing(&pool, &room, &stranger_who).await, Some((FOLLOWERS_ONLY, false)));
+        assert_eq!(standing(&pool, &room, &fan_who).await, None, "a follower talks");
+        assert_eq!(standing(&pool, &room, &janny_who).await, None, "a stream janny always talks");
+        assert_eq!(standing(&pool, &room, &streamer).await, None, "the streamer always talks");
+        assert_eq!(standing(&pool, &room, &account_who(&room, owner)).await, None, "the streamer's account as a plain login too");
+        assert!(standing_in(&pool, &room, &stranger_who, true).await.unwrap().is_none(), "an admin always talks");
+
+        set_chat_mode(&pool, &[], &stream, &me, "everyone").await.unwrap();
+        assert_eq!(standing(&pool, &room, &guest).await, None, "back to everyone");
+        set_chat_mode(&pool, &[], &stream, &me, "everyone").await.unwrap();
+        let log = log_of(&pool, &stream).await.unwrap();
+        let modes: Vec<&str> = log.as_array().unwrap().iter().filter(|e| e["action"] == "chat mode").map(|e| e["target"].as_str().unwrap()).collect();
+        assert_eq!(modes, vec!["everyone", "followers", "accounts"], "each change logged once, newest first");
+        for id in [owner, fan, stranger, janny] {
+            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_ban_list_and_each_chatters_standing() {
+        use crate::auth::tests::{row, test_db};
+        use crate::guests::identify;
+        use crate::janny::{ban_guest, bans_of, standing_push, stream, timeout_account, timeout_guest, Rank};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("blist{run}");
+        let owner = row(&pool, &room, Some("h")).await;
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let stream = stream(&pool, &room).await.unwrap().unwrap();
+        let (banned_name, timed_name) = (format!("blb{run}"), format!("blt{run}"));
+        let banned = row(&pool, &banned_name, Some("h")).await;
+        let timed = row(&pool, &timed_name, Some("h")).await;
+        let home = format!("198.51.100.{}", 100 + run % 100);
+        let rude = identify(&pool, None, "rude", &home).await.unwrap();
+        let loud = identify(&pool, None, "loud", "203.0.113.200").await.unwrap();
+        let account = |id| Chatter { user: Some(id), ..Chatter::default() };
+        let as_guest = |g: &crate::guests::Guest| Chatter { user: None, guest: Some(g.id.clone()), ip_hash: g.ip_hash.clone() };
+
+        sqlx::query("INSERT INTO stream_bans (stream_id, user_id, by_id, reason) VALUES ($1, $2, $1, 'spam')").bind(owner).bind(banned).execute(&pool).await.unwrap();
+        let long = "x".repeat(300);
+        timeout_account(&pool, &stream, &me, &crate::auth::Account { id: timed, name: timed_name.clone() }, 600, &long).await.unwrap();
+        let kept: String = sqlx::query_scalar("SELECT reason FROM stream_timeouts WHERE stream_id = $1 AND user_id = $2").bind(owner).bind(timed).fetch_one(&pool).await.unwrap();
+        assert_eq!(kept.chars().count(), 200, "a timeout's reason is kept and capped");
+        ban_guest(&pool, &stream, &me, Rank::Owner, &rude.id, "rude").await.unwrap();
+        timeout_guest(&pool, &stream, &me, Rank::Owner, &loud.id, 300, "calm down").await.unwrap();
+
+        let list = bans_of(&pool, &stream).await.unwrap();
+        let find = |arr: &str, name: &str| list[arr].as_array().unwrap().iter().find(|r| r["name"] == name).cloned().unwrap_or_else(|| panic!("{name} not in {arr}"));
+        let b = find("bans", &banned_name);
+        assert_eq!((b["kind"].as_str(), b["by"].as_str(), b["reason"].as_str()), (Some("ban"), Some(room.as_str()), Some("spam")));
+        assert!(b["at"].is_string() && b.get("guest").is_none());
+        let t = find("timeouts", &timed_name);
+        assert_eq!((t["kind"].as_str(), t["by"].as_str()), (Some("timeout"), Some(room.as_str())));
+        assert!(t["until"].is_string() && t["at"].is_string() && t["reason"].as_str().unwrap().len() == 200);
+        let g = find("bans", "rude");
+        assert_eq!((g["kind"].as_str(), g["guest"].as_str(), g["reason"].as_str()), (Some("ip ban"), Some(rude.id.as_str()), Some("rude")), "a fresh guest ban is an ip ban");
+        assert!(g["ends"].is_string(), "the ip part says when it ends");
+        let gt = find("timeouts", "loud");
+        assert_eq!((gt["kind"].as_str(), gt["guest"].as_str(), gt["reason"].as_str()), (Some("timeout"), Some(loud.id.as_str()), Some("calm down")));
+        sqlx::query("UPDATE stream_guest_bans SET banned_at = now() - interval '25 hours' WHERE stream_id = $1").bind(owner).execute(&pool).await.unwrap();
+        let later = bans_of(&pool, &stream).await.unwrap();
+        let g = later["bans"].as_array().unwrap().iter().find(|r| r["name"] == "rude").unwrap();
+        assert_eq!(g["kind"], "ban", "after a day the ip part is over");
+        assert!(g["ends"].is_null());
+        sqlx::query("UPDATE stream_guest_bans SET banned_at = now() WHERE stream_id = $1").bind(owner).execute(&pool).await.unwrap();
+
+        assert_eq!(standing_of(&pool, &room, &account(banned)).await.unwrap(), Standing { banned: true, ..Standing::default() });
+        let st = standing_of(&pool, &room, &account(timed)).await.unwrap();
+        assert!(!st.banned && st.timeout_ms.is_some_and(|ms| ms > 590_000 && ms <= 600_000) && st.reason.chars().count() == 200);
+        assert!(standing_of(&pool, &room, &account(owner)).await.unwrap().is_clear(), "nothing on the streamer");
+        assert_eq!(standing_of(&pool, &room, &as_guest(&rude)).await.unwrap(), Standing { banned: true, ..Standing::default() });
+        let sibling = identify(&pool, None, "rude2", &home).await.unwrap();
+        assert!(standing_of(&pool, &room, &as_guest(&sibling)).await.unwrap().banned, "the ip hash matches too");
+        let st = standing_of(&pool, &room, &as_guest(&loud)).await.unwrap();
+        assert_eq!((st.banned, st.reason.as_str()), (false, "calm down"));
+        assert!(st.timeout_ms.is_some_and(|ms| ms > 290_000 && ms <= 300_000));
+        let stranger = identify(&pool, None, "fine", "192.0.2.77").await.unwrap();
+        assert!(standing_of(&pool, &room, &as_guest(&stranger)).await.unwrap().is_clear());
+
+        let push = standing_push(&pool, &stream, as_guest(&rude)).await.unwrap();
+        assert_eq!(push.to, as_guest(&rude), "a push is addressed to the guest id and its ip hash");
+        assert!(push.is.banned);
+        for id in [owner, banned, timed] {
+            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_guest_line_keeps_its_guest_id_in_redis_and_in_history() {
+        use crate::auth::tests::test_db;
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("gline{run}");
+        let guest = crate::guests::identify(&pool, None, "pix", "198.51.100.9").await.unwrap();
+        history::store(&pool, &room, "1729000000000-0", ("pix", None, Some(&guest.id)), "hi", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        let stored: Option<String> = sqlx::query_scalar("SELECT guest FROM chat_lines WHERE room = $1").bind(&room).fetch_one(&pool).await.unwrap();
+        assert_eq!(stored.as_deref(), Some(guest.id.as_str()));
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let line = history::line_at(&pool, &mut redis, &room, "1729000000000-0").await.unwrap().expect("the line from history");
+        assert_eq!(line.guest.as_deref(), Some(guest.id.as_str()), "a mod can act on an older guest line");
+        assert_eq!(serde_json::to_value(&line).unwrap()["guest"], guest.id.as_str());
+        let live = say_in(&redis, &room, &[("from", "pix"), ("text", "again"), ("streamer", "0"), ("v", "0"), ("gid", guest.id.as_str())]).await;
+        let line = history::line_at(&pool, &mut redis, &room, &live).await.unwrap().expect("the line from redis");
+        assert_eq!(line.guest.as_deref(), Some(guest.id.as_str()));
+        let forged = say_in(&redis, &room, &[("from", "pix"), ("text", "x"), ("gid", "not an id")]).await;
+        assert_eq!(history::line_at(&pool, &mut redis, &room, &forged).await.unwrap().unwrap().guest, None);
+        let _: () = redis.del(room_key(&room)).await.unwrap();
+        sqlx::query("DELETE FROM chat_lines WHERE room = $1").bind(&room).execute(&pool).await.unwrap();
     }
 }
