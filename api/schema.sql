@@ -23,6 +23,7 @@ CREATE TABLE streamers (
     about_draft jsonb,
     about_live jsonb,
     external_chat text DEFAULT 'everyone' NOT NULL CHECK (external_chat IN ('off', 'studio', 'everyone')),
+    chat_mode text DEFAULT 'everyone' NOT NULL CHECK (chat_mode IN ('everyone', 'accounts', 'followers')),
     PRIMARY KEY (name)
 );
 CREATE UNIQUE INDEX streamers_id_idx ON streamers (id);
@@ -147,6 +148,7 @@ CREATE TABLE chat_lines (
     video text,
     mentions text[] DEFAULT '{}' NOT NULL,
     audio text,
+    guest text,
     PRIMARY KEY (room, id),
     FOREIGN KEY (user_id) REFERENCES streamers(id) ON DELETE SET NULL
 );
@@ -534,6 +536,8 @@ CREATE TABLE stream_timeouts (
     user_id uuid NOT NULL,
     until timestamptz NOT NULL,
     by_id uuid,
+    reason text DEFAULT '' NOT NULL,
+    timed_at timestamptz DEFAULT now() NOT NULL,
     PRIMARY KEY (stream_id, user_id),
     FOREIGN KEY (stream_id) REFERENCES streamers(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES streamers(id) ON DELETE CASCADE,
@@ -551,12 +555,56 @@ CREATE TABLE mod_log (
     line_id text,
     snapshot jsonb,
     at timestamptz DEFAULT now() NOT NULL,
+    target_guest text,
     PRIMARY KEY (id),
     FOREIGN KEY (stream_id) REFERENCES streamers(id) ON DELETE CASCADE,
     FOREIGN KEY (actor_id) REFERENCES streamers(id) ON DELETE SET NULL,
     FOREIGN KEY (target_id) REFERENCES streamers(id) ON DELETE SET NULL
 );
 CREATE INDEX mod_log_stream_idx ON mod_log (stream_id, at DESC);
+
+CREATE TABLE chat_guest_key (
+    one boolean DEFAULT true NOT NULL CHECK (one),
+    key bytea NOT NULL,
+    PRIMARY KEY (one)
+);
+
+CREATE TABLE chat_guests (
+    id text NOT NULL,
+    nick text NOT NULL,
+    ip_hash text,
+    seen_at timestamptz DEFAULT now() NOT NULL,
+    PRIMARY KEY (id)
+);
+
+CREATE TABLE stream_guest_bans (
+    stream_id uuid NOT NULL,
+    guest_id text NOT NULL,
+    ip_hash text,
+    nick text NOT NULL,
+    by_id uuid,
+    reason text DEFAULT '' NOT NULL,
+    banned_at timestamptz DEFAULT now() NOT NULL,
+    PRIMARY KEY (stream_id, guest_id),
+    FOREIGN KEY (stream_id) REFERENCES streamers(id) ON DELETE CASCADE,
+    FOREIGN KEY (by_id) REFERENCES streamers(id) ON DELETE SET NULL
+);
+CREATE INDEX stream_guest_bans_ip_idx ON stream_guest_bans (stream_id, ip_hash);
+
+CREATE TABLE stream_guest_timeouts (
+    stream_id uuid NOT NULL,
+    guest_id text NOT NULL,
+    ip_hash text,
+    nick text NOT NULL,
+    until timestamptz NOT NULL,
+    by_id uuid,
+    reason text DEFAULT '' NOT NULL,
+    timed_at timestamptz DEFAULT now() NOT NULL,
+    PRIMARY KEY (stream_id, guest_id),
+    FOREIGN KEY (stream_id) REFERENCES streamers(id) ON DELETE CASCADE,
+    FOREIGN KEY (by_id) REFERENCES streamers(id) ON DELETE SET NULL
+);
+CREATE INDEX stream_guest_timeouts_ip_idx ON stream_guest_timeouts (stream_id, ip_hash);
 
 CREATE TABLE stream_sessions (
     id bigint NOT NULL,

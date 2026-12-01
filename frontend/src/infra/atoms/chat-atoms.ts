@@ -17,6 +17,7 @@ import type { Release } from '@/infra/rt/refs';
 import { channelOf, chatTopicOf, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { fromWire, picturesOf } from '@/infra/chat-wire';
+import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -42,6 +43,7 @@ export interface ChatLine {
   reactions?: Reaction[];
   embed?: LinkEmbed | null;
   source?: ChatSourceLine;
+  guest?: string;
   pending?: 'sending' | 'failed';
 }
 
@@ -138,18 +140,26 @@ const TIERS: { anon: ChatTier; login: ChatTier } = {
   login: { burst: 3, window: 10_000, words: '3 lines in 10 seconds' }
 };
 
+export type { ChatMode, ChatStanding } from '@/infra/chat-standing';
+const MODE_WORDS: Record<string, string> = {
+  [ACCOUNTS_ONLY]: ACCOUNTS_ONLY,
+  [FOLLOWERS_ONLY]: FOLLOWERS_ONLY
+};
+
 const NOTICE_WORDS: Record<string, string> = {
   cooldown: 'your role has a cooldown between lines',
   'channel cooldown': 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
   'no such line': 'that line is gone, so the reply was not sent',
-  'you are banned from this chat': 'you are banned from this chat'
+  'you are banned from this chat': 'you are banned from this chat',
+  ...MODE_WORDS
 };
 const REACT_WORDS: Record<string, string> = {
   'no such line': 'that line is gone',
   'timed out': 'you are timed out here',
   'you are banned from this chat': 'you are banned from this chat',
-  'too many reactions': 'that line has as many reactions as it holds'
+  'too many reactions': 'that line has as many reactions as it holds',
+  ...MODE_WORDS
 };
 const FLASH_MS = 1600;
 
@@ -167,6 +177,11 @@ type Wire = {
   on?: boolean;
   react?: string;
   reader?: boolean;
+  mode?: string;
+  standing?: unknown;
+  banned?: boolean;
+  timeout_ms?: number;
+  reason?: string;
 } & Partial<ChatLine>;
 
 interface RtHold {
@@ -188,6 +203,30 @@ export function chars(text: string): number {
 
 export function setNick(raw: string) {
   store.set(nickAtom, raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24));
+}
+
+const GUEST_KEY = 'guest';
+
+export function guestToken(): string | null {
+  try {
+    return window.localStorage.getItem(GUEST_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function keepGuestToken(token: unknown) {
+  if (typeof token !== 'string' || !token || token === guestToken()) return;
+  try {
+    window.localStorage.setItem(GUEST_KEY, token);
+  } catch {
+    return;
+  }
+}
+
+function guestHello(): { guest?: string } {
+  const guest = guestToken();
+  return guest ? { guest } : {};
 }
 
 const rooms = new Map<string, ChatRoom>();
@@ -283,6 +322,8 @@ export class ChatRoom {
   readonly scrollAtom: PrimitiveAtom<number> = atom(0);
   readonly guestAtom: PrimitiveAtom<boolean> = atom(false);
   readonly readerAtom: PrimitiveAtom<boolean> = atom(false);
+  readonly modeAtom: PrimitiveAtom<ChatMode> = atom<ChatMode>('everyone');
+  readonly standingAtom: PrimitiveAtom<ChatStanding | null> = atom<ChatStanding | null>(null);
   readonly pendingAtom: PrimitiveAtom<ChatLine[]> = atom<ChatLine[]>([]);
   readonly channelAtom: PrimitiveAtom<string> = atom('');
   readonly replyAtom: PrimitiveAtom<ChatLine | null> = atom<ChatLine | null>(null);
@@ -460,6 +501,10 @@ export class ChatRoom {
 
   setGuest(on: boolean) {
     store.set(this.guestAtom, on);
+  }
+
+  endStanding(was: ChatStanding) {
+    if (store.get(this.standingAtom) === was && !was.banned && was.until <= Date.now()) store.set(this.standingAtom, null);
   }
 
   private hangUp() {
@@ -814,11 +859,11 @@ export class ChatRoom {
       if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
       const speaker = store.get(meAtom);
       if (speaker !== undefined) this.me = speaker;
-      const named = owner || typeof this.me === 'string' ? {} : isValidNick(this.nick) ? { nick: this.nick } : {};
+      const named = owner || typeof this.me === 'string' ? {} : isValidNick(this.nick) ? { nick: this.nick, ...guestHello() } : {};
       const since = this.server ? undefined : this.sinceId();
       const hello = {
         type: 'hello',
-        ...(owner ? { nick, session: owner.session, token: owner.token } : named),
+        ...(owner ? { nick, ...guestHello(), session: owner.session, token: owner.token } : named),
         ...(since ? { since } : {})
       };
       record(source, 'out', hello);
@@ -872,6 +917,15 @@ export class ChatRoom {
   private onWire(msg: Wire, tagged: string | null) {
     if (msg.type === 'ready') {
       store.set(this.readerAtom, msg.reader === true);
+      if (!this.server) {
+        store.set(this.modeAtom, chatModeOf(msg.mode));
+        store.set(this.standingAtom, standingOf(msg.standing));
+      }
+      keepGuestToken(msg.guest);
+    } else if (msg.type === 'mode') {
+      store.set(this.modeAtom, chatModeOf(msg.mode));
+    } else if (msg.type === 'standing') {
+      if (!this.server) store.set(this.standingAtom, standingOf(msg));
     } else if (msg.type === 'message' && msg.id) {
       const said = tokensAsTyped(msg.text ?? '');
       const ackedKey = this.acked.get(msg.id);
@@ -1027,8 +1081,13 @@ export class ChatRoom {
   }
 
   private onError(error: string, wait: number | undefined, me: string | null, unmatched = true) {
-    const refused = /nick|account/.test(error);
+    const refused = /nick|account/.test(error) && !(error in MODE_WORDS);
     const gone = /no such channel|not a server|that name is reserved|bad name/.test(error);
+    if (!this.server && error === 'you are banned from this chat') store.set(this.standingAtom, { banned: true, until: 0, reason: '' });
+    if (!this.server && error === 'timed out' && typeof wait === 'number' && wait > 0) {
+      const had = store.get(this.standingAtom);
+      store.set(this.standingAtom, { banned: false, until: Date.now() + wait, reason: had && !had.banned ? had.reason : '' });
+    }
     this.showNotice(NOTICE_WORDS[error] ?? error, refused || gone ? 8000 : 3000);
     if (error === 'slow down') {
       const tier = this.tier();
@@ -1040,7 +1099,7 @@ export class ChatRoom {
       this.refuse(ms);
     }
     if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0) this.refuse(wait);
-    if (unmatched && /slow down|cooldown|timed out|banned|chat is (busy|down)|no such line|image rejected|never checked|picture/.test(error)) {
+    if (unmatched && /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|no such line|image rejected|never checked|picture/.test(error)) {
       const lost = this.inFlight.shift();
       if (lost) this.restore(lost, error);
     }

@@ -47,6 +47,7 @@ let rids = 0;
 let send: ((msg: ToCore) => void) | null = null;
 let started = false;
 let nickOf: () => string | null = () => null;
+let guestOf: () => string | null = () => null;
 let held = new Set<string>();
 
 const refs = new TopicRefs((topics, peek) => send?.({ kind: 'set', topics, peek }));
@@ -97,7 +98,7 @@ function attachTab(why: string) {
   const handle = core.connect(port);
   send = handle;
   store.set(rtTransportAtom, 'tab');
-  handle({ kind: 'attach', build: __BUILD__, nick: nickOf() });
+  handle({ kind: 'attach', build: __BUILD__, nick: nickOf(), guest: guestOf() });
   handle({ kind: 'debug', on: tapOn() });
   handle({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
 }
@@ -145,7 +146,7 @@ function attachWorker(): boolean {
   const ping = setInterval(() => post({ kind: 'ping' }), TAB_PING_MS);
   const bye = () => post({ kind: 'bye' });
   window.addEventListener('pagehide', bye);
-  post({ kind: 'attach', build: __BUILD__, nick: nickOf() });
+  post({ kind: 'attach', build: __BUILD__, nick: nickOf(), guest: guestOf() });
   post({ kind: 'debug', on: tapOn() });
   post({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
   setTimeout(() => {
@@ -154,10 +155,11 @@ function attachWorker(): boolean {
   return true;
 }
 
-export function startRt(nick: () => string | null): void {
+export function startRt(nick: () => string | null, guest: () => string | null): void {
   if (started) return;
   started = true;
   nickOf = nick;
+  guestOf = guest;
   if (!attachWorker()) attachTab('no SharedWorker here');
   store.sub(messagesEnabledAtom, () => send?.({ kind: 'debug', on: tapOn() }));
   const focus = () => {
@@ -236,6 +238,6 @@ export function rtIdentify(): void {
   identifyQueued = true;
   queueMicrotask(() => {
     identifyQueued = false;
-    send?.({ kind: 'identify', nick: nickOf() });
+    send?.({ kind: 'identify', nick: nickOf(), guest: guestOf() });
   });
 }

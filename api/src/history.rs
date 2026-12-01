@@ -31,7 +31,7 @@ const LINE_COLUMNS: &str = concat!(
     crate::oauth::linked_sql!("u"),
     " OR ",
     crate::oauth::linked_sql!("r"),
-    "), l.reply, l.video, l.mentions, l.audio"
+    "), l.reply, l.video, l.mentions, l.audio, l.guest"
 );
 const LINE_TABLES: &str = "chat_lines l
                            LEFT JOIN streamers u ON l.verified AND u.id = l.user_id
@@ -143,8 +143,7 @@ pub(crate) async fn store(
     db: &PgPool,
     room: &str,
     id: &str,
-    speaker: &str,
-    user_id: Option<Uuid>,
+    (speaker, user_id, guest): (&str, Option<Uuid>, Option<&str>),
     text: &str,
     image: Option<&str>,
     (video, audio): (Option<&str>, Option<&str>),
@@ -162,8 +161,8 @@ pub(crate) async fn store(
     let badges = serde_json::to_value(groups).unwrap_or_else(|_| json!([]));
     let reply = reply.and_then(|r| serde_json::to_value(r).ok());
     sqlx::query(
-        "INSERT INTO chat_lines (room, id, at, seq, speaker, user_id, \"text\", streamer, verified, badges, image, reply, video, mentions, audio)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        "INSERT INTO chat_lines (room, id, at, seq, speaker, user_id, \"text\", streamer, verified, badges, image, reply, video, mentions, audio, guest)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          ON CONFLICT (room, id) DO NOTHING",
     )
     .bind(room)
@@ -181,6 +180,7 @@ pub(crate) async fn store(
     .bind(video)
     .bind(mentions)
     .bind(audio)
+    .bind(guest)
     .execute(db)
     .await?;
     Ok(())
@@ -248,7 +248,7 @@ async fn search_rooms(s: &ChatState, rooms: &[String], search: &Search, server: 
         };
     }
     let rows: Vec<LineRow> = query.bind(SEARCH_LIMIT).fetch_all(&s.db).await?;
-    let rooms: Vec<String> = rows.iter().map(|row| row.10.clone()).collect();
+    let rooms: Vec<String> = rows.iter().map(|row| row.room().to_owned()).collect();
     let mut hits: Vec<Hit> = rows.into_iter().map(|row| hit_of(row, server)).collect();
     with_reactions(&s.db, viewer, rooms.iter().map(String::as_str).zip(hits.iter_mut().map(|hit| &mut hit.line))).await;
     crate::unfurl::with_embeds(&s.db, rooms.iter().map(String::as_str).zip(hits.iter_mut().map(|hit| &mut hit.line))).await;
@@ -264,7 +264,7 @@ struct Hit {
 }
 
 fn hit_of(row: LineRow, server: Option<&str>) -> Hit {
-    let channel = server.and_then(|server| row.10.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned));
+    let channel = server.and_then(|server| row.room().strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).map(str::to_owned));
     Hit { line: line_of(row), channel }
 }
 
@@ -531,7 +531,7 @@ pub(crate) async fn by_account(db: &PgPool, rooms: &[String], user: Uuid, before
         .bind(limit)
         .fetch_all(db)
         .await?;
-    Ok(rows.into_iter().map(|row| (row.10.clone(), line_of(row))).collect())
+    Ok(rows.into_iter().map(|row| (row.room().to_owned(), line_of(row))).collect())
 }
 
 async fn pg_older(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, limit: i64) -> Result<Vec<Line>, sqlx::Error> {
@@ -567,9 +567,24 @@ async fn pg_side(db: &PgPool, room: &str, at: DateTime<Utc>, seq: i64, side: Sid
     Ok(lines)
 }
 
-type LineRow = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>);
+type LineCols = (String, DateTime<Utc>, String, Option<Uuid>, String, bool, bool, Value, Option<String>, Option<i64>, String, bool, Option<Value>, Option<String>, Vec<String>, Option<String>);
 
-fn line_of((id, at, speaker, user_id, text, streamer, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio): LineRow) -> Line {
+struct LineRow(LineCols, Option<String>);
+
+impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row;
+        Ok(LineRow(LineCols::from_row(row)?, row.try_get(16)?))
+    }
+}
+
+impl LineRow {
+    fn room(&self) -> &str {
+        &self.0 .10
+    }
+}
+
+fn line_of(LineRow((id, at, speaker, user_id, text, streamer, verified, badges, image, avatar, _room, oauth_verified, reply, video, mentions, audio), guest): LineRow) -> Line {
     let groups = serde_json::from_value::<Vec<Badge>>(badges).unwrap_or_default();
     let images = crate::chat::split_pictures(image);
     let image = images.first().cloned();
@@ -592,6 +607,7 @@ fn line_of((id, at, speaker, user_id, text, streamer, verified, badges, image, a
         reactions: Vec::new(),
         embed: None,
         source: None,
+        guest,
         at: at.timestamp_millis().max(0) as u64,
     }
 }
@@ -701,7 +717,7 @@ mod tests {
     #[test]
     fn a_hit_says_its_channel_for_a_servers_search_alone() {
         let row = |room: &str| -> LineRow {
-            ("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None)
+            LineRow(("1729000000000-0".to_owned(), DateTime::from_timestamp_millis(1729000000000).unwrap(), "bob".to_owned(), None, "hi".to_owned(), false, false, json!([]), None, None, room.to_owned(), false, None, None, Vec::new(), None), None)
         };
         assert_eq!(hit_of(row("vip/clips"), Some("vip")).channel.as_deref(), Some("clips"));
         assert_eq!(hit_of(row("alice"), None).channel, None, "a stream's room has no channel");
@@ -817,7 +833,7 @@ mod tests {
         let alice_name = format!("alice6-{run}");
         let alice = row(&pool, &alice_name, Some("alice-hash")).await;
         sqlx::query("UPDATE streamers SET avatar_at = to_timestamp(1690000000) WHERE id = $1").bind(alice).execute(&pool).await.unwrap();
-        store(&pool, &room, "1729000000000-0", &alice_name, Some(alice), "hi", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &room, "1729000000000-0", (&alice_name, Some(alice), None), "hi", None, (None, None), false, true, &[], None, &[]).await.unwrap();
         assert_eq!(face_of_the_line_in(&pool, &room, &alice_name).await, Some(1690000000));
         let mark = |pool: PgPool, room: String| async move {
             let (at, seq) = at_seq("1729000000001-0").unwrap();
@@ -863,12 +879,12 @@ mod tests {
         let al = row(&pool, &al_name, Some("h")).await;
         let bo = row(&pool, &format!("bo{run}"), Some("h")).await;
         let quote = Reply { id: "1729000000000-0".into(), from: "bo".into(), text: "hi al".into(), streamer: false, verified: true, avatar: None, images: 0, video: false, audio: false };
-        store(&pool, &general, "1729000000000-0", "bo", Some(bo), "hi al", None, (None, None), false, true, &[], None, &[]).await.unwrap();
-        store(&pool, &general, "1729000000001-0", &al_name, Some(al), "one", None, (None, None), false, true, &[], Some(&quote), &[]).await.unwrap();
-        store(&pool, &clips, "1729000000002-0", &al_name, Some(al), "two", None, (None, None), false, true, &[], None, &[]).await.unwrap();
-        store(&pool, &general, "1729000000002-0", &al_name, Some(al), "three", None, (None, None), false, true, &[], None, &[]).await.unwrap();
-        store(&pool, &general, "1729000000003-0", &al_name, None, "nick", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &hidden, "1729000000004-0", &al_name, Some(al), "secret", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &general, "1729000000000-0", ("bo", Some(bo), None),"hi al", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &general, "1729000000001-0", (&al_name, Some(al), None),"one", None, (None, None), false, true, &[], Some(&quote), &[]).await.unwrap();
+        store(&pool, &clips, "1729000000002-0", (&al_name, Some(al), None),"two", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &general, "1729000000002-0", (&al_name, Some(al), None),"three", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &general, "1729000000003-0", (&al_name, None, None),"nick", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &hidden, "1729000000004-0", (&al_name, Some(al), None),"secret", None, (None, None), false, true, &[], None, &[]).await.unwrap();
 
         let rooms = vec![general.clone(), clips.clone()];
         let all = by_account(&pool, &rooms, al, None, 50).await.unwrap();
@@ -917,23 +933,23 @@ mod tests {
         let oct29 = 1_793_232_000_000u64;
         let oct30 = 1_793_318_400_000u64;
         let line = |ms: u64, seq: u64| format!("{ms}-{seq}");
-        store(&pool, &room, &line(oct29, 0), &ann_name, Some(ann), "morning everyone", None, (None, None), false, true, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct29, 1), "Bob", None, "look https://example.com/page.", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 0), &ann_name, Some(ann), "", Some("11111111-1111-1111-1111-111111111111"), (None, None), false, true, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 1), "cy", None, "this one www.youtube.com/watch?v=abc", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 2), "cy", None, "or http://files.test/clip.mp4?x=1 later", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 3), "Bob", None, "example.com is a domain not a link", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 4), "cy", None, "watch this https://files.test/clip.mp4.", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 5), "cy", None, "clip (https://files.test/clip.mp4)", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 6), "cy", None, "lol https://x.test/a.webm!", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 7), "cy", None, "I saw a.mov yesterday https://example.com", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 8), "cy", None, "x.movie https://example.com", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 9), "cy", None, "the youtube.com/watch page is slow, see https://example.com/help", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 10), "cy", None, "see https://clip.mp4.example.com/a", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 11), "cy", None, "live now https://www.twitch.tv/somebody", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 12), "cy", None, "https://dai.ly/x8abc12 and https://www.dailymotion.com/video/x8abc12", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 13), "cy", None, "https://player.vimeo.com/video/76979871", None, (None, None), false, false, &[], None, &[]).await.unwrap();
-        store(&pool, &room, &line(oct30, 14), &ann_name, Some(ann), "", None, (Some("22222222-2222-2222-2222-222222222222,33333333-3333-3333-3333-333333333333"), None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct29, 0), (&ann_name, Some(ann), None),"morning everyone", None, (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct29, 1), ("Bob", None, None),"look https://example.com/page.", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 0), (&ann_name, Some(ann), None),"", Some("11111111-1111-1111-1111-111111111111"), (None, None), false, true, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 1), ("cy", None, None),"this one www.youtube.com/watch?v=abc", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 2), ("cy", None, None),"or http://files.test/clip.mp4?x=1 later", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 3), ("Bob", None, None),"example.com is a domain not a link", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 4), ("cy", None, None),"watch this https://files.test/clip.mp4.", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 5), ("cy", None, None),"clip (https://files.test/clip.mp4)", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 6), ("cy", None, None),"lol https://x.test/a.webm!", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 7), ("cy", None, None),"I saw a.mov yesterday https://example.com", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 8), ("cy", None, None),"x.movie https://example.com", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 9), ("cy", None, None),"the youtube.com/watch page is slow, see https://example.com/help", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 10), ("cy", None, None),"see https://clip.mp4.example.com/a", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 11), ("cy", None, None),"live now https://www.twitch.tv/somebody", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 12), ("cy", None, None),"https://dai.ly/x8abc12 and https://www.dailymotion.com/video/x8abc12", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 13), ("cy", None, None),"https://player.vimeo.com/video/76979871", None, (None, None), false, false, &[], None, &[]).await.unwrap();
+        store(&pool, &room, &line(oct30, 14), (&ann_name, Some(ann), None),"", None, (Some("22222222-2222-2222-2222-222222222222,33333333-3333-3333-3333-333333333333"), None), false, true, &[], None, &[]).await.unwrap();
 
         assert_eq!(found(&pool, &room, "everyone").await, vec![line(oct29, 0)], "the words alone, as before");
         assert_eq!(found(&pool, &room, "has:image").await, vec![line(oct30, 0)]);
