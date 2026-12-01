@@ -44,7 +44,7 @@ import { ChatVideoPlayer, MediaGoneNote } from '@/shared-components/ChatVideoPla
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
-import { IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { LinkedText } from '@/shared-components/LinkedText';
 import { LiveMark } from '@/shared-components/LiveMark';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
@@ -1357,9 +1357,9 @@ export function ChatPanel({
               placeholder="nickname"
               maxLength={24}
               autoComplete="off"
-              className={cn(INPUT, 'h-[1.875rem] min-w-0 flex-1 text-sm max-md:h-11 max-md:text-[length:max(1rem,16px)]', IN_PILL)}
+              className={cn(INPUT, 'h-[1.875rem] min-w-0 flex-1 text-sm', IN_PILL)}
             />
-            <Button id="chat-join" variant="primary" className={cn(INPUT_BUTTON, 'h-[1.875rem] text-sm')} disabled={!nickOk} onClick={open}>
+            <Button id="chat-join" variant="primary" className={cn(INPUT_BUTTON, 'h-[1.875rem] text-sm', FIELD_BUTTON)} disabled={!nickOk} onClick={open}>
               join
             </Button>
           </div>
@@ -1413,8 +1413,10 @@ export function ChatPanel({
                 <AttachMenu
                   id="chat-picture"
                   className={cn(
-                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue max-md:h-11 max-md:w-11',
-                    IN_PILL
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue',
+                    IN_PILL,
+                    FIELD_BUTTON,
+                    FIELD_BUTTON_SQUARE
                   )}
                   onImage={pickImage}
                   onVoice={pickVoice}
@@ -1427,7 +1429,7 @@ export function ChatPanel({
                   <VoiceBar
                     recorder={recorder}
                     idPrefix="chat"
-                    sendClassName="h-8 w-8 shrink-0 px-0 py-0 text-sm max-md:h-11 max-md:w-11"
+                    sendClassName={cn('h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
                     onSend={(clip) => {
                       room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
                       void room.send();
@@ -1436,7 +1438,7 @@ export function ChatPanel({
                 </div>
               ) : (
                 <>
-                  <div className="relative flex min-w-0 flex-1">
+                  <label className={cn('relative flex min-w-0 flex-1', FIELD_TAP)}>
                     <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
                     <input
                       ref={textRef}
@@ -1462,16 +1464,17 @@ export function ChatPanel({
                       placeholder="comment"
                       aria-label={`comment as ${asStreamer ? name : speaker}`}
                       autoComplete="off"
-                      className={cn(INPUT, 'h-8 min-w-0 flex-1 text-sm max-md:h-11 max-md:text-[length:max(1rem,16px)]', IN_PILL)}
+                      className={cn(INPUT, 'h-8 min-w-0 flex-1 text-sm', IN_PILL)}
                     />
-                  </div>
+                  </label>
                   <Tooltip content={wait > 0 ? `${tier.words}. the next in ${waitWords(wait)}` : 'send'}>
                     <Button
                       id="chat-send"
                       variant={wait > 0 ? 'danger' : 'primary'}
                       className={cn(
-                        'h-8 shrink-0 py-0 text-sm tabular-nums max-md:h-11 max-md:text-[length:max(1rem,16px)]',
-                        wait > 0 ? 'px-4 max-md:min-w-11' : 'w-8 px-0 max-md:w-11'
+                        'h-8 shrink-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]',
+                        FIELD_BUTTON,
+                        wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
                       )}
                       aria-label={wait > 0 ? undefined : 'send'}
                       disabled={!canSend}
