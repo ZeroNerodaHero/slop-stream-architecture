@@ -31,6 +31,7 @@ const PIN_TTL_SECS: u64 = 30;
 pub(crate) struct Svc {
     pub(crate) name: &'static str,
     pub(crate) port: u16,
+    pub(crate) check_port: u16,
     pub(crate) health: &'static str,
     pub(crate) local: &'static [&'static str],
     pub(crate) trusted: bool,
@@ -38,11 +39,12 @@ pub(crate) struct Svc {
 }
 
 pub(crate) const SERVICES: &[Svc] = &[
-    Svc { name: "api", port: 4000, health: "/api/health", local: &["api:4000"], trusted: true, realtime: false },
-    Svc { name: "chat", port: 4100, health: "/health", local: &["chat:4100"], trusted: true, realtime: true },
-    Svc { name: "events", port: 4101, health: "/health", local: &["events:4100"], trusted: true, realtime: true },
-    Svc { name: "home", port: 4102, health: "/health", local: &["home:4100"], trusted: true, realtime: false },
-    Svc { name: "agent", port: 4300, health: "/health", local: &[], trusted: false, realtime: false },
+    Svc { name: "api", port: 4000, check_port: 4000, health: "/api/health", local: &["api:4000"], trusted: true, realtime: false },
+    Svc { name: "chat", port: 4100, check_port: 4100, health: "/health", local: &["chat:4100"], trusted: true, realtime: true },
+    Svc { name: "events", port: 4101, check_port: 4101, health: "/health", local: &["events:4100"], trusted: true, realtime: true },
+    Svc { name: "home", port: 4102, check_port: 4102, health: "/health", local: &["home:4100"], trusted: true, realtime: false },
+    Svc { name: "relay", port: 8889, check_port: 9300, health: "/health", local: &["relay:8889"], trusted: true, realtime: false },
+    Svc { name: "agent", port: 4300, check_port: 4300, health: "/health", local: &[], trusted: false, realtime: false },
 ];
 
 pub(crate) fn svc(name: &str) -> Option<Svc> {
@@ -475,7 +477,7 @@ async fn check_once(app: &App) {
                 continue;
             }
             for s in info.services.iter().filter_map(|s| svc(s)).filter(|s| s.name != "agent") {
-                jobs.push((n.name.clone(), s.name.to_owned(), format!("http://{}:{}{}", n.ip, s.port, s.health), None));
+                jobs.push((n.name.clone(), s.name.to_owned(), format!("http://{}:{}{}", n.ip, s.check_port, s.health), None));
             }
         }
         jobs
@@ -515,8 +517,12 @@ async fn check_loop(app: App) {
 }
 
 pub(crate) fn health_checks(svc: &Svc) -> Value {
+    let mut active = json!({ "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 });
+    if svc.check_port != svc.port {
+        active["port"] = json!(svc.check_port);
+    }
     json!({
-        "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64 },
+        "active": active,
         "passive": { "fail_duration": 30_000_000_000u64, "max_fails": 3 }
     })
 }
@@ -768,6 +774,30 @@ mod tests {
         assert!(allowed(&node("pc", "x", false), &["database".into()]).is_err());
         assert_eq!(allowed(&node("pc", "x", false), &["agent".into()]).unwrap().len(), 1);
         assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "home".into()]).unwrap().len(), 2);
+        assert!(allowed(&node("pc", "x", false), &["relay".into()]).is_err());
+        assert_eq!(allowed(&node("pc", "x", true), &["api".into(), "relay".into()]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_node_relay_goes_before_the_hub_and_is_checked_on_its_health_port() {
+        let reg = vec![node("pc", "10.66.0.3", true), node("guest", "10.66.0.4", false)];
+        let mut f = Fleet::default();
+        for n in ["pc", "guest"] {
+            let mut i = NodeInfo { services: ["relay"].map(String::from).into(), ..Default::default() };
+            i.checks.insert("relay".into(), healthy());
+            f.nodes.insert(n.into(), i);
+        }
+        assert_eq!(f.upstreams(&reg, false).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned(), HUB_UPSTREAM.to_owned()]));
+        let relay = svc("relay").unwrap();
+        assert_eq!(health_checks(&relay)["active"]["port"], 9300);
+        assert!(health_checks(&svc("api").unwrap())["active"].get("port").is_none());
+        let servers = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "relay:8889" }] }] }] } });
+        let plan = plan_caddy(&servers, &f.upstreams(&reg, false));
+        let ups = plan.iter().find(|(p, _)| p.ends_with("/upstreams")).map(|(_, v)| v.clone());
+        assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:8889" }, { "dial": "relay:8889" }])));
+        assert!(plan.iter().any(|(p, v)| p.ends_with("/health_checks") && v["active"]["port"] == 9300));
+        let pinned = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "10.66.0.3:8889" }] }] }] } });
+        assert!(plan_caddy(&pinned, &f.upstreams(&reg, false)).is_empty());
     }
 
     fn healthy() -> Check {

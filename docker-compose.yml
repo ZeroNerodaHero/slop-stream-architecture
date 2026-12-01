@@ -52,6 +52,7 @@ services:
     logging: *default-logging
     environment:
       PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
+      RELAY_UPSTREAM: ${RELAY_UPSTREAM:-relay:8889}
     ports:
       - "80:80"
       - "443:443"

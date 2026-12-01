@@ -21,20 +21,24 @@ PROJECT = "stream"
 FILES = ["docker-compose.yml", "fleet/node.yml"]
 GROUPS = [
     ("stateless", ["api", "chat", "events", "home"]),
+    ("restream", ["relay"]),
     ("stats and control", ["agent", "agent-docker", "node-ctl", "ctl-docker"]),
     ("replicas", ["database-replica", "redis-replica"]),
     ("primary data", ["database", "redis", "s3"]),
 ]
 NODE_SERVICES = {s for _, group in GROUPS for s in group}
 ALWAYS = {"agent", "agent-docker", "node-ctl", "ctl-docker"}
-TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica", "database-replica"}
+TRUSTED_ONLY = {"api", "chat", "events", "home", "relay", "redis-replica", "database-replica"}
 PRIMARY = {"database", "redis", "s3"}
-WITH_SECRETS = {"api", "chat", "events", "home", "agent", "database-replica", "redis-replica"}
+WITH_SECRETS = {"api", "chat", "events", "home", "relay", "agent", "database-replica", "redis-replica"}
 REPLICA_URL = "postgres://stream:{}@database-replica:5432/stream"
 DRAIN_SECS = 30
-ROUTED = {"api", "chat", "events", "home", "agent"}
+ROUTED = {"api", "chat", "events", "home", "relay", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
 DOCKER = os.environ.get("SLOP_DOCKER", "docker")
+RELAY_VARS = ("RELAY_PUBLIC_IP", "RELAY_BIND_IP")
+IP_CHECK_URL = os.environ.get("SLOP_IP_CHECK_URL", "https://api.ipify.org")
+IP_CHECK_EVERY = 300
 
 
 def read_env(path):
@@ -89,6 +93,33 @@ def docker_problem():
     except (OSError, subprocess.TimeoutExpired):
         return "docker does not answer. sudo systemctl restart docker"
     return None
+
+
+def ipv4(text):
+    parts = (text or "").strip().split(".")
+    if len(parts) != 4 or not all(p.isdigit() and len(p) <= 3 and int(p) <= 255 and (p == "0" or not p.startswith("0")) for p in parts):
+        return None
+    return ".".join(parts)
+
+
+def relay_ip_problem(key, value, node_ip):
+    ip = ipv4(value)
+    if not ip:
+        return f"{key} must be an ipv4 address, got '{value}'"
+    first = int(ip.split(".")[0])
+    if ip == "0.0.0.0" or first in (0, 127) or first >= 224:
+        return f"{key} can't be {ip}"
+    if ip == node_ip or ip.startswith("10.66."):
+        return f"{key} can't be a wireguard address ({ip})"
+    return None
+
+
+def public_ipv4(url=IP_CHECK_URL, timeout=5):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"user-agent": "curl/8"}), timeout=timeout) as r:
+            return ipv4(r.read(64).decode(errors="replace"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
 
 
 def kv_lines(text):
@@ -154,6 +185,8 @@ class Node:
                 env["NODE_OPS_TOKEN"] = f.read().strip()
         except FileNotFoundError:
             pass
+        for key in RELAY_VARS:
+            env[key] = self.state.get(key) if "relay" in services and self.state.get(key) else self.pair["NODE_IP"]
         for s in services:
             env.update(read_env(os.path.join(NODE_DIR, "secrets", f"{s}.env")))
         if "database-replica" in services:
@@ -221,11 +254,19 @@ class Node:
 
     def blocked(self, svc, allow_primary, defined):
         if svc not in NODE_SERVICES:
-            return "not a node service: frontend, video, voice, relay and the rest stay on the hub"
+            return "not a node service: frontend, video, voice and the rest stay on the hub"
         if svc not in defined:
             return "not in this version"
         if svc in TRUSTED_ONLY and not self.trusted:
             return "trusted nodes only"
+        if svc == "relay":
+            missing = [k for k in RELAY_VARS if not self.state.get(k)]
+            if missing:
+                return "set --relay-public-ip and --relay-bind-ip first"
+            for k in RELAY_VARS:
+                why = relay_ip_problem(k, self.state[k], self.pair.get("NODE_IP", ""))
+                if why:
+                    return why
         if svc == "database-replica" and not self.replica:
             return "a replica holds every password hash, so only a node invited with --trusted --replica runs one"
         if svc in PRIMARY and not allow_primary:
@@ -258,6 +299,8 @@ class Node:
             why = self.blocked(s, allow_primary, defined)
             if why:
                 sys.exit(f"can't run {s} here: {why}")
+        if "relay" in wanted and "api" not in wanted:
+            sys.exit("can't run relay here: it asks this machine's api for grants and stream keys, so pick api too")
         before = set(self.chosen())
         for s in wanted:
             if s in PRIMARY and s not in before and not self.pair_sh("--primary", "claim", s):
@@ -317,6 +360,54 @@ class Node:
             return {"error": "the hub didn't answer whoami"}
         return kv_lines(r.stdout)
 
+    def public_ip(self, fresh=False):
+        path = os.path.join(NODE_DIR, "public-ip")
+        seen = read_env(path)
+        try:
+            age = time.time() - float(seen.get("AT", "0"))
+        except ValueError:
+            age = float("inf")
+        if not fresh and seen.get("IP") and age < IP_CHECK_EVERY:
+            return seen["IP"]
+        if not fresh and seen.get("FAILED_AT"):
+            try:
+                if time.time() - float(seen["FAILED_AT"]) < 60:
+                    return seen.get("IP")
+            except ValueError:
+                pass
+        ip = public_ipv4()
+        if not self.dry and os.access(NODE_DIR, os.W_OK):
+            if ip:
+                write_private(path, f"IP={ip}\nAT={int(time.time())}\n")
+            else:
+                write_private(path, "".join(f"{k}={v}\n" for k, v in {**seen, "FAILED_AT": str(int(time.time()))}.items()))
+        return ip or None
+
+    def relay_ip_alert(self, fresh=False):
+        if "relay" not in self.chosen():
+            return None
+        want = self.state.get("RELAY_PUBLIC_IP", "")
+        seen = self.public_ip(fresh)
+        if not seen:
+            return f"relay: can't tell this network's public ipv4 ({IP_CHECK_URL} didn't answer), so RELAY_PUBLIC_IP {want} is unchecked"
+        if seen != want:
+            return (f"relay: public ip is {seen} but RELAY_PUBLIC_IP is {want}. streamers can't reach the relay. "
+                    f"./scripts/slop-node --relay-public-ip {seen}, then r on relay. the hub's GCP rule slop-fleet-wg may still allow only the old ip")
+        return None
+
+    def check_ip(self):
+        alert = self.relay_ip_alert(fresh=True)
+        if "relay" not in self.chosen():
+            print("relay doesn't run here, nothing to check")
+            return 0
+        if alert:
+            print(alert, file=sys.stderr)
+            if shutil.which("logger"):
+                subprocess.run(["logger", "-t", "slop-node", "-p", "user.warning", alert], check=False)
+            return 1
+        print(f"relay: public ip {self.state.get('RELAY_PUBLIC_IP')} matches RELAY_PUBLIC_IP")
+        return 0
+
     def stop_all(self):
         self.stop(self.chosen(), off=True)
         for s in self.chosen():
@@ -365,6 +456,9 @@ class Node:
         problem = docker_problem()
         if problem:
             lines += [problem, ""]
+        alert = self.relay_ip_alert()
+        if alert:
+            lines += [alert, ""]
         ps = self.containers()
         for s in self.chosen():
             lines.append(f"  {s:<18} {ps.get(s, 'not running')}")
@@ -586,6 +680,9 @@ def manager(node, allow_primary):
             head += [(line, 0) for line in hub_lines(node, state["hub"])]
             if problem:
                 head.append((problem, curses.A_BOLD))
+            alert = node.relay_ip_alert()
+            if alert:
+                head.append((alert, curses.A_BOLD))
             scr.erase()
             h, w = scr.getmaxyx()
             y = 0
@@ -665,9 +762,23 @@ def main():
     p.add_argument("--refresh-secrets", action="store_true", help="fetch every picked service's variables again")
     p.add_argument("--images", help="registry prefix, e.g. ghcr.io/zeronerodahero/. saved for next time, auto goes back to the git remote")
     p.add_argument("--tag", help="image tag to run, e.g. the hub's. saved for next time, auto goes back to this checkout's")
+    p.add_argument("--relay-public-ip", help="the public ipv4 streamers reach the relay on (the router's), auto asks the internet. saved for next time")
+    p.add_argument("--relay-bind-ip", help="this machine's lan ipv4 the router forwards udp 8189 to. saved for next time")
+    p.add_argument("--check-ip", action="store_true", help="exit 1 and log a warning when the public ip isn't RELAY_PUBLIC_IP, for cron")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     node = Node(dry=a.dry_run)
+    for key, val in (("RELAY_PUBLIC_IP", a.relay_public_ip), ("RELAY_BIND_IP", a.relay_bind_ip)):
+        if val is None:
+            continue
+        if key == "RELAY_PUBLIC_IP" and val == "auto":
+            val = node.public_ip(fresh=True) or sys.exit(f"couldn't learn the public ipv4 from {IP_CHECK_URL}. pass it: --relay-public-ip <ip>")
+        why = relay_ip_problem(key, val, node.pair["NODE_IP"])
+        if why:
+            sys.exit(why)
+        node.state[key] = ipv4(val)
+        node.save_state()
+        print(f"{key}={node.state[key]}. r on relay (or --start) applies it")
     for key, val in (("IMAGES", a.images), ("TAG", a.tag)):
         if val is None:
             continue
@@ -679,6 +790,8 @@ def main():
             node.state[key] = val
         node.save_state()
         node.images, node.tag = node.resolve_images()
+    if a.check_ip:
+        sys.exit(node.check_ip())
     if a.stop_all:
         node.stop_all()
     elif a.status:
@@ -687,6 +800,8 @@ def main():
         node.apply([s.strip() for s in a.services.split(",") if s.strip()], a.allow_primary, a.refresh_secrets)
     elif a.refresh_secrets or a.start:
         node.apply(node.chosen(), a.allow_primary, a.refresh_secrets)
+    elif a.relay_public_ip is not None or a.relay_bind_ip is not None:
+        pass
     elif a.images is not None or a.tag is not None:
         print(f"images {node.images}stream-<x>:{node.tag}. ./scripts/slop-node r restarts a service on them")
     elif sys.stdin.isatty() and sys.stdout.isatty():
