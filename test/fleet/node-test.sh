@@ -64,6 +64,9 @@ check "without building anything" sh -c "! grep ' up ' '$T/docker.log' | grep -q
 is_eq "compose gets the image registry" "$(awk -F= '$1 == "IMAGES" { print $2 }' "$T/env")" "ghcr.io/$owner/"
 is_eq "and the image tag" "$(awk -F= '$1 == "TAG" { print $2 }' "$T/env")" "$want_tag"
 is_eq "and what it runs is saved" "$(awk -F= '$1 == "NODE_SERVICES" { print $2 }' "$T/node/node.env")" "agent,agent-docker,ctl-docker,node-ctl"
+is_eq "the registration node-ctl keeps sending is written beside it" "$(cat "$T/node/wanted/registration.json")" '{"services":["agent"]}'
+check "readable only by root" sh -c "[ \"\$(stat -c %a '$T/node/wanted/registration.json' 2>/dev/null || stat -f %Lp '$T/node/wanted/registration.json')\" = 600 ]"
+check "node-ctl mounts that directory read-only" grep -q 'NODE_DIR:-/etc/slop-node}/wanted:/run/wanted:ro$' "$ROOT/fleet/node.yml"
 
 echo "== pinning the hub's tag"
 check "--tag pins a tag" node --tag 54d0ff7
@@ -122,6 +125,8 @@ node.Node().restart('node-ctl')
 PY
 grep -q 'up -d --no-deps --no-build --force-recreate node-ctl$' '$T/docker.log'"
 refuse "restart refuses a service that isn't on" python3 -B -c "import sys; sys.path.insert(0, '$ROOT/scripts/fleet'); import node; node.Node().restart('api')"
+check "--stop-all forgets the registration, so node-ctl doesn't bring a stopped node back" sh -c "python3 -B '$ROOT/scripts/fleet/node.py' --stop-all >/dev/null 2>&1; [ ! -e '$T/node/wanted/registration.json' ]"
+check "and --start writes it again" sh -c "python3 -B '$ROOT/scripts/fleet/node.py' --start >/dev/null 2>&1; [ -s '$T/node/wanted/registration.json' ]"
 
 echo "== relay on a node"
 refuse "an untrusted node can't start relay" python3 -B "$ROOT/scripts/fleet/node.py" --services api,relay
