@@ -208,6 +208,7 @@ Redis:
 ## 6. stats integration (PR e)
 
 - Pull, not push: the monitor polls each node's `agent` every 15 s, same as today.
+- A node's status card: up and down come from its agent. The overview (release, build, env, api up) comes from that node's own `GET /api/health` on `http://<node ip>:4000`, the same address fleet routes to, no token. Video, live, postgres, redis and debug db are the hub's (the node's api uses them over the tunnel), so the card marks them `· hub`. A node's error reports land in the hub's debug db, so its card shows the hub's rows with its machine name instead of asking the node. A box with only an agent shows `n/a`.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
 - Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state, ip, priority, trusted}]`; the last three are for the stats page's machines view, and a monitor reading an older fleet without them shows them as unknown. Static `STATS_TARGETS` stays and keeps working (`test-machine`, `relay`).
 - The token: `STATS_TARGETS_TOKEN` in `.env` (the containers see it as `TARGETS_TOKEN`, next to `TARGETS_URL`). fleet's `/stats-targets` and the monitor both need it, and both refuse it when it is empty or the same as `OPS_TOKEN`, because the list hands out every node's ops token. Make one with `openssl rand -hex 24`. `/stats-targets` is only on the WireGuard address.
