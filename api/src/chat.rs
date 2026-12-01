@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -72,8 +72,8 @@ impl ChatState {
         self.admins.contains(&id)
     }
 
-    pub(crate) fn rooms_viewers(&self, room: &str) -> usize {
-        self.rooms.viewers(room)
+    pub(crate) fn room_count(&self, room: &str) -> usize {
+        self.rooms.count(room)
     }
 }
 
@@ -83,12 +83,27 @@ impl FromRef<ChatState> for PgPool {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Rooms(Arc<std::sync::Mutex<HashMap<String, Room>>>);
+#[derive(Clone)]
+pub(crate) struct Rooms(Arc<RoomsInner>);
+
+struct RoomsInner {
+    rooms: std::sync::Mutex<HashMap<String, Room>>,
+    dirty: std::sync::Mutex<HashSet<String>>,
+    nudge: tokio::sync::Notify,
+    me: Arc<str>,
+}
+
+impl Default for Rooms {
+    fn default() -> Self {
+        Rooms::new(crate::room_count::instance())
+    }
+}
 
 struct Room {
     tx: broadcast::Sender<Event>,
     subs: HashMap<u64, Sub>,
+    others: usize,
+    heard: bool,
 }
 
 struct Sub {
@@ -126,22 +141,40 @@ impl Room {
         self.subs.values().filter(|sub| !sub.peek).count()
     }
 
+    fn count(&self) -> usize {
+        self.others + self.viewers()
+    }
+
     fn from_ip(&self, ip: &str) -> usize {
         self.subs.values().filter(|sub| sub.ip.as_ref() == ip).count()
     }
 }
 
 impl Rooms {
+    pub(crate) fn new(me: String) -> Rooms {
+        Rooms(Arc::new(RoomsInner {
+            rooms: std::sync::Mutex::new(HashMap::new()),
+            dirty: std::sync::Mutex::new(HashSet::new()),
+            nudge: tokio::sync::Notify::new(),
+            me: me.into(),
+        }))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        locked(&self.0).is_empty()
+        locked(&self.0.rooms).is_empty()
     }
 
     fn has(&self, name: &str) -> bool {
-        locked(&self.0).contains_key(name)
+        locked(&self.0.rooms).contains_key(name)
     }
 
+    #[cfg(test)]
     pub(crate) fn viewers(&self, name: &str) -> usize {
-        locked(&self.0).get(name).map_or(0, Room::viewers)
+        locked(&self.0.rooms).get(name).map_or(0, Room::viewers)
+    }
+
+    pub(crate) fn count(&self, name: &str) -> usize {
+        locked(&self.0.rooms).get(name).map_or(0, Room::count)
     }
 
     #[cfg(test)]
@@ -150,9 +183,9 @@ impl Rooms {
     }
 
     fn enter_as(&self, name: &str, ip: &str, peek: bool, open: impl FnOnce(broadcast::Sender<Event>)) -> Option<Joined> {
-        let mut rooms = locked(&self.0);
+        let mut rooms = locked(&self.0.rooms);
         let fresh = !rooms.contains_key(name);
-        let room = rooms.entry(name.to_owned()).or_insert_with(|| Room { tx: broadcast::channel(256).0, subs: HashMap::new() });
+        let room = rooms.entry(name.to_owned()).or_insert_with(|| Room { tx: broadcast::channel(256).0, subs: HashMap::new(), others: 0, heard: false });
         if room.from_ip(ip) >= MAX_SOCKETS_PER_IP {
             return None;
         }
@@ -162,7 +195,9 @@ impl Rooms {
         if fresh {
             open(room.tx.clone());
         }
-        let _ = room.tx.send(Event::count(room.viewers()));
+        let _ = room.tx.send(Event::count(room.count()));
+        drop(rooms);
+        self.touch(name);
         Some(Joined { rx, lease: Lease { rooms: self.clone(), name: name.into(), id } })
     }
 
@@ -177,18 +212,20 @@ impl Rooms {
     }
 
     fn mark(&self, name: &str, id: u64, peek: bool) {
-        let mut rooms = locked(&self.0);
+        let mut rooms = locked(&self.0.rooms);
         let Some(room) = rooms.get_mut(name) else { return };
         let Some(sub) = room.subs.get_mut(&id) else { return };
         if sub.peek == peek {
             return;
         }
         sub.peek = peek;
-        let _ = room.tx.send(Event::count(room.viewers()));
+        let _ = room.tx.send(Event::count(room.count()));
+        drop(rooms);
+        self.touch(name);
     }
 
     fn release(&self, name: &str, id: u64) {
-        let mut rooms = locked(&self.0);
+        let mut rooms = locked(&self.0.rooms);
         let Some(room) = rooms.get_mut(name) else { return };
         if room.subs.remove(&id).is_none() {
             return;
@@ -196,7 +233,55 @@ impl Rooms {
         if room.subs.is_empty() {
             rooms.remove(name);
         } else {
-            let _ = room.tx.send(Event::count(room.viewers()));
+            let _ = room.tx.send(Event::count(room.count()));
+        }
+        drop(rooms);
+        self.touch(name);
+    }
+
+    fn heard(&self, name: &str, said: &str) {
+        let others = crate::room_count::others(said, &self.0.me);
+        let mut rooms = locked(&self.0.rooms);
+        let Some(room) = rooms.get_mut(name) else { return };
+        room.heard = true;
+        if room.others == others {
+            return;
+        }
+        room.others = others;
+        let _ = room.tx.send(Event::count(room.count()));
+    }
+
+    fn touch(&self, name: &str) {
+        locked(&self.0.dirty).insert(name.to_owned());
+        self.0.nudge.notify_one();
+    }
+
+    pub(crate) async fn publish(&self, redis: &Redis, every: bool) {
+        let mut names: Vec<String> = std::mem::take(&mut *locked(&self.0.dirty)).into_iter().collect();
+        if every {
+            names.extend(locked(&self.0.rooms).keys().filter(|name| !names.contains(name)).cloned().collect::<Vec<_>>());
+        }
+        for name in names {
+            let (viewers, force) = locked(&self.0.rooms).get(&name).map_or((0, false), |room| (room.viewers(), !room.heard));
+            if let Err(e) = crate::room_count::publish(redis, &name, &react_key(&name), &self.0.me, viewers, force, (KEEP_REACTS, ROOM_TTL_SECS)).await {
+                log::warn!("{name}: cannot share the viewer count: {e}");
+                locked(&self.0.dirty).insert(name);
+            }
+        }
+    }
+
+    pub(crate) async fn keep_counts(self, redis: Redis) {
+        let mut every = tokio::time::interval(crate::room_count::REFRESH);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let all = tokio::select! {
+                _ = self.0.nudge.notified() => {
+                    tokio::time::sleep(crate::room_count::SETTLE).await;
+                    false
+                }
+                _ = every.tick() => true,
+            };
+            self.publish(&redis, all).await;
         }
     }
 }
@@ -606,6 +691,8 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
     let limits = crate::ratelimit::ByIp { redis: redis.clone(), rule: crate::ratelimit::chat_rule };
     let gateway = crate::events::Gateway::new(db.clone(), redis.clone(), client.clone(), shutdown.clone(), dummy_prefix.clone(), admins.clone());
     let sockets = gateway.registry();
+    let limiter = Limiter::new().sharing(redis.clone());
+    let reacts = Limiter::for_reactions().sharing(redis.clone());
     let state = ChatState {
         db,
         redis,
@@ -614,8 +701,8 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
         sockets: IpSlots::new(MAX_CHAT_SOCKETS_PER_IP),
         rt_sockets: IpSlots::new(crate::rt::MAX_SOCKETS_PER_IP),
         gateway,
-        limiter: Arc::new(Limiter::new()),
-        reacts: Arc::new(Limiter::for_reactions()),
+        limiter: Arc::new(limiter),
+        reacts: Arc::new(reacts),
         shutdown,
         dummy_prefix,
         hide_test: crate::test_streamers::hide_from_env(),
@@ -623,6 +710,8 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
         admins,
     };
     let rooms = state.rooms.clone();
+    let counts = state.redis.clone();
+    tokio::spawn(rooms.clone().keep_counts(counts.clone()));
     let router = router(state, limits);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -642,6 +731,7 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
     if pending_inserts() > 0 {
         log::warn!("{} history insert(s) still running at exit; their lines stay in redis", pending_inserts());
     }
+    rooms.publish(&counts, true).await;
     Ok(())
 }
 
@@ -1088,7 +1178,7 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                         continue;
                     }
                 };
-                if let Err(wait) = s.limiter.take(&speaker, &name) {
+                if let Err(wait) = s.limiter.take(&speaker, &name).await {
                     let _ = send(&mut socket, &slow(wait)).await;
                     continue;
                 }
@@ -1214,6 +1304,8 @@ impl Speaker {
 pub(crate) struct Limiter {
     inner: std::sync::Mutex<Buckets>,
     tier: fn(&Speaker) -> Tier,
+    kind: &'static str,
+    shared: Option<Redis>,
 }
 
 struct Buckets {
@@ -1223,15 +1315,29 @@ struct Buckets {
 
 impl Limiter {
     fn new() -> Self {
-        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: Speaker::tier }
+        Limiter { inner: std::sync::Mutex::new(Buckets { by_speaker: HashMap::new(), swept: Instant::now() }), tier: Speaker::tier, kind: "say", shared: None }
     }
 
     fn for_reactions() -> Self {
-        Limiter { tier: |_| REACT_TIER, ..Limiter::new() }
+        Limiter { tier: |_| REACT_TIER, kind: "react", ..Limiter::new() }
     }
 
-    pub(crate) fn take(&self, speaker: &Speaker, room: &str) -> Result<(), Duration> {
-        self.take_at(speaker, room, Instant::now())
+    fn sharing(self, redis: Redis) -> Self {
+        Limiter { shared: Some(redis), ..self }
+    }
+
+    pub(crate) async fn take(&self, speaker: &Speaker, room: &str) -> Result<(), Duration> {
+        let Some(redis) = &self.shared else { return self.take_at(speaker, room, Instant::now()) };
+        let tier = (self.tier)(speaker);
+        let key = bucket_key(self.kind, speaker, room);
+        let shared = match take_shared(redis, &key, tier).await {
+            Ok(wait_ms) => Some(wait_ms),
+            Err(e) => {
+                log::warn!("chat {} bucket: redis: {e}. this instance's own bucket decides", self.kind);
+                None
+            }
+        };
+        decide(shared, || self.take_at(speaker, room, Instant::now()))
     }
 
     fn take_at(&self, speaker: &Speaker, room: &str, now: Instant) -> Result<(), Duration> {
@@ -1243,6 +1349,57 @@ impl Limiter {
             by_speaker.retain(|(speaker, _), bucket| !bucket.is_full((self.tier)(speaker), now));
         }
         by_speaker.entry((speaker.clone(), room.to_owned())).or_insert_with(|| Bucket::new(tier, now)).take(tier, now)
+    }
+}
+
+const TAKE: &str = r"
+local burst = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local got = redis.call('HMGET', KEYS[1], 'tokens', 'at')
+local tokens = tonumber(got[1]) or burst
+local at = tonumber(got[2]) or now
+tokens = math.min(burst, tokens + math.max(0, now - at) * rate)
+local wait = 0
+if tokens >= 1 then
+  tokens = tokens - 1
+else
+  wait = math.ceil((1 - tokens) / rate)
+end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'at', now)
+redis.call('PEXPIRE', KEYS[1], math.ceil(burst / rate) + 1000)
+return wait
+";
+
+const SHARED_LIMIT: Duration = Duration::from_secs(1);
+
+fn bucket_key(kind: &str, speaker: &Speaker, room: &str) -> String {
+    let who = match speaker {
+        Speaker::Account(id) => format!("a:{id}"),
+        Speaker::Streamer(name) => format!("s:{name}"),
+        Speaker::TestOwner(name) => format!("t:{name}"),
+        Speaker::Nick(ip, nick) => format!("n:{ip}:{nick}"),
+    };
+    format!("chatbucket:{kind}:{room}|{who}")
+}
+
+async fn take_shared(redis: &Redis, key: &str, tier: Tier) -> Result<u64, String> {
+    let mut con = redis.clone();
+    let mut cmd = redis::cmd("EVAL");
+    cmd.arg(TAKE).arg(1).arg(key).arg(tier.burst).arg(tier.per_sec() / 1000.0);
+    match tokio::time::timeout(SHARED_LIMIT, cmd.query_async::<u64>(&mut con)).await {
+        Ok(Ok(wait_ms)) => Ok(wait_ms),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("timed out".into()),
+    }
+}
+
+fn decide(shared: Option<u64>, local: impl FnOnce() -> Result<(), Duration>) -> Result<(), Duration> {
+    match shared {
+        Some(0) => Ok(()),
+        Some(wait_ms) => Err(Duration::from_millis(wait_ms)),
+        None => local(),
     }
 }
 
@@ -1779,7 +1936,7 @@ async fn on_react(
     let Some(emoji) = reactions::shaped(emoji) else {
         return Err((reactions::NOT_A_REACTION, None));
     };
-    if let Err(wait) = s.reacts.take(speaker, at) {
+    if let Err(wait) = s.reacts.take(speaker, at).await {
         return Err((SLOW_DOWN, Some((wait.as_secs_f64() * 1000.0).ceil() as u64)));
     }
     if who.is_none() {
@@ -2073,7 +2230,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                     Ok(In::Join { channel }) => {
                         let channel = channel.trim().to_lowercase();
                         if joined.iter().any(|c| c.as_ref() == channel) { continue; }
-                        if let Err(wait) = s.limiter.take(&speaker, &name) {
+                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
                         }
@@ -2108,7 +2265,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                                 continue;
                             }
                         };
-                        if let Err(wait) = s.limiter.take(&speaker, &name) {
+                        if let Err(wait) = s.limiter.take(&speaker, &name).await {
                             let _ = send(&mut socket, &slow(wait)).await;
                             continue;
                         }
@@ -2192,8 +2349,9 @@ impl ChatState {
             (last_id(&mut self.redis.clone(), &room_key(name)).await, last_id(&mut self.redis.clone(), &react_key(name)).await)
         };
         let client = self.client.clone();
+        let rooms = self.rooms.clone();
         self.rooms.enter_as(name, ip, peek, |tx| {
-            tokio::spawn(reader(client, name.to_owned(), start, react_start, tx));
+            tokio::spawn(reader(client, rooms, name.to_owned(), start, react_start, tx));
         })
     }
 }
@@ -2203,7 +2361,7 @@ async fn last_id<C: AsyncCommands>(r: &mut C, key: &str) -> Option<String> {
     Some(reply.ids.first().map(|id| id.id.clone()).unwrap_or_else(|| "0-0".to_owned()))
 }
 
-async fn reader(client: redis::Client, name: String, start: Option<String>, react_start: Option<String>, tx: broadcast::Sender<Event>) {
+async fn reader(client: redis::Client, rooms: Rooms, name: String, start: Option<String>, react_start: Option<String>, tx: broadcast::Sender<Event>) {
     let key = room_key(&name);
     let rkey = react_key(&name);
     let topic = crate::rt::chat_topic(&name);
@@ -2255,6 +2413,8 @@ async fn reader(client: redis::Client, name: String, start: Option<String>, reac
                         let _ = tx.send(Event::embed(EmbedUpdate { id, embed }, &topic));
                     } else if let Some(mode) = entry.get::<String>("mode").as_deref().and_then(ChatMode::parse) {
                         let _ = tx.send(Event::mode(mode, &topic));
+                    } else if let Some(said) = entry.get::<String>(crate::room_count::FIELD) {
+                        rooms.heard(&name, &said);
                     } else if let Some(push) = entry.get::<String>("st").and_then(|raw| serde_json::from_str::<StandingPush>(&raw).ok()) {
                         let _ = tx.send(Event::standing(push, &topic));
                     } else if let Some(react) = react_from(&entry) {
@@ -2600,6 +2760,152 @@ mod tests {
             }
         }
         seen
+    }
+
+    #[test]
+    fn a_count_heard_from_other_instances_adds_to_this_ones() {
+        let rooms = Rooms::new("me".into());
+        let Joined { rx: mut watching, lease: _a } = rooms.enter("cats", "1.1.1.1", |_| {}).unwrap();
+        assert_eq!(counts(&mut watching), vec![1]);
+        rooms.heard("cats", "me=1,other-1=4,other-2=2");
+        assert_eq!(rooms.count("cats"), 7);
+        assert_eq!(rooms.viewers("cats"), 1, "viewers stays this instance's own");
+        assert_eq!(counts(&mut watching), vec![7]);
+        rooms.heard("cats", "me=9,other-1=4,other-2=2");
+        assert!(counts(&mut watching).is_empty(), "this instance's own entry in the list changes nothing");
+        let _b = rooms.enter("cats", "2.2.2.2", |_| {}).unwrap();
+        assert_eq!(counts(&mut watching), vec![8], "a local join shows at once, on top of the others");
+        rooms.heard("dogs", "other-1=4");
+        assert_eq!(rooms.count("dogs"), 0, "a room this instance doesn't hold is not made");
+        assert_eq!(locked(&rooms.0.dirty).len(), 1);
+    }
+
+    #[test]
+    fn a_shared_bucket_decides_and_a_dead_redis_leaves_it_to_this_instance() {
+        let mut asked = false;
+        assert_eq!(decide(Some(0), || { asked = true; Err(Duration::from_secs(1)) }), Ok(()));
+        assert!(!asked, "redis answered: the local bucket is not asked");
+        assert_eq!(decide(Some(1500), || Ok(())), Err(Duration::from_millis(1500)));
+        assert_eq!(decide(None, || Ok(())), Ok(()));
+        assert_eq!(decide(None, || Err(Duration::from_secs(3))), Err(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_bucket_is_one_per_kind_speaker_and_room() {
+        let id = Uuid::nil();
+        let keys = [
+            bucket_key("say", &Speaker::Account(id), "cats"),
+            bucket_key("react", &Speaker::Account(id), "cats"),
+            bucket_key("say", &Speaker::Account(id), "dogs"),
+            bucket_key("say", &Speaker::Streamer("cats".into()), "cats"),
+            bucket_key("say", &Speaker::TestOwner("cats".into()), "cats"),
+            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "al".into()), "cats"),
+            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "bo".into()), "cats"),
+            bucket_key("say", &Speaker::Nick("1.2.3.4".into(), "al".into()), "srv/general"),
+        ];
+        let distinct: HashSet<&String> = keys.iter().collect();
+        assert_eq!(distinct.len(), keys.len(), "{keys:?}");
+        assert!(keys.iter().all(|k| k.starts_with("chatbucket:")));
+    }
+
+    fn test_redis_url() -> String {
+        std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_instances_share_one_bucket() {
+        let redis = crate::connect_redis(&test_redis_url()).await;
+        let room = format!("bucket-{}-{}", std::process::id(), rand::random::<u32>());
+        let one = Limiter::new().sharing(redis.clone());
+        let two = Limiter::new().sharing(redis.clone());
+        let al = Speaker::Nick("192.0.2.7".into(), "al".into());
+        assert_eq!(one.take(&al, &room).await, Ok(()));
+        assert_eq!(two.take(&al, &room).await, Ok(()), "the second of the anon tier's 2, on the other instance");
+        let wait = one.take(&al, &room).await.unwrap_err();
+        assert!(wait > Duration::from_secs(25) && wait <= Duration::from_secs(30), "{wait:?}");
+        assert!(two.take(&al, &room).await.is_err(), "the other instance has no fresh bucket of its own");
+        assert_eq!(one.take(&Speaker::Nick("192.0.2.7".into(), "bo".into()), &room).await, Ok(()));
+        assert_eq!(one.take(&al, &format!("{room}-x")).await, Ok(()));
+        let reacts = Limiter::for_reactions().sharing(redis.clone());
+        for _ in 0..10 {
+            assert_eq!(reacts.take(&al, &room).await, Ok(()));
+        }
+        assert!(reacts.take(&al, &room).await.is_err());
+        let ttl: i64 = redis::cmd("PTTL").arg(bucket_key("say", &al, &room)).query_async(&mut redis.clone()).await.unwrap();
+        assert!(ttl > 0 && ttl <= 61_000, "a bucket is gone once it would be full again: {ttl}");
+    }
+
+    async fn settles(rooms: &[&Rooms], room: &str, want: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while rooms.iter().any(|r| r.count(room) != want) {
+            assert!(Instant::now() < deadline, "counts {:?}, wanted {want}", rooms.iter().map(|r| r.count(room)).collect::<Vec<_>>());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_instances_agree_on_a_rooms_count() {
+        let url = test_redis_url();
+        let redis = crate::connect_redis(&url).await;
+        let client = redis::Client::open(url.as_str()).unwrap();
+        let room = format!("count-{}-{}", std::process::id(), rand::random::<u32>());
+        let start = last_id(&mut redis.clone(), &react_key(&room)).await;
+        let a = Rooms::new("inst-a".into());
+        let b = Rooms::new("inst-b".into());
+        tokio::spawn(a.clone().keep_counts(redis.clone()));
+        tokio::spawn(b.clone().keep_counts(redis.clone()));
+        let join = |rooms: &Rooms, ip: &str| {
+            let (client, mine, name, start) = (client.clone(), rooms.clone(), room.clone(), start.clone());
+            rooms.enter(&room, ip, move |tx| {
+                tokio::spawn(reader(client, mine, name, start.clone(), start, tx));
+            }).unwrap()
+        };
+        let a1 = join(&a, "1.1.1.1");
+        let a2 = join(&a, "2.2.2.2");
+        let mut on_b = join(&b, "3.3.3.3");
+        settles(&[&a, &b], &room, 3).await;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut told = Vec::new();
+        while !told.contains(&3) && Instant::now() < deadline {
+            told.extend(counts(&mut on_b.rx));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(told.contains(&3), "b's socket was told the room's whole count: {told:?}");
+        drop(a1);
+        settles(&[&a, &b], &room, 2).await;
+
+        let mut r = redis.clone();
+        let (now, _): (i64, i64) = redis::cmd("TIME").query_async(&mut r).await.unwrap();
+        let _: () = redis::cmd("HSET").arg(crate::room_count::key(&room)).arg("h:ghost").arg(format!("4:{now}")).query_async(&mut r).await.unwrap();
+        b.publish(&redis, true).await;
+        settles(&[&a, &b], &room, 6).await;
+        let stale = now - crate::room_count::FRESH_SECS - 5;
+        let _: () = redis::cmd("HSET").arg(crate::room_count::key(&room)).arg("h:ghost").arg(format!("4:{stale}")).query_async(&mut r).await.unwrap();
+        a.publish(&redis, true).await;
+        settles(&[&a, &b], &room, 2).await;
+        let ghost: Option<String> = redis::cmd("HGET").arg(crate::room_count::key(&room)).arg("h:ghost").query_async(&mut r).await.unwrap();
+        assert_eq!(ghost, None, "a stale instance is dropped from the hash");
+
+        let peek = b.enter_as(&room, "4.4.4.4", true, |_| {});
+        drop(on_b);
+        settles(&[&a, &b], &room, 1).await;
+        drop(peek);
+        let c = Rooms::new("inst-c".into());
+        tokio::spawn(c.clone().keep_counts(redis.clone()));
+        let start = last_id(&mut redis.clone(), &react_key(&room)).await;
+        let (client_c, mine_c, name_c) = (client.clone(), c.clone(), room.clone());
+        let peek_c = c.enter_as(&room, "5.5.5.5", true, move |tx| {
+            tokio::spawn(reader(client_c, mine_c, name_c, start.clone(), start, tx));
+        });
+        settles(&[&c], &room, 1).await;
+        drop(peek_c);
+        drop(a2);
+        a.publish(&redis, false).await;
+        b.publish(&redis, false).await;
+        let left: bool = redis::cmd("EXISTS").arg(crate::room_count::key(&room)).query_async(&mut r).await.unwrap();
+        assert!(!left, "an empty room leaves no count behind");
     }
 
     #[test]
