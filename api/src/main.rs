@@ -968,6 +968,21 @@ pub(crate) async fn drain_on_signal() {
     log::info!("drained: no new connections");
 }
 
+pub(crate) fn listen_addr(bind: Option<&str>, port: u16) -> std::net::SocketAddr {
+    let ip = match bind.map(str::trim).filter(|b| !b.is_empty()) {
+        None => std::net::IpAddr::from([0, 0, 0, 0]),
+        Some(b) => b.parse().unwrap_or_else(|_| {
+            log::warn!("BIND={b} isn't an address: listening on 0.0.0.0");
+            std::net::IpAddr::from([0, 0, 0, 0])
+        }),
+    };
+    std::net::SocketAddr::new(ip, port)
+}
+
+pub(crate) fn listen_on(port: u16) -> std::net::SocketAddr {
+    listen_addr(env::var("BIND").ok().as_deref(), port)
+}
+
 pub(crate) fn build_name() -> String {
     env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into())
 }
@@ -1152,10 +1167,11 @@ async fn main() {
         replica: replica::Replica::from_env(),
     };
 
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+    let addr = listen_on(port);
+    let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("bind");
-    log::info!("api on 0.0.0.0:{port}");
+    log::info!("api on {addr}");
     timings::serve();
     tokio::spawn(sweep_sessions(state.clone()));
     tokio::spawn(voice::sweep(state.clone()));
@@ -1182,6 +1198,15 @@ mod tests {
         let long = clean_bio(&"x".repeat(MAX_BIO_CHARS + 1)).unwrap_err();
         assert_eq!((long.0, long.1.as_str()), (StatusCode::BAD_REQUEST, "status: 200 characters at most"));
         assert!(clean_bio(&format!("{}{}", "x ".repeat(100).replace(' ', "   "), "\u{200B}".repeat(50))).is_ok());
+    }
+
+    #[test]
+    fn bind_is_an_address_or_every_address() {
+        assert_eq!(listen_addr(None, 4000).to_string(), "0.0.0.0:4000");
+        assert_eq!(listen_addr(Some(""), 4000).to_string(), "0.0.0.0:4000");
+        assert_eq!(listen_addr(Some(" 127.0.0.5 "), 4100).to_string(), "127.0.0.5:4100");
+        assert_eq!(listen_addr(Some("::1"), 4012).to_string(), "[::1]:4012");
+        assert_eq!(listen_addr(Some("api"), 4000).to_string(), "0.0.0.0:4000");
     }
 
     #[test]

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+P="${FAKE_PROCS:?}"
+BIN="${FAKE_BIN:?}"
+NODE="${FAKE_NODE:-pc1}"
+FAIL="${API_FAIL_START:-}"
+[ "$FAIL" != 1 ] || FAIL=api-2
+
+stamp() { date +%s.%N; }
+note() { printf '%s %s\n' "$(stamp)" "$*" >> "$P/events.log"; }
+printf '%s docker %s\n' "$(stamp)" "$*" >> "$P/docker.log"
+
+spec_of() {
+  case "$1" in
+    api) echo "api 4000 1 127.0.0.1 $NODE" ;;
+    api-[2-8]) echo "api $((4010 + ${1#api-})) ${1#api-} 127.0.0.1 $NODE" ;;
+    chat) echo "chat 4100 1 127.0.0.1 $NODE" ;;
+    chat-[2-8]) echo "chat $((4020 + ${1#chat-})) ${1#chat-} 127.0.0.1 $NODE" ;;
+    hub-api) echo "api 4000 1 127.0.0.5 hub" ;;
+    hub-chat) echo "chat 4100 1 127.0.0.5 hub" ;;
+    *) return 1 ;;
+  esac
+}
+
+cname() {
+  case "$1" in
+    *-[2-8]) echo "${1%-*}-$NODE-${1##*-}" ;;
+    *) echo "$1-$NODE" ;;
+  esac
+}
+
+name_of() {
+  case "$1" in
+    *-"$NODE") echo "${1%-"$NODE"}" ;;
+    *-"$NODE"-*) echo "${1%%-"$NODE"-*}-${1##*-"$NODE"-}" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+alive() {
+  local pid
+  pid="$(cat "$P/$1.pid" 2>/dev/null)" || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" != Z ]
+}
+
+stop_one() {
+  local name="$1" pid
+  alive "$name" || return 0
+  pid="$(cat "$P/$name.pid")"
+  note "stopping $name"
+  kill -TERM "$pid" 2>/dev/null
+  for _ in $(seq 1 160); do alive "$name" || break; sleep 0.25; done
+  if alive "$name"; then
+    note "killing $name"
+    kill -KILL "$pid" 2>/dev/null
+    for _ in $(seq 1 20); do alive "$name" || break; sleep 0.25; done
+  fi
+  note "stopped $name"
+}
+
+start_one() {
+  local name="$1" build="$2" fail="${3:-no}" spec role port i bind machine
+  spec="$(spec_of "$name")" || return 1
+  read -r role port i bind machine <<<"$spec"
+  local args=()
+  [ "$role" = api ] || args=("$role")
+  local envv=()
+  mapfile -t envv < "$P/app.env"
+  if [ "$fail" = yes ]; then
+    sh -c 'echo "this build exits at once (API_FAIL_START)"; exit 1' </dev/null >>"$P/$name.log" 2>&1 &
+  else
+    env "${envv[@]}" PORT="$port" BIND="$bind" INSTANCE="$i" BUILD="$build" MACHINE_NAME="$machine" "$BIN" ${args[@]+"${args[@]}"} </dev/null >>"$P/$name.log" 2>&1 &
+  fi
+  echo $! > "$P/$name.pid"
+  echo "$build" > "$P/$name.build"
+  note "started $name $build"
+}
+
+case "${1:-}" in
+  proc-start) start_one "$2" "$3"; exit $? ;;
+  proc-stop) stop_one "$2"; exit 0 ;;
+  proc-alive) alive "$2"; exit $? ;;
+esac
+
+envf=""
+prev=""
+for a in "$@"; do
+  [ "$prev" != --env-file ] || envf="$a"
+  prev="$a"
+done
+tag_of() { [ -n "$envf" ] && sed -n 's/^TAG=//p' "$envf" | tail -n1; }
+
+after() {
+  local word="$1" seen=no a
+  shift
+  for a in "$@"; do
+    if [ "$seen" = yes ]; then
+      case "$a" in -t) ;; -*) ;; [0-9]*) ;; *) echo "$a" ;; esac
+    elif [ "$a" = "$word" ]; then
+      seen=yes
+    fi
+  done
+}
+
+case " $* " in
+  *" compose "*" up "*)
+    tag="$(tag_of)"
+    build="${tag#rollback-}"
+    [ -n "$build" ] || build=new
+    recreate=no
+    [[ " $* " != *" --force-recreate "* ]] || recreate=yes
+    for n in $(after up "$@"); do
+      spec_of "$n" >/dev/null || continue
+      if [ "$recreate" = no ] && alive "$n"; then continue; fi
+      stop_one "$n"
+      if [ "$n" = "$FAIL" ] && [[ $tag != rollback-* ]]; then start_one "$n" "$build" yes; else start_one "$n" "$build"; fi
+    done
+    exit 0 ;;
+  *" compose "*" stop "*)
+    for n in $(after stop "$@"); do stop_one "$n"; done
+    exit 0 ;;
+  *" compose "*" ps "*)
+    for n in api api-2 api-3 api-4 chat chat-2 chat-3; do
+      [ -e "$P/$n.pid" ] || continue
+      if alive "$n"; then state=running; else state=exited; fi
+      printf '{"Service":"%s","Name":"%s","State":"%s","Health":"","Image":"test/stream-api:%s"}\n' "$n" "$(cname "$n")" "$state" "$(cat "$P/$n.build")"
+    done
+    exit 0 ;;
+  *" compose "*" config --services "*) printf '%s\n' api chat events home relay agent agent-docker node-ctl ctl-docker; exit 0 ;;
+  *" compose "*" config --hash "*) exit 0 ;;
+  *" compose "*" config "*) cat "$P/config.json"; exit 0 ;;
+  *" compose "*" logs "*)
+    n="${*: -1}"
+    tail -n 30 "$P/$n.log" 2>/dev/null
+    exit 0 ;;
+  *" compose "*" version "*) echo "Docker Compose version v2 (fake-docker-procs)"; exit 0 ;;
+  " image inspect "*) ref="${*: -1}"; echo "sha256:${ref##*:}"; exit 0 ;;
+  " inspect "*)
+    n="$(name_of "${*: -1}")"
+    [ -e "$P/$n.pid" ] || exit 1
+    build="$(cat "$P/$n.build")"
+    case "$*" in
+      *State.Status*) if alive "$n"; then echo "running 0"; else echo "exited 0"; fi ;;
+      *Config.Labels*) echo "sha256:$build h1" ;;
+      *Config.Image*) echo "sha256:$build test/stream-api:$build" ;;
+      *) echo "sha256:$build" ;;
+    esac
+    exit 0 ;;
+  " stop "*|" rm "*) stop_one "$(name_of "${*: -1}")"; exit 0 ;;
+  " tag "*|" info "*) exit 0 ;;
+esac
+exit 0

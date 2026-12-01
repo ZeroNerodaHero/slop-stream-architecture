@@ -714,7 +714,7 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
     tokio::spawn(rooms.clone().keep_counts(counts.clone()));
     let router = router(state, limits);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr: SocketAddr = crate::listen_on(port);
     log::info!("chat on {addr}");
     crate::timings::serve();
     let listener = tokio::net::TcpListener::bind(addr).await?;

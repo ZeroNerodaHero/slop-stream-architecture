@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -324,7 +323,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .layer(axum::middleware::map_response(crate::machine::served_by))
         .layer(axum::middleware::from_fn(crate::timings::http));
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = crate::listen_on(port);
     log::info!("events on {addr}");
     crate::timings::serve();
     let listener = tokio::net::TcpListener::bind(addr).await?;
