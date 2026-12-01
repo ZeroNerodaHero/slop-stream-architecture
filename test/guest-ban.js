@@ -67,7 +67,7 @@ async function liftFromList(page, kinds, guest) {
   await row.first().locator('button').click();
   await page.click('#mod-lift-yes');
   await row.first().waitFor({ state: 'detached', timeout: 10000 });
-  await page.click('#tab-chat').catch(() => undefined);
+  await page.click('#tab-chat', { timeout: 1000 }).catch(() => undefined);
   return label;
 }
 async function standingSays(page, words) {
@@ -196,9 +196,9 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     await g.waitForSelector('#chat-text', { timeout: 10000 });
     await shot('after-unban.png', g);
     await s.click('#tab-mod');
-    await s.click('#mod-log-filters [data-filter="bans"]').catch(() => undefined);
+    await s.click('#mod-log-filters [data-filter="bans"]', { timeout: 1000 }).catch(() => undefined);
     await s.waitForFunction(() => [...document.querySelectorAll('#mod-log [data-action], #mod-log-rows [data-action]')].some((r) => /guest/.test(r.textContent)), null, { timeout: 10000 });
-    await s.click('#tab-chat').catch(() => undefined);
+    await s.click('#tab-chat', { timeout: 1000 }).catch(() => undefined);
     await say(g, 'back again');
     await lineOf(s, 'back again');
     await snap(pages, 'posting-again');
@@ -221,7 +221,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     page.evaluate(
       ({ room, nick, text }) =>
         new Promise((resolve) => {
-          const ws = new WebSocket(`wss://${location.host}/chat/${room}`);
+          const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/chat/${room}`);
           ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', nick }));
           ws.onmessage = (e) => {
             const msg = JSON.parse(e.data);

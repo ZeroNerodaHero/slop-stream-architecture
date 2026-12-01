@@ -427,7 +427,10 @@ function ListsCard({
                   aria-selected={on}
                   aria-controls={on ? `mod-lists-panel-${word}` : undefined}
                   tabIndex={on ? 0 : -1}
-                  onClick={() => setList(word)}
+                  onClick={() => {
+                    setList(word);
+                    if (word === 'banned') void bans.refetch();
+                  }}
                   className={cn(TAB, on ? TAB_ON : TAB_OFF, 'flex shrink-0 items-center gap-1.5 whitespace-nowrap')}
                 >
                   <Icon aria-hidden size={14} className="shrink-0" />

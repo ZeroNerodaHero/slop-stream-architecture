@@ -3460,6 +3460,91 @@ mod tests {
         frames
     }
 
+    async fn rt_socket(rig: &Rig, ip: &str, hello: serde_json::Value) -> Client {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut ask = format!("ws://{}/rt", rig.addr).into_client_request().unwrap();
+        ask.headers_mut().insert("x-forwarded-for", ip.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(ask).await.unwrap();
+        ws.send(tokio_tungstenite::tungstenite::Message::text(hello.to_string())).await.unwrap();
+        ws
+    }
+
+    async fn rt_say(ws: &mut Client, frame: serde_json::Value) {
+        use futures_util::SinkExt;
+        ws.send(tokio_tungstenite::tungstenite::Message::text(frame.to_string())).await.unwrap();
+    }
+
+    fn standing_frame<'a>(frames: &'a [serde_json::Value], topic: &str) -> Option<&'a serde_json::Value> {
+        frames.iter().rev().find(|f| f["type"] == "standing" && f["topic"] == topic)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_fresh_guest_on_the_rt_socket_from_a_banned_ip_is_banned_on_join_and_refused() {
+        use crate::auth::tests::row;
+        use crate::janny::{ban_guest, stream, Rank};
+
+        let rig = rig().await;
+        let run = std::process::id();
+        let room = format!("rtban{run}");
+        let topic = format!("chat:{room}");
+        let owner = row(&rig.pool, &room, Some("h")).await;
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let stream = stream(&rig.pool, &room).await.unwrap().unwrap();
+        let ip = format!("198.51.100.{}", 1 + run % 200);
+        let banned = crate::guests::identify(&rig.pool, None, "first", &ip).await.unwrap();
+        ban_guest(&rig.pool, &stream, &me, Rank::Owner, &banned.id, "").await.unwrap();
+        let wait = Duration::from_millis(700);
+
+        let mut ws = rt_socket(&rig, &ip, serde_json::json!({ "type": "hello", "v": 1 })).await;
+        let frames = heard(&mut ws, wait).await;
+        assert_eq!(frames[0]["type"], "ready");
+        assert!(frames[0].get("guest").is_none(), "no nick yet, so no guest yet");
+        rt_say(&mut ws, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut ws, wait).await;
+        let first = standing_frame(&frames, &topic).expect("a standing on joining a stream's room");
+        assert!(first.get("banned").is_none(), "a reader with no identity is not banned yet: {first}");
+
+        let ticket: serde_json::Value = reqwest::Client::new()
+            .post(format!("http://{}/rt/ticket", rig.addr))
+            .header("x-forwarded-for", &ip)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        rt_say(&mut ws, serde_json::json!({ "type": "auth", "ticket": ticket["ticket"], "nick": "freshrt" })).await;
+        let frames = heard(&mut ws, wait).await;
+        let authed = frames.iter().find(|f| f["type"] == "authed").expect("authed");
+        let token = authed["guest"].as_str().expect("the new guest is handed a token").to_owned();
+        let fresh = token.split_once('.').unwrap().0.to_owned();
+        assert_ne!(fresh, banned.id, "a fresh guest id");
+        assert_eq!(standing_frame(&frames, &topic).map(|f| f["banned"].clone()), Some(serde_json::json!(true)), "picking a nick tells the held room its standing: {frames:?}");
+        let kept: Option<String> = sqlx::query_scalar("SELECT ip_hash FROM chat_guests WHERE id = $1").bind(&fresh).fetch_one(&rig.pool).await.unwrap();
+        assert_eq!(kept, banned.ip_hash, "the fresh guest is kept with its ip hash");
+
+        rt_say(&mut ws, serde_json::json!({ "type": "say", "rid": "r1", "topic": topic, "text": "let me in" })).await;
+        let frames = heard(&mut ws, wait).await;
+        let answer = frames.iter().find(|f| f["rid"] == "r1").expect("an answer to the say");
+        assert_eq!((answer["type"].as_str(), answer["error"].as_str()), (Some("nack"), Some(BANNED)), "the say is refused");
+
+        let mut named = rt_socket(&rig, &ip, serde_json::json!({ "type": "hello", "v": 1, "nick": "freshrt2" })).await;
+        let frames = heard(&mut named, wait).await;
+        assert!(frames[0]["guest"].as_str().is_some(), "a nick on hello mints at once");
+        rt_say(&mut named, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut named, wait).await;
+        assert_eq!(standing_frame(&frames, &topic).map(|f| f["banned"].clone()), Some(serde_json::json!(true)), "banned on join by the ip hash");
+
+        let mut elsewhere = rt_socket(&rig, "203.0.113.9", serde_json::json!({ "type": "hello", "v": 1, "nick": "freshrt3" })).await;
+        heard(&mut elsewhere, wait).await;
+        rt_say(&mut elsewhere, serde_json::json!({ "type": "sub", "rev": 1, "topics": [topic] })).await;
+        let frames = heard(&mut elsewhere, wait).await;
+        assert!(standing_frame(&frames, &topic).is_some_and(|f| f.get("banned").is_none()), "another ip talks");
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(owner).execute(&rig.pool).await.unwrap();
+    }
+
     fn texts(frames: &[serde_json::Value]) -> Vec<&str> {
         frames.iter().filter(|f| f["type"] == "message").map(|f| f["text"].as_str().unwrap_or("")).collect()
     }
@@ -3479,7 +3564,9 @@ mod tests {
 
         let mut plain = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "plain" })).await;
         let first = heard(&mut plain, Duration::from_millis(500)).await;
-        assert_eq!(first, vec![serde_json::json!({ "type": "ready" })], "no history on the socket: the lines are the http answer's");
+        assert_eq!(first.len(), 1, "no history on the socket: the lines are the http answer's");
+        assert_eq!(first[0]["type"], "ready");
+        assert!(first[0]["guest"].as_str().is_some_and(|t| t.contains('.')), "a guest gets its token on ready");
 
         let mut caught = socket(&rig, &room, serde_json::json!({ "type": "hello", "nick": "late", "since": a })).await;
         let frames = heard(&mut caught, Duration::from_millis(500)).await;

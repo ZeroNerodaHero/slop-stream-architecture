@@ -663,14 +663,15 @@ async fn ws(State(s): State<ChatState>, headers: HeaderMap, upgrade: WebSocketUp
         .into_response()
 }
 
-async fn guest_token(s: &ChatState, guest: bool, hello: &mut Hello) -> Option<String> {
+async fn guest_token(s: &ChatState, guest: bool, hello: &mut Hello, ip: &str) -> Option<String> {
     if !guest {
         return None;
     }
-    match crate::guests::confirm(&s.db, hello.guest.as_deref()).await {
-        Ok(token) => {
-            hello.guest = Some(token.clone());
-            Some(token)
+    let nick = chat::clean_nick(hello.nick.as_deref().unwrap_or_default());
+    match crate::guests::identify(&s.db, hello.guest.as_deref(), &nick, ip).await {
+        Ok(guest) => {
+            hello.guest = Some(guest.token.clone());
+            Some(guest.token)
         }
         Err(e) => {
             log::warn!("rt: cannot sign the guest: {e}");
@@ -712,7 +713,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
             return;
         }
     };
-    let guest = guest_token(&s, name.is_some() && account.is_none(), &mut hello).await;
+    let guest = guest_token(&s, name.is_some() && account.is_none(), &mut hello, &ip).await;
     let hearer: Hearer = Arc::new(std::sync::RwLock::new(hearer_of(&s, me.as_ref().ok().and_then(Option::as_ref), &hello, &ip).await));
     if send(&mut socket, &RtOut::Ready { v: VERSION, beat: PING_EVERY.as_millis() as u64, guest: guest.as_deref() }).await.is_err() {
         return;
@@ -1030,7 +1031,16 @@ impl Conn {
             self.hello.guest = Some(guest.token.clone());
         }
         if r.server.is_none() {
-            *self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Chatter::of(&who);
+            let now = Chatter::of(&who);
+            let changed = {
+                let mut hearer = self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let changed = *hearer != now;
+                *hearer = now;
+                changed
+            };
+            if changed {
+                self.retell_standing().await;
+            }
         }
         let test_room = chat::test_room_of(&self.s, &r.room, r.server.as_deref()).await;
         let speaker = Speaker::of(Some(&who), &self.hello, &self.ip, test_room);
@@ -1090,7 +1100,7 @@ impl Conn {
         self.me = Ok(account.clone());
         self.speaking.clear();
         let (name, id) = self.s.gateway.identity(Ok(account), self.hello.nick.as_deref()).await.unwrap_or((None, None));
-        let guest = guest_token(&self.s, name.is_some() && id.is_none(), &mut self.hello).await;
+        let guest = guest_token(&self.s, name.is_some() && id.is_none(), &mut self.hello, &self.ip).await;
         let heard = hearer_of(&self.s, self.account(), &self.hello, &self.ip).await;
         *self.hearer.write().unwrap_or_else(std::sync::PoisonError::into_inner) = heard;
         self.s.gateway.reseat(&self.seat, name.clone(), id).await;
@@ -1100,7 +1110,17 @@ impl Conn {
         }
         self.prune();
         send(socket, &RtOut::Authed { ok: true, name: name.as_deref(), error: None, guest: guest.as_deref() }).await.map_err(|_| ())?;
+        self.retell_standing().await;
         self.subbed(socket, refused).await
+    }
+
+    async fn retell_standing(&self) {
+        let who = self.hearer.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        for room in self.rooms.keys().filter(|room| !room.contains('/')) {
+            let standing = chat::standing_now(&self.s.db, room, &who).await.unwrap_or_default();
+            let topic = chat_topic(room);
+            self.out.put(frame_of(&RtOut::Standing { topic: &topic, standing: &standing }));
+        }
     }
 }
 

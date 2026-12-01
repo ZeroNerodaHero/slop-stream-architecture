@@ -79,10 +79,6 @@ fn settle(key: &Key, token: Option<&str>) -> (String, String) {
     (token, id)
 }
 
-pub(crate) async fn confirm(db: &PgPool, token: Option<&str>) -> Result<String, sqlx::Error> {
-    Ok(settle(key(db).await?, token).0)
-}
-
 pub(crate) async fn identify(db: &PgPool, token: Option<&str>, nick: &str, ip: &str) -> Result<Guest, sqlx::Error> {
     let key = key(db).await?;
     let (token, id) = settle(key, token);

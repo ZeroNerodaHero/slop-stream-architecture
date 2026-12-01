@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { type ChatLine, chatRoomFor } from '@/infra/atoms/chat-atoms';
+import { queryClient } from '@/infra/query-client';
 import { BAR_BUTTON } from '@/shared-components/ChatLine';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -30,6 +31,8 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
         await api.banFromChat(name, line.from, '', guest);
         room.showNotice(`${line.from} is banned from this chat`);
       }
+      void queryClient.invalidateQueries({ queryKey: ['chat-bans', name] });
+      void queryClient.invalidateQueries({ queryKey: ['mod-log', name] });
     } catch (err) {
       room.showNotice(messageOf(err), 5000);
     }
