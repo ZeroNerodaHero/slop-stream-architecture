@@ -63,6 +63,20 @@ services:
       HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health,relay=http://relay:9300/health
       COUNTS_FROM: events=http://events:4100/online
 
+  dummy:
+    container_name: dummy-${NODE_NAME:?}
+    environment:
+      MACHINE_NAME: ${NODE_NAME:?}
+      DUMMY_STREAMS: ${NODE_DUMMY_STREAMS:-0}
+      DUMMY_TEXT: ${NODE_DUMMY_TEXT:-}
+      DUMMY_RESOLUTION: ${NODE_DUMMY_RESOLUTION:-}
+      DUMMY_GROUP: ${NODE_DUMMY_GROUP:-}
+      DUMMY_NAMES: ""
+      VIDEO_WS_URL: ws://${HUB_IP:?}:7880/ws
+      API_URL: http://api:4000
+      CHAT_WS_URL: ws://chat:4100
+    depends_on: !reset {}
+
   database-replica:
     image: postgres:17-alpine
     container_name: database-replica-${NODE_NAME:?}

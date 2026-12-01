@@ -358,6 +358,9 @@ services:
       DUMMY_NAMES: ${DUMMY_NAMES:-}
       DUMMY_CHAT: ${DUMMY_CHAT:-}
       DUMMY_CHAT_INTERVAL_MS: ${DUMMY_CHAT_INTERVAL_MS:-}
+      DUMMY_TEXT: ${DUMMY_TEXT:-}
+      DUMMY_RESOLUTION: ${DUMMY_RESOLUTION:-}
+      DUMMY_GROUP: ${DUMMY_GROUP:-}
       VIDEO_WS_URL: ws://video:7880/ws
       API_URL: http://api:4000
       CHAT_WS_URL: ws://chat:4100
