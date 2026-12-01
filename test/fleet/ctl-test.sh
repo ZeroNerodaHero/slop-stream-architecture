@@ -21,7 +21,7 @@ code() { curl -s -m 5 -o /dev/null -w '%{http_code}' "$@"; }
 
 cleanup() {
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-  "${ENGINE[@]}" rm -f -t 1 "$TAG-ctl" "$TAG-agent" "$TAG-stream" "$TAG-other" "$TAG-agentsvc" "$TAG-disguised" >/dev/null 2>&1 || true
+  "${ENGINE[@]}" rm -f -t 1 "$TAG-ctl" "$TAG-agent" "$TAG-stream" "$TAG-other" "$TAG-agentsvc" "$TAG-disguised" "$TAG-api2" "$TAG-unlabelled2" "$TAG-holder2" >/dev/null 2>&1 || true
   rm -rf "$D"
 }
 trap cleanup EXIT
