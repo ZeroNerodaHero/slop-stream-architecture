@@ -361,6 +361,7 @@ services:
       DUMMY_TEXT: ${DUMMY_TEXT:-}
       DUMMY_RESOLUTION: ${DUMMY_RESOLUTION:-}
       DUMMY_GROUP: ${DUMMY_GROUP:-}
+      DUMMY_FPS: ${DUMMY_FPS:-}
       VIDEO_WS_URL: ws://video:7880/ws
       API_URL: http://api:4000
       CHAT_WS_URL: ws://chat:4100
