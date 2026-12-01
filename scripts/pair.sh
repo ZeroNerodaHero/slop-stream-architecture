@@ -71,6 +71,7 @@ on the new machine, with the token:
   ./scripts/pair.sh --rotate             new node secret and ops token from the hub
   ./scripts/pair.sh --fetch-secrets SVC  fetch only what SVC needs from the hub (scripts/node.sh does this)
   ./scripts/pair.sh --primary claim|release|show database|redis|s3
+  ./scripts/pair.sh --whoami             what the hub knows about this machine: address, trusted, priority
 
 options for --invite, --list and --revoke (how your computer reaches the hub as an admin):
   (none)                                 pick a gcloud project and VM from a menu
@@ -107,6 +108,7 @@ while [ $# -gt 0 ]; do
     --unpair) ACTION=unpair ;;
     --rotate) ACTION=rotate ;;
     --fetch-secrets) ACTION=secrets; SECRETS_FOR="${2:?--fetch-secrets needs a service}"; shift ;;
+    --whoami) ACTION=whoami ;;
     --primary) ACTION=primary; PRIMARY_ACTION="${2:?}"; PRIMARY_KIND="${3:?}"; shift 2 ;;
     --yes|-y) YES=yes ;;
     --dry-run) DRY=yes ;;
@@ -189,10 +191,9 @@ install_deps() {
     have iptables || missing+=(iptables)
     if [ "$TUNNEL_ONLY" = no ]; then
       have docker || missing+=(docker.io)
-      have docker && ! docker compose version >/dev/null 2>&1 && missing+=(docker-compose-v2)
     fi
   fi
-  [ ${#missing[@]} -eq 0 ] && return 0
+  [ ${#missing[@]} -eq 0 ] && { install_compose; return 0; }
   if [ "$DRY" = yes ]; then note "[dry-run] would install ${missing[*]}"; return 0; fi
   say "installing ${missing[*]}"
   if [ "$OS" = mac ]; then
@@ -205,6 +206,25 @@ install_deps() {
   else
     die "install ${missing[*]} with your package manager, then run this again"
   fi
+  install_compose
+}
+
+install_compose() {
+  [ "$OS" = linux ] && [ "$TUNNEL_ONLY" = no ] && have docker || return 0
+  if [ "$DRY" = no ] && [ -d /run/systemd/system ] && have systemctl; then
+    as_root systemctl enable --now docker >/dev/null 2>&1 || warn "could not start docker: sudo systemctl status docker"
+  fi
+  docker compose version >/dev/null 2>&1 && return 0
+  have apt-get || { warn "docker compose is missing. install the compose plugin, then: ./scripts/slop-node"; return 0; }
+  if [ "$DRY" = yes ]; then note "[dry-run] would install the docker compose plugin"; return 0; fi
+  local p
+  for p in docker-compose-v2 docker-compose-plugin docker-compose; do
+    apt-cache show "$p" >/dev/null 2>&1 || continue
+    say "installing $p"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$p" || continue
+    docker compose version >/dev/null 2>&1 && return 0
+  done
+  warn "docker compose is still missing. install the compose plugin, then: ./scripts/slop-node"
 }
 
 pick_gcp() {
@@ -483,9 +503,17 @@ do_join() {
   else
     warn "no answer from $hub_ip yet. check that udp $port reaches $ENDPOINT, then: sudo wg show $WG_IFACE"
   fi
-  if [ "$MENU" = yes ] && [ -x "$ROOT/scripts/node.sh" ]; then
-    exec "$ROOT/scripts/node.sh"
+  [ "$TUNNEL_ONLY" = no ] && [ -x "$ROOT/scripts/node.sh" ] || return 0
+  say "starting agent and node-ctl, so the hub sees this machine"
+  if "$ROOT/scripts/node.sh" --start; then
+    note "running. pick more with ./scripts/slop-node"
+  else
+    warn "the node's services did not start. ./scripts/slop-node shows why"
   fi
+  if [ "$MENU" = yes ] && [ -t 0 ] && [ -t 1 ]; then
+    exec "$ROOT/scripts/slop-node"
+  fi
+  note "see and manage this machine: sudo ./scripts/slop-node"
 }
 
 do_list() {
@@ -536,6 +564,10 @@ do_rotate() {
   note "new node secret and ops token saved. run ./scripts/node.sh --refresh-secrets to restart services with them"
 }
 
+do_whoami() {
+  ask_hub whoami
+}
+
 do_primary() {
   [[ $PRIMARY_ACTION =~ ^(claim|release|show)$ ]] || die "--primary claim|release|show <kind>"
   [[ $PRIMARY_KIND =~ ^(database|redis|s3)$ ]] || die "--primary claim|release|show database|redis|s3"
@@ -550,5 +582,6 @@ case "$ACTION" in
   secrets) do_secrets ;;
   rotate) do_rotate ;;
   primary) do_primary ;;
+  whoami) do_whoami ;;
   unpair) do_unpair ;;
 esac

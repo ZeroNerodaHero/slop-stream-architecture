@@ -526,7 +526,7 @@ cmd_as_node() {
     rotate) cmd_rotate "$name" ;;
     primary) primary_op "${a:-}" "${b:-}" "$(field "$name" 3)" ;;
     unpair) cmd_remove "$name" ;;
-    whoami) printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" ;;
+    whoami) printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\npriority=%s\nhub_priority=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" "$(node_priority "$name")" "$HUB_PRIORITY" ;;
     *) die "a node may only ask for: secrets <service>, rotate, primary claim|release|show <kind>, unpair, whoami" ;;
   esac
 }
