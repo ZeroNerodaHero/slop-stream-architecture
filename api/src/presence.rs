@@ -225,6 +225,14 @@ pub(crate) async fn publish_dm_react<C: AsyncCommands>(r: &mut C, from: &str, to
     .await;
 }
 
+pub(crate) fn dm_delete_fields(from: &str, to: &str, id: i64) -> Vec<(&'static str, String)> {
+    vec![("type", "dm_delete".into()), ("name", to.into()), ("from", from.into()), ("id", id.to_string())]
+}
+
+pub(crate) async fn publish_dm_delete<C: AsyncCommands>(r: &mut C, from: &str, to: &str, id: i64) {
+    publish(r, &dm_delete_fields(from, to, id)).await;
+}
+
 pub(crate) async fn publish_dm_read<C: AsyncCommands>(r: &mut C, reader: &str, peer: &str, peer_id: &str, id: i64) {
     publish(r, &[("type", "dm_read".into()), ("name", reader.into()), ("peer", peer.into()), ("peer_id", peer_id.into()), ("id", id.to_string())]).await;
 }
@@ -320,6 +328,12 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dm_delete_goes_to_the_reader_and_names_the_writer_and_the_line() {
+        let fields = dm_delete_fields("alice", "billy", 12);
+        assert_eq!(fields, vec![("type", "dm_delete".to_owned()), ("name", "billy".to_owned()), ("from", "alice".to_owned()), ("id", "12".to_owned())]);
+    }
 
     #[test]
     fn live_wins_whatever_the_choice() {

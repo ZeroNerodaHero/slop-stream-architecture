@@ -249,6 +249,7 @@ export function LineActions({
   onReply,
   extra,
   text,
+  onDelete,
   menu = []
 }: {
   onReact?: (emoji: string) => void;
@@ -258,10 +259,12 @@ export function LineActions({
   onReply?: () => void;
   extra?: ReactNode;
   text?: string;
+  onDelete?: () => void;
   menu?: LineMenuItem[];
 }) {
   const items: LineMenuItem[] = [];
   if (text) items.push({ key: 'copy', label: 'copy text', onPick: () => void navigator.clipboard?.writeText(plainEmotes(text)).catch(() => undefined) });
+  if (onDelete) items.push({ key: 'delete', label: 'delete', confirm: 'sure?', danger: true, onPick: onDelete });
   items.push(...menu);
   return (
     <>

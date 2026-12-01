@@ -220,17 +220,22 @@ async fn take_down(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>
     let Some((mime, posted)) = row else {
         return Err(media::missing(&s.db, Kind::Audio, id).await);
     };
-    if let Err(e) = s3::delete(&s.s3, &key_of(id, &mime)).await {
+    remove(&s, &me, id, &mime, posted.as_deref()).await?;
+    log::info!("{}: took down chat audio {id}", me.name);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mime: &str, posted: Option<&str>) -> Result<(), ApiError> {
+    if let Err(e) = s3::delete(&s.s3, &key_of(id, mime)).await {
         log::warn!("{}: take down chat audio {id}: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not delete the voice message"));
     }
     media::remember_removed(&s.db, Kind::Audio, id, me.id).await?;
     sqlx::query("DELETE FROM chat_audio WHERE id = $1").bind(id).execute(&s.db).await?;
-    if posted.as_deref() == Some("stream") {
+    if posted == Some("stream") {
         media::purge(Kind::Audio, id);
     }
-    log::info!("{}: took down chat audio {id}", me.name);
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 fn key_of(id: Uuid, mime: &str) -> String {
