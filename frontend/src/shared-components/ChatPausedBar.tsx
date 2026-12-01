@@ -7,7 +7,7 @@ import { cn } from '@/utils/cn';
 
 const SMOOTH_SCREENS = 1.5;
 
-export const MOBILE_BOTTOM_PX = 48;
+export const FOLLOW_PX = 48;
 const SHOW_GAP_PX = 80;
 const SHOW_MS = 150;
 const COUNT_CAP = 99;

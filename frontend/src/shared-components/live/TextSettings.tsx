@@ -41,7 +41,7 @@ export function TextSettings({ source }: { source: Source }) {
         spellCheck={false}
         aria-describedby="text-words-hint"
         onChange={(e) => setText(source.id, { text: e.target.value })}
-        className={cn(INPUT, 'min-h-14 resize-y text-sm max-md:text-[length:max(1rem,16px)]')}
+        className={cn(INPUT, 'min-h-14 resize-y text-sm')}
       />
       <p id="text-words-hint" className="-mt-1 text-xs text-textTertiary">
         {text.trim() ? `${[...text].length}/${TEXT_MAX}` : 'empty text stays off the stream'}
