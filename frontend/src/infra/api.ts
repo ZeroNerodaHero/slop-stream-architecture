@@ -873,6 +873,7 @@ export const api = {
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
+  deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
   startDmCall: (name: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, undefined, { report: false }),
   acceptDmCall: (name: string, id: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id }, { report: false }),
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
