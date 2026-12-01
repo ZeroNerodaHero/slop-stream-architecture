@@ -174,7 +174,7 @@ it asks every box's `/api/health` every 15s, pulls its `/api/errors` every minut
 |---|---|
 | `STATS_TARGETS` | the boxes to watch: `name=url`, comma separated. the name is what the page and the alerts call it |
 | `STATS_TOKENS` | each box's `OPS_TOKEN` (the one in its own `.env`), `name=token`, for its error reports and agent numbers. a box without one is still watched, without those |
-| `STATS_PROBES` | not in `.env.example`: unset is `relay=https://relay.nodentity.xyz`, empty is none. `name=url`, comma separated: a `GET` every `CHECK_EVERY_SECS`, any http answer is up (docs/metrics.md) |
+| `STATS_PROBES` | not in `.env.example`: unset is `relay=https://relay.nodentity.xyz` (with the relay on a fleet node, that name is served by the hub's caddy, docs/relay.md), empty is none. `name=url`, comma separated: a `GET` every `CHECK_EVERY_SECS`, any http answer is up (docs/metrics.md) |
 | `STATS_ALERT_WEBHOOK` | where down and up go: a url that takes json `{"content": "..."}` (a discord webhook does; so does anything that reads `"text"`). empty means nowhere; the page and the log still show them |
 | `STATS_HOST`, `STATS_TLS`, `STATS_HTTPS_PORT` | the site's name (`stats.nodentity.xyz`), `internal` or an acme email for its cert, the port its caddy publishes (443) |
 | `STATS_USER`, `STATS_PASSWORD` | the same as in the root `.env`: the page's sign-in. empty: the demo login `test` / `test` |

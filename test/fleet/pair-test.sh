@@ -123,13 +123,14 @@ svcs = yaml.safe_load(open(sys.argv[1]))["services"]
 bad = [p for s in svcs.values() for p in (s or {}).get("ports") or [] if not str(p).startswith(sys.argv[2])]
 sys.exit(1 if bad else 0)
 PY
-check "every node port in fleet/node.yml binds the node's tunnel address only" python3 - "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
+check "every node port in fleet/node.yml binds the node's tunnel address, but relay's media port binds RELAY_BIND_IP only (F18)" python3 - "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" "\${RELAY_BIND_IP:?}:8189:8189/udp" <<'PY'
 import sys, yaml
 for tag in ("!override", "!reset"):
     yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
 svcs = yaml.safe_load(open(sys.argv[1]))["services"]
-ports = [p for s in svcs.values() for p in (s or {}).get("ports") or []]
-sys.exit(1 if not ports or any(not str(p).startswith(sys.argv[2]) for p in ports) else 0)
+ports = [(n, str(p)) for n, s in svcs.items() for p in (s or {}).get("ports") or []]
+media = [(n, p) for n, p in ports if not p.startswith(sys.argv[2])]
+sys.exit(1 if not ports or media != [("relay", sys.argv[3])] else 0)
 PY
 
 check "every base port a node could start is replaced with one on the node's tunnel address (F18)" python3 - "$ROOT/docker-compose.yml" "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
@@ -143,7 +144,8 @@ Loader.add_constructor("!reset", lambda loader, node: None)
 base = yaml.load(open(sys.argv[1]), Loader)["services"]
 node = yaml.load(open(sys.argv[2]), Loader)["services"]
 published = [n for n, s in base.items() if (s or {}).get("ports")]
-bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not str(p).startswith(sys.argv[3]) for p in node[n]["ports"])]
+allowed = lambda n, p: str(p).startswith(sys.argv[3]) or (n, str(p)) == ("relay", "${RELAY_BIND_IP:?}:8189:8189/udp")
+bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not allowed(n, p) for p in node[n]["ports"])]
 print(published, bad)
 sys.exit(1 if bad or not published else 0)
 PY
@@ -154,9 +156,39 @@ sys.path.insert(0, sys.argv[1])
 import node
 n = node.Node.__new__(node.Node)
 n.trusted = n.replica = True
+n.pair = {"NODE_IP": "10.66.0.3"}
+n.state = {}
 everything = {"frontend", "video", "voice", "relay", "dummy", "api", "chat"}
-refused = [s for s in ["frontend", "video", "voice", "relay", "dummy"] if not n.blocked(s, True, everything)]
+refused = [s for s in ["frontend", "video", "voice", "dummy"] if not n.blocked(s, True, everything)]
 sys.exit(1 if refused or n.blocked("api", True, everything) or n.blocked("chat", True, everything) else 0)
+PY
+check "node.py runs relay only on a trusted node with a public ip and a lan bind address that aren't the tunnel's (F18)" python3 - "$ROOT/scripts/fleet" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node.__new__(node.Node)
+n.pair = {"NODE_IP": "10.66.0.3", "NODE_NAME": "pc1", "HUB_IP": "10.66.0.1"}
+n.name = "pc1"
+n.trusted = n.replica = True
+n.images, n.tag = "ghcr.io/x/", "t"
+everything = {"relay", "api"}
+n.state = {}
+unset = n.blocked("relay", False, everything)
+fails = []
+for pub, bind in [("35.146.62.110", "0.0.0.0"), ("35.146.62.110", "10.66.0.3"), ("35.146.62.110", "10.66.0.9"), ("35.146.62.110", "127.0.0.1"), ("10.66.0.3", "192.168.1.50"), ("nope", "192.168.1.50"), ("35.146.62.110", "192.168.1.050")]:
+    n.state = {"RELAY_PUBLIC_IP": pub, "RELAY_BIND_IP": bind}
+    if not n.blocked("relay", False, everything):
+        fails.append((pub, bind))
+n.state = {"RELAY_PUBLIC_IP": "35.146.62.110", "RELAY_BIND_IP": "192.168.1.50"}
+good = n.blocked("relay", False, everything)
+n.trusted = False
+untrusted = n.blocked("relay", False, everything)
+n.trusted = True
+env = dict(l.split("=", 1) for l in n.env_text(["agent", "api", "relay"]).splitlines())
+idle = dict(l.split("=", 1) for l in n.env_text(["agent"]).splitlines())
+print(unset, fails, good, untrusted, env.get("RELAY_BIND_IP"), idle.get("RELAY_BIND_IP"))
+sys.exit(0 if unset and not fails and good is None and untrusted and env["RELAY_BIND_IP"] == "192.168.1.50" and env["RELAY_PUBLIC_IP"] == "35.146.62.110" and idle["RELAY_BIND_IP"] == "10.66.0.3" and idle["RELAY_PUBLIC_IP"] == "10.66.0.3" else 1)
 PY
 check "node containers are named <service>-<node name> and know their machine" python3 - "$ROOT/fleet/node.yml" <<'PY'
 import sys, yaml

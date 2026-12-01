@@ -27,7 +27,7 @@ done
 case " $* " in
   *" compose version "*) [ -z "${FAKE_NO_COMPOSE:-}" ] || exit 1; echo "Docker Compose version v2" ;;
   *" info "*) [ -z "${FAKE_NO_DAEMON:-}" ] || exit 1; echo 27 ;;
-  *" config --services "*) printf '%s\n' api chat events home agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
+  *" config --services "*) printf '%s\n' api chat events home relay agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
   *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s-node9","State":"running","Health":"healthy"}\n' "$s" "$s"; done ;;
   *" logs "*) echo "log line from the fake" ;;
 esac
@@ -123,9 +123,50 @@ PY
 grep -q 'up -d --no-deps --no-build --force-recreate node-ctl$' '$T/docker.log'"
 refuse "restart refuses a service that isn't on" python3 -B -c "import sys; sys.path.insert(0, '$ROOT/scripts/fleet'); import node; node.Node().restart('api')"
 
+echo "== relay on a node"
+refuse "an untrusted node can't start relay" python3 -B "$ROOT/scripts/fleet/node.py" --services api,relay
+cp "$T/node/pair.env" "$T/pair.untrusted"
+sed -i.bak 's/^NODE_TRUSTED=no$/NODE_TRUSTED=yes/' "$T/node/pair.env"
+printf 'POSTGRES_PASSWORD=p\n' > "$T/node/secrets/api.env"
+printf 'RELAY_SECRET=0123456789abcdef0123\nPUBLIC_URL=https://nodentity.xyz\n' > "$T/node/secrets/relay.env"
+out="$(node --services api,relay 2>&1 || true)"
+check "relay waits for its public and lan addresses" sh -c "printf '%s' \"\$1\" | grep -q -- '--relay-public-ip and --relay-bind-ip'" _ "$out"
+refuse "a bind address of 0.0.0.0 (F18)" node --relay-bind-ip 0.0.0.0
+refuse "or the node's tunnel address (F18)" node --relay-bind-ip 10.66.0.9
+refuse "or a public ip that isn't an ip" node --relay-public-ip 'x;rm'
+check "--relay-public-ip is saved" node --relay-public-ip 35.146.62.110
+check "--relay-bind-ip is saved" node --relay-bind-ip 192.168.1.50
+is_eq "in node.env" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/node/node.env")" 192.168.1.50
+out="$(node --services relay 2>&1 || true)"
+check "relay needs api on the same machine" sh -c "printf '%s' \"\$1\" | grep -q 'pick api too'" _ "$out"
+: > "$T/docker.log"
+check "a trusted node starts api and relay" node --services api,relay
+check "relay comes up with the rest" grep -q 'up -d --no-deps --no-build agent agent-docker api ctl-docker node-ctl relay$' "$T/docker.log"
+is_eq "compose binds relay's media port to the lan address" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 192.168.1.50
+is_eq "and advertises the public ip" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/env")" 35.146.62.110
+is_eq "with the relay secret from the hub" "$(awk -F= '$1 == "RELAY_SECRET" { print $2 }' "$T/env")" 0123456789abcdef0123
+printf '35.146.62.110\n' > "$T/ip"
+export SLOP_IP_CHECK_URL="file://$T/ip"
+check "--check-ip passes while the public ip matches" node --check-ip
+printf '35.146.99.1\n' > "$T/ip"
+refuse "--check-ip fails once it changed" node --check-ip
+out="$(node --status)"
+check "and slop-node says so with the fix" sh -c "printf '%s' \"\$1\" | grep -q 'public ip is 35.146.99.1 but RELAY_PUBLIC_IP is 35.146.62.110.*--relay-public-ip 35.146.99.1'" _ "$out"
+check "--relay-public-ip auto takes the new one" node --relay-public-ip auto
+is_eq "saved" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/node/node.env")" 35.146.99.1
+check "and the alert is gone" sh -c "! python3 -B '$ROOT/scripts/fleet/node.py' --status | grep -q 'public ip is'"
+: > "$T/docker.log"
+check "stopping relay keeps api" node --services api
+check "relay was stopped" grep -q 'stop -t 30 relay$' "$T/docker.log"
+is_eq "and compose falls back to the tunnel address for relay's ports when it isn't picked" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 10.66.0.9
+check "--check-ip has nothing to check without relay" node --check-ip
+unset SLOP_IP_CHECK_URL
+node --services agent >/dev/null 2>&1 || true
+cp "$T/pair.untrusted" "$T/node/pair.env"
+
 echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
-  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\n' > "$T/compose.env"
+  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\nRELAY_PUBLIC_IP=35.146.62.110\nRELAY_BIND_IP=192.168.1.50\n' > "$T/compose.env"
   "$REAL_DOCKER" compose -p stream --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/compose.env" config --format json > "$T/config.json"
   check "api finds s3 on the hub: the api waits for the bucket before it listens, and s3 is the hub's container" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -146,6 +187,16 @@ import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
 test = " ".join(svc["agent-docker"]["healthcheck"]["test"])
 sys.exit(0 if "127.0.0.1:2375/_ping" in test else 1)
+PY2
+  check "relay: whip and health on the tunnel, media on the lan address only, the node's own api, the public ip in ice" python3 -B - "$T/config.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+r = svc["relay"]
+ports = sorted((p.get("host_ip"), int(p["published"]), p.get("protocol")) for p in r["ports"])
+want = [("10.66.0.9", 8889, "tcp"), ("10.66.0.9", 9300, "tcp"), ("192.168.1.50", 8189, "udp")]
+ok = ports == want and r["environment"]["API_URL"] == "http://api:4000" and r["environment"]["PUBLIC_IP"] == "35.146.62.110" and r["container_name"] == "relay-node9" and not r.get("profiles")
+print(ports, r["environment"])
+sys.exit(0 if ok else 1)
 PY2
   check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"
 else

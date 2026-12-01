@@ -37,7 +37,9 @@ Nothing changes until both are set on the api:
 | `RELAY_SECRET` | api and relay | at least 16 characters, the same on both, e.g. `openssl rand -hex 32` |
 | `RESTREAM_DIRECT` | api | `1` lets the desktop app fetch its targets and send straight to them; it needs no relay |
 | `RELAY_PUBLIC_IP` | relay | public ipv4 that ICE should advertise (falls back to `PUBLIC_IP`) |
-| `RELAY_API_URL` | relay | only when the relay runs on another machine: a private address of the prod api, since the public site does not serve `/internal/relay/*` |
+| `RELAY_API_URL` | relay | only when the relay runs on another machine: a private address of the prod api, since the public site does not serve `/internal/relay/*`. A fleet node ignores it and uses its own api |
+| `RELAY_UPSTREAM` | frontend | where the hub's caddy sends `relay.nodentity.xyz`. Unset: `relay:8889`, routed by fleet to a node's relay first |
+| `RELAY_PUBLIC_IP`, `RELAY_BIND_IP` | node | on a fleet node, set with `slop-node --relay-public-ip` and `--relay-bind-ip`, kept in `/etc/slop-node/node.env` |
 
 The relay service is in the `relay` compose profile, so `scripts/deploy.sh` never builds or starts it.
 
@@ -72,6 +74,33 @@ Steps (each needs Billy's OK):
 5. On prod: the internal relay routes must be reachable from the relay box only, e.g. a WireGuard or VPC link, or a Caddy site on prod that serves `/internal/relay/*` only to the relay box's ip.
 6. On prod `.env`: `RELAY_URL=https://relay.nodentity.xyz` and the same `RELAY_SECRET`, then restart the api.
 
+**Alternative: a trusted fleet node (the home machine).** No VM of its own: the relay runs on a paired machine at home, the streamer's media goes straight to the home connection, and every ffmpeg push leaves from the home upload, so no restream byte is GCP egress. The whip requests still go through the hub's caddy, so the home needs no tls, no port 443 and no dns of its own.
+
+How the pieces line up:
+
+- `relay.nodentity.xyz` points at the hub (35.255.232.228), **proxied** by Cloudflare: the hub's cert is self-signed, so a DNS-only record would fail tls in the browser. Only the whip http rides on this name; the media never does.
+- `frontend/Caddyfile` has a `relay.nodentity.xyz` site whose upstream is `{$RELAY_UPSTREAM:relay:8889}`. Unset, the dial is `relay:8889`, which fleet manages like `api:4000`: every healthy trusted node that registered `relay` goes first (by priority), the hub's own `relay:8889` last. `RELAY_UPSTREAM=<ip>:8889` pins one upstream by hand, and then fleet leaves that route alone. Setting it means recreating `frontend` (it is an environment variable of the container); a Caddyfile reload alone keeps the default.
+- Caddy's active check for relay asks `/health` on port 9300 (the relay's health port), not the whip port. fleet checks the same port every 2 s.
+- On the node, `fleet/node.yml` publishes whip `8889` and health `9300` on the node's WireGuard address (only the hub reaches them), and the media port `8189/udp` on `RELAY_BIND_IP`, the machine's lan address the router forwards to. Nothing is published on `0.0.0.0` (Red Team F18). `PUBLIC_IP` is `RELAY_PUBLIC_IP`, the home's public ipv4, which MediaMTX puts in its ICE answer.
+- The relay calls `http://api:4000`, the node's own api on the node's compose network, so relay needs api picked on the same machine (`node.py` refuses it alone). That is the safer of the two ways to reach `/internal/relay/*`: the hub publishes no new port on WireGuard, its DOCKER-USER rules don't change, and the relay's calls never cross the tunnel. The node's api already holds the database write password, so it adds no trust. The other way, publishing the hub's api on `10.66.0.1:4000` to trusted nodes, would put the hub's whole internal api on the tunnel.
+- `relay` is trusted-only: `RELAY_SECRET` reads every streamer's stream keys from `/internal/relay/targets`. `slop-fleet-hub secrets relay` hands out `RELAY_SECRET` and `PUBLIC_URL` (the cors origin), and only to a trusted node.
+
+What it costs and what to know:
+
+- Every web streamer who restreams sees the home's public ip in the ICE answer. Viewers never do: they watch through video on the hub.
+- The home upload is the ceiling: about 4.7 Mbps in per streamer and 4.7 Mbps out per destination (above).
+- The home ip can change. `./scripts/slop-node` shows a warning line when the public ipv4 (asked from `https://api.ipify.org` at most every 5 minutes, `SLOP_IP_CHECK_URL` overrides) isn't `RELAY_PUBLIC_IP`, with the command that fixes it, and `./scripts/slop-node --check-ip` exits 1 and logs a warning to syslog (`logger -t slop-node`) for a cron line. The hub's GCP rule `slop-fleet-wg` may allow only the old ip, which cuts the tunnel too.
+- When the node is off, fleet drops it from the route within about 6 s and the whip requests fall back to the hub's `relay:8889`. If the hub doesn't run the relay profile, they get a 502 and web restreaming is off until the node is back. The stream on nodentity keeps going either way, and the desktop app's direct restream doesn't use the relay.
+
+Steps (each needs Billy's OK where marked):
+
+1. Node, as root in a checkout with this change: `./scripts/slop-node --relay-public-ip auto` (or the ip), `./scripts/slop-node --relay-bind-ip <the machine's lan ipv4>`, then tick relay next to api in the picker (`p`) or `./scripts/slop-node --services agent,agent-docker,node-ctl,ctl-docker,api,relay`. It fetches the relay's secrets from the hub, starts `relay-<node>` and registers it with fleet.
+2. The hub's `slop-fleet-hub` must be the version that hands out relay secrets: copy `scripts/fleet/hub.sh` to `/usr/local/sbin/slop-fleet-hub` (`pair.sh --invite` does this too).
+3. Router (Billy): forward udp 8189 to the node's lan address. Give it a fixed dhcp lease.
+4. Hub: a deploy that carries the new `frontend/Caddyfile` (a reload is enough while `RELAY_UPSTREAM` stays unset), and an `api` image with this change for `fleet` (`docker compose up -d fleet`), so fleet accepts and routes relay.
+5. Cloudflare (Billy): `relay.nodentity.xyz` to the hub's ip, proxied.
+6. Cron on the node: `*/5 * * * * /path/to/repo/scripts/slop-node --check-ip`.
+
 **Alternative: the existing prod VM.** Simplest to wire, since the api is on the same compose network and `RELAY_API_URL` stays `http://api:4000`:
 
 1. Firewall: open UDP 8189.
@@ -88,7 +117,7 @@ The relay serves `GET /health` and `GET /timings` (and `/timings/errors`) on `0.
 - `/health`: `{ ok, up_secs, build, mediamtx, pushes }`, 200 while MediaMTX runs, 503 once it stopped. `pushes` is how many ffmpeg pushes are open. The compose healthcheck and the image's `HEALTHCHECK` ask it.
 - `/timings`: each ffmpeg push is a `session` line with `method` `rtmp` and the platform as its name (`twitch`, `kick`, `youtube`, else `other`): `inter` for how long it ran, `open` and `err` (a push that ended by itself, with ffmpeg's last line, key and ip taken out, as its note), `out` for the bytes ffmpeg reported sent. The relay's calls to the api are `api` lines (`GET /internal/relay/targets`, `POST /internal/relay/status`, `POST /internal/relay/auth`).
 
-The agent has `relay` in `TIMINGS_FROM` and `HEALTH_FROM` in compose. While no relay container runs (the default: the `relay` profile is off and `RELAY_URL` and `RELAY_SECRET` are unset), the agent skips both entries, so the monitor shows nothing for it and no error. The architecture view draws the relay, its edge to the api and its pushes out to the internet only when the container runs (`api/src/architecture.json`).
+The agent has `relay` in `TIMINGS_FROM` and `HEALTH_FROM` in compose, and a node's agent has it too in `fleet/node.yml`. While no relay container runs (the default: the `relay` profile is off and `RELAY_URL` and `RELAY_SECRET` are unset), the agent skips both entries, so the monitor shows nothing for it and no error. The architecture view draws the relay, its edge to the api and its pushes out to the internet only when the container runs (`api/src/architecture.json`).
 
 CI builds and pushes `ghcr.io/<owner>/stream-relay` with the other images (`.github/workflows/images.yml`); `scripts/deploy.sh` still never starts it.
 

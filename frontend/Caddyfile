@@ -37,6 +37,18 @@ https://stats.nodentity.xyz {
 	}
 }
 
+https://relay.nodentity.xyz {
+	tls /certs/cert.pem /certs/key.pem
+	log
+
+	header {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	reverse_proxy {$RELAY_UPSTREAM:relay:8889}
+}
+
 :443 {
 	tls /certs/cert.pem /certs/key.pem
 	log
