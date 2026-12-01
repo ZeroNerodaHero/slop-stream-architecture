@@ -59,9 +59,11 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, video_url: &str, port: u16)
     tokio::spawn(tail(home.clone()));
     tokio::spawn(heal_every(home.clone()));
 
-    let limits = crate::ratelimit::ByIp { redis: crate::connect_redis(redis_url).await, rule: crate::ratelimit::home_rule };
+    let redis = crate::connect_redis(redis_url).await;
+    let health_redis = redis.clone();
+    let limits = crate::ratelimit::ByIp { redis, rule: crate::ratelimit::home_rule };
     let router = Router::new()
-        .route("/health", get(crate::build_health))
+        .route("/health", get(move || crate::ready_health(health_redis.clone())))
         .route("/api/streams", get(list))
         .route_layer(axum::middleware::from_fn_with_state(limits, crate::ratelimit::by_ip))
         .layer(axum::middleware::map_response(crate::media::no_store_by_default))
@@ -73,7 +75,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, video_url: &str, port: u16)
     log::info!("home on {addr}");
     crate::timings::serve();
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router).with_graceful_shutdown(crate::wait_for_signal()).await?;
+    axum::serve(listener, router).with_graceful_shutdown(crate::drain_on_signal()).await?;
     Ok(())
 }
 

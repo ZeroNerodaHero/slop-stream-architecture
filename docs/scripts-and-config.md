@@ -126,6 +126,7 @@ what the images (pages, api, video, dummy, relay) are built from, as git pathspe
 - `trusted_proxies static ...` is cloudflare's ranges, from cloudflare.com/ips-v4 and /ips-v6; refresh it when they change. only a request from one of them gets its `CF-Connecting-IP` trusted as the client ip; a direct request cannot spoof it, the header is ignored. `trusted_proxies_strict` reads the header right to left, stopping at the first ip that is not a trusted proxy.
 - the `(real_ip)` snippet overwrites `X-Forwarded-For` with the client ip caddy resolved. without it caddy keeps a trusted proxy's own `X-Forwarded-For` and appends, so a visitor could prepend a fake first entry, and `api/src/ratelimit.rs` and `auth.rs` read the first one. every `reverse_proxy` imports it.
 - `http://` redirects to `https://` on the same host.
+- every `reverse_proxy` has `stream_close_delay 1h`. caddy reloads its whole config on each change (a `deploy.sh` reload, every fleet push), and without it closes every proxied websocket of the old config right then: every viewer's video signalling, voice, `/rt`, chat and events. with it the old sockets stay up to an hour. a drained chat instance still closes its own sockets (docs/rolling-deploys.md, A1).
 
 routes on `:443`:
 
@@ -237,6 +238,7 @@ not in `.env.example`; `docker-compose.yml` passes it to the api, home and chat 
 - image names spelled out: compose would derive them from `name:` above, and chat below names the api image by hand, so they must not move with the project name (at `image: ${IMAGES:-}stream-pages:${TAG:-latest}`)
 - not read by caddy. a change forces a restart so the new cert is loaded. (at `PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}`)
 - off turns the per-route request limits off (docs/rate-limits.md). unset: on (at `RATE_LIMITS: ${RATE_LIMITS:-}`)
+- `stop_grace_period: 40s` on api, chat, events and home: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 5, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short.
 - the pages' error reports. a second database in the same postgres, made by the api when missing. the api runs fine without it. see docs/debugging.md (at `DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD}@database:5432/debug`)
 - names starting with dummy- need this password to go live (the dummy box has it) (at `DUMMY_PASSWORD: ${DUMMY_PASSWORD:-}`)
 - what this box is called in /api/health and in stored errors. deploy.sh writes the hostname into .env when it is empty; still empty (by hand) and the api says "unnamed" (at `ENV_NAME: ${ENV_NAME:-}`)

@@ -441,8 +441,9 @@ async fn health(State(s): State<AppState>) -> Response {
     );
     let postgres = deploy.is_ok();
     let deploy = deploy.ok().flatten();
-    let ok = postgres && redis;
-    let body = json!({
+    let draining = socket::draining();
+    let ok = postgres && redis && !draining;
+    let mut body = json!({
         "ok": ok,
         "env": s.env_name,
         "version": deploy.as_ref().map(|d| d.0.as_str()),
@@ -463,14 +464,16 @@ async fn health(State(s): State<AppState>) -> Response {
         "emotes": emotes,
         "pages": pages,
     });
+    if draining {
+        body["draining"] = json!(true);
+    }
+    if ok {
+        socket::ready_once();
+    }
     let status = if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(body)).into_response()
 }
 
-pub(crate) async fn build_health() -> Json<Value> {
-    let build = env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into());
-    Json(json!({ "ok": true, "build": build }))
-}
 
 const MAX_BIO_CHARS: usize = 200;
 
@@ -955,6 +958,25 @@ pub(crate) async fn wait_for_signal() {
     log::info!("shutting down");
 }
 
+pub(crate) async fn drain_on_signal() {
+    wait_for_signal().await;
+    let grace = socket::drain_grace(env::var("DRAIN_GRACE").ok().as_deref());
+    socket::start_drain();
+    log::info!("draining: health answers 503, still serving for {}s", grace.as_secs_f64());
+    sleep(grace).await;
+    log::info!("drained: no new connections");
+}
+
+pub(crate) fn build_name() -> String {
+    env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into())
+}
+
+pub(crate) async fn ready_health(mut redis: timings::Redis) -> Response {
+    let redis_ok = tokio::time::timeout(OPTIONAL_PROBE, redis::cmd("PING").query_async::<String>(&mut redis)).await.is_ok_and(|r| r.is_ok());
+    let (status, body) = socket::readiness(redis_ok, socket::draining(), &build_name());
+    (status, Json(body)).into_response()
+}
+
 #[tokio::main]
 async fn main() {
     timings::init_logging();
@@ -1133,12 +1155,13 @@ async fn main() {
     tokio::spawn(sweep_sessions(state.clone()));
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(analytics::sampler(state.clone()));
-    multichat::spawn(state.clone());
+    multichat::spawn(state.clone(), &redis_url);
     unfurl::spawn_worker(state.clone(), redis_url.clone());
     axum::serve(listener, router(state))
-        .with_graceful_shutdown(wait_for_signal())
+        .with_graceful_shutdown(drain_on_signal())
         .await
         .expect("server");
+    multichat::settle(socket::DRAIN_LIMIT).await;
 }
 
 #[cfg(test)]

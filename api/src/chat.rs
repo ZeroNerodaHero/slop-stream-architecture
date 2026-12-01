@@ -631,20 +631,44 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            crate::wait_for_signal().await;
+            crate::drain_on_signal().await;
             let _ = stop.send(true);
         })
         .await?;
     let deadline = Instant::now() + DRAIN_LIMIT;
-    while !(rooms.is_empty() && sockets.is_empty()) && Instant::now() < deadline {
+    while !(rooms.is_empty() && sockets.is_empty() && pending_inserts() == 0) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if pending_inserts() > 0 {
+        log::warn!("{} history insert(s) still running at exit; their lines stay in redis", pending_inserts());
     }
     Ok(())
 }
 
+static PENDING_INSERTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn pending_inserts() -> usize {
+    PENDING_INSERTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) struct PendingInsert;
+
+impl PendingInsert {
+    pub(crate) fn hold() -> Self {
+        PENDING_INSERTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PendingInsert
+    }
+}
+
+impl Drop for PendingInsert {
+    fn drop(&mut self) {
+        PENDING_INSERTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn router(state: ChatState, limits: crate::ratelimit::ByIp) -> Router {
     Router::new()
-        .route("/health", get(crate::build_health))
+        .route("/health", get(|State(s): State<ChatState>| crate::ready_health(s.redis.clone())))
         .route("/online", get(|State(s): State<ChatState>| async move { Json(s.gateway.online()) }))
         .route("/chat/{name}", get(ws))
         .route("/chat/{server}/{channel}", get(ws_channel))
@@ -1025,7 +1049,7 @@ async fn handle(s: ChatState, name: String, server: Option<String>, ip: String, 
                 if !ping(&mut socket).await { break; }
             }
             _ = shutdown.changed() => {
-                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "chat restarting".into() }));
+                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "draining".into() }));
                 let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
                 break;
             }
@@ -2015,7 +2039,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                 if !ping(&mut socket).await { break; }
             }
             _ = shutdown.changed() => {
-                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "chat restarting".into() }));
+                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "draining".into() }));
                 let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
                 break;
             }
@@ -2140,7 +2164,9 @@ fn remember(s: &ChatState, room: &str, id: &str, (w, guest): (&Who, Option<&str>
     let verified = w.verified;
     let groups = w.groups.clone();
     let guest = guest.map(str::to_owned);
+    let held = PendingInsert::hold();
     tokio::spawn(async move {
+        let _held = held;
         let inserted = tokio::time::timeout(
             Duration::from_secs(2),
             history::store(&db, &room, &id, (&speaker, user_id, guest.as_deref()), &text, image.as_deref(), (video.as_deref(), audio.as_deref()), streamer, verified, &groups, reply.as_ref(), &mentions),
@@ -2466,6 +2492,17 @@ fn is_combining(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drain_waits_for_history_inserts_in_flight() {
+        let before = pending_inserts();
+        let a = PendingInsert::hold();
+        let b = PendingInsert::hold();
+        assert!(pending_inserts() >= before + 2);
+        drop(a);
+        drop(b);
+        assert!(pending_inserts() < before + 2, "a finished insert no longer holds the drain");
+    }
 
     #[test]
     fn a_channel_sits_beside_a_stream_room() {

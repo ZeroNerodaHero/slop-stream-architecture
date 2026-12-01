@@ -313,11 +313,12 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .filter(|n| valid_name(n))
         .collect();
     let admins: Vec<Uuid> = crate::debug::admins_with_accounts(&db, admin_names).await?.into_iter().map(|a| a.id).collect();
+    let health_redis = redis.clone();
     let gateway = Gateway::new(db, redis, client, shutdown, dummy_prefix, admins);
     let sockets = gateway.registry();
 
     let router = Router::new()
-        .route("/health", get(crate::build_health))
+        .route("/health", get(move || crate::ready_health(health_redis.clone())))
         .merge(routes(gateway))
         .route_layer(axum::middleware::from_fn_with_state(limits, crate::ratelimit::by_ip))
         .layer(axum::middleware::map_response(crate::machine::served_by))
@@ -329,7 +330,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            crate::wait_for_signal().await;
+            crate::drain_on_signal().await;
             let _ = stop.send(true);
         })
         .await?;
@@ -1063,7 +1064,7 @@ async fn handle(g: Gateway, headers: HeaderMap, mut socket: WebSocket) {
             }
             _ = shutdown.changed() => {
                 seat.going = true;
-                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "events restarting".into() }));
+                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "draining".into() }));
                 let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
                 break;
             }

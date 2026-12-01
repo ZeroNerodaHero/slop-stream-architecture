@@ -85,6 +85,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: api
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
@@ -145,6 +146,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: chat
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["chat"]
     environment:
@@ -177,6 +179,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: events
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["events"]
     environment:
@@ -207,6 +210,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: home
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["home"]
     environment:

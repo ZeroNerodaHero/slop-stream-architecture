@@ -765,7 +765,7 @@ async fn handle(s: ChatState, ip: String, headers: HeaderMap, mut socket: WebSoc
             _ = refresh.notified() => conn.s.gateway.keep_alive(&conn.seat).await,
             _ = shutdown.changed() => {
                 conn.seat.restarting();
-                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "restarting".into() }));
+                let goodbye = Message::Close(Some(CloseFrame { code: 1001, reason: "draining".into() }));
                 let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(goodbye)).await;
                 break;
             }
