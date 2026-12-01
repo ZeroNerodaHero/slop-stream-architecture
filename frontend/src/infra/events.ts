@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { nickAtom } from '@/infra/atoms/chat-atoms';
+import { guestToken, keepGuestToken, nickAtom } from '@/infra/atoms/chat-atoms';
 import { bindInspectorToWorker, keep, record, replaceEntries, unbindInspector } from '@/infra/atoms/inspector-atoms';
 import { identifiedAs, presenceChanged, presenceLost } from '@/infra/atoms/presence-atoms';
 import { messagesEnabledAtom } from '@/infra/atoms/settings-atoms';
@@ -59,6 +59,10 @@ function nickForHello(): string | null {
   if (store.get(meAtom)) return null;
   const nick = store.get(nickAtom).trim();
   return nick || null;
+}
+
+function guestForHello(): string | null {
+  return nickForHello() ? guestToken() : null;
 }
 
 function setPhase(phase: LinkPhase) {
@@ -277,9 +281,10 @@ class RtLink implements Link {
   private readonly offs: (() => void)[] = [];
 
   constructor() {
-    startRt(nickForHello);
+    startRt(nickForHello, guestForHello);
     this.offs.push(
       onRtFrame((frame) => {
+        if (frame.type === 'ready' || frame.type === 'authed') keepGuestToken(frame.guest);
         if (typeof frame.topic === 'string' || RT_OWN.has(frame.type)) return;
         socketTick('events');
         dispatch(frame as unknown as ServerFrame);

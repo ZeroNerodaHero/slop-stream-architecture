@@ -21,10 +21,12 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { type GroupBadge, type Owner } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { BOT_GROUP, type ChatLine, type ChatRoom, chatRoomFor, chatSpeakerAtom, isBotLine, MAX_CHAT_IMAGES, nickAtom, nickIsValidAtom, setNick } from '@/infra/atoms/chat-atoms';
+import { followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
+import { blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, shownSrc, whyGone } from '@/infra/chat-video';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -90,7 +92,33 @@ interface ChatPanelProps {
   lineMenu?: (line: ChatLine) => LineMenuItem[];
   embedMod?: (line: ChatLine) => boolean;
   welcome?: Welcome | null;
+  moderates?: boolean;
   className?: string;
+}
+
+function StandingBar({ room, standing }: { room: ChatRoom; standing: ChatStanding }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (standing.banned) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [standing]);
+  const left = standingLeft(standing, now);
+  useEffect(() => {
+    if (!standing.banned && left <= 0) room.endStanding(standing);
+  }, [room, standing, left]);
+  return (
+    <div
+      id="chat-standing"
+      role="status"
+      data-standing={standing.banned ? 'banned' : 'timeout'}
+      data-left={standing.banned ? undefined : left}
+      className={cn('relative flex min-h-[1.875rem] flex-col justify-center gap-0.5 px-2.5 py-1 text-sm text-textSecondary max-md:min-h-11', PILL)}
+    >
+      <span className="tabular-nums">{standingWords(standing, now)}</span>
+      {standing.reason && <span className="text-xs text-textTertiary">{standing.reason}</span>}
+    </div>
+  );
 }
 
 function isSendKey(e: ReactKeyboardEvent<HTMLInputElement>): boolean {
@@ -1098,6 +1126,7 @@ export function ChatPanel({
   lineMenu,
   embedMod,
   welcome = null,
+  moderates = false,
   className
 }: ChatPanelProps) {
   const server = channel !== undefined;
@@ -1120,6 +1149,9 @@ export function ChatPanel({
   const count = useAtomValue(room.countAtom);
   const phase = useAtomValue(room.phaseAtom);
   const reader = useAtomValue(room.readerAtom);
+  const mode = useAtomValue(room.modeAtom);
+  const standing = useAtomValue(room.standingAtom);
+  const follows = useAtomValue(followingNamesAtom).has(name);
   const draft = useAtomValue(room.draftAtom);
   const pictures = useAtomValue(room.picturesAtom);
   const video = useAtomValue(room.videoAtom);
@@ -1206,6 +1238,8 @@ export function ChatPanel({
   }
 
   const needsNick = !owner && !me && (me === null || server) && (phase === 'off' || reader);
+  const blocked = server || owner || moderates || asStreamer || me === undefined || me === name ? null : blockedWords(mode, typeof me === 'string', follows);
+  const held = server || owner || asStreamer ? null : standing;
   const waiting = !loaded && total === 0;
   const emptyWords = elsewhere ? `nothing from ${elsewhere} yet.` : hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
 
@@ -1358,7 +1392,14 @@ export function ChatPanel({
       </div>
 
       <footer className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
-        {needsNick ? (
+        {blocked && !held && (
+          <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
+            {blocked}
+          </p>
+        )}
+        {held ? (
+          <StandingBar room={room} standing={held} />
+        ) : needsNick ? (
           <div className={cn('relative flex flex-wrap gap-2', PILL)}>
             <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
             <label htmlFor="chat-nick" className="sr-only">
@@ -1476,8 +1517,10 @@ export function ChatPanel({
                         }
                         if (!isSendKey(e)) return;
                         e.preventDefault();
-                        void room.send();
+                        if (!blocked) void room.send();
                       }}
+                      disabled={!!blocked}
+                      aria-describedby={blocked ? 'chat-blocked' : undefined}
                       placeholder="comment"
                       aria-label={`comment as ${asStreamer ? name : speaker}`}
                       autoComplete="off"
@@ -1494,7 +1537,7 @@ export function ChatPanel({
                         wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
                       )}
                       aria-label={wait > 0 ? undefined : 'send'}
-                      disabled={!canSend}
+                      disabled={!canSend || !!blocked}
                       aria-busy={sending || undefined}
                       data-wait={wait > 0 ? wait : undefined}
                       onPointerDown={(e) => {

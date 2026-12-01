@@ -19,6 +19,9 @@
 #   e2e        go live -> listed on home -> watcher sees frames -> stop -> watcher sees ended
 #   dup        a second person on the same name is refused
 #   chat       two viewers talk, history survives a reload, 501 chars refused, streamer lines marked
+#   guest-ban  a streamer times a guest out and bans them from their line, the guest's composer turns into the timed out countdown (with
+#              its reason) or `you're banned from this chat` live (a new id from the same ip too), the mod tab's one list of bans and
+#              timeouts lifts them through a confirm and the composer comes back; then the chat modes (screenshots in SHOTS, default /tmp/guest-ban-shots)
 #   auth       sign up, log in, log out, a claimed name is only its owner's, verified chat lines, 429 after 10 tries
 #   groups     bot is built in, a login makes a group, another joins and leaves, badges on chat lines, a bot's lines wear BOT and the panel hides them, only the maker deletes, the groups tab;
 #              the pictures are the owner's whatever the roles say (no remove) and a role reaches only the powers its holder has;
@@ -171,6 +174,7 @@ run() {
 run e2e
 run dup
 run chat
+run guest-ban
 run auth
 run groups
 run follows

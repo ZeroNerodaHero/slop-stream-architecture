@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::{Account, Me};
+use crate::chat::{ChatMode, Chatter, StandingPush};
 use crate::{ApiError, ApiResult, AppState};
 
 const MAX_STREAM_JANNIES: i64 = 20;
@@ -165,10 +166,10 @@ async fn account(s: &AppState, raw: &str) -> Result<Account, ApiError> {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn log_action(db: &PgPool, stream: &Stream, actor: &Account, action: &str, target: Option<Uuid>, target_name: &str, line_id: Option<&str>, snapshot: Option<Value>) -> Result<(), sqlx::Error> {
+async fn log_action(db: &PgPool, stream: &Stream, actor: &Account, action: &str, (target, guest): (Option<Uuid>, Option<&str>), target_name: &str, line_id: Option<&str>, snapshot: Option<Value>) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO mod_log (stream_id, actor_id, actor_name, action, target_id, target_name, line_id, snapshot)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO mod_log (stream_id, actor_id, actor_name, action, target_id, target_name, line_id, snapshot, target_guest)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(stream.id)
     .bind(actor.id)
@@ -178,6 +179,7 @@ async fn log_action(db: &PgPool, stream: &Stream, actor: &Account, action: &str,
     .bind(target_name)
     .bind(line_id)
     .bind(snapshot)
+    .bind(guest)
     .execute(db)
     .await?;
     Ok(())
@@ -207,7 +209,7 @@ async fn delete_line(State(s): State<AppState>, Path((name, id)): Path<(String, 
         return Err(outranked(target));
     }
     let snapshot = serde_json::to_value(&line).ok();
-    log_action(&s.db, &stream, &me, "delete", line.user_id.filter(|_| line.verified), &line.from, Some(&line.id), snapshot).await?;
+    log_action(&s.db, &stream, &me, "delete", (line.user_id.filter(|_| line.verified), line.guest.as_deref()), &line.from, Some(&line.id), snapshot).await?;
     crate::chat::remove_line(&s.db, &mut r, &stream.name, &line.id).await?;
     log::info!("{}: deleted {}'s line {} in {}", me.name, line.from, line.id, stream.name);
     Ok(StatusCode::NO_CONTENT)
@@ -244,15 +246,157 @@ async fn hide_embed(State(s): State<AppState>, Path((name, id)): Path<(String, S
 
 #[derive(Deserialize)]
 struct BanIn {
+    #[serde(default)]
     name: String,
     #[serde(default)]
     reason: String,
+    #[serde(default)]
+    guest: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct TimeoutIn {
+    #[serde(default)]
     name: String,
     seconds: i64,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    guest: Option<String>,
+}
+
+pub(crate) fn reason_of(raw: &str) -> String {
+    crate::chat::clean_text(raw).chars().take(MAX_REASON_CHARS).collect()
+}
+
+fn account_chatter(user: Uuid) -> Chatter {
+    Chatter { user: Some(user), ..Chatter::default() }
+}
+
+async fn guest_chatter(db: &PgPool, guest: &str) -> Chatter {
+    let ip_hash = crate::guests::known(db, guest).await.ok().flatten().and_then(|(_, hash)| hash);
+    Chatter { user: None, guest: Some(guest.to_owned()), ip_hash }
+}
+
+pub(crate) async fn standing_push(db: &PgPool, stream: &Stream, to: Chatter) -> Result<StandingPush, sqlx::Error> {
+    let is = crate::chat::standing_of(db, &stream.name, &to).await?;
+    Ok(StandingPush { to, is })
+}
+
+async fn tell(s: &AppState, stream: &Stream, to: Chatter) {
+    let push = match standing_push(&s.db, stream, to).await {
+        Ok(push) => push,
+        Err(e) => {
+            log::warn!("{}: cannot read a standing to push: {e}", stream.name);
+            return;
+        }
+    };
+    if let Err(e) = crate::chat::publish_standing(&mut s.redis.clone(), &stream.name, &push).await {
+        log::warn!("{}: cannot push a standing: {}", stream.name, e.message());
+    }
+}
+
+struct GuestTarget {
+    id: String,
+    nick: String,
+    ip_hash: Option<String>,
+}
+
+async fn guest_target(db: &PgPool, rank: Rank, raw: &str) -> Result<GuestTarget, ApiError> {
+    let id = raw.trim();
+    let Some((nick, ip_hash)) = crate::guests::known(db, id).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such guest"));
+    };
+    if !may_act(rank, Rank::Nobody) {
+        return Err(outranked(Rank::Nobody));
+    }
+    Ok(GuestTarget { id: id.to_owned(), nick, ip_hash })
+}
+
+pub(crate) async fn ban_guest(db: &PgPool, stream: &Stream, me: &Account, rank: Rank, guest: &str, reason: &str) -> Result<String, ApiError> {
+    let target = guest_target(db, rank, guest).await?;
+    sqlx::query(
+        "INSERT INTO stream_guest_bans (stream_id, guest_id, ip_hash, nick, by_id, reason) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (stream_id, guest_id) DO UPDATE SET ip_hash = EXCLUDED.ip_hash, nick = EXCLUDED.nick, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason, banned_at = now()",
+    )
+    .bind(stream.id)
+    .bind(&target.id)
+    .bind(&target.ip_hash)
+    .bind(&target.nick)
+    .bind(me.id)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    log_action(db, stream, me, "ban", (None, Some(&target.id)), &target.nick, None, (!reason.is_empty()).then(|| json!({ "reason": reason }))).await?;
+    Ok(target.nick)
+}
+
+pub(crate) async fn unban_guest(db: &PgPool, stream: &Stream, me: &Account, guest: &str) -> Result<Option<String>, ApiError> {
+    let nick: Option<String> = sqlx::query_scalar("DELETE FROM stream_guest_bans WHERE stream_id = $1 AND guest_id = $2 RETURNING nick").bind(stream.id).bind(guest).fetch_optional(db).await?;
+    if let Some(nick) = &nick {
+        log_action(db, stream, me, "unban", (None, Some(guest)), nick, None, None).await?;
+    }
+    Ok(nick)
+}
+
+fn timeout_note(seconds: i64, reason: &str) -> Value {
+    if reason.is_empty() {
+        json!({ "seconds": seconds })
+    } else {
+        json!({ "seconds": seconds, "reason": reason })
+    }
+}
+
+pub(crate) async fn timeout_guest(db: &PgPool, stream: &Stream, me: &Account, rank: Rank, guest: &str, seconds: i64, reason: &str) -> Result<String, ApiError> {
+    let target = guest_target(db, rank, guest).await?;
+    let reason = reason_of(reason);
+    sqlx::query("DELETE FROM stream_guest_timeouts WHERE stream_id = $1 AND until < now()").bind(stream.id).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO stream_guest_timeouts (stream_id, guest_id, ip_hash, nick, until, by_id, reason) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7)
+         ON CONFLICT (stream_id, guest_id) DO UPDATE SET ip_hash = EXCLUDED.ip_hash, nick = EXCLUDED.nick, until = EXCLUDED.until, by_id = EXCLUDED.by_id,
+                                                         reason = EXCLUDED.reason, timed_at = now()",
+    )
+    .bind(stream.id)
+    .bind(&target.id)
+    .bind(&target.ip_hash)
+    .bind(&target.nick)
+    .bind(seconds as f64)
+    .bind(me.id)
+    .bind(&reason)
+    .execute(db)
+    .await?;
+    log_action(db, stream, me, "timeout", (None, Some(&target.id)), &target.nick, None, Some(timeout_note(seconds, &reason))).await?;
+    Ok(target.nick)
+}
+
+pub(crate) async fn timeout_account(db: &PgPool, stream: &Stream, me: &Account, target: &Account, seconds: i64, reason: &str) -> Result<(), ApiError> {
+    let reason = reason_of(reason);
+    sqlx::query("DELETE FROM stream_timeouts WHERE stream_id = $1 AND until < now()").bind(stream.id).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO stream_timeouts (stream_id, user_id, until, by_id, reason) VALUES ($1, $2, now() + make_interval(secs => $3), $4, $5)
+         ON CONFLICT (stream_id, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id, reason = EXCLUDED.reason, timed_at = now()",
+    )
+    .bind(stream.id)
+    .bind(target.id)
+    .bind(seconds as f64)
+    .bind(me.id)
+    .bind(&reason)
+    .execute(db)
+    .await?;
+    log_action(db, stream, me, "timeout", (Some(target.id), None), &target.name, None, Some(timeout_note(seconds, &reason))).await?;
+    Ok(())
+}
+
+pub(crate) async fn lift_guest_timeout(db: &PgPool, stream: &Stream, me: &Account, guest: &str) -> Result<Option<String>, ApiError> {
+    let nick: Option<String> = sqlx::query_scalar("DELETE FROM stream_guest_timeouts WHERE stream_id = $1 AND guest_id = $2 AND until > now() RETURNING nick")
+        .bind(stream.id)
+        .bind(guest)
+        .fetch_optional(db)
+        .await?;
+    if let Some(nick) = &nick {
+        log_action(db, stream, me, "untimeout", (None, Some(guest)), nick, None, None).await?;
+    }
+    Ok(nick)
 }
 
 async fn target(s: &AppState, stream: &Stream, me: &Account, rank: Rank, raw: &str) -> Result<Account, ApiError> {
@@ -272,8 +416,14 @@ async fn ban(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me, bo
     let stream = the_stream(&s.db, &name).await?;
     let (me, rank) = moderator(&s, me, &stream).await?;
     paced(&s, &me).await?;
+    let reason = reason_of(&body.reason);
+    if let Some(guest) = body.guest.as_deref() {
+        let nick = ban_guest(&s.db, &stream, &me, rank, guest, &reason).await?;
+        tell(&s, &stream, guest_chatter(&s.db, guest.trim()).await).await;
+        log::info!("{}: banned the guest {} from {}'s chat", me.name, nick, stream.name);
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let target = target(&s, &stream, &me, rank, &body.name).await?;
-    let reason: String = crate::chat::clean_text(&body.reason).chars().take(MAX_REASON_CHARS).collect();
     sqlx::query(
         "INSERT INTO stream_bans (stream_id, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (stream_id, user_id) DO UPDATE SET by_id = EXCLUDED.by_id, reason = EXCLUDED.reason, banned_at = now()",
@@ -284,7 +434,8 @@ async fn ban(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me, bo
     .bind(&reason)
     .execute(&s.db)
     .await?;
-    log_action(&s.db, &stream, &me, "ban", Some(target.id), &target.name, None, (!reason.is_empty()).then(|| json!({ "reason": reason }))).await?;
+    log_action(&s.db, &stream, &me, "ban", (Some(target.id), None), &target.name, None, (!reason.is_empty()).then(|| json!({ "reason": reason }))).await?;
+    tell(&s, &stream, account_chatter(target.id)).await;
     log::info!("{}: banned {} from {}'s chat", me.name, target.name, stream.name);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -296,7 +447,8 @@ async fn unban(State(s): State<AppState>, Path((name, user)): Path<(String, Stri
     let target = account(&s, &user).await?;
     let lifted = sqlx::query("DELETE FROM stream_bans WHERE stream_id = $1 AND user_id = $2").bind(stream.id).bind(target.id).execute(&s.db).await?;
     if lifted.rows_affected() > 0 {
-        log_action(&s.db, &stream, &me, "unban", Some(target.id), &target.name, None, None).await?;
+        log_action(&s.db, &stream, &me, "unban", (Some(target.id), None), &target.name, None, None).await?;
+        tell(&s, &stream, account_chatter(target.id)).await;
         log::info!("{}: lifted {}'s ban from {}'s chat", me.name, target.name, stream.name);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -310,19 +462,15 @@ async fn timeout(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me
     let stream = the_stream(&s.db, &name).await?;
     let (me, rank) = moderator(&s, me, &stream).await?;
     paced(&s, &me).await?;
+    if let Some(guest) = body.guest.as_deref() {
+        let nick = timeout_guest(&s.db, &stream, &me, rank, guest, body.seconds, &body.reason).await?;
+        tell(&s, &stream, guest_chatter(&s.db, guest.trim()).await).await;
+        log::info!("{}: timed the guest {} out of {}'s chat for {}s", me.name, nick, stream.name, body.seconds);
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let target = target(&s, &stream, &me, rank, &body.name).await?;
-    sqlx::query("DELETE FROM stream_timeouts WHERE stream_id = $1 AND until < now()").bind(stream.id).execute(&s.db).await?;
-    sqlx::query(
-        "INSERT INTO stream_timeouts (stream_id, user_id, until, by_id) VALUES ($1, $2, now() + make_interval(secs => $3), $4)
-         ON CONFLICT (stream_id, user_id) DO UPDATE SET until = EXCLUDED.until, by_id = EXCLUDED.by_id",
-    )
-    .bind(stream.id)
-    .bind(target.id)
-    .bind(body.seconds as f64)
-    .bind(me.id)
-    .execute(&s.db)
-    .await?;
-    log_action(&s.db, &stream, &me, "timeout", Some(target.id), &target.name, None, Some(json!({ "seconds": body.seconds }))).await?;
+    timeout_account(&s.db, &stream, &me, &target, body.seconds, &body.reason).await?;
+    tell(&s, &stream, account_chatter(target.id)).await;
     log::info!("{}: timed {} out of {}'s chat for {}s", me.name, target.name, stream.name, body.seconds);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -338,55 +486,163 @@ async fn lift_timeout(State(s): State<AppState>, Path((name, user)): Path<(Strin
         .execute(&s.db)
         .await?;
     if lifted.rows_affected() > 0 {
-        log_action(&s.db, &stream, &me, "untimeout", Some(target.id), &target.name, None, None).await?;
+        log_action(&s.db, &stream, &me, "untimeout", (Some(target.id), None), &target.name, None, None).await?;
+        tell(&s, &stream, account_chatter(target.id)).await;
         log::info!("{}: lifted {}'s timeout in {}'s chat", me.name, target.name, stream.name);
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_bans(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me) -> ApiResult {
+async fn unban_guest_route(State(s): State<AppState>, Path((name, guest)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let stream = the_stream(&s.db, &name).await?;
-    moderator(&s, me, &stream).await?;
-    let bans: Vec<(String, Option<String>, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+    let (me, _) = moderator(&s, me, &stream).await?;
+    paced(&s, &me).await?;
+    if let Some(nick) = unban_guest(&s.db, &stream, &me, &guest).await? {
+        tell(&s, &stream, guest_chatter(&s.db, &guest).await).await;
+        log::info!("{}: lifted the guest {}'s ban from {}'s chat", me.name, nick, stream.name);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lift_guest_timeout_route(State(s): State<AppState>, Path((name, guest)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
+    let stream = the_stream(&s.db, &name).await?;
+    let (me, _) = moderator(&s, me, &stream).await?;
+    paced(&s, &me).await?;
+    if let Some(nick) = lift_guest_timeout(&s.db, &stream, &me, &guest).await? {
+        tell(&s, &stream, guest_chatter(&s.db, &guest).await).await;
+        log::info!("{}: lifted the guest {}'s timeout in {}'s chat", me.name, nick, stream.name);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+type At = chrono::DateTime<chrono::Utc>;
+
+pub(crate) async fn bans_of(db: &PgPool, stream: &Stream) -> Result<Value, sqlx::Error> {
+    let accounts: Vec<(String, Option<String>, String, At)> = sqlx::query_as(
         "SELECT u.name, b2.name, b.reason, b.banned_at FROM stream_bans b
          JOIN streamers u ON u.id = b.user_id LEFT JOIN streamers b2 ON b2.id = b.by_id
          WHERE b.stream_id = $1 ORDER BY b.banned_at DESC LIMIT 500",
     )
     .bind(stream.id)
-    .fetch_all(&s.db)
+    .fetch_all(db)
     .await?;
-    let timeouts: Vec<(String, Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT u.name, b2.name, t.until FROM stream_timeouts t
+    type GuestBanRow = (String, String, Option<String>, String, At, Option<At>);
+    let guests: Vec<GuestBanRow> = sqlx::query_as(
+        "SELECT b.guest_id, b.nick, b2.name, b.reason, b.banned_at,
+                CASE WHEN b.ip_hash IS NOT NULL AND b.banned_at > now() - make_interval(secs => $2) THEN b.banned_at + make_interval(secs => $2) END
+         FROM stream_guest_bans b
+         LEFT JOIN streamers b2 ON b2.id = b.by_id
+         WHERE b.stream_id = $1 ORDER BY b.banned_at DESC LIMIT 500",
+    )
+    .bind(stream.id)
+    .bind(crate::chat::IP_BAN_SECS as f64)
+    .fetch_all(db)
+    .await?;
+    let account_timeouts: Vec<(String, Option<String>, At, String, At)> = sqlx::query_as(
+        "SELECT u.name, b2.name, t.until, t.reason, t.timed_at FROM stream_timeouts t
          JOIN streamers u ON u.id = t.user_id LEFT JOIN streamers b2 ON b2.id = t.by_id
          WHERE t.stream_id = $1 AND t.until > now() ORDER BY t.until DESC LIMIT 500",
     )
     .bind(stream.id)
-    .fetch_all(&s.db)
+    .fetch_all(db)
     .await?;
-    Ok(Json(json!({
-        "bans": bans.into_iter().map(|(name, by, reason, at)| json!({ "name": name, "by": by, "reason": reason, "at": at })).collect::<Vec<_>>(),
-        "timeouts": timeouts.into_iter().map(|(name, by, until)| json!({ "name": name, "by": by, "until": until })).collect::<Vec<_>>(),
-    })))
+    let guest_timeouts: Vec<(String, String, Option<String>, At, String, At)> = sqlx::query_as(
+        "SELECT t.guest_id, t.nick, b2.name, t.until, t.reason, t.timed_at FROM stream_guest_timeouts t
+         LEFT JOIN streamers b2 ON b2.id = t.by_id
+         WHERE t.stream_id = $1 AND t.until > now() ORDER BY t.until DESC LIMIT 500",
+    )
+    .bind(stream.id)
+    .fetch_all(db)
+    .await?;
+    let mut bans: Vec<(At, Value)> = accounts.into_iter().map(|(name, by, reason, at)| (at, json!({ "kind": "ban", "name": name, "by": by, "reason": reason, "at": at }))).collect();
+    bans.extend(guests.into_iter().map(|(guest, nick, by, reason, at, ends)| {
+        let kind = if ends.is_some() { "ip ban" } else { "ban" };
+        (at, json!({ "kind": kind, "name": nick, "guest": guest, "by": by, "reason": reason, "at": at, "ends": ends }))
+    }));
+    bans.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut timeouts: Vec<(At, Value)> = account_timeouts
+        .into_iter()
+        .map(|(name, by, until, reason, at)| (until, json!({ "kind": "timeout", "name": name, "by": by, "until": until, "reason": reason, "at": at })))
+        .collect();
+    timeouts.extend(
+        guest_timeouts
+            .into_iter()
+            .map(|(guest, nick, by, until, reason, at)| (until, json!({ "kind": "timeout", "name": nick, "guest": guest, "by": by, "until": until, "reason": reason, "at": at }))),
+    );
+    timeouts.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(json!({
+        "bans": bans.into_iter().map(|(_, ban)| ban).collect::<Vec<_>>(),
+        "timeouts": timeouts.into_iter().map(|(_, timeout)| timeout).collect::<Vec<_>>(),
+    }))
 }
 
-async fn mod_log(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me) -> ApiResult {
+async fn list_bans(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me) -> ApiResult {
     let stream = the_stream(&s.db, &name).await?;
     moderator(&s, me, &stream).await?;
-    type Row = (chrono::DateTime<chrono::Utc>, String, String, String, Option<String>, Option<Value>);
+    Ok(Json(bans_of(&s.db, &stream).await?))
+}
+
+pub(crate) async fn log_of(db: &PgPool, stream: &Stream) -> Result<Value, sqlx::Error> {
+    type Row = (At, String, String, String, Option<String>, Option<Value>, Option<String>);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT l.at, COALESCE(a.name, l.actor_name), l.action, COALESCE(t.name, l.target_name), l.line_id, l.snapshot
+        "SELECT l.at, COALESCE(a.name, l.actor_name), l.action, COALESCE(t.name, l.target_name), l.line_id, l.snapshot, l.target_guest
          FROM mod_log l LEFT JOIN streamers a ON a.id = l.actor_id LEFT JOIN streamers t ON t.id = l.target_id
          WHERE l.stream_id = $1 ORDER BY l.at DESC, l.id DESC LIMIT $2",
     )
     .bind(stream.id)
     .bind(LOG_ROWS)
-    .fetch_all(&s.db)
+    .fetch_all(db)
     .await?;
-    Ok(Json(Value::Array(
+    Ok(Value::Array(
         rows.into_iter()
-            .map(|(at, actor, action, target, line_id, snapshot)| json!({ "at": at, "actor": actor, "action": action, "target": target, "line_id": line_id, "snapshot": snapshot }))
+            .map(|(at, actor, action, target, line_id, snapshot, guest)| {
+                let mut entry = json!({ "at": at, "actor": actor, "action": action, "target": target, "line_id": line_id, "snapshot": snapshot });
+                if let Some(guest) = guest {
+                    entry["guest"] = json!(guest);
+                }
+                entry
+            })
             .collect(),
-    )))
+    ))
+}
+
+async fn mod_log(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me) -> ApiResult {
+    let stream = the_stream(&s.db, &name).await?;
+    moderator(&s, me, &stream).await?;
+    Ok(Json(log_of(&s.db, &stream).await?))
+}
+
+#[derive(Deserialize)]
+struct ChatModeIn {
+    mode: String,
+}
+
+pub(crate) async fn set_chat_mode(db: &PgPool, admins: &[Uuid], stream: &Stream, me: &Account, raw: &str) -> Result<ChatMode, ApiError> {
+    let mode = ChatMode::parse(raw.trim()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "chat mode: everyone, accounts or followers"))?;
+    if !rank_on(db, admins, stream, me.id).await?.moderates() {
+        return Err(no_power());
+    }
+    let changed = sqlx::query("UPDATE streamers SET chat_mode = $2 WHERE id = $1 AND chat_mode <> $2").bind(stream.id).bind(mode.word()).execute(db).await?;
+    if changed.rows_affected() > 0 {
+        log_action(db, stream, me, "chat mode", (None, None), mode.word(), None, None).await?;
+    }
+    Ok(mode)
+}
+
+async fn get_chat_mode(State(s): State<AppState>, Path(name): Path<String>) -> ApiResult {
+    let stream = the_stream(&s.db, &name).await?;
+    Ok(Json(json!({ "mode": crate::chat::chat_mode_of(&s.db, &stream.name).await? })))
+}
+
+async fn put_chat_mode(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me, body: Result<Json<ChatModeIn>, JsonRejection>) -> Result<StatusCode, ApiError> {
+    let Json(body) = body?;
+    let stream = the_stream(&s.db, &name).await?;
+    let (me, _) = moderator(&s, me, &stream).await?;
+    paced(&s, &me).await?;
+    let mode = set_chat_mode(&s.db, &admin_ids(&s), &stream, &me, &body.mode).await?;
+    crate::chat::publish_mode(&mut s.redis.clone(), &stream.name, mode).await?;
+    log::info!("{}: {}'s chat is {} now", me.name, stream.name, mode.word());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -431,7 +687,7 @@ async fn add_stream_janny(State(s): State<AppState>, Path(name): Path<String>, M
         .execute(&s.db)
         .await?;
     if added.rows_affected() > 0 {
-        log_action(&s.db, &stream, &me, "janny", Some(janny.id), &janny.name, None, None).await?;
+        log_action(&s.db, &stream, &me, "janny", (Some(janny.id), None), &janny.name, None, None).await?;
         log::info!("{}: made {} a janny of {}", me.name, janny.name, stream.name);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -443,7 +699,7 @@ async fn remove_stream_janny(State(s): State<AppState>, Path((name, user)): Path
     let janny = account(&s, &user).await?;
     let gone = sqlx::query("DELETE FROM stream_jannies WHERE stream_id = $1 AND user_id = $2").bind(stream.id).bind(janny.id).execute(&s.db).await?;
     if gone.rows_affected() > 0 {
-        log_action(&s.db, &stream, &me, "unjanny", Some(janny.id), &janny.name, None, None).await?;
+        log_action(&s.db, &stream, &me, "unjanny", (Some(janny.id), None), &janny.name, None, None).await?;
         log::info!("{}: {} is no janny of {} any more", me.name, janny.name, stream.name);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -492,9 +748,12 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/streams/{name}/chat/{id}/embed/hide", axum::routing::post(hide_embed))
         .route("/api/streams/{name}/bans", get(list_bans).post(ban))
         .route("/api/streams/{name}/bans/{user}", delete(unban))
+        .route("/api/streams/{name}/bans/guest/{guest}", delete(unban_guest_route))
         .route("/api/streams/{name}/timeouts", axum::routing::post(timeout))
         .route("/api/streams/{name}/timeouts/{user}", delete(lift_timeout))
+        .route("/api/streams/{name}/timeouts/guest/{guest}", delete(lift_guest_timeout_route))
         .route("/api/streams/{name}/mod-log", get(mod_log))
+        .route("/api/streams/{name}/chat-mode", get(get_chat_mode).put(put_chat_mode))
         .route("/api/streams/{name}/jannies", get(list_stream_jannies).post(add_stream_janny))
         .route("/api/streams/{name}/jannies/{user}", delete(remove_stream_janny))
         .route("/api/jannies", get(list_site_jannies).post(add_site_janny))
@@ -504,6 +763,14 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_cleaned_and_capped() {
+        assert_eq!(reason_of("  calm\u{200b} down \n"), "calm down");
+        assert_eq!(reason_of(&"é".repeat(MAX_REASON_CHARS + 50)).chars().count(), MAX_REASON_CHARS);
+        assert_eq!(timeout_note(60, ""), json!({ "seconds": 60 }));
+        assert_eq!(timeout_note(60, "spam"), json!({ "seconds": 60, "reason": "spam" }));
+    }
 
     #[test]
     fn rank_is_the_highest_thing_you_are() {

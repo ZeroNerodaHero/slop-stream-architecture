@@ -20,6 +20,7 @@ mod fault_log;
 mod follows;
 mod group_mod;
 mod groups;
+mod guests;
 mod history;
 mod home;
 mod janny;

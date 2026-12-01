@@ -543,7 +543,7 @@ export function WatchPage() {
     };
     const content = (t: PhoneTab) =>
       t === 'chat' ? (
-        <ChatPanel name={name} lineActions={modActions} embedMod={embedMod} welcome={welcome} className={cn('h-full min-h-0 flex-1', CHAT_MOBILE)} />
+        <ChatPanel name={name} lineActions={modActions} embedMod={embedMod} welcome={welcome} moderates={!!modActions} className={cn('h-full min-h-0 flex-1', CHAT_MOBILE)} />
       ) : t === 'about' ? (
         <>
           <div className="[&>div]:mt-0">{status}</div>
@@ -727,7 +727,7 @@ export function WatchPage() {
             className={cn(!chatTab ? 'contents' : deskTab !== 'chat' && 'invisible h-0 overflow-hidden')}
           >
             <ChatSlot tabbed={chatTab} fluid={theater} resizable>
-              <ChatPanel name={name} lineActions={modActions} embedMod={embedMod} welcome={welcome} className={cn('h-full min-h-0 flex-1', chatSide === 'modal' && 'border-0')} />
+              <ChatPanel name={name} lineActions={modActions} embedMod={embedMod} welcome={welcome} moderates={!!modActions} className={cn('h-full min-h-0 flex-1', chatSide === 'modal' && 'border-0')} />
             </ChatSlot>
           </div>
         )}
