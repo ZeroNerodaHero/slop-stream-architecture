@@ -323,4 +323,4 @@ Red Team's acceptance tests and where they run:
 | F16: reserved names, the lock follows the key | `pair-test.sh` |
 | F17: no shell in the docker socket proxies or any container holding the socket | `ctl-test.sh`, `admin-test.sh` |
 | F18: no `frontend`/`video`/`voice` on a node, `dummy` only on a trusted one with a count and no ports, `relay` only on a trusted one with its media port on `RELAY_BIND_IP` alone, no node port on `0.0.0.0` | `pair-test.sh` published ports, `node-test.sh` relay |
-| nodes take traffic before the hub, the hub takes over when they fail | `fleet-test.sh` |
+| a new node waits behind the hub until promoted, promoted nodes take traffic before the hub, the hub takes over when they fail, an api without pages gets none, older builds are flagged | `fleet-test.sh` |
