@@ -69,6 +69,8 @@ check "node1's key runs only the forced command, not a shell" sh -c "! printf '%
 refuse "node1's key can't forward ports" hub_ssh node1 -i /etc/slop-node/hub_ssh -W 127.0.0.1:22 "slop-fleet@$HUB"
 check "every hub key for nodes is restricted" sh -c "! ${ENGINE[*]} exec hub grep -v '^restrict,command=\"sudo -n /usr/local/sbin/slop-fleet-hub ' /var/lib/slop-fleet/.ssh/authorized_keys | grep -q ."
 check "node1 asks the hub who it is" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx name=node1"
+check "whoami tells the node its priority" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx priority=10"
+check "pair.sh --whoami asks the same" sh -c "${ENGINE[*]} exec node1 /repo/scripts/pair.sh --whoami | grep -qx name=node1"
 check "the node pinned the hub's host key from the token" x node1 grep -q '^slop-fleet-hub ssh-ed25519 ' /etc/slop-node/known_hosts
 ip1="$(x hub awk -F'\t' '$1=="node1"{print $2}' /etc/slop-fleet/registry.tsv)"
 ip2="$(x hub awk -F'\t' '$1=="node2"{print $2}' /etc/slop-fleet/registry.tsv)"
