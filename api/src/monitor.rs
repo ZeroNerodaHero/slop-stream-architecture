@@ -113,6 +113,7 @@ struct App {
     cfg: Arc<Config>,
     targets: Arc<std::sync::RwLock<Arc<Vec<Target>>>>,
     machines: Arc<std::sync::RwLock<HashMap<String, Machine>>>,
+    rolls: Arc<std::sync::RwLock<Value>>,
     store: Arc<Mutex<Store>>,
     metrics: Arc<Mutex<HashMap<String, History>>>,
     faults: Arc<Mutex<crate::fault_log::Log>>,
@@ -1007,6 +1008,99 @@ fn keep_metrics(m: &mut HashMap<String, History>, names: &[String]) {
     }
 }
 
+const ROLLS_EVERY: Duration = Duration::from_secs(30);
+const ROLLS_BUSY_EVERY: Duration = Duration::from_secs(5);
+
+fn rolls_url(targets_url: &str) -> Option<String> {
+    let mut u = url::Url::parse(targets_url).ok()?;
+    u.set_path("/rolls");
+    u.set_query(None);
+    Some(u.into())
+}
+
+fn roll_for(rolls: &Value, machine: &str) -> Option<Value> {
+    let r = rolls.get("active")?.as_array()?.iter().filter(|r| r.get("machine").and_then(Value::as_str) == Some(machine)).max_by_key(|r| r.get("updated").and_then(Value::as_i64).unwrap_or(0))?;
+    let since = r.get("updated").and_then(Value::as_i64).and_then(|t| DateTime::<Utc>::from_timestamp(t, 0));
+    Some(json!({
+        "service": r.get("service").and_then(Value::as_str)?,
+        "k": r.get("k").and_then(Value::as_u64).unwrap_or(0),
+        "n": r.get("n").and_then(Value::as_u64).unwrap_or(0),
+        "phase": r.get("phase").and_then(Value::as_str).unwrap_or(""),
+        "instance": r.get("instance").and_then(Value::as_u64),
+        "since": since,
+    }))
+}
+
+fn roll_events(rolls: &Value, seen: Option<i64>) -> (Vec<(String, DateTime<Utc>, String)>, Option<i64>) {
+    let list = rolls.get("recent").and_then(Value::as_array).cloned().unwrap_or_default();
+    let newest = list.iter().filter_map(|e| e.get("at").and_then(Value::as_i64)).max().or(seen);
+    let Some(seen) = seen else { return (vec![], newest) };
+    let mut out: Vec<(String, DateTime<Utc>, String)> = list
+        .iter()
+        .filter_map(|e| {
+            let at = e.get("at").and_then(Value::as_i64).filter(|at| *at > seen)?;
+            let machine = e.get("machine").and_then(Value::as_str)?.to_owned();
+            let service = e.get("service").and_then(Value::as_str)?;
+            let text = format!(
+                "roll {service} {}/{} {} (instance {}){}",
+                e.get("k").and_then(Value::as_u64).unwrap_or(0),
+                e.get("n").and_then(Value::as_u64).unwrap_or(0),
+                e.get("phase").and_then(Value::as_str).unwrap_or(""),
+                e.get("i").and_then(Value::as_u64).unwrap_or(1),
+                e.get("build").and_then(Value::as_str).map(|b| format!(" {b}")).unwrap_or_default()
+            );
+            Some((machine, DateTime::<Utc>::from_timestamp(at, 0)?, text))
+        })
+        .collect();
+    out.sort_by_key(|(_, at, _)| *at);
+    (out, newest)
+}
+
+fn target_of_machine(cfg: &Config, targets: &[Target], machine: &str) -> Option<String> {
+    if machine == crate::fleet::HUB_MACHINE {
+        return cfg.targets.first().filter(|t| !t.fleet).map(|t| t.name.clone());
+    }
+    targets.iter().find(|t| t.fleet && t.name == machine).map(|t| t.name.clone())
+}
+
+async fn rolls_loop(app: App) {
+    let (Some(url), Some(token)) = (app.cfg.targets_url.as_deref().and_then(rolls_url), app.cfg.targets_token.clone()) else { return };
+    let mut seen: Option<i64> = None;
+    let mut failing = false;
+    loop {
+        let got = fetch_fleet(&app.fleet_http, &url, &token).await.and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()));
+        let wait = match got {
+            Ok(v) => {
+                failing = false;
+                let (events, newest) = roll_events(&v, seen);
+                seen = newest;
+                if !events.is_empty() {
+                    let targets = app.targets();
+                    let mut store = app.store.lock().await;
+                    for (machine, at, text) in events {
+                        let Some(name) = target_of_machine(&app.cfg, &targets, &machine) else { continue };
+                        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name) {
+                            push_event(t, at, "roll", text);
+                        }
+                    }
+                }
+                let busy = v.get("active").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+                *app.rolls.write().unwrap_or_else(|e| e.into_inner()) = v;
+                if busy { ROLLS_BUSY_EVERY } else { ROLLS_EVERY }
+            }
+            Err(e) => {
+                if !failing {
+                    log::info!("{url}: {e}. the machine cards show no roll progress until it answers");
+                }
+                failing = true;
+                *app.rolls.write().unwrap_or_else(|e| e.into_inner()) = Value::Null;
+                ROLLS_EVERY
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
 async fn fleet_loop(app: App, mut tracker: FleetTracker) {
     let (Some(url), Some(token)) = (app.cfg.targets_url.clone(), app.cfg.targets_token.clone()) else { return };
     let mut failing = false;
@@ -1380,7 +1474,7 @@ fn with_poll(s: &Sample, poll: Option<ApiHealth>) -> Sample {
     let mut s = s.clone();
     if let Some(poll) = poll {
         let who = if poll.path == AGENT_PATH { "agent" } else { "api" };
-        let i = s.containers.iter().position(|c| c.name == who).or_else(|| s.containers.iter().position(|c| c.service.as_deref() == Some(who)));
+        let i = s.containers.iter().position(|c| c.first_of(who)).or_else(|| s.containers.iter().position(|c| c.name == who)).or_else(|| s.containers.iter().position(|c| c.service.as_deref() == Some(who)));
         if let Some(c) = i.map(|i| &mut s.containers[i]) {
             c.api = Some(poll);
         }
@@ -1483,13 +1577,19 @@ async fn machines(State(app): State<App>) -> Json<Value> {
     let targets = app.targets();
     let meta = app.machines.read().unwrap_or_else(|e| e.into_inner()).clone();
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
+    let rolls = app.rolls.read().unwrap_or_else(|e| e.into_inner()).clone();
     let store = app.store.lock().await;
     let m = app.metrics.lock().await;
     let out: Vec<Value> = targets
         .iter()
         .map(|t| {
             let is_hub = !t.fleet && hub.as_deref() == Some(t.name.as_str());
-            machine_view(t, is_hub, meta.get(&t.name), app.cfg.hub_ip.as_deref(), store.targets.iter().find(|s| s.name == t.name), m.get(&t.name))
+            let mut v = machine_view(t, is_hub, meta.get(&t.name), app.cfg.hub_ip.as_deref(), store.targets.iter().find(|s| s.name == t.name), m.get(&t.name));
+            let machine = if is_hub { Some(crate::fleet::HUB_MACHINE) } else if t.fleet { Some(t.name.as_str()) } else { None };
+            if let Some(r) = machine.and_then(|name| roll_for(&rolls, name)) {
+                v["roll"] = r;
+            }
+            v
         })
         .collect();
     Json(json!({ "now": Utc::now(), "machines": out }))
@@ -1852,6 +1952,7 @@ pub async fn run() -> anyhow::Result<()> {
         cfg: cfg.clone(),
         targets: Arc::new(std::sync::RwLock::new(Arc::new(targets))),
         machines: Arc::new(std::sync::RwLock::new(tracker.machines())),
+        rolls: Arc::default(),
         store: Arc::new(Mutex::new(store)),
         metrics: Arc::new(Mutex::new(metrics)),
         faults: Arc::new(Mutex::new(faults)),
@@ -1866,6 +1967,7 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(errors_loop(app.clone()));
     tokio::spawn(metrics_loop(app.clone()));
     tokio::spawn(fleet_loop(app.clone(), tracker));
+    tokio::spawn(rolls_loop(app.clone()));
 
     let router = router(app.clone());
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
@@ -2338,6 +2440,50 @@ mod tests {
     }
 
     #[test]
+    fn the_poll_lands_on_the_first_api_instance_by_its_labels() {
+        let poll = ApiHealth { from: "monitor".into(), path: POLL_PATH.into(), every_secs: 15, runs: vec![] };
+        let api = |name: &str, i: u8| Container { name: name.into(), service: Some(if i == 1 { "api".into() } else { format!("api-{i}") }), role: Some("api".into()), instance: Some(i), ..Default::default() };
+        let s = Sample { containers: vec![api("api-pc1-2", 2), api("api-pc1-3", 3), api("api-pc1", 1)], ..Default::default() };
+        let out = with_poll(&s, Some(poll.clone()));
+        assert!(out.containers[2].api.is_some() && out.containers[0].api.is_none() && out.containers[1].api.is_none());
+        let old = Sample { containers: vec![Container { name: "api".into(), ..Default::default() }], ..Default::default() };
+        assert!(with_poll(&old, Some(poll)).containers[0].api.is_some(), "a container from before the labels still gets it by name");
+    }
+
+    #[test]
+    fn roll_progress_comes_from_fleets_rolls_next_to_its_targets() {
+        assert_eq!(rolls_url("http://10.66.0.1:4400/stats-targets").as_deref(), Some("http://10.66.0.1:4400/rolls"));
+        assert_eq!(rolls_url("http://fleet:4400/stats-targets?x=1").as_deref(), Some("http://fleet:4400/rolls"));
+        assert_eq!(rolls_url("not a url"), None);
+        let rolls = json!({
+            "active": [
+                { "machine": "pc1", "service": "chat", "k": 1, "n": 2, "phase": "done", "instance": 1, "updated": 1_000 },
+                { "machine": "pc1", "service": "api", "k": 2, "n": 3, "phase": "restarting", "instance": 2, "updated": 1_010 },
+                { "machine": "hub", "service": "home", "k": 1, "n": 1, "phase": "restarting", "instance": 1, "updated": 990 }
+            ],
+            "recent": [
+                { "at": 1_010, "machine": "pc1", "service": "api", "i": 2, "k": 2, "n": 3, "phase": "restarting", "build": "a3f8c53" },
+                { "at": 1_000, "machine": "pc1", "service": "chat", "i": 1, "k": 1, "n": 2, "phase": "done" }
+            ]
+        });
+        let r = roll_for(&rolls, "pc1").unwrap();
+        assert_eq!((r["service"].as_str(), r["k"].as_u64(), r["n"].as_u64(), r["phase"].as_str()), (Some("api"), Some(2), Some(3), Some("restarting")), "the newest active roll of that machine");
+        assert_eq!(r["since"], json!(DateTime::<Utc>::from_timestamp(1_010, 0)));
+        assert_eq!(roll_for(&rolls, "hub").unwrap()["service"], "home");
+        assert!(roll_for(&rolls, "pc2").is_none() && roll_for(&Value::Null, "pc1").is_none());
+        let (first, seen) = roll_events(&rolls, None);
+        assert!(first.is_empty() && seen == Some(1_010), "the first read only learns where the ring is");
+        let (again, seen) = roll_events(&rolls, seen);
+        assert!(again.is_empty() && seen == Some(1_010), "nothing is told twice");
+        let mut more = rolls.clone();
+        more["recent"].as_array_mut().unwrap().insert(0, json!({ "at": 1_020, "machine": "pc1", "service": "api", "i": 2, "k": 2, "n": 3, "phase": "done", "build": "9d01e22" }));
+        let (new, seen) = roll_events(&more, seen);
+        assert_eq!(seen, Some(1_020));
+        assert_eq!(new.len(), 1);
+        assert_eq!((new[0].0.as_str(), new[0].2.as_str()), ("pc1", "roll api 2/3 done (instance 2) 9d01e22"));
+    }
+
+    #[test]
     fn a_new_build_is_an_event() {
         let mut t = TargetState::default();
         apply(&mut t, ok(10, "aaa"), at(0), 3);
@@ -2390,6 +2536,7 @@ mod tests {
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
             machines: Arc::default(),
+            rolls: Arc::default(),
             store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
             metrics: Arc::default(),
             faults: Arc::default(),

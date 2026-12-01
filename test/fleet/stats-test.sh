@@ -87,7 +87,7 @@ chmod +x "$T/bin/ffmpeg"
 "$T/bin/ffmpeg" >/dev/null & PIDS+=("$!")
 sleep 1
 
-export SLOP_NODE_DIR="$T/node" SLOP_STATS_NO_SUDO=1 FAKE_LOG="$T/docker.log" SLOP_FLEET_PORT=4400
+export SLOP_NODE_DIR="$T/node" SLOP_STATS_NO_SUDO=1 FAKE_LOG="$T/docker.log" SLOP_FLEET_PORT=4400 SLOP_ROLL_FILE="$T/roll.json"
 export SLOP_STATS_PUBLIC_URL="http://127.0.0.1:4401/health" SLOP_STATS_TIMEOUT=2
 export PATH="$T/bin:$PATH"
 stats() { "$ROOT/scripts/slop-stats" --once; }
@@ -114,6 +114,26 @@ lacks "no password from logs" "$out" "hunter2SECRET"
 lacks "the ops token is never shown" "$out" "opstoken-SECRET"
 lacks "info lines are not errors" "$out" "all good"
 if grep -qvxE 'ps|stats|inspect|logs' "$T/docker.log"; then bad "docker is only read (ran: $(sort -u "$T/docker.log" | tr '\n' ' '))"; else ok "docker is only read: ps, stats, inspect, logs"; fi
+
+lacks "no roll file, no roll line" "$out" "roll:"
+
+echo "== a roll in progress, from .roll.json"
+printf '{"machine":"node9","service":"api","k":2,"n":3,"phase":"restarting","instance":2,"since":%s}\n' "$(( $(date +%s) - 14 ))" > "$T/roll.json"
+out="$(stats)"
+has "the roll shows under the containers" "$out" "  roll: api 2/3 restarting (instance 2) · 1"
+has "after the container rows" "$(printf '%s\n' "$out" | sed -n '/^  container /,/^recent log errors/p')" "roll: api 2/3"
+printf '{"machine":"node9","service":"chat","k":1,"n":2,"phase":"rolled-back","instance":1,"since":%s,"error":"no healthy answer, token=abcdefSECRETTOKEN123"}\n' "$(date +%s)" > "$T/roll.json"
+out="$(stats)"
+has "a rollback shows" "$out" "roll: chat 1/2 rolled-back (instance 1) · "
+has "with why" "$(printf '%s\n' "$out" | grep 'roll: chat')" "s · no healthy answer, token=***"
+lacks "with secrets masked" "$out" "abcdefSECRETTOKEN123"
+printf '{"machine":"node9","service":"api","k":3,"n":3,"phase":"done","instance":3,"since":%s}\n' "$(( $(date +%s) - 3600 ))" > "$T/roll.json"
+lacks "a roll that finished an hour ago is gone" "$(stats)" "roll:"
+printf '{"machine":"node9","service":"api","k":3,"n":3,"phase":"done","instance":3,"since":%s}\n' "$(( $(date +%s) - 30 ))" > "$T/roll.json"
+has "one that just finished stays a while" "$(stats)" "roll: api 3/3 done (instance 3)"
+printf 'not json' > "$T/roll.json"
+lacks "a broken file is no line, not a crash" "$(stats)" "roll:"
+rm -f "$T/roll.json"
 
 echo "== the hub is down"
 kill "$HUB"; wait "$HUB" 2>/dev/null || true

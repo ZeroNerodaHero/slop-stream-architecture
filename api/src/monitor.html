@@ -1344,6 +1344,8 @@
     name.setAttribute('aria-label', `show only ${m.name}`);
     top.append(name, el('span', `pill ${status}`, status));
     card.append(top);
+    const roll = m.roll && typeof m.roll === 'object' && m.roll.service ? m.roll : null;
+    if (roll) card.append(el('div', 'msub', `${roll.service} ${roll.k}/${roll.n} ${roll.phase}${roll.since ? ` · ${human(secsSince(roll.since, now))}` : ''}`));
     const seen = m.seen || null;
     const seenWord = seen ? agoWord(agoSecs(now, seen)) : m.last_ok ? agoWord(agoSecs(now, m.last_ok)) : 'never';
     if (status === 'down') card.append(el('div', 'fdown', `down · last seen ${seenWord}${m.reason ? ` · ${m.reason}` : ''}`));
