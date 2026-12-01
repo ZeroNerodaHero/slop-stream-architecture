@@ -23,6 +23,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const SYNC_EVERY: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const CADDY_TIMEOUT: Duration = Duration::from_secs(5);
+const SERVERS: &str = "/config/apps/http/servers";
 pub(crate) const DOWN_AFTER: u32 = 3;
 pub(crate) const UP_AFTER: u32 = 2;
 const MAX_BODY: usize = 16 * 1024;
@@ -734,7 +735,7 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
                 }
             }
             for (k, child) in map {
-                walk(child, format!("{path}/{k}"), want, ips, out);
+                walk(child, format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")), want, ips, out);
             }
         }
         Value::Array(items) => {
@@ -757,25 +758,42 @@ async fn sync_caddy(app: &App) {
         let f = app.fleet.lock().await;
         f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref())
     };
-    let servers = match crate::unix_http::request(sock, "GET", "/config/apps/http/servers", None, CADDY_TIMEOUT).await {
-        Ok((200, body)) => serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
-        Ok((code, _)) => return log::warn!("caddy admin answered {code}"),
+    let (servers, etag) = match crate::unix_http::request_with(sock, "GET", SERVERS, None, &[], CADDY_TIMEOUT).await {
+        Ok((200, headers, body)) => (serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null), headers.into_iter().find(|(k, _)| k == "etag").map(|(_, v)| v)),
+        Ok((code, _, _)) => return log::warn!("caddy admin answered {code}"),
         Err(e) => return log::warn!("caddy admin: {e}"),
     };
     let ips: Vec<String> = reg.iter().map(|n| n.ip.clone()).collect();
-    for (path, value) in plan_caddy(&servers, &want, &ips) {
-        let body = serde_json::to_vec(&value).unwrap_or_default();
-        let full = format!("/config/apps/http/servers{path}");
-        let method = if path.ends_with("/health_checks") || path.ends_with("/load_balancing") { "PUT" } else { "PATCH" };
-        match crate::unix_http::request(sock, method, &full, Some(&body), CADDY_TIMEOUT).await {
-            Ok((200, _)) => log::info!("caddy {full} = {value}"),
-            Ok((409, _)) if method == "PUT" => {
-                let _ = crate::unix_http::request(sock, "PATCH", &full, Some(&body), CADDY_TIMEOUT).await;
+    let plan = plan_caddy(&servers, &want, &ips);
+    let Some(next) = apply_plan(&servers, &plan) else { return };
+    let body = serde_json::to_vec(&next).unwrap_or_default();
+    let if_match: Vec<(&str, &str)> = etag.as_deref().map(|e| ("If-Match", e)).into_iter().collect();
+    match crate::unix_http::request_with(sock, "PATCH", SERVERS, Some(&body), &if_match, CADDY_TIMEOUT).await {
+        Ok((200, _, _)) => {
+            for (path, value) in &plan {
+                log::info!("caddy {SERVERS}{path} = {value}");
             }
-            Ok((code, b)) => log::warn!("caddy {method} {full}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
-            Err(e) => log::warn!("caddy {method} {full}: {e}"),
         }
+        Ok((412, _, _)) => {
+            log::info!("caddy's config changed while fleet planned its push, planning again");
+            app.kick.notify_one();
+        }
+        Ok((code, _, b)) => log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
+        Err(e) => log::warn!("caddy PATCH {SERVERS}: {e}"),
     }
+}
+
+pub(crate) fn apply_plan(servers: &Value, plan: &[(String, Value)]) -> Option<Value> {
+    if plan.is_empty() {
+        return None;
+    }
+    let mut next = servers.clone();
+    for (path, value) in plan {
+        let (parent, key) = path.rsplit_once('/')?;
+        let key = key.replace("~1", "/").replace("~0", "~");
+        next.pointer_mut(parent)?.as_object_mut()?.insert(key, value.clone());
+    }
+    Some(next)
 }
 
 async fn sync_loop(app: App) {
@@ -1221,6 +1239,43 @@ mod tests {
     fn registry_priority_defaults_to_behind_the_hub() {
         let r = parse_registry("a\t10.66.0.2\tK=\tyes\t1\nb\t10.66.0.3\tK=\tyes\t1\tno\t3\nc\t10.66.0.4\tK=\tyes\t1\tno\t100\nd\t10.66.0.5\tK=\tyes\t1\tno\tx\ne\t10.66.0.6\tK=\tyes\t1\tno\t150\n");
         assert_eq!(r.iter().map(|n| n.priority).collect::<Vec<_>>(), [NODE_PRIORITY, 3, NODE_PRIORITY, NODE_PRIORITY, 150]);
+    }
+
+    #[test]
+    fn every_change_goes_to_caddy_as_one_servers_object() {
+        let servers = json!({ "srv0": { "routes": [
+            { "handle": [ { "handler": "reverse_proxy", "stream_close_delay": 3_600_000_000_000u64, "upstreams": [ { "dial": "api:4000" } ] } ] },
+            { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "home:4100" } ] } ] }
+        ] }, "a/b~c": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "chat:4100" } ] } ] } ] } });
+        let mut want = BTreeMap::new();
+        want.insert("api", vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]);
+        want.insert("chat", vec!["10.66.0.2:4100".to_owned(), HUB_UPSTREAM.to_owned()]);
+        let plan = plan_caddy(&servers, &want, &["10.66.0.2".to_owned()]);
+        assert!(plan.iter().any(|(p, _)| p.starts_with("/a~1b~0c/")), "{plan:?}");
+        let next = apply_plan(&servers, &plan).unwrap();
+        let api = &next["srv0"]["routes"][0]["handle"][0];
+        assert_eq!(api["upstreams"], json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
+        assert_eq!(api["load_balancing"]["try_duration"], 2_000_000_000u64);
+        assert_eq!(api["stream_close_delay"], 3_600_000_000_000u64, "what fleet doesn't own is kept as it was");
+        assert_eq!(next["srv0"]["routes"][1], servers["srv0"]["routes"][1]);
+        assert_eq!(next["a/b~c"]["routes"][0]["handle"][0]["upstreams"][0]["dial"], "10.66.0.2:4100");
+        assert!(plan_caddy(&next, &want, &["10.66.0.2".to_owned()]).is_empty(), "the next round changes nothing");
+        assert!(apply_plan(&servers, &[]).is_none(), "nothing to change is no reload");
+    }
+
+    #[test]
+    fn every_proxy_in_the_caddyfile_keeps_its_sockets_across_a_reload() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let text = std::fs::read_to_string(root.join("frontend/Caddyfile")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut seen = 0;
+        for (i, l) in lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with("reverse_proxy ")) {
+            seen += 1;
+            assert!(l.trim_end().ends_with('{'), "line {}: {l}", i + 1);
+            let body: Vec<&&str> = lines[i + 1..].iter().take_while(|b| b.trim() != "}").collect();
+            assert!(body.iter().any(|b| b.trim() == "stream_close_delay 1h"), "line {}: {l} closes every websocket on each fleet push", i + 1);
+        }
+        assert!(seen >= 10, "{seen}");
     }
 
     #[test]

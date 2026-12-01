@@ -22,17 +22,15 @@ fn dechunk(mut body: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-pub(crate) fn parse(buf: &[u8]) -> Result<(u16, Vec<u8>), String> {
+pub(crate) fn parse_full(buf: &[u8]) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
     let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no http answer")?;
     let head = std::str::from_utf8(&buf[..split]).map_err(|_| "bad header")?;
     let mut lines = head.split("\r\n");
     let status: u16 = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).ok_or("bad status line")?;
-    let chunked = lines.any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
+    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned())).collect();
+    let chunked = headers.iter().any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
     let raw = &buf[split + 4..];
-    Ok((status, if chunked { dechunk(raw)? } else { raw.to_vec() }))
+    Ok((status, headers, if chunked { dechunk(raw)? } else { raw.to_vec() }))
 }
 
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -83,9 +81,16 @@ pub(crate) async fn hijack(addr: &str, path: &str, body: &[u8], timeout: Duratio
 }
 
 pub(crate) async fn request(socket: &str, method: &str, path: &str, body: Option<&[u8]>, timeout: Duration) -> Result<(u16, Vec<u8>), String> {
+    request_with(socket, method, path, body, &[], timeout).await.map(|(status, _, body)| (status, body))
+}
+
+pub(crate) async fn request_with(socket: &str, method: &str, path: &str, body: Option<&[u8]>, extra: &[(&str, &str)], timeout: Duration) -> Result<(u16, Vec<(String, String)>, Vec<u8>), String> {
     let talk = async {
         let mut s = connect(socket).await?;
         let mut req = format!("{method} {path} HTTP/1.0\r\nHost: localhost\r\n");
+        for (k, v) in extra {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
         if let Some(b) = body {
             req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
         }
@@ -99,7 +104,7 @@ pub(crate) async fn request(socket: &str, method: &str, path: &str, body: Option
         Ok::<_, String>(buf)
     };
     let buf = tokio::time::timeout(timeout, talk).await.map_err(|_| format!("no answer from {socket} in {}s", timeout.as_secs()))??;
-    parse(&buf)
+    parse_full(&buf)
 }
 
 #[cfg(test)]
@@ -108,8 +113,11 @@ mod tests {
 
     #[test]
     fn plain_and_chunked() {
+        let parse = |b: &[u8]| parse_full(b).map(|(status, _, body)| (status, body));
         assert_eq!(parse(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}").unwrap(), (200, b"{}".to_vec()));
         assert_eq!(parse(b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n").unwrap(), (404, b"abc".to_vec()));
         assert!(parse(b"garbage").is_err());
+        let (_, h, _) = parse_full(b"HTTP/1.1 200 OK\r\nEtag: \"/config/apps/http/servers 1a2b\"\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+        assert!(h.contains(&("etag".to_owned(), "\"/config/apps/http/servers 1a2b\"".to_owned())));
     }
 }

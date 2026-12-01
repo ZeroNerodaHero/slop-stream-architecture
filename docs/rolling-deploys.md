@@ -342,10 +342,11 @@ each step builds, passes its tests and changes nothing visible until the next on
    - `fleet-test.sh`: the restart and the lost state (A0 above). `node-test.sh`: the file is written, 0600, mounted read-only, gone after `--stop-all`, back after `--start`.
    - on the hub after the merge: `docker compose up -d fleet` makes `stream_fleet-state`. `docker compose logs fleet | grep -E "can't write|doesn't parse"` must be empty, and `/routes` must say `"saving": true`. to see the old cause for yourself: `docker run --rm -v stream_fleet-data:/v alpine stat -c '%u %a' /v` prints `10001 755`.
 1. **caddy keeps sockets across reloads.**
-   - pin `caddy:2-alpine` to one minor (`caddy:2.10-alpine`, or whatever `docker compose exec frontend caddy version` shows on the hub, if newer) in `docker-compose.yml`, `monitor/docker-compose.yml` and `test/fleet/fleet-test.sh`.
+   - caddy stays on `caddy:2-alpine`, not pinned to a minor (billy's call: the hub already runs a current 2.x, which has `stream_close_delay` (2.7), `least_conn` and the transport's `dial_timeout`). the unit test and `fleet-test.sh` are what catch a caddy that lacks them.
    - add `stream_close_delay 1h` to every `reverse_proxy` in `frontend/Caddyfile`.
-   - `sync_caddy` sends one `PATCH` of the whole `servers` object.
-   - verify: `fleet-test.sh` gains a websocket echo upstream (a small python one, `test/fleet/ws_echo.py`) behind `/ws`, and asserts that a socket stays open across 3 fleet pushes. a run with the delay removed must fail that check, to prove the test sees the bug. `caddy list-modules | grep selection_policies` in the test logs the policies the pinned image has.
+   - `sync_caddy` sends one `PATCH` of the whole `servers` object. it sends the `Etag` from its `GET` back as `If-Match`, so a config that changed in between (a deploy's `caddy reload`) answers 412 and fleet plans again on the fresh config instead of writing an old one back. what fleet doesn't own on a handler (`stream_close_delay`, headers) is kept as it was, because only the planned fields are changed in the object fleet read.
+   - unit tests: every `reverse_proxy` in `frontend/Caddyfile` is a block with `stream_close_delay 1h`; a plan applied to the servers object changes only the planned fields, keeps the delay, escapes `/` and `~` in names, and the next round's plan is empty.
+   - verify: `fleet-test.sh` runs a websocket echo upstream (`test/fleet/ws_echo.py`, the client is `test/fleet/ws_hold.py`) behind two routes, `/ws` with the delay and `/ws-nodelay` without, opens one socket on each, makes fleet push 4 times, and asserts the first is still open and the second was closed. the second is the run "with the delay removed", in the same run, so the test proves it sees the bug every time. `caddy list-modules | grep selection_policies` in the test logs the policies the image has.
 2. **in-process drain.**
    - `Drain` in `socket.rs`, `wait_for_signal` with `DRAIN_GRACE`.
    - api health gets `draining`. chat, events and home get a readiness `/health`.
@@ -427,7 +428,7 @@ each step builds, passes its tests and changes nothing visible until the next on
   - postgres and redis containers, on the host network like the test's caddy.
   - `weed mini` for s3.
   - a stub `PAGES_DIR` with an `index.html`.
-  - a real caddy (the pinned image) with a Caddyfile cut from `frontend/Caddyfile`: the `/api/*`, `/rt` and `handle_errors` blocks, with `stream_close_delay`.
+  - a real caddy (`caddy:2-alpine`) with a Caddyfile cut from `frontend/Caddyfile`: the `/api/*`, `/rt` and `handle_errors` blocks, with `stream_close_delay`.
   - a real `api fleet` with a registry of one trusted node `pc1` at `127.0.0.1`, priority 10.
 - **3 api instances and 2 chat instances** as host processes of the real binary on 4000, 4012, 4013 (api) and 4100, 4022 (chat), with `RATE_LIMITS` loosened for the load and `DRAIN_GRACE=2`.
   - the "hub" is one more api on 127.0.0.5:4000, so caddy's `api:4000` is a real api.
@@ -467,7 +468,7 @@ after the PR merges and CI has pushed images for the merge commit. the hub first
 **on the hub** (ssh in, `cd` to the repo):
 
 1. `git pull` and look at `.env`: `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` must be there, or there is no fleet and no roll.
-2. `docker compose exec frontend caddy version`: the pinned image must be at least that version. if the hub runs a newer one, bump the pin before deploying.
+2. `docker compose exec frontend caddy version`: it must be 2.8 or newer (`stream_close_delay`, `least_conn`, `dial_timeout`). the image is `caddy:2-alpine`, so a `docker compose pull frontend` brings the newest 2.x.
 3. `./scripts/deploy.sh --pull`. this is the last all-at-once swap on the hub, because the roll is in the new `deploy.sh`.
    - it moves caddy (the Caddyfile changed: one recreate, every socket drops once, browsers come back), pages, fleet, then api, chat, events, home.
    - watch for `healthy: HTTP 200`.

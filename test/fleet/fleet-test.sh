@@ -73,14 +73,40 @@ S2="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 printf '%s' "$S1" > "$D/fleet/nodes/pc1/secret"
 printf '%s' "$S2" > "$D/fleet/nodes/pc2/secret"
 printf 'tok1' > "$D/fleet/nodes/pc1/ops_token"
-printf '{\n\tauto_https off\n}\n:%s {\n\thandle /api/* {\n\t\treverse_proxy api:4000\n\t}\n\thandle /whip/* {\n\t\treverse_proxy relay:8889\n\t}\n}\n' "$CADDY_PORT" > "$D/Caddyfile"
+cat > "$D/Caddyfile" <<CADDY
+{
+	auto_https off
+}
+:$CADDY_PORT {
+	handle /api/* {
+		reverse_proxy api:4000 {
+			stream_close_delay 1h
+		}
+	}
+	handle /whip/* {
+		reverse_proxy relay:8889 {
+			stream_close_delay 1h
+		}
+	}
+	handle /ws {
+		reverse_proxy video:17880 {
+			stream_close_delay 1h
+		}
+	}
+	handle /ws-nodelay {
+		reverse_proxy video:17880
+	}
+}
+CADDY
 
 python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 127.0.0.1 node-api 4000,4300,8889,9300 &
 NODE_PID=$!
 PIDS+=("$NODE_PID")
 python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
 PIDS+=($!)
-"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host relay:127.0.0.5 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
+python3 "$ROOT/test/fleet/ws_echo.py" 17880 &
+PIDS+=($!)
+"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 --add-host relay:127.0.0.5 --add-host video:127.0.0.1 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
 for _ in $(seq 1 20); do sudo test -S "$D/caddy/admin.sock" && break; sleep 0.5; done
 start_fleet
@@ -142,6 +168,21 @@ lands "so the hub takes the traffic" hub-api
 awk -F'\t' -v OFS='\t' '$1 == "pc1" { $7 = 1 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
 wait_order "priority 1 puts it back in front" "127.0.0.1:4000 api:4000 first"
 lands "and the node answers" node-api
+echo "== websockets stay open across fleet pushes (A1)"
+"${ENGINE[@]}" exec slop-fleet-caddy caddy list-modules 2>/dev/null | grep selection_policies | sed 's/^/  caddy has /' || true
+rm -f "$D/ws-go"
+python3 "$ROOT/test/fleet/ws_hold.py" "$CADDY_PORT" "$D/ws-go" /ws /ws-nodelay > "$D/ws-out" 2>&1 &
+WS=$!
+for _ in $(seq 1 20); do [ -s "$D/ws-out" ] && break; sleep 0.25; done
+is "a socket with stream_close_delay and one without are open through caddy" "$(head -n1 "$D/ws-out")" "alive alive"
+for p in 150 1 150 1; do
+  awk -F'\t' -v OFS='\t' -v p="$p" '$1 == "pc1" { $7 = p } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
+  if [ "$p" = 1 ]; then wait_order "push: priority $p" "127.0.0.1:4000 api:4000 first"; else wait_order "push: priority $p" "api:4000 127.0.0.1:4000 first"; fi
+done
+touch "$D/ws-go"
+wait "$WS" || true
+is "after 4 pushes the socket with the delay is still open, and the one without was closed (so the test sees the bug)" "$(tail -n1 "$D/ws-out")" "alive closed"
+
 echo "== only a node whose api has its pages gets traffic"
 touch "$D/down-nopages"
 wait_order "an api that says pages false is taken out" "api:4000 first"
