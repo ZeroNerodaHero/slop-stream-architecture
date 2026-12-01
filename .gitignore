@@ -12,3 +12,4 @@ frontend/dist/
 
 desktop/src-tauri/gen/
 frontend/inochi/pkg/
+__pycache__/
