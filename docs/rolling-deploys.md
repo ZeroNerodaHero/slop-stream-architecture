@@ -1,6 +1,6 @@
 # rolling deploys and replicas
 
-planned, not built. phase 1 of `feat/rolling-deploys`: the design, a hard audit of the code for single-instance assumptions, the build order, the tests and the commands to run after it merges. every claim here was read from the code on `main` at `a76b2be`; paths are from the repo root.
+build order steps 0 to 5 are built on `feat/rolling-deploys` (fleet state that survives a restart, caddy's `stream_close_delay` and one-push sync, the in-process drain, replicas and tiers, rolls, the Caddyfile fallback); steps 6 to 12 are still the plan. the container suites (`test/fleet/*.sh`) for those steps were written without docker and still need a run on linux. the audit below was read from the code on `main` at `a76b2be`; where a step changed what it describes, the step's "as built" notes say so. paths are from the repo root.
 
 ## what billy asked for
 
