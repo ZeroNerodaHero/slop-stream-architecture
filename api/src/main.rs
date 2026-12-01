@@ -17,6 +17,8 @@ mod dms;
 mod emotes;
 mod events;
 mod fault_log;
+mod fleet;
+mod fleet_sign;
 mod follows;
 mod group_mod;
 mod groups;
@@ -49,6 +51,7 @@ mod test_streamers;
 mod timings;
 mod turnstile;
 mod unfurl;
+mod unix_http;
 mod voice;
 mod wiki;
 
@@ -930,6 +933,11 @@ async fn main() {
 
     if env::args().nth(1).as_deref() == Some("agent") {
         agent::run().await.expect("agent");
+        return;
+    }
+
+    if env::args().nth(1).as_deref() == Some("fleet") {
+        fleet::run().await.expect("fleet");
         return;
     }
 

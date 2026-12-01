@@ -8,7 +8,7 @@ partly built. this is v2 of the fleet spec (2026-11-30), with the stats, securit
 | --- | --- |
 | 1. `scripts/pair.sh` and `slop-fleet-hub` (`scripts/fleet/hub.sh`) | built, PR (a) |
 | 2. node manager (`scripts/node.sh`, `fleet/node.yml`, `fleet/hub.yml`) | built, PR (b) |
-| 3. routing and health | a plan, PR (c) |
+| 3. routing and health (`api fleet`, `api/src/fleet.rs`) | built, PR (c) |
 | 4. read replicas | a plan, PR (d) |
 | 5, 6. fleet, node-ctl, stats | a plan, PR (e) |
 
@@ -94,13 +94,21 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 
 ## 3. routing and health (PR c)
 
-- Nodes register their running services with fleet (`POST /node/register`, signed with the node secret). fleet refuses services the node may not run (e.g. `api` on an untrusted node, a second primary).
-- fleet health checks hit the app's own `/health` (which checks its database and redis), not a TCP port, every 2 s. Down after 3 failures in a row, up after 2 passes.
-- fleet pushes upstreams to Caddy through Caddy's admin API on `localhost:2019` on the hub. The upstream blocks carry Caddy's own active (`health_uri /health`) and passive (`fail_duration 30s`) checks, so routing keeps working while fleet is down. Caddy keeps the last config fleet pushed (`--resume`).
-- Graceful drain: on deregister fleet removes the upstream first, then the node waits ~30 s before stopping.
-- chat and events: more than one instance only once fanout is confirmed to go through redis pub/sub with no in-process state. Until then fleet allows one chat and one events instance; clients already reconnect with backoff and jitter.
-- Video room pinning: `room:<id>:relay` in redis with a 30 s TTL that the relay's heartbeat refreshes. New rooms go to the relay with the most spare upload (`measured upload - forwarded bitrate`), not the lowest CPU. When a relay drops, its rooms end, viewers see "reconnecting" and the publisher re-publishes to a new relay.
-- The video SFU stays on the hub by default. Home relays would either hand out the home IP in ICE (viewers learn where Billy lives) or hairpin media through the hub (an extra hop plus GCP egress). Home relays are opt-in, per node, with that warning in the menu.
+`fleet` is a new subcommand of the api image (`api fleet`, `api/src/fleet.rs`), started on the hub from `fleet/hub.yml`. It listens on `10.66.0.1:4400` only and reads `/etc/slop-fleet` read-only (the registry and each node's secret). Only `slop-fleet-hub` writes there.
+
+- **Signed requests.** Nodes call `POST /node/register {"services": [...]}`, `POST /node/deregister`, `POST /node/off` and `POST /node/relay`. Every call carries `x-fleet-node`, `x-fleet-ts`, `x-fleet-nonce` and `x-fleet-sig = hex(HMAC-SHA256(node secret, method \n path \n ts \n nonce \n sha256(body)))` (`api/src/fleet_sign.rs`; `scripts/fleet/node.py` signs the same way). Older than 30 s, a nonce seen in the last 60 s, a wrong signature, or a source address that isn't that node's WireGuard address: refused.
+- **What a node may claim.** `api`, `chat`, `events`, `home` need a trusted node; `agent` any node. Anything else is refused.
+- **Health.** Every 2 s fleet asks each registered service's own health route (`/api/health` for api, `/health` for the rest) on the node's WireGuard address, and the node's agent (`:4300/health` with that node's ops token). Down after 3 failures in a row, up after 2 passes.
+- **Routing.** fleet talks to the hub's Caddy over its admin API on a unix socket (`CADDY_ADMIN=unix//run/caddy-admin/admin.sock`, a volume only `frontend` and `fleet` mount; nothing on the network can reach it). Every 5 s, and right after any change, it reads Caddy's config, finds each `reverse_proxy` whose first upstream is a hub service (`api:4000`, `chat:4100`, `events:4100`, `home:4100`), and sets its upstreams to that hub service plus every healthy node running it. It also sets Caddy's own active (`health_uri`, every 5 s) and passive (`fail_duration 30s`, 3 fails) checks there, so Caddy keeps routing around a dead node while fleet is down. The hub's own service always stays first, so routing never depends on a node.
+- **No `--resume`.** Caddy keeps what fleet pushed while it runs. When Caddy restarts or `deploy.sh` reloads the Caddyfile, Caddy goes back to hub-only upstreams, and fleet puts the nodes back within 5 s. Resuming a saved config instead would let an old config override a deploy.
+- **Graceful drain.** `node.sh` deregisters first (fleet drops the node from Caddy right away), waits 30 s for requests in flight, then stops the containers. `node.sh --stop-all` sends `/node/off`, which makes the node `offline-expected` instead of `unreachable`.
+- **chat and events.** fleet only routes them to nodes with `FLEET_SCALE_REALTIME=1`. Their fanout looks like it goes through redis, but that hasn't been proven with two instances, so it's off until someone tests it.
+- **Video room pins.** `POST /pin {"room": ...}` (needs the hub's `OPS_TOKEN`) keeps `fleet:room:<id>:relay` in redis for 30 s and picks the relay node with the most spare upload (`upload_bps - forwarded_bps` from its signed `/node/relay` reports), not the lowest CPU. Nothing calls it yet: the video SFU stays on the hub by default. Home relays would either hand out the home IP in ICE (viewers learn where Billy lives) or hairpin media through the hub (an extra hop plus GCP egress). Turning them on is a separate, opt-in change.
+- `GET /routes` (hub `OPS_TOKEN`) shows every node, its state, its checks and the upstreams fleet wants.
+
+On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `deploy.sh` and every `docker compose` keep `fleet` and the Caddy socket. `deploy.sh` keeps lines it doesn't own.
+
+`test/fleet/fleet-test.sh` runs `api fleet` against a real Caddy (a container on the host network) and a fake node, and checks the signing rules, the 3-down/2-up checks, that traffic really lands on the node, and that deregister and off drop it at once: `cargo build -p api && ENGINE="sudo podman" ./test/fleet/fleet-test.sh`.
 
 ## 4. read replicas (PR d)
 
@@ -183,7 +191,7 @@ fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in 
 | --- | --- |
 | tunnel up, service hung | its `/health` fails, fleet and Caddy drop it after 3 checks |
 | home node loses power mid-write | nothing lost: writes only go to the primary on the hub |
-| VM reboots | `wg-quick@wg0` comes back, nodes reconnect (keepalive 25 s), Caddy resumes its last config, fleet reloads its state |
+| VM reboots | `wg-quick@wg0` comes back before docker, nodes reconnect (keepalive 25 s), Caddy starts hub-only, fleet reloads its state from `fleet-data` and puts healthy nodes back within seconds |
 | fleet crashes | routing keeps working on Caddy's own health checks; no new registrations until it's back |
 | replica far behind or rebuilding | leaves the read pool past 2 s lag; api reads the primary |
 | replica node gone for 6 h | fleet drops its slot so WAL can't fill the VM disk |
@@ -199,7 +207,7 @@ fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in 
 | --- | --- | --- |
 | (a) | `pair.sh`, `slop-fleet-hub`, WireGuard, `docs/fleet.md`, README quick start, local hub+node test | main |
 | (b) | `node.sh` menu, `fleet/node.yml` and `fleet/hub.yml`, secrets allowlist, primary lock | (a) |
-| (c) | fleet core: signed registration, health with hysteresis, Caddy admin push, room pins | (b) |
+| (c) | `api fleet`: signed registration, health with hysteresis, Caddy admin push, room pins | (b) |
 | (d) | read replicas: replicator role, slots, replica pool, read-your-writes, breaker | (c) |
 | (e) | fleet UI and admin login, node-ctl, socket proxies, audit log, stats targets, monitor changes, agent fix | (d) |
 

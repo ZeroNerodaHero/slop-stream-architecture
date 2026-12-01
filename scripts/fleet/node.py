@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
+import hmac
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NODE_DIR = os.environ.get("SLOP_NODE_DIR", "/etc/slop-node")
@@ -23,6 +27,8 @@ TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica"}
 PRIMARY = {"database", "redis", "s3"}
 WITH_SECRETS = {"api", "chat", "events", "home", "agent"}
 DRAIN_SECS = 30
+ROUTED = {"api", "chat", "events", "home", "agent"}
+FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
 
 
 def read_env(path):
@@ -94,6 +100,41 @@ class Node:
         finally:
             os.unlink(path)
 
+    def fleet(self, path, body):
+        try:
+            with open(os.path.join(NODE_DIR, "node_secret")) as f:
+                secret = f.read().strip().encode()
+        except FileNotFoundError:
+            return False, "no node secret"
+        raw = json.dumps(body, separators=(",", ":")).encode()
+        ts = str(int(time.time()))
+        nonce = os.urandom(16).hex()
+        digest = hashlib.sha256(raw).hexdigest()
+        sig = hmac.new(secret, f"POST\n{path}\n{ts}\n{nonce}\n{digest}".encode(), hashlib.sha256).hexdigest()
+        url = f"http://{self.pair['HUB_IP']}:{FLEET_PORT}{path}"
+        if self.dry:
+            print(f"[dry-run] POST {url} {raw.decode()}")
+            return True, "dry run"
+        req = urllib.request.Request(url, data=raw, method="POST", headers={
+            "content-type": "application/json",
+            "x-fleet-node": self.name,
+            "x-fleet-ts": ts,
+            "x-fleet-nonce": nonce,
+            "x-fleet-sig": sig,
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return True, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return False, f"{e.code} {e.read().decode()[:200]}"
+        except (urllib.error.URLError, OSError) as e:
+            return False, str(e)
+
+    def register(self, services):
+        ok, why = self.fleet("/node/register", {"services": sorted(set(services) & ROUTED)})
+        if not ok:
+            print(f"fleet didn't take the registration ({why}). the services run, but the hub won't send them traffic until it does")
+
     def defined(self):
         r = self.compose(sorted(ALWAYS), "config", "--services", capture=True)
         return set(r.stdout.split()) if r.returncode == 0 else set()
@@ -137,6 +178,7 @@ class Node:
         r = self.compose(wanted, "up", "-d", "--no-deps", *wanted)
         if r.returncode != 0:
             sys.exit("docker compose up failed")
+        self.register(wanted)
         for s in gone:
             if s in PRIMARY:
                 self.pair_sh("--primary", "release", s)
@@ -145,14 +187,24 @@ class Node:
             write_private(os.path.join(NODE_DIR, "node.env"), "".join(f"{k}={v}\n" for k, v in self.state.items()))
         print(f"running: {', '.join(wanted)}")
 
-    def stop(self, services):
+    def stop(self, services, off=False):
         if not services:
             return
-        print(f"stopping {', '.join(services)} (up to {DRAIN_SECS}s for requests in flight)")
+        routed = sorted(set(services) & ROUTED - {"agent"})
+        if off:
+            ok, _ = self.fleet("/node/off", {})
+        elif routed:
+            ok, _ = self.fleet("/node/deregister", {"services": routed})
+        else:
+            ok = False
+        if ok and routed and not self.dry:
+            print(f"draining {', '.join(routed)}: the hub stopped sending new requests, waiting {DRAIN_SECS}s")
+            time.sleep(DRAIN_SECS)
+        print(f"stopping {', '.join(services)}")
         self.compose(services, "stop", "-t", str(DRAIN_SECS), *services)
 
     def stop_all(self):
-        self.stop(self.chosen())
+        self.stop(self.chosen(), off=True)
         for s in self.chosen():
             if s in PRIMARY:
                 self.pair_sh("--primary", "release", s)
