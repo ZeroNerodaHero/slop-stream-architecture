@@ -176,7 +176,7 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
-          className={cn(INPUT, 'h-9 pl-10 pr-3 text-sm max-md:h-11 max-md:pl-12')}
+          className={cn(INPUT, 'h-9 pl-10 pr-3 text-sm max-md:pl-12')}
         />
       </div>
       {shown && (

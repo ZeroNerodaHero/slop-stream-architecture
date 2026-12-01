@@ -17,6 +17,7 @@ import { plainEmotes } from '@/infra/emotes';
 import { Button } from '@/shared-components/Button';
 import { stamp, when } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
+import { FIELD_BOX } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -404,7 +405,10 @@ export function SearchField({ search, input, id, label, leading, onKeyDown, clas
           e.preventDefault();
           input.current?.focus();
         }}
-        className="flex min-h-[1.875rem] cursor-text flex-wrap items-center gap-1 rounded-control border border-primaryStroke bg-background px-1 py-0.5 focus-within:border-primaryBlue"
+        className={cn(
+          'flex min-h-[1.875rem] cursor-text flex-wrap items-center gap-1 rounded-control border border-primaryStroke bg-background px-1 py-0.5 focus-within:border-primaryBlue',
+          FIELD_BOX
+        )}
       >
         {leading}
         {search.chips.map((chip, i) => (
@@ -441,7 +445,7 @@ export function SearchField({ search, input, id, label, leading, onKeyDown, clas
           }}
           placeholder={search.chips.length > 0 ? undefined : 'search'}
           className={cn(
-            'h-6 min-w-[4rem] flex-1 bg-transparent px-1 text-base leading-snug text-textPrimary outline-none placeholder:text-textTertiary',
+            'h-6 min-w-[4rem] flex-1 bg-transparent px-1 text-base leading-snug text-textPrimary outline-none placeholder:text-textTertiary max-md:text-[length:max(1rem,16px)]',
             inputClassName
           )}
         />
