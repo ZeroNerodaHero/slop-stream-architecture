@@ -582,6 +582,7 @@ interface ChatRowProps {
   lineMenu?: (line: ChatLine) => LineMenuItem[];
   lineSide?: (line: ChatLine) => ReactNode;
   hidesEmbed: boolean;
+  deletes: boolean;
   bare?: boolean;
   firstInList?: boolean;
 }
@@ -642,6 +643,7 @@ const ChatRow = memo(function ChatRow({
   lineMenu,
   lineSide,
   hidesEmbed,
+  deletes,
   bare,
   firstInList
 }: ChatRowProps) {
@@ -703,7 +705,8 @@ const ChatRow = memo(function ChatRow({
             onReply={replies ? () => room.setReply(line) : undefined}
             extra={lineActions?.(line)}
             text={line.text}
-            menu={lineMenu?.(line)}
+            onDelete={deletes ? () => room.deleteOwn(line) : undefined}
+            menu={deletes ? lineMenu?.(line).filter((item) => item.key !== 'delete') : lineMenu?.(line)}
           />
         )
       }
@@ -806,6 +809,7 @@ function rowNode(lines: readonly ChatLine[], i: number, ctx: RowCtx): ReactNode 
       lineMenu={ctx.lineMenu}
       lineSide={ctx.lineSide}
       hidesEmbed={!!ctx.me && !!line.embed && (mine || !!ctx.embedMod?.(line))}
+      deletes={!!ctx.me && mine}
       bare={ctx.bare}
       firstInList={ctx.bare ? !ctx.hasHeader && i === 0 : undefined}
     />

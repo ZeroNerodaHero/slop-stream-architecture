@@ -9,6 +9,7 @@ export interface MenuItem {
   label: string;
   onPick: () => void;
   danger?: boolean;
+  confirm?: string;
   divider?: boolean;
   icon?: ReactNode;
   id?: string;
@@ -40,6 +41,7 @@ export function MenuButton({
   menuAttrs?: DataAttrs;
 }) {
   const [open, setOpen] = useState(false);
+  const [armed, setArmed] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLUListElement | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -102,6 +104,7 @@ export function MenuButton({
           {...buttonAttrs}
           onClick={() => {
             setHost(button.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
+            setArmed(null);
             setOpen((was) => !was);
           }}
           className={className}
@@ -136,6 +139,7 @@ export function MenuButton({
                   type="button"
                   id={item.id}
                   data-pick={item.key}
+                  data-armed={armed === item.key || undefined}
                   className={cn(
                     'flex w-full items-center gap-2 text-left focus-visible:outline-none max-md:min-h-11',
                     boxed
@@ -144,12 +148,16 @@ export function MenuButton({
                     item.danger ? 'text-decrease' : 'text-textPrimary'
                   )}
                   onClick={() => {
+                    if (item.confirm && armed !== item.key) {
+                      setArmed(item.key);
+                      return;
+                    }
                     setOpen(false);
                     item.onPick();
                   }}
                 >
                   {item.icon}
-                  {item.label}
+                  {armed === item.key && item.confirm ? item.confirm : item.label}
                 </button>
               </li>
             ))}

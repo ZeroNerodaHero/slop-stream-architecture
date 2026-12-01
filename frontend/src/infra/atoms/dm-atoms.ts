@@ -386,6 +386,70 @@ export function hideDmEmbed(peer: string, line: DmLine) {
   });
 }
 
+function goneFrom(lines: DmLine[], id: number): DmLine[] {
+  return lines.filter((l) => l.id !== id).map((l) => (l.reply?.id === id && !l.reply.gone ? { ...l, reply: { id, gone: true } } : l));
+}
+
+function unreadHolds(name: string, id: number): boolean {
+  const dm = find(name);
+  if (!dm || dm.unread === 0) return false;
+  const theirs = (store.get(dmThreadsAtom)[name]?.lines ?? []).filter((l) => l.from === name);
+  if (theirs.some((l) => l.id === id)) return theirs.slice(-dm.unread).some((l) => l.id === id);
+  return dm.last?.id === id && dm.last.from === name;
+}
+
+function dropDmLine(name: string, id: number) {
+  const thread = store.get(dmThreadsAtom)[name];
+  const lines = thread ? goneFrom(thread.lines, id) : [];
+  if (thread) setThread(name, () => ({ ...thread, lines }));
+  const results = store.get(dmResultsAtom);
+  if (results?.name === name) store.set(dmResultsAtom, { ...results, lines: goneFrom(results.lines, id) });
+  const dm = find(name);
+  if (dm?.last?.id === id) {
+    const last = lines.at(-1);
+    store.set(
+      dmsAtom,
+      store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last } : d))
+    );
+    if (!last) void loadDms();
+  }
+}
+
+export async function deleteDm(name: string, line: DmLine): Promise<void> {
+  const thread = store.get(dmThreadsAtom)[name];
+  const results = store.get(dmResultsAtom);
+  const last = find(name)?.last;
+  dropDmLine(name, line.id);
+  try {
+    await api.deleteDm(name, line.id);
+  } catch (err) {
+    if (thread && store.get(dmThreadsAtom)[name]) {
+      const now = store.get(dmThreadsAtom)[name]!;
+      const was = new Map(thread.lines.map((l) => [l.id, l]));
+      const back = [...now.lines.filter((l) => l.id !== line.id).map((l) => was.get(l.id) ?? l), line].sort((x, y) => x.id - y.id);
+      setThread(name, () => ({ ...now, lines: back }));
+    }
+    if (results && store.get(dmResultsAtom)?.name === name) store.set(dmResultsAtom, results);
+    if (last?.id === line.id)
+      store.set(
+        dmsAtom,
+        store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last } : d))
+      );
+    showDmNotice(`could not delete it: ${messageOf(err)}`);
+  }
+}
+
+function unsaidOn(frame: { id: number; from: string; to: string }) {
+  const me = store.get(meAtom);
+  if (!me || (frame.from !== me && frame.to !== me)) return;
+  const peer = frame.from === me ? frame.to : frame.from;
+  if (frame.from === peer && unreadHolds(peer, frame.id)) {
+    const dm = find(peer);
+    if (dm) setUnread(peer, dm.unread - 1);
+  }
+  dropDmLine(peer, frame.id);
+}
+
 export function showDmNotice(text: string) {
   store.set(dmNoticeAtom, wordsOf(text));
   if (noticeTimer) clearTimeout(noticeTimer);
@@ -455,6 +519,7 @@ onEvents((event) => {
   if (event.type === 'dm') arrived(event);
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
+  else if (event.type === 'dm_delete') unsaidOn(event);
   else if (event.type === 'dm_read') readElsewhere(event);
   else if (event.type === 'link') {
     if (event.phase !== 'open') return;
