@@ -367,9 +367,16 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
+node_relay_mode() {
+  local env
+  env="$(as_root cat "$NODE_DIR/node.env" 2>/dev/null || true)"
+  kv RELAY_MODE "$env"
+}
+
 node_fw_rules() {
-  local ip="$1" hub_ip="$2" input drop legacy
+  local ip="$1" hub_ip="$2" relay_mode="${4:-}" input drop legacy leak
   input="INPUT -i %i ! -s $hub_ip -j DROP"
+  leak="DOCKER-USER -p udp -m udp --sport 8189 ! -o %i -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
   legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
   case "$3" in
@@ -378,33 +385,37 @@ node_fw_rules() {
       printf 'iptables -w -N DOCKER-USER 2>/dev/null || true\n'
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
       printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
+      if [ "$relay_mode" = hub ]; then printf 'iptables -w -I %s\n' "$leak"; fi
       ;;
     down)
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
       printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
       ;;
   esac
 }
 
 node_fw_hooks() {
-  node_fw_rules "$1" "$2" up | sed 's/^/PostUp = /'
-  node_fw_rules "$1" "$2" down | sed 's/^/PostDown = /'
+  node_fw_rules "$1" "$2" up "${3:-}" | sed 's/^/PostUp = /'
+  node_fw_rules "$1" "$2" down "${3:-}" | sed 's/^/PostDown = /'
 }
 
 install_node_fw() {
-  local ip="$1" hub_ip="$2" tmp
+  local ip="$1" hub_ip="$2" tmp relay_mode
   [ "$OS" = linux ] || return 0
+  relay_mode="$(node_relay_mode)"
   tmp="$(mktemp)"
   {
     printf '#!/bin/sh\n'
     printf 'PATH="$PATH:/usr/sbin:/sbin"\n'
     printf 'case "${1:-up}" in\n'
     printf '  up)\n'
-    node_fw_rules "$ip" "$hub_ip" up | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" up "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  down)\n'
-    node_fw_rules "$ip" "$hub_ip" down | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    node_fw_rules "$ip" "$hub_ip" down "$relay_mode" | sed "s/%i/$WG_IFACE/g; s/^/    /"
     printf '    ;;\n'
     printf '  *) echo "usage: $0 up|down" >&2; exit 2 ;;\n'
     printf 'esac\n'
@@ -750,7 +761,7 @@ do_firewall() {
   in_fleet_net "$ip" && in_fleet_net "$hub_ip" || die "bad NODE_IP or HUB_IP in $NODE_DIR/pair.env"
   conf="$(wg_conf_path)"
   as_root test -f "$conf" || die "$conf is missing"
-  hooks="$(node_fw_hooks "$ip" "$hub_ip")"
+  hooks="$(node_fw_hooks "$ip" "$hub_ip" "$(node_relay_mode)")"
   tmp="$(mktemp)"
   chmod 600 "$tmp"
   as_root cat "$conf" | HOOKS="$hooks" awk '
@@ -770,6 +781,7 @@ do_firewall() {
   done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
   host_firewalls "$hub_ip"
   note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
+  if [ "$(node_relay_mode)" = hub ]; then note "relay via the hub: udp from port 8189 leaves only through $WG_IFACE, so streamers never see this network's address"; fi
   [ -d /etc/systemd/system ] && note "it comes back after a reboot and every docker restart ($FW_UNIT)"
   return 0
 }

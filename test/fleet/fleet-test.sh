@@ -93,6 +93,11 @@ print(sign.call($PORT, '/node/register', 'pc2', '$S2', {'services': ['api']}, so
 is "a good registration passes, and replaying it is refused" "$(sign /node/register pc1 "$S1" '{"services":["api"]}' replay)" "200 401"
 is "/routes needs the hub token" "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/routes")" 401
 is "/routes works with it" "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes")" 200
+relay_holder() { curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; print(json.load(sys.stdin)["relay_forward"])'; }
+is "/routes says no node holds the relay forward" "$(relay_holder)" None
+printf 'pc1\n' | sudo tee "$D/fleet/relay-forward" >/dev/null
+is "and names the node once slop-fleet-hub relay-forward wrote it" "$(relay_holder)" pc1
+sudo rm -f "$D/fleet/relay-forward"
 
 echo "== routing"
 wait_for "after 2 passing checks caddy sends api traffic to pc1" "127.0.0.1:4000 api:4000"

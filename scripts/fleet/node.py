@@ -38,11 +38,13 @@ ROUTED = {"api", "chat", "events", "home", "relay", "agent"}
 FLEET_PORT = int(os.environ.get("SLOP_FLEET_PORT", "4400"))
 DOCKER = os.environ.get("SLOP_DOCKER", "docker")
 RELAY_VARS = ("RELAY_PUBLIC_IP", "RELAY_BIND_IP")
+RELAY_MODES = ("hub", "direct")
+RELAY_UDP = 8189
 IP_CHECK_URL = os.environ.get("SLOP_IP_CHECK_URL", "https://api.ipify.org")
 IP_CHECK_EVERY = 300
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CRON_CHECK_IP = "/etc/cron.d/slop-node-check-ip"
-DUMMY_VARS = ("DUMMY_STREAMS", "DUMMY_TEXT", "DUMMY_RESOLUTION", "DUMMY_GROUP")
+DUMMY_VARS = ("DUMMY_STREAMS", "DUMMY_TEXT", "DUMMY_RESOLUTION", "DUMMY_GROUP", "DUMMY_FPS")
 DUMMY_MAX = 20
 
 
@@ -133,6 +135,9 @@ def dummy_problem(key, value):
     elif key == "DUMMY_GROUP":
         if not re.match(r"^[a-z0-9]{0,12}$", v.lower()):
             return f"--dummy-group takes up to 12 letters and digits, got '{value}'"
+    elif key == "DUMMY_FPS":
+        if v and (not v.isdigit() or not 5 <= int(v) <= 30):
+            return f"--dummy-fps takes 5 to 30, got '{value}'"
     return None
 
 
@@ -197,7 +202,8 @@ class Node:
     def dummy_line(self):
         res = self.state.get("DUMMY_RESOLUTION") or "240p"
         text = self.state.get("DUMMY_TEXT") or "(no text)"
-        return f"dummy: {self.dummy_streams()} stream(s) dummy-{self.dummy_group()}-*  {res}  {text}"
+        fps = f"  {self.state['DUMMY_FPS']} fps" if self.state.get("DUMMY_FPS") else ""
+        return f"dummy: {self.dummy_streams()} stream(s) dummy-{self.dummy_group()}-*  {res}  {text}{fps}"
 
     def image(self):
         return f"{self.images}stream-api:{self.tag}"
@@ -225,8 +231,10 @@ class Node:
                 env["NODE_OPS_TOKEN"] = f.read().strip()
         except FileNotFoundError:
             pass
+        relay = self.relay_env() if "relay" in services else {}
         for key in RELAY_VARS:
-            env[key] = self.state.get(key) if "relay" in services and self.state.get(key) else self.pair["NODE_IP"]
+            env[key] = relay.get(key) or self.pair["NODE_IP"]
+        env["RELAY_INTERFACE_IPS"] = relay.get("RELAY_INTERFACE_IPS", "true")
         for s in services:
             env.update(read_env(os.path.join(NODE_DIR, "secrets", f"{s}.env")))
         if "dummy" in services:
@@ -235,6 +243,7 @@ class Node:
             env["NODE_DUMMY_TEXT"] = self.state.get("DUMMY_TEXT", "")
             env["NODE_DUMMY_RESOLUTION"] = self.state.get("DUMMY_RESOLUTION", "")
             env["NODE_DUMMY_GROUP"] = self.dummy_group()
+            env["NODE_DUMMY_FPS"] = self.state.get("DUMMY_FPS", "")
         if "database-replica" in services:
             env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL.format(env.get("POSTGRES_PASSWORD", ""))
         return "".join(f"{k}={v}\n" for k, v in env.items())
@@ -310,13 +319,9 @@ class Node:
         if svc in TRUSTED_ONLY and not self.trusted:
             return "trusted nodes only"
         if svc == "relay":
-            missing = [k for k in RELAY_VARS if not self.state.get(k)]
-            if missing:
-                return "set --relay-public-ip and --relay-bind-ip first"
-            for k in RELAY_VARS:
-                why = relay_ip_problem(k, self.state[k], self.pair.get("NODE_IP", ""))
-                if why:
-                    return why
+            why = self.relay_problem()
+            if why:
+                return why
         if svc == "dummy" and self.dummy_streams() < 1:
             return "set --dummy-streams first"
         if svc == "database-replica" and not self.replica:
@@ -324,6 +329,85 @@ class Node:
         if svc in PRIMARY and not allow_primary:
             return "needs --allow-primary"
         return None
+
+    def relay_mode(self):
+        mode = self.state.get("RELAY_MODE", "")
+        if mode in RELAY_MODES:
+            return mode
+        return "direct" if all(self.state.get(k) for k in RELAY_VARS) else "hub"
+
+    def relay_hub_ip(self):
+        return ipv4(self.state.get("RELAY_HUB_IP", "")) or ipv4(self.pair.get("HUB_ENDPOINT", ""))
+
+    def relay_problem(self):
+        node_ip = self.pair.get("NODE_IP", "")
+        if self.relay_mode() == "hub":
+            ip = self.relay_hub_ip()
+            if not ip:
+                return "via the hub needs the hub's public ipv4, and HUB_ENDPOINT isn't one: --relay-via-hub <ip>"
+            return relay_ip_problem("the hub's public ip", ip, node_ip)
+        if not all(self.state.get(k) for k in RELAY_VARS):
+            return "direct needs --relay-public-ip and --relay-bind-ip (a router port forward), or --relay-via-hub"
+        for k in RELAY_VARS:
+            why = relay_ip_problem(k, self.state[k], node_ip)
+            if why:
+                return why
+        return None
+
+    def relay_env(self):
+        if self.relay_mode() == "hub":
+            return {"RELAY_PUBLIC_IP": self.relay_hub_ip() or "", "RELAY_BIND_IP": self.pair["NODE_IP"], "RELAY_INTERFACE_IPS": "false"}
+        return {"RELAY_PUBLIC_IP": self.state.get("RELAY_PUBLIC_IP", ""), "RELAY_BIND_IP": self.state.get("RELAY_BIND_IP", ""), "RELAY_INTERFACE_IPS": "true"}
+
+    def relay_line(self):
+        if self.relay_mode() == "hub":
+            ip = self.relay_hub_ip() or "?"
+            return (f"relay: via the hub. streamers send to {ip}:{RELAY_UDP}/udp, the hub forwards it over the tunnel, no router port forward. "
+                    f"on the hub: sudo slop-fleet-hub relay-forward {self.name}")
+        return (f"relay: direct. streamers send to {self.state.get('RELAY_PUBLIC_IP') or '?'}:{RELAY_UDP}/udp, "
+                f"the router forwards it to {self.state.get('RELAY_BIND_IP') or '?'}")
+
+    def leak_rule(self):
+        return ["DOCKER-USER", "-p", "udp", "-m", "udp", "--sport", str(RELAY_UDP), "!", "-o", IFACE, "-j", "DROP"]
+
+    def sync_relay_firewall(self):
+        if platform.system() != "Linux" or os.geteuid() != 0 or not shutil.which("iptables"):
+            return
+        want = self.state.get("RELAY_MODE") == "hub"
+        try:
+            have = subprocess.run(["iptables", "-w", "-C", *self.leak_rule()], capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            have = not want
+        if want != have and not self.pair_sh("--firewall"):
+            print("couldn't rewrite the tunnel firewall. run: sudo ./scripts/pair.sh --firewall")
+
+    def set_relay_mode(self, mode, hub_ip=None):
+        if mode not in RELAY_MODES:
+            sys.exit(f"relay mode is hub or direct, got '{mode}'")
+        if hub_ip is not None:
+            why = relay_ip_problem("--relay-via-hub", hub_ip, self.pair["NODE_IP"])
+            if why:
+                sys.exit(why)
+            self.state["RELAY_HUB_IP"] = ipv4(hub_ip)
+        self.state["RELAY_MODE"] = mode
+        why = self.relay_problem()
+        if why:
+            sys.exit(why)
+        self.save_state()
+        self.sync_relay_firewall()
+        print(self.relay_line())
+        if "relay" in self.chosen():
+            print("r on relay (or --start) applies it")
+
+    def toggle_relay_mode(self):
+        if self.relay_mode() == "hub":
+            if not all(self.state.get(k) for k in RELAY_VARS):
+                sys.exit("direct needs a router port forward: ./scripts/slop-node --relay-public-ip auto --relay-bind-ip <lan ip>. staying via the hub")
+            self.set_relay_mode("direct")
+        else:
+            self.set_relay_mode("hub")
+        if "relay" in self.chosen():
+            self.restart("relay")
 
     def pair_sh(self, *args, capture=False, env=None):
         cmd = [os.path.join(ROOT, "scripts", "pair.sh"), *args]
@@ -368,6 +452,11 @@ class Node:
                     sys.exit(f"could not fetch what {s} needs from the hub")
         if "dummy" in wanted and not self.dry and not read_env(os.path.join(NODE_DIR, "secrets", "api.env")).get("DUMMY_PASSWORD", "").strip():
             sys.exit("can't run dummy here: the hub handed api no DUMMY_PASSWORD. set it in the hub's .env, then --refresh-secrets")
+        if "relay" in wanted and self.state.get("RELAY_MODE") != self.relay_mode():
+            self.state["RELAY_MODE"] = self.relay_mode()
+            self.save_state()
+        if "relay" in wanted:
+            self.sync_relay_firewall()
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
@@ -381,7 +470,7 @@ class Node:
                 self.pair_sh("--primary", "release", s)
         self.state["NODE_SERVICES"] = ",".join(wanted)
         self.save_state()
-        self.cron_check_ip("relay" in wanted)
+        self.cron_check_ip("relay" in wanted and self.relay_mode() == "direct")
         print(f"running: {', '.join(wanted)}")
 
     def follow_hub_tag(self):
@@ -455,7 +544,7 @@ class Node:
 
     def ask_dummy(self):
         values = {}
-        for key, label in (("DUMMY_STREAMS", "streams"), ("DUMMY_TEXT", "text (- clears)"), ("DUMMY_RESOLUTION", "resolution (240p 360p 480p 720p 1080p or WxH)"), ("DUMMY_GROUP", "name group (dummy-<group>-mango)")):
+        for key, label in (("DUMMY_STREAMS", "streams"), ("DUMMY_TEXT", "text (- clears)"), ("DUMMY_RESOLUTION", "resolution (240p 360p 480p 720p 1080p or WxH)"), ("DUMMY_GROUP", "name group (dummy-<group>-mango)"), ("DUMMY_FPS", "frame rate, 5 to 30 (- goes back to 10 at 720p and up, 15 below)")):
             cur = self.dummy_group() if key == "DUMMY_GROUP" else self.state.get(key, "")
             try:
                 got = input(f"{label} [{cur}]: ").strip()
@@ -530,7 +619,7 @@ class Node:
         return ip or None
 
     def relay_ip_alert(self, fresh=False):
-        if "relay" not in self.chosen():
+        if "relay" not in self.chosen() or self.relay_mode() == "hub":
             return None
         want = self.state.get("RELAY_PUBLIC_IP", "")
         seen = self.public_ip(fresh)
@@ -545,6 +634,9 @@ class Node:
         alert = self.relay_ip_alert(fresh=True)
         if "relay" not in self.chosen():
             print("relay doesn't run here, nothing to check")
+            return 0
+        if self.relay_mode() == "hub":
+            print("relay goes through the hub, so this network's public ip doesn't matter")
             return 0
         if alert:
             print(alert, file=sys.stderr)
@@ -605,6 +697,8 @@ class Node:
         alert = self.relay_ip_alert()
         if alert:
             lines += [alert, ""]
+        if "relay" in self.chosen():
+            lines += [self.relay_line(), ""]
         hub = self.hub_view()
         lines += hub_lines(self, hub, self.reachability() if "error" not in hub else None)
         lines.append("")
@@ -775,6 +869,8 @@ def hub_lines(node, hub, reach=None):
         stale = node.stale_images(hub_tag)
         if stale:
             out.append(f"older images than the hub ({hub_tag}): {', '.join(stale)}. ./scripts/slop-node --tag auto, then r on each")
+    if "relay" in node.chosen() and node.relay_mode() == "hub" and hub.get("relay_forward") != "yes":
+        out.append(f"relay: the hub doesn't forward udp {RELAY_UDP} here yet, so streamers can't send to the relay. on the hub: sudo slop-fleet-hub relay-forward {node.name}")
     return out
 
 
@@ -861,6 +957,8 @@ def manager(node, allow_primary):
             alert = node.relay_ip_alert()
             if alert:
                 head.append((alert, curses.A_BOLD))
+            if "relay" in node.chosen() or node.state.get("RELAY_MODE"):
+                head.append((node.relay_line(), 0))
             if "dummy" in node.chosen() or node.state.get("DUMMY_STREAMS"):
                 head.append((node.dummy_line(), 0))
             scr.erase()
@@ -885,7 +983,7 @@ def manager(node, allow_primary):
                 scr.addnstr(y, 0, f"{mark} {r['svc']:<18} {r['container']:<36} {state_text}", w - 1, attr)
                 y += 1
             scr.addnstr(h - 2, 0, state["msg"], w - 1)
-            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  h: hub  q: quit", w - 1)
+            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  m: relay via hub/direct  h: hub  v: local stats  q: quit", w - 1)
             k = scr.getch()
             if k == -1:
                 continue
@@ -902,6 +1000,14 @@ def manager(node, allow_primary):
                 state["msg"] = "asked the hub"
             elif k == ord("d"):
                 state["msg"] = outside(scr, node.ask_dummy) or node.dummy_line()
+            elif k == ord("m"):
+                state["msg"] = outside(scr, node.toggle_relay_mode) or node.relay_line()
+            elif k == ord("v"):
+                import stats
+
+                scr.timeout(-1)
+                stats.screen(scr)
+                scr.timeout(2000)
             elif not row:
                 continue
             elif k in (10, 13, curses.KEY_ENTER, ord("l")):
@@ -945,12 +1051,15 @@ def main():
     p.add_argument("--refresh-secrets", action="store_true", help="fetch every picked service's variables again")
     p.add_argument("--images", help="registry prefix, e.g. ghcr.io/zeronerodahero/. saved for next time, auto goes back to the git remote")
     p.add_argument("--tag", help="image tag to run. saved for next time, auto follows the hub's tag (this checkout's when the hub doesn't say)")
-    p.add_argument("--relay-public-ip", help="the public ipv4 streamers reach the relay on (the router's), auto asks the internet. saved for next time")
-    p.add_argument("--relay-bind-ip", help="this machine's lan ipv4 the router forwards udp 8189 to. saved for next time")
+    p.add_argument("--relay-via-hub", nargs="?", const="auto", metavar="HUB_PUBLIC_IP", help="the relay's media goes through the hub (no router port forward, the default). the hub's public ipv4 comes from HUB_ENDPOINT unless given. saved for next time")
+    p.add_argument("--relay-direct", action="store_true", help="the relay's media comes straight in through a router port forward (--relay-public-ip, --relay-bind-ip). saved for next time")
+    p.add_argument("--relay-public-ip", help="direct: the public ipv4 streamers reach the relay on (the router's), auto asks the internet. saved for next time")
+    p.add_argument("--relay-bind-ip", help="direct: this machine's lan ipv4 the router forwards udp 8189 to. saved for next time")
     p.add_argument("--dummy-streams", help=f"how many fake streams the dummy service runs here, 0 to {DUMMY_MAX}. saved for next time")
     p.add_argument("--dummy-text", help="words drawn big on every fake stream and said in its chat, numbered #1.. when there are several. '' clears")
     p.add_argument("--dummy-resolution", help="240p 360p 480p 720p 1080p or WxH, the bitrate follows. '' goes back to 240p")
     p.add_argument("--dummy-group", help="names become dummy-<group>-mango.., so they don't clash with the hub's. default node<last octet of the tunnel ip>")
+    p.add_argument("--dummy-fps", help="frames a second, 5 to 30. '' goes back to the default: 10 at 720p and up, 15 below. fewer frames, less cpu")
     p.add_argument("--check-ip", action="store_true", help="exit 1 and log a warning when the public ip isn't RELAY_PUBLIC_IP, for cron")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
@@ -964,9 +1073,19 @@ def main():
         if why:
             sys.exit(why)
         node.state[key] = ipv4(val)
+        node.state["RELAY_MODE"] = "direct"
         node.save_state()
         print(f"{key}={node.state[key]}. r on relay (or --start) applies it")
-    dummy = {k: v for k, v in zip(DUMMY_VARS, (a.dummy_streams, a.dummy_text, a.dummy_resolution, a.dummy_group)) if v is not None}
+    if a.relay_via_hub is not None and a.relay_direct:
+        sys.exit("pick one: --relay-via-hub or --relay-direct")
+    if a.relay_via_hub is not None:
+        node.set_relay_mode("hub", None if a.relay_via_hub == "auto" else a.relay_via_hub)
+    elif a.relay_direct or a.relay_public_ip is not None or a.relay_bind_ip is not None:
+        if all(node.state.get(k) for k in RELAY_VARS):
+            node.set_relay_mode("direct")
+        elif a.relay_direct:
+            sys.exit("direct needs --relay-public-ip and --relay-bind-ip too")
+    dummy = {k: v for k, v in zip(DUMMY_VARS, (a.dummy_streams, a.dummy_text, a.dummy_resolution, a.dummy_group, a.dummy_fps)) if v is not None}
     if dummy:
         node.set_dummy(dummy)
         print("r on dummy (or --start) applies it" if "dummy" in node.chosen() else "pick dummy with api and chat to run it: --services api,chat,dummy")
@@ -991,7 +1110,7 @@ def main():
         node.apply([s.strip() for s in a.services.split(",") if s.strip()], a.allow_primary, a.refresh_secrets)
     elif a.refresh_secrets or a.start:
         node.apply(node.chosen(), a.allow_primary, a.refresh_secrets)
-    elif a.relay_public_ip is not None or a.relay_bind_ip is not None or dummy:
+    elif a.relay_public_ip is not None or a.relay_bind_ip is not None or a.relay_via_hub is not None or a.relay_direct or dummy:
         pass
     elif a.images is not None or a.tag is not None:
         print(f"images {node.images}stream-<x>:{node.tag}. ./scripts/slop-node r restarts a service on them")

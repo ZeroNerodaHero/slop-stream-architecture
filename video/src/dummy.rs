@@ -28,12 +28,15 @@ const COLORS: [&str; 8] = [
     "0x4f8bff", "0xf85149", "0x3fb950", "0xf2cc60", "0xbc8cff", "0xff9f43", "0x39d2c0", "0xff6bcb",
 ];
 const HEARTBEAT: Duration = Duration::from_secs(15);
-const FPS: u32 = 15;
+const FPS_SMALL: u32 = 15;
+const FPS_BIG: u32 = 10;
+const FPS_MIN: u32 = 5;
+const FPS_MAX: u32 = 30;
+const GIF_SECONDS: u32 = 20;
 const RETRY: Duration = Duration::from_secs(5);
 const REFUSED_RETRY: Duration = Duration::from_secs(60);
 const SECRET_HEADER: &str = "X-Dummy-Password";
 const AVATAR_SIDE: u32 = 256;
-const GIF_FRAMES: u32 = 20 * FPS;
 
 const GIFS_PER_STREAM: usize = 3;
 const CORNERS: [(bool, bool); 4] = [(false, false), (true, true), (true, false), (false, true)];
@@ -61,6 +64,7 @@ struct Config {
     text: Option<String>,
     numbered: bool,
     size: Size,
+    fps: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,12 +78,9 @@ impl Size {
         (v as f64 * self.h as f64 / BASE_HEIGHT as f64).round().max(1.0) as u32
     }
 
-    fn kbps(&self) -> u32 {
-        (BASE_KBPS * ((self.w * self.h) as f64 / BASE_PIXELS).powf(0.88)).round().clamp(100.0, 4000.0) as u32
-    }
-
-    fn threads(&self) -> u32 {
-        if self.h >= 720 { 2 } else { 1 }
+    fn kbps(&self, fps: u32) -> u32 {
+        let per_frame = fps as f64 / FPS_SMALL as f64;
+        (BASE_KBPS * per_frame * ((self.w * self.h) as f64 / BASE_PIXELS).powf(0.88)).round().clamp(100.0, 4000.0) as u32
     }
 }
 
@@ -217,6 +218,7 @@ pub async fn run() -> anyhow::Result<()> {
         prefix = format!("{prefix}{group}-");
     }
     let names = stream_names(count, &prefix, &std::env::var("DUMMY_NAMES").unwrap_or_default());
+    let size = resolution(std::env::var("DUMMY_RESOLUTION").ok().as_deref());
 
     let cfg = Config {
         names,
@@ -231,14 +233,15 @@ pub async fn run() -> anyhow::Result<()> {
         chat_every: chat_every(std::env::var("DUMMY_CHAT_INTERVAL_MS").ok().as_deref()),
         text: clean_text(&std::env::var("DUMMY_TEXT").unwrap_or_default()),
         numbered: count > 1,
-        size: resolution(std::env::var("DUMMY_RESOLUTION").ok().as_deref()),
+        size,
+        fps: frame_rate(std::env::var("DUMMY_FPS").ok().as_deref(), size),
     };
     if cfg.api_url.is_none() {
         log::error!("API_URL is empty. video needs the api's go-live grant for every publish");
         return wait_for_signal().await;
     }
     log::info!("{} dummy stream(s): {}", cfg.names.len(), cfg.names.join(", "));
-    log::info!("picture {}x{} at {}k", cfg.size.w, cfg.size.h, cfg.size.kbps());
+    log::info!("picture {}x{} at {}k, {} fps", cfg.size.w, cfg.size.h, cfg.size.kbps(cfg.fps), cfg.fps);
     if let Some(text) = &cfg.text {
         log::info!("DUMMY_TEXT: {text:?} on the backdrop and in chat");
     }
@@ -344,6 +347,21 @@ fn resolution(raw: Option<&str>) -> Size {
         (426, 240)
     });
     Size { w: w & !1, h: h & !1 }
+}
+
+fn frame_rate(raw: Option<&str>, size: Size) -> u32 {
+    let fallback = if size.h >= 720 { FPS_BIG } else { FPS_SMALL };
+    let v = raw.unwrap_or("").trim();
+    if v.is_empty() {
+        return fallback;
+    }
+    match v.parse::<u32>() {
+        Ok(fps) => fps.clamp(FPS_MIN, FPS_MAX),
+        Err(_) => {
+            log::warn!("DUMMY_FPS={v:?}: use a number from {FPS_MIN} to {FPS_MAX}. staying at {fallback}");
+            fallback
+        }
+    }
 }
 
 fn chat_on(raw: Option<&str>) -> bool {
@@ -792,8 +810,9 @@ fn headline(font: &str, size: Size, text: &str) -> String {
 
 fn graphs(name: &str, i: usize, cfg: &Config, sprites: &[Sprite<'_>]) -> (String, String) {
     let size = cfg.size;
+    let fps = cfg.fps;
     let base = format!(
-        "color=c=0x0f1115:s={w}x{h}:r={FPS},trim=end_frame=1{backdrop},loop=loop=-1:size=1[out0];sine=frequency={freq}:sample_rate=48000,volume=0.15[out1]",
+        "color=c=0x0f1115:s={w}x{h}:r={fps},trim=end_frame=1{backdrop},loop=loop=-1:size=1[out0];sine=frequency={freq}:sample_rate=48000,volume=0.15[out1]",
         w = size.w,
         h = size.h,
         backdrop = backdrop(&cfg.font, size),
@@ -805,11 +824,12 @@ fn graphs(name: &str, i: usize, cfg: &Config, sprites: &[Sprite<'_>]) -> (String
     for (j, sprite) in sprites.iter().enumerate() {
         match sprite {
             Sprite::Gif(_) => graph.push_str(&format!(
-                "[{}:v]scale=-2:{},format=yuva420p,loop=loop=-1:size={GIF_FRAMES},setpts=N/{FPS}/TB[s{j}];",
+                "[{}:v]fps={fps},scale=-2:{},format=yuva420p,loop=loop=-1:size={},setpts=N/{fps}/TB[s{j}];",
                 j + 1,
-                size.px(HEIGHTS[(i + j) % HEIGHTS.len()]) & !1
+                size.px(HEIGHTS[(i + j) % HEIGHTS.len()]) & !1,
+                GIF_SECONDS * fps
             )),
-            Sprite::Box(color) => graph.push_str(&format!("color=c={color}:s={}x{}:r={FPS}[s{j}];", size.px(98) & !1, size.px(54) & !1)),
+            Sprite::Box(color) => graph.push_str(&format!("color=c={color}:s={}x{}:r={fps}[s{j}];", size.px(98) & !1, size.px(54) & !1)),
         }
         let (from_right, from_bottom) = CORNERS[(i + j) % CORNERS.len()];
         let x = bounce(size.px((50 + 15 * ((i + 2 * j) % 5)) as u32) as usize, from_right, "W-w");
@@ -844,11 +864,11 @@ fn spawn_ffmpeg(name: &str, i: usize, video_port: u16, audio_port: u16, cfg: &Co
             cmd.arg("-i").arg(path);
         }
     }
-    let threads = size.threads().to_string();
-    cmd.args(["-filter_threads", &threads, "-filter_complex_threads", &threads, "-threads", &threads])
+    let gop = cfg.fps.to_string();
+    cmd.args(["-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1"])
         .args(["-filter_complex", &graph])
-        .args(["-map", "[vout]", "-c:v", "libvpx", "-b:v", &format!("{}k", size.kbps()), "-deadline", "realtime", "-cpu-used", "16"])
-        .args(["-g", &FPS.to_string(), "-keyint_min", &FPS.to_string(), "-pix_fmt", "yuv420p"])
+        .args(["-map", "[vout]", "-c:v", "libvpx", "-b:v", &format!("{}k", size.kbps(cfg.fps)), "-deadline", "realtime", "-cpu-used", "16"])
+        .args(["-g", &gop, "-keyint_min", &gop, "-pix_fmt", "yuv420p"])
         .args(["-f", "rtp", "-rtpflags", "skip_rtcp", &format!("rtp://127.0.0.1:{video_port}?pkt_size=1200")])
         .args(["-map", "0:1", "-c:a", "libopus", "-compression_level", "0", "-b:a", "48k", "-ar", "48000", "-ac", "2"])
         .args(["-f", "rtp", "-rtpflags", "skip_rtcp", &format!("rtp://127.0.0.1:{audio_port}?pkt_size=1200")])
@@ -934,12 +954,13 @@ mod tests {
 
     #[test]
     fn the_bitrate_grows_with_the_picture() {
-        assert_eq!(resolution(Some("240p")).kbps(), 180);
-        let steps: Vec<u32> = ["240p", "360p", "480p", "720p", "1080p"].iter().map(|r| resolution(Some(r)).kbps()).collect();
+        assert_eq!(resolution(Some("240p")).kbps(15), 180);
+        let steps: Vec<u32> = ["240p", "360p", "480p", "720p", "1080p"].iter().map(|r| resolution(Some(r)).kbps(15)).collect();
         assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
         assert!((2000..=3000).contains(&steps[4]), "{steps:?}");
         assert_eq!(resolution(Some("240p")).px(25), 25);
         assert_eq!(resolution(Some("1080p")).px(25), 113);
+        assert_eq!(resolution(Some("1080p")).kbps(10) * 3, resolution(Some("1080p")).kbps(15) * 2);
     }
 
     #[test]
@@ -984,6 +1005,7 @@ mod tests {
             text: text.and_then(clean_text),
             numbered: count > 1,
             size: resolution(Some(size)),
+            fps: frame_rate(None, resolution(Some(size))),
         }
     }
 
@@ -999,6 +1021,35 @@ mod tests {
         let (base, graph) = graphs("dummy-mango", 0, &plain, &sprites(&plain, 0));
         assert!(base.starts_with("color=c=0x0f1115:s=426x240:"), "{base}");
         assert!(base.contains("this is 240p") && !graph.contains("bordercolor"), "{graph}");
+    }
+
+    #[test]
+    fn big_pictures_run_at_ten_fps_unless_told_otherwise() {
+        let small = resolution(Some("240p"));
+        let big = resolution(Some("1080p"));
+        assert_eq!(frame_rate(None, small), 15);
+        assert_eq!(frame_rate(Some(""), small), 15);
+        assert_eq!(frame_rate(None, resolution(Some("480p"))), 15);
+        assert_eq!(frame_rate(None, resolution(Some("720p"))), 10);
+        assert_eq!(frame_rate(None, big), 10);
+        assert_eq!(frame_rate(Some(" 15 "), big), 15);
+        assert_eq!(frame_rate(Some("1"), big), 5);
+        assert_eq!(frame_rate(Some("120"), small), 30);
+        assert_eq!(frame_rate(Some("fast"), big), 10);
+    }
+
+    #[test]
+    fn the_gifs_and_the_clock_follow_the_frame_rate() {
+        let mut cfg = config(Some("hello this is thinkpad"), "1080p", 5);
+        cfg.gifs = vec![PathBuf::from("a.gif"), PathBuf::from("b.gif"), PathBuf::from("c.gif")];
+        let (base, graph) = graphs("dummy-tango", 2, &cfg, &sprites(&cfg, 2));
+        assert!(base.contains(":r=10,"), "{base}");
+        assert_eq!(graph.matches("fps=10,scale=").count(), 3, "{graph}");
+        assert_eq!(graph.matches("loop=loop=-1:size=200,setpts=N/10/TB").count(), 3, "{graph}");
+        cfg.fps = 15;
+        let (base, graph) = graphs("dummy-tango", 2, &cfg, &sprites(&cfg, 2));
+        assert!(base.contains(":r=15,"), "{base}");
+        assert_eq!(graph.matches("loop=loop=-1:size=300,setpts=N/15/TB").count(), 3, "{graph}");
     }
 
     #[test]
