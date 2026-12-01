@@ -9,6 +9,7 @@ services:
       VIDEO_URL: http://${HUB_IP:?}:7880
       ENV_NAME: ${NODE_NAME:?}
       OPS_TOKEN: ${NODE_OPS_TOKEN:-}
+      DATABASE_REPLICA_URL: ${NODE_DATABASE_REPLICA_URL:-}
     depends_on: !reset {}
 
   chat:
@@ -44,3 +45,54 @@ services:
       TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300
       HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health
       COUNTS_FROM: events=http://events:4100/online
+
+  database-replica:
+    image: postgres:17-alpine
+    container_name: database-replica
+    restart: unless-stopped
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      HUB_IP: ${HUB_IP:?}
+      REPLICA_USER: ${REPLICA_USER:-}
+      REPLICA_SLOT: ${REPLICA_SLOT:-}
+      PGPASSWORD: ${REPLICA_PASSWORD:-}
+      PGSSLMODE: require
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mkdir -p "$$PGDATA"
+        chown -R postgres:postgres /var/lib/postgresql/data
+        chmod 700 "$$PGDATA"
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          [ -n "$$REPLICA_USER" ] || { echo "no replica secrets, run ./scripts/node.sh --refresh-secrets"; exit 1; }
+          rm -rf "$${PGDATA:?}"/*
+          gosu postgres pg_basebackup -h "$$HUB_IP" -U "$$REPLICA_USER" -D "$$PGDATA" -X stream -S "$$REPLICA_SLOT" -R --max-rate=20M
+        fi
+        exec gosu postgres postgres -c hot_standby=on -c listen_addresses='*'
+    volumes:
+      - replica-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stream -d stream"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  redis-replica:
+    image: redis:7-alpine
+    container_name: redis-replica
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--replicaof", "${HUB_IP:?}", "6379", "--replica-read-only", "yes"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  replica-data:

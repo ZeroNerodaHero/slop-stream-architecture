@@ -24,6 +24,11 @@ GRANT_PORTS="5432"
 TRUSTED_PORTS="5432 6379 7880 8333"
 PRIMARIES="$FLEET_DIR/primaries.tsv"
 PRIMARY_KINDS="database redis s3"
+DOCKER="${SLOP_DOCKER:-docker}"
+DB_CONTAINER="${SLOP_DB_CONTAINER:-database}"
+REDIS_CONTAINER="${SLOP_REDIS_CONTAINER:-redis}"
+PGDATA_DIR=/var/lib/postgresql/data
+SLOT_GC_HOURS=6
 
 die() { printf 'slop-fleet-hub: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -46,6 +51,8 @@ slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
   primary claim|release|show <database|redis|s3> <name|hub>
                                the one-primary lock (the hub holds all three at first)
   secrets <name> <service>     print only the variables that service needs
+  replica add|remove|gc|list [name]
+                               postgres replication role, slot and pg_hba lines for a node
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
 USAGE
@@ -217,6 +224,7 @@ cmd_init() {
   docker_after_wg
   sysctl -q -w net.ipv4.ip_nonlocal_bind=1 >/dev/null 2>&1 || true
   if [ -d /etc/sysctl.d ]; then printf 'net.ipv4.ip_nonlocal_bind = 1\n' > /etc/sysctl.d/60-slop-fleet.conf; fi
+  if [ -d /etc/cron.d ]; then printf '*/15 * * * * root %s replica gc >/dev/null 2>&1\n' "$(self_path)" > /etc/cron.d/slop-fleet; fi
   [ -s "$HUB_KEY" ] || (umask 077; wg genkey > "$HUB_KEY")
   chmod 600 "$HUB_KEY"
   render_conf
@@ -319,6 +327,7 @@ cmd_remove() {
   mv "$GRANTS.tmp" "$GRANTS"
   chmod 600 "$REGISTRY" "$GRANTS"
   printf '%s\t%s\t%s\n' "$name" "$ip" "$(date +%s)" >> "$REVOKED"
+  replica_remove "$name" || true
   rm -rf "${NODES:?}/$name"
   render_conf
   sync_live
@@ -475,6 +484,19 @@ cmd_secrets() {
   valid_name "$name"
   ensure_dirs
   exists "$name" || die "$name is not paired"
+  if [ "$svc" = database-replica ]; then
+    lock
+    replica_add "$name"
+    return 0
+  fi
+  if [ "$svc" = redis-replica ]; then
+    [ "$(field "$name" 4)" = yes ] || die "redis has no per-user limits, so redis-replica only runs on trusted nodes"
+    if have "${DOCKER%% *}" && $DOCKER inspect "$REDIS_CONTAINER" >/dev/null 2>&1; then
+      $DOCKER exec "$REDIS_CONTAINER" redis-cli CONFIG SET repl-backlog-size 67108864 >/dev/null || true
+    fi
+    printf 'NODE_OPS_TOKEN=%s\n' "$(cat "$NODES/$name/ops_token")"
+    return 0
+  fi
   keys="$(service_keys "$svc")" || die "no secrets are handed out for '$svc'"
   if needs_trust "$svc" && [ "$(field "$name" 4)" != yes ]; then
     die "$svc holds the database write password, so it only runs on trusted nodes. re-pair $name with --trusted"
@@ -484,6 +506,118 @@ cmd_secrets() {
     awk -v k="$k" 'index($0, k "=") == 1 { print; exit }' "$env"
   done
   printf 'NODE_OPS_TOKEN=%s\n' "$(cat "$NODES/$name/ops_token")"
+}
+
+dbx() { $DOCKER exec -i "$DB_CONTAINER" "$@"; }
+psql_hub() { dbx psql -v ON_ERROR_STOP=1 -U stream -d stream -qtA; }
+has_db() { have "${DOCKER%% *}" && $DOCKER inspect "$DB_CONTAINER" >/dev/null 2>&1; }
+pg_role() { printf 'replicator_%s' "${1//-/_}"; }
+pg_slot() { printf 'fleet_%s' "${1//-/_}"; }
+
+replica_setup() {
+  if ! dbx test -s "$PGDATA_DIR/fleet-server.crt"; then
+    have openssl || die "openssl missing"
+    local tmp
+    tmp="$(mktemp -d)"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=slop-fleet-db" \
+      -keyout "$tmp/key" -out "$tmp/crt" >/dev/null 2>&1
+    dbx sh -c "cat > $PGDATA_DIR/fleet-server.crt" < "$tmp/crt"
+    dbx sh -c "umask 077 && cat > $PGDATA_DIR/fleet-server.key" < "$tmp/key"
+    rm -rf "$tmp"
+  fi
+  dbx sh -c "chown postgres:postgres $PGDATA_DIR/fleet-server.crt $PGDATA_DIR/fleet-server.key && chmod 600 $PGDATA_DIR/fleet-server.key \
+    && mkdir -p $PGDATA_DIR/fleet_hba.d && chown postgres:postgres $PGDATA_DIR/fleet_hba.d \
+    && (grep -qx 'include_dir fleet_hba.d' $PGDATA_DIR/pg_hba.conf || sed -i '1i include_dir fleet_hba.d' $PGDATA_DIR/pg_hba.conf)"
+  printf '%s\n' \
+    "ALTER SYSTEM SET ssl = on;" \
+    "ALTER SYSTEM SET ssl_cert_file = 'fleet-server.crt';" \
+    "ALTER SYSTEM SET ssl_key_file = 'fleet-server.key';" \
+    "ALTER SYSTEM SET max_slot_wal_keep_size = '1GB';" \
+    "SELECT pg_reload_conf();" | psql_hub >/dev/null
+}
+
+replica_add() {
+  local name="$1" ip role slot pw trusted
+  ip="$(field "$name" 2)"
+  trusted="$(field "$name" 4)"
+  role="$(pg_role "$name")"
+  slot="$(pg_slot "$name")"
+  has_db || die "no $DB_CONTAINER container on this hub"
+  replica_setup
+  if [ ! -s "$NODES/$name/replica_password" ]; then
+    (umask 077; random_hex > "$NODES/$name/replica_password")
+  fi
+  pw="$(cat "$NODES/$name/replica_password")"
+  printf '%s\n' \
+    "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$role') THEN CREATE ROLE $role WITH REPLICATION LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '$pw'; ELSE ALTER ROLE $role WITH REPLICATION LOGIN NOSUPERUSER PASSWORD '$pw'; END IF; END \$\$;" \
+    "SELECT pg_create_physical_replication_slot('$slot') WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = '$slot');" | psql_hub >/dev/null
+  {
+    printf 'hostssl replication %s %s/32 scram-sha-256\n' "$role" "$ip"
+    printf 'host replication all %s/32 reject\n' "$ip"
+    if [ "$trusted" != yes ]; then printf 'host all all %s/32 reject\n' "$ip"; fi
+  } | dbx sh -c "cat > $PGDATA_DIR/fleet_hba.d/$name.conf && chown postgres:postgres $PGDATA_DIR/fleet_hba.d/$name.conf"
+  printf 'SELECT pg_reload_conf();\n' | psql_hub >/dev/null
+  awk -F'\t' -v n="$name" '!($1 == n && $2 == 5432)' "$GRANTS" > "$GRANTS.tmp"
+  mv "$GRANTS.tmp" "$GRANTS"
+  printf '%s\t5432\n' "$name" >> "$GRANTS"
+  chmod 600 "$GRANTS"
+  if iface_up; then firewall; fi
+  printf 'REPLICA_USER=%s\nREPLICA_PASSWORD=%s\nREPLICA_SLOT=%s\n' "$role" "$pw" "$slot"
+}
+
+replica_remove() {
+  local name="$1" role slot
+  role="$(pg_role "$name")"
+  slot="$(pg_slot "$name")"
+  has_db || return 0
+  dbx rm -f "$PGDATA_DIR/fleet_hba.d/$name.conf" || true
+  printf '%s\n' \
+    "SELECT pg_reload_conf();" \
+    "SELECT pg_sleep(0.5);" \
+    "SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name = '$slot' AND active;" \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '$role';" \
+    "SELECT pg_sleep(1);" \
+    "SELECT pg_drop_replication_slot('$slot') FROM pg_replication_slots WHERE slot_name = '$slot';" \
+    "DROP ROLE IF EXISTS $role;" | psql_hub >/dev/null || printf 'slop-fleet-hub: could not drop %s or %s\n' "$slot" "$role" >&2
+  rm -f "$NODES/$name/replica_password"
+}
+
+cmd_replica() {
+  need_root
+  local action="${1:-}" name="${2:-}"
+  ensure_dirs
+  case "$action" in
+    add)
+      valid_name "$name"
+      lock
+      exists "$name" || die "$name is not paired"
+      replica_add "$name" >/dev/null
+      printf 'replica=%s\nslot=%s\n' "$name" "$(pg_slot "$name")"
+      ;;
+    remove)
+      valid_name "$name"
+      lock
+      replica_remove "$name"
+      awk -F'\t' -v n="$name" '!($1 == n && $2 == 5432)' "$GRANTS" > "$GRANTS.tmp"
+      mv "$GRANTS.tmp" "$GRANTS"
+      chmod 600 "$GRANTS"
+      if iface_up; then firewall; fi
+      printf 'removed-replica=%s\n' "$name"
+      ;;
+    gc)
+      has_db || return 0
+      printf "SELECT slot_name FROM pg_replication_slots WHERE slot_name LIKE 'fleet\\_%%' AND NOT active AND inactive_since < now() - interval '%s hours';\n" "$SLOT_GC_HOURS" | psql_hub | while read -r slot; do
+        [ -n "$slot" ] || continue
+        printf "SELECT pg_drop_replication_slot('%s');\n" "$slot" | psql_hub >/dev/null
+        printf 'dropped slot %s: its replica was gone for over %s hours\n' "$slot" "$SLOT_GC_HOURS"
+      done
+      ;;
+    list)
+      has_db || return 0
+      printf "SELECT s.slot_name, s.active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), s.restart_lsn)), coalesce(r.state, '-'), coalesce(round(extract(epoch from r.replay_lag)::numeric, 1)::text, '-') FROM pg_replication_slots s LEFT JOIN pg_stat_replication r ON r.pid = s.active_pid WHERE s.slot_name LIKE 'fleet\\_%%';\n" | psql_hub
+      ;;
+    *) die "usage: replica add|remove|gc|list [name]" ;;
+  esac
 }
 
 cmd_info() {
@@ -507,6 +641,7 @@ main() {
     check-monitor) cmd_check_monitor ;;
     primary) cmd_primary "$@" ;;
     secrets) cmd_secrets "$@" ;;
+    replica) cmd_replica "$@" ;;
     firewall) need_root; ensure_dirs; firewall ;;
     firewall-down) need_root; firewall_down ;;
     -h|--help|help|"") usage ;;

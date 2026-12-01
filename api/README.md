@@ -14,7 +14,7 @@ api passwd <name>
 api release <version> [commit]
 ```
 
-compose starts four containers from this image: `api`, `chat`, `events`, `home`. `monitor/` starts `api monitor` on its own box. `fleet/hub.yml` starts `api fleet` on a hub with paired machines.
+compose starts four containers from this image: `api`, `chat`, `events`, `home`. `monitor/` starts `api monitor` on its own box. `fleet/hub.yml` starts `api fleet` on a hub with paired machines. `DATABASE_REPLICA_URL` (set by `scripts/node.sh` on a node running `database-replica`) sends a few public reads to that replica: `src/replica.rs`, docs/fleet.md section 4.
 
 routes are registered in `src/main.rs` (`fn router`) and in each module's `routes()`. the contract is `docs/spec.md`. health: `GET /api/health`. errors: `POST|GET /api/errors` (get needs `ADMIN_NAMES` or `OPS_TOKEN`).
 

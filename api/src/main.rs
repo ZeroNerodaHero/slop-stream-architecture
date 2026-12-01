@@ -42,6 +42,7 @@ mod profile;
 mod ratelimit;
 mod reactions;
 mod relay;
+mod replica;
 mod release;
 mod rt;
 mod s3;
@@ -113,6 +114,7 @@ pub(crate) struct AppState {
     pub(crate) destinations: Arc<destinations::Config>,
     pub(crate) relay: Arc<relay::Config>,
     pub(crate) turnstile: Arc<turnstile::Config>,
+    pub(crate) replica: Option<Arc<replica::Replica>>,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -501,16 +503,33 @@ async fn last_live(db: &PgPool, name: &str) -> Result<Option<DateTime<Utc>>, sql
     .await
 }
 
-async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult {
+type StreamerReads = (profile::Profile, Vec<i64>, follows::Stats, Option<DateTime<Utc>>, Option<groups::Badge>);
+
+async fn streamer_reads(db: &PgPool, name: &str, viewer: Option<uuid::Uuid>) -> Result<StreamerReads, ApiError> {
+    let p = profile::load_profile(db, name).await?;
+    let thumbs = profile::thumb_ids(db, &[name.to_owned()]).await?.remove(name).unwrap_or_default();
+    let follows = follows::stats(db, name, viewer).await?;
+    let last_live = last_live(db, name).await?;
+    let badge = if p.verified { groups::badge_of(db, name).await? } else { None };
+    Ok((p, thumbs, follows, last_live, badge))
+}
+
+async fn get_streamer(State(s): State<AppState>, Name(name): Name, me: Me, headers: axum::http::HeaderMap) -> ApiResult {
     if test_streamers::hidden(&s.db, s.hide_test, &name).await? {
         return Err(test_streamers::not_found());
     }
-    let p = profile::load_profile(&s.db, &name).await?;
+    let viewer = me.0.as_ref().map(|a| a.id);
+    let (p, thumbs, follows, last_live, badge) = match replica::reads(&s, &headers).await {
+        Some(r) => match streamer_reads(&r.pool, &name, viewer).await {
+            Ok(v) => v,
+            Err(_) => {
+                replica::failed(&r);
+                streamer_reads(&s.db, &name, viewer).await?
+            }
+        },
+        None => streamer_reads(&s.db, &name, viewer).await?,
+    };
     let presence = presence::presence(&s, &name).await?;
-    let thumbs = profile::thumb_ids(&s.db, std::slice::from_ref(&name)).await?.remove(&name).unwrap_or_default();
-    let follows = follows::stats(&s.db, &name, me.0.as_ref().map(|a| a.id)).await?;
-    let last_live = last_live(&s.db, &name).await?;
-    let badge = if p.verified { groups::badge_of(&s.db, &name).await? } else { None };
     Ok(Json(json!({
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence, "thumbs": thumbs,
         "offline": p.offline, "offline_note": p.offline_note, "socials": p.socials, "about": p.about,
@@ -876,6 +895,7 @@ fn router(state: AppState) -> Router {
         .route("/api/streams/{name}/stop", post(stop))
         .route("/api/streams/{name}/watch", post(watch))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), ratelimit::api))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), replica::remember_writes))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route") })
         .layer(axum::middleware::map_response(media::no_store_by_default))
         .layer(axum::middleware::from_fn(timings::http))
@@ -1071,6 +1091,7 @@ async fn main() {
         destinations: Arc::new(destinations::Config::from_env()),
         relay: Arc::new(relay::Config::from_env()),
         turnstile: Arc::new(turnstile::Config::from_env()),
+        replica: replica::Replica::from_env(),
     };
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
