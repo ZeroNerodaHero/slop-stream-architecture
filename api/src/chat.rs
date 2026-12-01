@@ -644,7 +644,7 @@ pub async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Result<()> {
 
 fn router(state: ChatState, limits: crate::ratelimit::ByIp) -> Router {
     Router::new()
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(crate::build_health))
         .route("/online", get(|State(s): State<ChatState>| async move { Json(s.gateway.online()) }))
         .route("/chat/{name}", get(ws))
         .route("/chat/{server}/{channel}", get(ws_channel))

@@ -50,8 +50,19 @@ echo "== pair with one-time join tokens"
 tok1="$(invite node1)"
 tok2="$(invite node2 --trusted)"
 check "the admin side prints a join token" test -n "$tok1" -a -n "$tok2"
-check "node1 joins with its token" join node1 "$tok1"
-check "node2 joins as trusted" join node2 "$tok2"
+if j1="$(join node1 "$tok1" 2>&1)"; then ok "node1 joins with its token"; else bad "node1 joins with its token"; fi
+if j2="$(join node2 "$tok2" 2>&1)"; then ok "node2 joins as trusted"; else bad "node2 joins as trusted"; fi
+check "join says plainly that node1 is not trusted" sh -c "printf '%s' \"\$1\" | grep -q 'trust: NOT TRUSTED'" _ "$j1"
+check "and that node2 is" sh -c "printf '%s' \"\$1\" | grep -q 'trust: TRUSTED: may run api'" _ "$j2"
+check "join output carries no node secret or ops token" sh -c "! printf '%s' \"\$1\" | grep -qE 'node_secret=|ops_token=|[0-9a-f]{64}'" _ "$j1$j2"
+inv() { x hub /repo/scripts/pair.sh --remote "bash -s" --endpoint "$HUB" --invite "$@" 2>&1; }
+out="$(inv trustme --trusted)"
+check "a trusted invite says TRUSTED and what it may run" sh -c "printf '%s' \"\$1\" | grep -q 'trust: TRUSTED: may run api, chat, events, home and relay'" _ "$out"
+out="$(inv plain --untrusted)"
+check "an --untrusted invite says NOT TRUSTED" sh -c "printf '%s' \"\$1\" | grep -q 'trust: NOT TRUSTED'" _ "$out"
+out="$(inv unsure)"
+check "an invite with neither flag and no terminal warns it joins untrusted and how to trust it" sh -c "printf '%s' \"\$1\" | grep -q 'will join NOT TRUSTED' && printf '%s' \"\$1\" | grep -q -- '--invite unsure --trusted'" _ "$out"
+for n in trustme plain unsure; do x hub slop-fleet-hub uninvite "$n" >/dev/null; done
 refuse "a used token does not work again (F14)" join node3 "$tok1"
 refuse "joining again while paired is refused" join node1 "$tok1"
 refuse "a name that is reserved can't be invited (F16)" invite hub
@@ -69,7 +80,7 @@ check "node1's key runs only the forced command, not a shell" sh -c "! printf '%
 refuse "node1's key can't forward ports" hub_ssh node1 -i /etc/slop-node/hub_ssh -W 127.0.0.1:22 "slop-fleet@$HUB"
 check "every hub key for nodes is restricted" sh -c "! ${ENGINE[*]} exec hub grep -v '^restrict,command=\"sudo -n /usr/local/sbin/slop-fleet-hub ' /var/lib/slop-fleet/.ssh/authorized_keys | grep -q ."
 check "node1 asks the hub who it is" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx name=node1"
-check "whoami tells the node its priority" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx priority=10"
+check "whoami tells the node its priority, behind the hub" sh -c "printf 'whoami\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx priority=200"
 check "pair.sh --whoami asks the same" sh -c "${ENGINE[*]} exec node1 /repo/scripts/pair.sh --whoami | grep -qx name=node1"
 check "the node pinned the hub's host key from the token" x node1 grep -q '^slop-fleet-hub ssh-ed25519 ' /etc/slop-node/known_hosts
 ip1="$(x hub awk -F'\t' '$1=="node1"{print $2}' /etc/slop-fleet/registry.tsv)"
@@ -92,6 +103,15 @@ done
 sleep 1
 check "the hub reaches node1's agent port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4300/"
 check "the hub reaches node1's node-ctl port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4301/"
+out="$(x node1 /repo/scripts/pair.sh --check 2>&1 || true)"
+check "pair.sh --check passes: the hub probed agent over the tunnel" sh -c "printf '%s' \"\$1\" | grep -q 'PASS  hub -> $ip1:4300 agent'" _ "$out"
+check "and node-ctl" sh -c "printf '%s' \"\$1\" | grep -q 'PASS  hub -> $ip1:4301 node-ctl'" _ "$out"
+check "the hub's probe is something a node may ask for" sh -c "printf 'probe\n' | ${ENGINE[*]} exec -i node1 ssh -T -F /dev/null -i /etc/slop-node/hub_ssh -o BatchMode=yes -o UserKnownHostsFile=/etc/slop-node/known_hosts -o HostKeyAlias=slop-fleet-hub slop-fleet@$HUB | grep -qx probe_4300=ok"
+check "slop-fleet-hub probe on the hub says the same" sh -c "${ENGINE[*]} exec hub slop-fleet-hub probe node1 | grep -qx probe_4301=ok"
+x node2 sh -c 'pkill -f "http[.]server 4301" || true'
+out="$(x node2 env SLOP_CHECK_WAIT=0 /repo/scripts/pair.sh --check 2>&1)" && bad "--check fails when node-ctl isn't listening" || ok "--check fails when node-ctl isn't listening"
+check "it says FAIL for 4301 and PASS for 4300" sh -c "printf '%s' \"\$1\" | grep -q 'FAIL  hub -> $ip2:4301 node-ctl' && printf '%s' \"\$1\" | grep -q 'PASS  hub -> $ip2:4300 agent'" _ "$out"
+check "and the hint says nothing listens there" sh -c "printf '%s' \"\$1\" | grep -q 'nothing listens on $ip2:4301'" _ "$out"
 x node2 sh -c "wg set wg-slop peer \$(wg show wg-slop peers) allowed-ips 10.66.0.0/24 && ip route add 10.66.0.0/24 dev wg-slop" || true
 refuse "node2 can't reach node1's agent port even after widening its own AllowedIPs" x node2 curl -s -m 3 -o /dev/null "http://$ip1:4300/"
 refuse "node2 can't reach node1's node-ctl port either" x node2 curl -s -m 3 -o /dev/null "http://$ip1:4301/"
@@ -140,7 +160,10 @@ e rm -f -t 1 svc >/dev/null
 
 echo "== node priority"
 reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }
-is_eq "a new node is ahead of the hub by default" "$(x hub slop-fleet-hub priority node1 | grep '^priority=')" priority=10
+is_eq "a new node waits behind the hub until it is promoted" "$(x hub slop-fleet-hub priority node1 | grep '^priority=')" priority=200
+is_eq "and the registry says so" "$(reg7)" 200
+check "priority ahead promotes it before the hub" x hub slop-fleet-hub priority node1 ahead
+is_eq "as 10" "$(reg7)" 10
 check "priority first is saved" x hub slop-fleet-hub priority node1 first
 is_eq "and lands in the registry" "$(reg7)" 1
 check "priority backup is saved" x hub slop-fleet-hub priority node1 backup
@@ -150,7 +173,7 @@ refuse "a priority that isn't a number" x hub slop-fleet-hub priority node1 '1;r
 refuse "a priority of zero" x hub slop-fleet-hub priority node1 0
 refuse "a priority for a node that isn't paired" x hub slop-fleet-hub priority ghost first
 check "priority default puts it back" x hub slop-fleet-hub priority node1 default
-is_eq "as 10" "$(reg7)" 10
+is_eq "behind the hub, 200" "$(reg7)" 200
 
 echo "== published ports stay on the tunnel"
 check "every hub port in fleet/hub.yml binds the tunnel address only" python3 - "$ROOT/fleet/hub.yml" "\${HUB_WG_IP:-10.66.0.1}:" <<'PY'

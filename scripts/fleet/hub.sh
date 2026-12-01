@@ -17,8 +17,10 @@ INVITES="$FLEET_DIR/invites.tsv"
 BANNED="$FLEET_DIR/banned-keys"
 ENDPOINT_FILE="$FLEET_DIR/endpoint"
 LOCK="$FLEET_DIR/registry.lock"
-NODE_PRIORITY=10
+NODE_PRIORITY=200
+AHEAD_PRIORITY=10
 HUB_PRIORITY=100
+PROBE_PORTS="4300 4301"
 NODES="$FLEET_DIR/nodes"
 HUB_KEY="$FLEET_DIR/hub.key"
 CONF="$WG_DIR/$IFACE.conf"
@@ -70,9 +72,11 @@ slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
   secrets <name> <service>     print only the variables that service needs
   replica add|remove|allow|deny|gc|list [name]
                                postgres replicas, only on trusted nodes allowed one
-  priority <name> [n|first|default|backup]
-                               who gets traffic first: lower first, nodes 10 by default,
-                               the hub is 100, above 100 only when the hub is down too
+  priority <name> [n|first|ahead|default|backup]
+                               who gets traffic first: lower first. the hub is 100.
+                               a new node is 200 (behind the hub) until it is promoted:
+                               ahead is 10, first is 1, backup and default are 200
+  probe <name>                 can the hub open tcp to the node's agent (4300) and node-ctl (4301)
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
 
@@ -526,8 +530,12 @@ cmd_as_node() {
     rotate) cmd_rotate "$name" ;;
     primary) primary_op "${a:-}" "${b:-}" "$(field "$name" 3)" ;;
     unpair) cmd_remove "$name" ;;
-    whoami) printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\npriority=%s\nhub_priority=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" "$(node_priority "$name")" "$HUB_PRIORITY" ;;
-    *) die "a node may only ask for: secrets <service>, rotate, primary claim|release|show <kind>, unpair, whoami" ;;
+    whoami)
+      printf 'name=%s\nip=%s\ntrusted=%s\nreplica=%s\npriority=%s\nhub_priority=%s\n' "$name" "$(field "$name" 2)" "$(field "$name" 4)" "$(replica_flag "$name")" "$(node_priority "$name")" "$HUB_PRIORITY"
+      printf 'hub_tag=%s\nhub_build=%s\n' "$(hub_tag)" "$(hub_build)"
+      ;;
+    probe) probe_node "$name" ;;
+    *) die "a node may only ask for: secrets <service>, rotate, primary claim|release|show <kind>, unpair, whoami, probe" ;;
   esac
 }
 
@@ -643,7 +651,7 @@ cmd_check_monitor() {
   local name ip _rest
   while IFS=$'\t' read -r name ip _rest; do
     [ -n "$name" ] || continue
-    if docker exec monitor bash -c "exec 3<>/dev/tcp/$ip/4300" 2>/dev/null; then
+    if timeout 4 docker exec monitor timeout 3 bash -c "exec 3<>/dev/tcp/$ip/4300" 2>/dev/null; then
       printf '  %-16s %s:4300 reachable\n' "$name" "$ip"
     else
       printf '  %-16s %s:4300 not reachable (is the agent running there, and is NAT on %s in place?)\n' "$name" "$ip" "$IFACE"
@@ -896,6 +904,46 @@ cmd_replica() {
   esac
 }
 
+hub_tag() {
+  local env
+  env="$( (hub_env) 2>/dev/null)" || return 0
+  awk -F= '$1 == "TAG" { sub(/^TAG=/, ""); v = $0 } END { if (v ~ /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) print v }' "$env"
+}
+
+hub_build() {
+  have curl || return 0
+  curl -s -m 2 "http://$HUB_IP:$FLEET_PORT/health" 2>/dev/null | sed -n 's/.*"build":"\([A-Za-z0-9._-]\{1,64\}\)".*/\1/p' | head -n 1
+}
+
+port_open() {
+  local ip="$1" port="$2"
+  if have curl; then
+    local code
+    code="$(curl -s -m 3 -o /dev/null -w '%{http_code}' "http://$ip:$port/health" 2>/dev/null || true)"
+    [ -n "$code" ] && [ "$code" != 000 ]
+  else
+    timeout 3 bash -c "exec 3<>/dev/tcp/$ip/$port" 2>/dev/null
+  fi
+}
+
+probe_node() {
+  local name="$1" ip port
+  ip="$(field "$name" 2)"
+  [ -n "$ip" ] || die "$name is not paired"
+  for port in $PROBE_PORTS; do
+    if port_open "$ip" "$port"; then printf 'probe_%s=ok\n' "$port"; else printf 'probe_%s=fail\n' "$port"; fi
+  done
+}
+
+cmd_probe() {
+  need_root
+  local name="${1:-}"
+  valid_known "$name"
+  ensure_dirs
+  exists "$name" || die "$name is not paired"
+  probe_node "$name"
+}
+
 node_priority() {
   local p
   p="$(field "$1" 7)"
@@ -905,7 +953,7 @@ node_priority() {
 cmd_priority() {
   need_root
   local name="${1:-}" value="${2:-}"
-  [ -n "$name" ] || die "usage: priority <name> [1-999|first|default|backup]"
+  [ -n "$name" ] || die "usage: priority <name> [1-999|first|ahead|default|backup]"
   valid_known "$name"
   ensure_dirs
   exists "$name" || die "$name is not paired"
@@ -915,12 +963,13 @@ cmd_priority() {
   fi
   case "$value" in
     first) value=1 ;;
+    ahead) value="$AHEAD_PRIORITY" ;;
     default) value="$NODE_PRIORITY" ;;
     backup) value=200 ;;
   esac
-  case "$value" in ''|*[!0-9]*|0*) die "priority is a number from 1 to 999, or first, default or backup" ;; esac
+  case "$value" in ''|*[!0-9]*|0*) die "priority is a number from 1 to 999, or first, ahead, default or backup" ;; esac
   if [ "${#value}" -gt 3 ] || [ "$value" -eq "$HUB_PRIORITY" ]; then
-    die "priority is 1 to 999 and not $HUB_PRIORITY, which is the hub's: lower gets traffic first, $NODE_PRIORITY is the default, above $HUB_PRIORITY only when the hub is down too"
+    die "priority is 1 to 999 and not $HUB_PRIORITY, which is the hub's: lower gets traffic first, a new node is $NODE_PRIORITY (behind the hub), ahead is $AHEAD_PRIORITY"
   fi
   lock
   awk -F'\t' -v OFS='\t' -v n="$name" -v v="$value" '$1 == n { if (NF < 6) $6 = "no"; $7 = v } { print }' "$REGISTRY" > "$REGISTRY.tmp"
@@ -952,6 +1001,7 @@ main() {
     list) cmd_list "$@" ;;
     info) need_root; cmd_info ;;
     check-monitor) cmd_check_monitor ;;
+    probe) cmd_probe "$@" ;;
     primary) cmd_primary "$@" ;;
     secrets) cmd_secrets "$@" ;;
     replica) cmd_replica "$@" ;;

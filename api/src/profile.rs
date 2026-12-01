@@ -1250,6 +1250,10 @@ fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &st
     html
 }
 
+pub(crate) async fn pages_published() -> bool {
+    tokio::fs::metadata(format!("{}/index.html", pages_dir())).await.is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 async fn read_shell() -> std::io::Result<String> {
     tokio::fs::read_to_string(format!("{}/index.html", pages_dir())).await
 }

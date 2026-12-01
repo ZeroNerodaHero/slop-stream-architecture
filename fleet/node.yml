@@ -16,6 +16,9 @@ services:
       - "s3:${HUB_IP:?}"
     depends_on: !reset {}
 
+  pages:
+    container_name: pages-${NODE_NAME:?}
+
   chat:
     container_name: chat-${NODE_NAME:?}
     ports: !override

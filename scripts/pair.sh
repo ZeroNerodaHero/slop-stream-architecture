@@ -12,6 +12,9 @@ FW_TAG="slop-fleet-wg"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 HOST_RE='^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$'
 HOST_ALIAS=slop-fleet-hub
+FW_BIN=/usr/local/sbin/slop-node-firewall
+FW_UNIT=slop-node-firewall.service
+CHECK_WAIT="${SLOP_CHECK_WAIT:-60}"
 
 MODE=""
 SSH_TARGET=""
@@ -22,6 +25,7 @@ ZONE=""
 ENDPOINT=""
 NAME=""
 TRUSTED=no
+TRUST_SET=no
 REPLICA=no
 TTL=""
 TOKEN=""
@@ -62,11 +66,13 @@ pair machines with the hub (the GCP VM) over WireGuard. docs/fleet.md
 
 on your own computer, the one that can already log in to the hub:
   ./scripts/pair.sh --invite NAME        set up the hub if needed and print a one-time join token for NAME
-  ./scripts/pair.sh --list               paired machines, addresses, last handshake
+  ./scripts/pair.sh --list               paired machines, addresses, last handshake (and updates slop-fleet-hub there)
   ./scripts/pair.sh --revoke NAME        cut NAME off right now (a dead or stolen machine)
 
 on the new machine, with the token:
   ./scripts/pair.sh --join TOKEN         join the fleet. this machine never gets a login on the hub
+  ./scripts/pair.sh --join -             the same, reading the token from stdin (keeps it out of shell history)
+  ./scripts/pair.sh --check              ask the hub to open its health checks to this machine (4300, 4301): PASS or FAIL
   ./scripts/pair.sh --unpair             unpair this machine right now
   ./scripts/pair.sh --rotate             new node secret and ops token from the hub
   ./scripts/pair.sh --fetch-secrets SVC  fetch only what SVC needs from the hub (scripts/node.sh does this)
@@ -79,7 +85,8 @@ options for --invite, --list and --revoke (how your computer reaches the hub as 
   --ssh user@host                        any linux box you can ssh to (linode, a spare pc)
   --project P --vm NAME --zone Z         skip the gcloud menus
   --endpoint HOST                        the hub's public address (gcloud finds it)
-  --trusted                              NAME may run api (it gets write access to the database)
+  --trusted                              NAME may run api, chat, events, home and relay (it gets the database write password)
+  --untrusted                            NAME runs only stats and control. without either, --invite asks
   --replica                              NAME may hold a database replica (needs --trusted: a replica has every password hash)
   --ttl MINUTES                          how long the token works (default 60)
   --yes                                  don't ask before creating the firewall rule
@@ -102,7 +109,9 @@ while [ $# -gt 0 ]; do
     --invite) ACTION=invite; NAME="${2:?--invite needs a name}"; shift ;;
     --revoke) ACTION=revoke; NAME="${2:?--revoke needs a name}"; shift ;;
     --join) ACTION="join"; TOKEN="${2:?--join needs the token from --invite}"; shift ;;
-    --trusted) TRUSTED=yes ;;
+    --trusted) TRUSTED=yes; TRUST_SET=yes ;;
+    --untrusted) TRUSTED=no; TRUST_SET=yes ;;
+    --check) ACTION=check ;;
     --replica) REPLICA=yes ;;
     --ttl) TTL="${2:?}"; shift ;;
     --list) ACTION=list ;;
@@ -185,30 +194,52 @@ hub() {
 
 kv() { printf '%s\n' "$2" | awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }'; }
 
+need_cmds() {
+  printf '%s\n' wg:wireguard-tools wg-quick:wireguard-tools ssh:openssh-client ssh-keygen:openssh-client curl:curl base64:coreutils
+  [ "$OS" = linux ] || return 0
+  printf '%s\n' iptables:iptables ip:iproute2 ss:iproute2 ping:iputils-ping sysctl:procps python3:python3 timeout:coreutils
+  [ "$TUNNEL_ONLY" = yes ] || printf '%s\n' docker:docker.io
+}
+
+missing_cmds() {
+  local pair
+  for pair in $(need_cmds); do have "${pair%%:*}" || printf '%s\n' "$pair"; done
+}
+
 install_deps() {
-  local missing=()
-  have wg || missing+=(wireguard-tools)
-  if [ "$OS" = linux ]; then
-    have wg-quick || missing+=(wireguard-tools)
-    have iptables || missing+=(iptables)
-    if [ "$TUNNEL_ONLY" = no ]; then
-      have docker || missing+=(docker.io)
+  local missing=() pkgs=() pair p
+  mapfile -t missing < <(missing_cmds)
+  for pair in "${missing[@]}"; do
+    p="${pair#*:}"
+    case " ${pkgs[*]} " in *" $p "*) ;; *) pkgs+=("$p") ;; esac
+  done
+  if [ "$OS" = linux ] && ! have tcpdump && have apt-get; then pkgs+=(tcpdump); fi
+  if [ ${#missing[@]} -gt 0 ] || [ ${#pkgs[@]} -gt 0 ]; then
+    if [ "$DRY" = yes ]; then
+      note "[dry-run] would install ${pkgs[*]}"
+    elif [ "$OS" = mac ]; then
+      have brew || die "install homebrew, then run this again"
+      have wg || brew install wireguard-tools
+      have docker || warn "install Docker Desktop yourself (https://docs.docker.com/desktop/), then run the node manager"
+    elif have apt-get; then
+      say "installing ${pkgs[*]}"
+      as_root apt-get update -q || warn "apt-get update failed, trying the install anyway"
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${pkgs[@]}" || die "apt-get could not install ${pkgs[*]}. fix apt, then run this again"
+      if [ "$TUNNEL_ONLY" = no ] && ! have docker && apt-cache show docker-cli >/dev/null 2>&1; then
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker-cli || true
+      fi
+    elif [ ${#missing[@]} -gt 0 ]; then
+      die "this machine is missing ${missing[*]%%:*}. install ${pkgs[*]} (debian names) with your package manager, then run this again"
     fi
   fi
-  [ ${#missing[@]} -eq 0 ] && { install_compose; return 0; }
-  if [ "$DRY" = yes ]; then note "[dry-run] would install ${missing[*]}"; return 0; fi
-  say "installing ${missing[*]}"
-  if [ "$OS" = mac ]; then
-    have brew || die "install homebrew, then run this again"
-    brew install wireguard-tools
-    have docker || warn "install Docker Desktop yourself (https://docs.docker.com/desktop/), then run the node manager"
-  elif have apt-get; then
-    as_root apt-get update -q
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${missing[@]}"
-  else
-    die "install ${missing[*]} with your package manager, then run this again"
-  fi
   install_compose
+  [ "$DRY" = yes ] && return 0
+  mapfile -t missing < <(missing_cmds)
+  [ "$OS" = mac ] && missing=("${missing[@]/docker:*}")
+  for pair in "${missing[@]}"; do
+    [ -n "$pair" ] && die "${pair%%:*} is still missing (debian package ${pair#*:}). install it, then run this again"
+  done
+  return 0
 }
 
 install_compose() {
@@ -217,7 +248,8 @@ install_compose() {
     as_root systemctl enable --now docker >/dev/null 2>&1 || warn "could not start docker: sudo systemctl status docker"
   fi
   docker compose version >/dev/null 2>&1 && return 0
-  have apt-get || { warn "docker compose is missing. install the compose plugin, then: ./scripts/slop-node"; return 0; }
+  have apt-get || die "docker compose is missing. install the docker compose plugin, then run this again"
+
   if [ "$DRY" = yes ]; then note "[dry-run] would install the docker compose plugin"; return 0; fi
   local p
   for p in docker-compose-v2 docker-compose-plugin docker-compose; do
@@ -226,7 +258,7 @@ install_compose() {
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$p" || continue
     docker compose version >/dev/null 2>&1 && return 0
   done
-  warn "docker compose is still missing. install the compose plugin, then: ./scripts/slop-node"
+  die "docker compose is still missing: this distro has no compose v2 package (debian 12 does not). install docker from docker's own apt repo (docker-ce and docker-compose-plugin, https://docs.docker.com/engine/install/debian/), or use debian 13 / ubuntu 24.04, then run this again"
 }
 
 pick_gcp() {
@@ -335,18 +367,116 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
-node_fw_hooks() {
+node_fw_rules() {
   local ip="$1" hub_ip="$2" input drop legacy
   input="INPUT -i %i ! -s $hub_ip -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
   legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
-  printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
-  printf 'PostUp = iptables -w -N DOCKER-USER 2>/dev/null || true\n'
-  printf 'PostUp = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
-  printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
-  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
-  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
-  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+  case "$3" in
+    up)
+      printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
+      printf 'iptables -w -N DOCKER-USER 2>/dev/null || true\n'
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+      printf 'iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
+      ;;
+    down)
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
+      printf 'while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+      ;;
+  esac
+}
+
+node_fw_hooks() {
+  node_fw_rules "$1" "$2" up | sed 's/^/PostUp = /'
+  node_fw_rules "$1" "$2" down | sed 's/^/PostDown = /'
+}
+
+install_node_fw() {
+  local ip="$1" hub_ip="$2" tmp
+  [ "$OS" = linux ] || return 0
+  tmp="$(mktemp)"
+  {
+    printf '#!/bin/sh\n'
+    printf 'PATH="$PATH:/usr/sbin:/sbin"\n'
+    printf 'case "${1:-up}" in\n'
+    printf '  up)\n'
+    node_fw_rules "$ip" "$hub_ip" up | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    printf '    ;;\n'
+    printf '  down)\n'
+    node_fw_rules "$ip" "$hub_ip" down | sed "s/%i/$WG_IFACE/g; s/^/    /"
+    printf '    ;;\n'
+    printf '  *) echo "usage: $0 up|down" >&2; exit 2 ;;\n'
+    printf 'esac\n'
+    printf 'iptables -w -C DOCKER-USER -m conntrack --ctorigdst %s --ctdir ORIGINAL ! -s %s -j DROP 2>/dev/null || [ "${1:-up}" = down ]\n' "$ip" "$hub_ip"
+  } > "$tmp"
+  as_root install -d -m 0755 "$(dirname "$FW_BIN")"
+  as_root install -m 0755 "$tmp" "$FW_BIN"
+  rm -f "$tmp"
+  install_node_boot
+}
+
+install_node_boot() {
+  [ -d /etc/systemd/system ] || return 0
+  local tmp unit_changed=no
+  tmp="$(mktemp)"
+  {
+    printf '[Unit]\n'
+    printf 'Description=slop node tunnel firewall: only the hub opens connections to this node (docs/fleet.md)\n'
+    printf 'After=network-pre.target wg-quick@%s.service docker.service ufw.service firewalld.service\n' "$WG_IFACE"
+    printf 'PartOf=docker.service\n'
+    printf 'ReloadPropagatedFrom=firewalld.service\n'
+    printf '\n[Service]\n'
+    printf 'Type=oneshot\n'
+    printf 'RemainAfterExit=yes\n'
+    printf 'ExecStart=%s up\n' "$FW_BIN"
+    printf 'ExecReload=%s up\n' "$FW_BIN"
+    printf '\n[Install]\n'
+    printf 'WantedBy=multi-user.target docker.service\n'
+  } > "$tmp"
+  as_root cmp -s "$tmp" "/etc/systemd/system/$FW_UNIT" || { as_root install -m 0644 "$tmp" "/etc/systemd/system/$FW_UNIT"; unit_changed=yes; }
+  {
+    printf '[Unit]\n'
+    printf 'Wants=wg-quick@%s.service\n' "$WG_IFACE"
+    printf 'After=wg-quick@%s.service\n' "$WG_IFACE"
+  } > "$tmp"
+  as_root install -d -m 0755 /etc/systemd/system/docker.service.d
+  as_root cmp -s "$tmp" /etc/systemd/system/docker.service.d/slop-node.conf || { as_root install -m 0644 "$tmp" /etc/systemd/system/docker.service.d/slop-node.conf; unit_changed=yes; }
+  rm -f "$tmp"
+  if [ -d /etc/sysctl.d ]; then
+    printf 'net.ipv4.ip_nonlocal_bind = 1\n' | as_root tee /etc/sysctl.d/60-slop-node.conf >/dev/null
+  fi
+  as_root sysctl -q -w net.ipv4.ip_nonlocal_bind=1 >/dev/null 2>&1 || as_root sh -c 'echo 1 > /proc/sys/net/ipv4/ip_nonlocal_bind' 2>/dev/null || true
+  if [ -d /run/systemd/system ] && have systemctl; then
+    [ "$unit_changed" = no ] || as_root systemctl daemon-reload || true
+    as_root systemctl enable "$FW_UNIT" >/dev/null 2>&1 || warn "could not enable $FW_UNIT: sudo systemctl status $FW_UNIT"
+    have docker && { as_root systemctl enable docker >/dev/null 2>&1 || true; }
+  fi
+}
+
+remove_node_fw() {
+  [ "$OS" = linux ] || return 0
+  if [ -d /run/systemd/system ] && have systemctl; then
+    as_root systemctl disable "$FW_UNIT" >/dev/null 2>&1 || true
+  fi
+  as_root "$FW_BIN" down >/dev/null 2>&1 || true
+  as_root rm -f "$FW_BIN" "/etc/systemd/system/$FW_UNIT" /etc/systemd/system/docker.service.d/slop-node.conf /etc/sysctl.d/60-slop-node.conf
+  if [ -d /run/systemd/system ] && have systemctl; then as_root systemctl daemon-reload >/dev/null 2>&1 || true; fi
+}
+
+host_firewalls() {
+  local hub_ip="$1"
+  [ "$OS" = linux ] || return 0
+  if have ufw && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+    as_root ufw allow in on "$WG_IFACE" from "$hub_ip" comment slop-fleet >/dev/null || warn "ufw would not take: sudo ufw allow in on $WG_IFACE from $hub_ip"
+    as_root ufw route allow in on "$WG_IFACE" from "$hub_ip" comment slop-fleet >/dev/null || warn "ufw would not take: sudo ufw route allow in on $WG_IFACE from $hub_ip"
+    note "ufw is on: it now lets $hub_ip in on $WG_IFACE"
+  fi
+  if have firewall-cmd && as_root firewall-cmd --state >/dev/null 2>&1; then
+    as_root firewall-cmd --permanent --zone=trusted --add-interface="$WG_IFACE" >/dev/null 2>&1 || true
+    as_root firewall-cmd --zone=trusted --change-interface="$WG_IFACE" >/dev/null 2>&1 || warn "firewalld would not take $WG_IFACE: sudo firewall-cmd --zone=trusted --add-interface=$WG_IFACE"
+    note "firewalld is on: $WG_IFACE is in its trusted zone. the slop rules still let only $hub_ip open connections"
+  fi
 }
 
 write_node_conf() {
@@ -445,9 +575,32 @@ admin_hub() {
   hub init --endpoint "$ENDPOINT" >/dev/null
 }
 
+trust_line() {
+  if [ "$1" = yes ]; then
+    printf 'TRUSTED: may run api, chat, events, home and relay (site traffic, holds the database write password)'
+  else
+    printf 'NOT TRUSTED: runs only stats and control (agent, node-ctl). api, chat, events, home and relay need a trusted invite'
+  fi
+}
+
+ask_trust() {
+  [ "$TRUST_SET" = yes ] && return 0
+  [ "$REPLICA" = yes ] && { TRUSTED=yes; return 0; }
+  local reply=""
+  if [ "$YES" = no ] && [ "$DRY" = no ] && { : </dev/tty; } 2>/dev/null; then
+    printf '\n%s will serve site traffic (api, chat, events, home) or run the relay only if it is trusted.\n' "$NAME" >/dev/tty
+    read -r -p "trust $NAME? [y/N] " reply </dev/tty || reply=""
+  fi
+  case "$reply" in
+    y|Y|yes) TRUSTED=yes ;;
+    *) TRUSTED=no; warn "$NAME will join NOT TRUSTED (stats and control only). to serve site traffic or relay: ./scripts/pair.sh --invite $NAME --trusted" ;;
+  esac
+}
+
 do_invite() {
   [[ $NAME =~ $NAME_RE ]] || die "bad name '$NAME': a-z 0-9 and -, up to 31"
   [ "$REPLICA" = no ] || [ "$TRUSTED" = yes ] || die "--replica needs --trusted: a replica holds every password hash in the database"
+  ask_trust
   admin_hub
   [ "$TRUSTED" = yes ] && warn "$NAME will be trusted: it may run api, which holds the database write password"
   [ "$REPLICA" = yes ] && warn "$NAME may hold a database replica: a full copy of the database, every password hash included"
@@ -460,13 +613,20 @@ do_invite() {
   token="$(kv token "$out")"
   [ -n "$token" ] || die "the hub did not hand out a token"
   say "invite for $NAME: works once, for $(kv expires_in "$out")"
+  note "trust: $(trust_line "$(kv trusted "$out")")"
   note "on the new machine, from a clone of the repo:"
   printf '\n    ./scripts/pair.sh --join %s\n\n' "$token"
   note "it holds a one-time key, so send it the way you would send a password"
+  note "or keep it out of shell history: ./scripts/pair.sh --join - and paste it"
 }
 
 do_join() {
   local raw
+  if [ "$TOKEN" = - ]; then
+    [ -t 0 ] && printf 'join token: ' >&2
+    IFS= read -r TOKEN || true
+    TOKEN="${TOKEN//[[:space:]]/}"
+  fi
   raw="$(printf '%s' "$TOKEN" | base64 --decode 2>/dev/null)" || die "that is not a join token"
   [ "$(kv v "$raw")" = 1 ] || die "that is not a join token"
   local host_key key
@@ -505,9 +665,12 @@ do_join() {
   [ "$ip" != "$hub_ip" ] || die "the hub handed out its own address. not bringing the tunnel up"
   case "$port" in ''|*[!0-9]*) die "the hub's wireguard port '$port' is not a number" ;; esac
   say "this machine is $ip on the tunnel"
+  note "trust: $(trust_line "$(kv trusted "$out")")"
   write_node_conf "$ip" "$hub_ip" "$hub_pub" "$port"
   save_node "$out"
+  install_node_fw "$ip" "$hub_ip"
   tunnel_up
+  host_firewalls "$hub_ip"
   if wait_handshake "$hub_ip"; then
     note "tunnel is up: $hub_ip answers"
   else
@@ -520,6 +683,7 @@ do_join() {
   else
     warn "the node's services did not start. ./scripts/slop-node shows why"
   fi
+  do_check || true
   if [ "$MENU" = yes ] && [ -t 0 ] && [ -t 1 ]; then
     exec "$ROOT/scripts/slop-node"
   fi
@@ -528,6 +692,7 @@ do_join() {
 
 do_list() {
   pick_target
+  install_hub_script
   hub list
   printf '\nfrom the hub monitor:\n'
   hub check-monitor
@@ -546,6 +711,7 @@ do_unpair() {
   ask_hub unpair || warn "the hub did not confirm. on your own computer: ./scripts/pair.sh --revoke $NAME"
   [ "$DRY" = yes ] && return 0
   tunnel_down
+  remove_node_fw
   as_root rm -f "$(wg_conf_path)" "$NODE_DIR/node_secret" "$NODE_DIR/ops_token" "$NODE_DIR/pair.env" "$NODE_DIR/wg.key" \
     "$NODE_DIR/hub_ssh" "$NODE_DIR/hub_ssh.pub" "$NODE_DIR/known_hosts"
   as_root rm -rf "$NODE_DIR/secrets"
@@ -597,11 +763,57 @@ do_firewall() {
   as_root install -m 0600 "$tmp" "$conf"
   rm -f "$tmp"
   note "rewrote the firewall hooks in $conf"
+  install_node_fw "$ip" "$hub_ip"
   while IFS= read -r hook; do
     hook="${hook#PostUp = }"
     as_root bash -c "${hook//%i/$WG_IFACE}"
   done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
+  host_firewalls "$hub_ip"
   note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
+  [ -d /etc/systemd/system ] && note "it comes back after a reboot and every docker restart ($FW_UNIT)"
+  return 0
+}
+
+listening() {
+  have ss || return 2
+  as_root ss -Hltn "sport = :$2" 2>/dev/null | awk '{ print $4 }' | grep -qE "^($1|0\.0\.0\.0|\*|\[::\]):$2\$"
+}
+
+check_hint() {
+  local ip="$1" hub_ip="$2" port="$3" what="$4"
+  if ! ping -c1 -W2 "$hub_ip" >/dev/null 2>&1; then
+    note "  the tunnel is down: sudo wg show $WG_IFACE, and check that udp reaches $ENDPOINT"
+  elif listening "$ip" "$port"; [ $? -eq 1 ]; then
+    note "  nothing listens on $ip:$port here: $what isn't running. sudo ./scripts/slop-node shows why (docker ps -a)"
+  else
+    note "  $what listens on $ip:$port but the hub's connections die here. sudo ./scripts/pair.sh --firewall, then --check again"
+    note "  look at: sudo iptables -S DOCKER-USER; sudo iptables -S INPUT; sudo ufw status; sudo firewall-cmd --list-all"
+  fi
+}
+
+do_check() {
+  load_pair_env
+  local env ip hub_ip out a b waited=0
+  env="$(as_root cat "$NODE_DIR/pair.env")"
+  ip="$(kv NODE_IP "$env")"
+  hub_ip="$(kv HUB_IP "$env")"
+  say "self-check: can the hub open connections to $ip (agent 4300, node-ctl 4301)?"
+  if [ "$DRY" = yes ]; then ask_hub probe; return 0; fi
+  while true; do
+    out="$(ask_hub probe 2>/dev/null || true)"
+    a="$(kv probe_4300 "$out")"; b="$(kv probe_4301 "$out")"
+    if [ "$a" = ok ] && [ "$b" = ok ]; then break; fi
+    [ "$waited" -ge "$CHECK_WAIT" ] && break
+    sleep 3
+    waited=$((waited + 3))
+  done
+  if [ -z "$a$b" ]; then
+    printf '\n    FAIL  the hub did not answer the probe (an older slop-fleet-hub? on your own computer: ./scripts/pair.sh --list installs the new one)\n\n'
+    return 1
+  fi
+  [ "$a" = ok ] && printf '\n    PASS  hub -> %s:4300 agent\n' "$ip" || { printf '\n    FAIL  hub -> %s:4300 agent\n' "$ip"; check_hint "$ip" "$hub_ip" 4300 agent; }
+  [ "$b" = ok ] && printf '    PASS  hub -> %s:4301 node-ctl\n\n' "$ip" || { printf '    FAIL  hub -> %s:4301 node-ctl\n' "$ip"; check_hint "$ip" "$hub_ip" 4301 node-ctl; printf '\n'; }
+  [ "$a" = ok ] && [ "$b" = ok ]
 }
 
 do_whoami() {
@@ -624,5 +836,6 @@ case "$ACTION" in
   primary) do_primary ;;
   whoami) do_whoami ;;
   firewall) do_firewall ;;
+  check) do_check ;;
   unpair) do_unpair ;;
 esac

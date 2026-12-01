@@ -39,6 +39,8 @@ DOCKER = os.environ.get("SLOP_DOCKER", "docker")
 RELAY_VARS = ("RELAY_PUBLIC_IP", "RELAY_BIND_IP")
 IP_CHECK_URL = os.environ.get("SLOP_IP_CHECK_URL", "https://api.ipify.org")
 IP_CHECK_EVERY = 300
+TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+CRON_CHECK_IP = "/etc/cron.d/slop-node-check-ip"
 
 
 def read_env(path):
@@ -154,7 +156,8 @@ class Node:
 
     def resolve_images(self):
         images = os.environ.get("IMAGES") or self.state.get("IMAGES") or registry_from_remote(git("remote", "get-url", "origin"))
-        tag = os.environ.get("TAG") or self.state.get("TAG") or image_commit() or "latest"
+        hub_tag = self.state.get("HUB_TAG", "")
+        tag = os.environ.get("TAG") or self.state.get("TAG") or (hub_tag if TAG_RE.match(hub_tag) else "") or image_commit() or "latest"
         if images and not images.endswith("/"):
             images += "/"
         return images, tag
@@ -252,6 +255,10 @@ class Node:
             return set()
         return set(r.stdout.split()) if r.returncode == 0 else set()
 
+    def untrusted_fix(self):
+        return (f"this machine joined NOT TRUSTED. to trust it: here ./scripts/pair.sh --unpair, on your own computer "
+                f"./scripts/pair.sh --invite {self.name} --trusted, then here ./scripts/pair.sh --join <the new token>")
+
     def blocked(self, svc, allow_primary, defined):
         if svc not in NODE_SERVICES:
             return "not a node service: frontend, video, voice and the rest stay on the hub"
@@ -273,7 +280,7 @@ class Node:
             return "needs --allow-primary"
         return None
 
-    def pair_sh(self, *args, capture=False):
+    def pair_sh(self, *args, capture=False, env=None):
         cmd = [os.path.join(ROOT, "scripts", "pair.sh"), *args]
         if self.dry:
             cmd.append("--dry-run")
@@ -282,7 +289,7 @@ class Node:
             cmd = ["sudo", "-u", user, *cmd]
         if capture:
             try:
-                return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=30, env={**os.environ, **(env or {})})
             except (OSError, subprocess.TimeoutExpired):
                 return None
         return subprocess.run(cmd).returncode == 0
@@ -298,7 +305,10 @@ class Node:
         for s in wanted:
             why = self.blocked(s, allow_primary, defined)
             if why:
+                if s in TRUSTED_ONLY and not self.trusted:
+                    why = f"{why}. {self.untrusted_fix()}"
                 sys.exit(f"can't run {s} here: {why}")
+        self.follow_hub_tag()
         if "relay" in wanted and "api" not in wanted:
             sys.exit("can't run relay here: it asks this machine's api for grants and stream keys, so pick api too")
         before = set(self.chosen())
@@ -312,7 +322,8 @@ class Node:
         gone = sorted(before - set(wanted))
         if gone:
             self.stop(gone)
-        r = self.compose(wanted, "up", "-d", "--no-deps", "--no-build", *wanted)
+        extra = ["pages"] if "api" in wanted and "pages" in defined else []
+        r = self.compose(wanted, "up", "-d", "--no-deps", "--no-build", *extra, *wanted)
         if r.returncode != 0:
             sys.exit(f"docker compose up failed. the images are {self.images}stream-<x>:{self.tag}: 'manifest unknown' means that tag isn't pushed, pass --tag <the hub's tag>")
         self.register(wanted)
@@ -321,7 +332,37 @@ class Node:
                 self.pair_sh("--primary", "release", s)
         self.state["NODE_SERVICES"] = ",".join(wanted)
         self.save_state()
+        self.cron_check_ip("relay" in wanted)
         print(f"running: {', '.join(wanted)}")
+
+    def follow_hub_tag(self):
+        hub = self.hub_view()
+        hub_tag = hub.get("hub_tag", "")
+        if TAG_RE.match(hub_tag) and hub_tag != self.state.get("HUB_TAG"):
+            self.state["HUB_TAG"] = hub_tag
+            self.save_state()
+        self.images, self.tag = self.resolve_images()
+        if TAG_RE.match(hub_tag) and self.tag != hub_tag:
+            print(f"note: the hub runs images {hub_tag}, this machine is set to {self.tag}. ./scripts/slop-node --tag auto follows the hub")
+
+    def cron_check_ip(self, on):
+        if self.dry or not os.path.isdir(os.path.dirname(CRON_CHECK_IP)) or not os.access(os.path.dirname(CRON_CHECK_IP), os.W_OK):
+            return
+        if on:
+            line = f"*/5 * * * * root {os.path.join(ROOT, 'scripts', 'slop-node')} --check-ip >/dev/null 2>&1\n"
+            try:
+                with open(CRON_CHECK_IP) as f:
+                    if f.read() == line:
+                        return
+            except FileNotFoundError:
+                pass
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CRON_CHECK_IP))
+            with os.fdopen(fd, "w") as f:
+                f.write(line)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, CRON_CHECK_IP)
+        elif os.path.exists(CRON_CHECK_IP):
+            os.unlink(CRON_CHECK_IP)
 
     def stop(self, services, off=False):
         if not services:
@@ -359,6 +400,27 @@ class Node:
         if r is None or r.returncode != 0:
             return {"error": "the hub didn't answer whoami"}
         return kv_lines(r.stdout)
+
+    def reachability(self):
+        r = self.pair_sh("--check", capture=True, env={"SLOP_CHECK_WAIT": "0"})
+        if r is None:
+            return {}
+        out = {}
+        for line in (r.stdout or "").splitlines():
+            m = re.match(r"^\s*(PASS|FAIL)\s+hub -> \S+:(\d+)", line)
+            if m:
+                out[m.group(2)] = m.group(1) == "PASS"
+        return out
+
+    def stale_images(self, hub_tag):
+        if not TAG_RE.match(hub_tag or ""):
+            return []
+        out = []
+        for svc, row in self.container_rows().items():
+            image = row.get("Image") or ""
+            if "/stream-" in f"/{image}" and ":" in image and image.rsplit(":", 1)[1] != hub_tag:
+                out.append(f"{svc} {image.rsplit(':', 1)[1]}")
+        return sorted(out)
 
     def public_ip(self, fresh=False):
         path = os.path.join(NODE_DIR, "public-ip")
@@ -459,6 +521,9 @@ class Node:
         alert = self.relay_ip_alert()
         if alert:
             lines += [alert, ""]
+        hub = self.hub_view()
+        lines += hub_lines(self, hub, self.reachability() if "error" not in hub else None)
+        lines.append("")
         ps = self.containers()
         for s in self.chosen():
             lines.append(f"  {s:<18} {ps.get(s, 'not running')}")
@@ -587,7 +652,19 @@ def manager_rows(node, allow_primary, defined, ps):
     return rows
 
 
-def hub_lines(node, hub):
+def reach_line(reach):
+    if reach is None:
+        return None
+    if not reach:
+        return "hub reachability: unknown (the hub didn't answer the probe). sudo ./scripts/pair.sh --check"
+    parts = [f"{what} {port} {'ok' if reach.get(port) else 'FAIL'}" for port, what in (("4300", "agent"), ("4301", "node-ctl"))]
+    line = "hub reachability: " + ", ".join(parts)
+    if not all(reach.get(p) for p in ("4300", "4301")):
+        line += ". the hub can't see this machine: sudo ./scripts/pair.sh --check for hints"
+    return line
+
+
+def hub_lines(node, hub, reach=None):
     if not hub:
         return ["hub: h to ask"]
     if "error" in hub:
@@ -595,9 +672,23 @@ def hub_lines(node, hub):
     trusted = hub.get("trusted", "?")
     prio = hub.get("priority")
     prio_text = f"priority {prio}" if prio else f"priority: on the hub, sudo slop-fleet-hub priority {node.name}"
+    try:
+        behind = prio and int(prio) > int(hub.get("hub_priority") or 100)
+    except ValueError:
+        behind = False
+    if behind:
+        prio_text += f" (behind the hub: traffic only when it is down. sudo slop-fleet-hub priority {node.name} ahead)"
     out = [f"hub: {hub.get('name', node.name)} {hub.get('ip', '')}  trusted {trusted}  replica {hub.get('replica', '?')}  {prio_text}"]
     if trusted != "yes":
-        out.append("not trusted: only stats and control run here, no site traffic. to serve api, chat, events, home: re-pair with --invite --trusted")
+        out.append("not trusted: only stats and control run here, no site traffic. " + node.untrusted_fix())
+    line = reach_line(reach)
+    if line:
+        out.append(line)
+    hub_tag = hub.get("hub_tag", "")
+    if TAG_RE.match(hub_tag):
+        stale = node.stale_images(hub_tag)
+        if stale:
+            out.append(f"older images than the hub ({hub_tag}): {', '.join(stale)}. ./scripts/slop-node --tag auto, then r on each")
     return out
 
 
@@ -666,6 +757,7 @@ def manager(node, allow_primary):
         scr.timeout(2000)
         cur = 0
         state["hub"] = node.hub_view()
+        state["reach"] = node.reachability() if "error" not in state["hub"] else None
         while True:
             node.state = read_env(os.path.join(NODE_DIR, "node.env"))
             ps = node.container_rows()
@@ -677,7 +769,7 @@ def manager(node, allow_primary):
                 (f"tunnel {IFACE} to {node.pair['HUB_IP']}: last handshake {node.handshake()}", 0),
                 (f"cpu {cpu_pct():.0f}%  ram {ram()}  images {node.images}stream-<x>:{node.tag}", 0),
             ]
-            head += [(line, 0) for line in hub_lines(node, state["hub"])]
+            head += [(line, curses.A_BOLD if "FAIL" in line or "older images" in line else 0) for line in hub_lines(node, state["hub"], state.get("reach"))]
             if problem:
                 head.append((problem, curses.A_BOLD))
             alert = node.relay_ip_alert()
@@ -718,6 +810,7 @@ def manager(node, allow_primary):
                 return
             elif k == ord("h"):
                 state["hub"] = node.hub_view()
+                state["reach"] = node.reachability() if "error" not in state["hub"] else None
                 state["msg"] = "asked the hub"
             elif not row:
                 continue
@@ -761,7 +854,7 @@ def main():
     p.add_argument("--allow-primary", action="store_true", help="show database, redis and s3. the hub refuses a second primary")
     p.add_argument("--refresh-secrets", action="store_true", help="fetch every picked service's variables again")
     p.add_argument("--images", help="registry prefix, e.g. ghcr.io/zeronerodahero/. saved for next time, auto goes back to the git remote")
-    p.add_argument("--tag", help="image tag to run, e.g. the hub's. saved for next time, auto goes back to this checkout's")
+    p.add_argument("--tag", help="image tag to run. saved for next time, auto follows the hub's tag (this checkout's when the hub doesn't say)")
     p.add_argument("--relay-public-ip", help="the public ipv4 streamers reach the relay on (the router's), auto asks the internet. saved for next time")
     p.add_argument("--relay-bind-ip", help="this machine's lan ipv4 the router forwards udp 8189 to. saved for next time")
     p.add_argument("--check-ip", action="store_true", help="exit 1 and log a warning when the public ip isn't RELAY_PUBLIC_IP, for cron")
