@@ -467,6 +467,103 @@ async fn hide_embed(State(s): State<AppState>, Name(name): Name, Me(me): Me, bod
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub(crate) const NOT_YOUR_LINE: &str = "only who sent it deletes it";
+
+#[derive(Debug, Default, PartialEq)]
+struct Unsaid {
+    pictures: Vec<String>,
+    audio: Option<String>,
+}
+
+async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, other: &Account, id: i64) -> Result<Unsaid, ApiError> {
+    let gone: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as("DELETE FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 RETURNING image, video, audio")
+        .bind(id)
+        .bind(me.id)
+        .bind(other.id)
+        .fetch_optional(db)
+        .await?;
+    let Some((image, video, audio)) = gone else {
+        let theirs: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3)")
+            .bind(id)
+            .bind(other.id)
+            .bind(me.id)
+            .fetch_one(db)
+            .await?;
+        return Err(if theirs { ApiError::new(StatusCode::FORBIDDEN, NOT_YOUR_LINE) } else { ApiError::new(StatusCode::NOT_FOUND, NO_SUCH_LINE) });
+    };
+    if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
+        log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
+    }
+    presence::publish_dm_delete(r, &me.name, &other.name, id).await;
+    let mut pictures = split_pictures(image);
+    if let Some(video) = Video::parse(video.as_deref()) {
+        pictures.push(video.poster);
+    }
+    Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id) })
+}
+
+async fn still_said(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM dms WHERE $1 = ANY(string_to_array(image, ',')) OR split_part(video, ',', 2) = $1 OR split_part(audio, ',', 1) = $1)",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+async fn let_go(s: &AppState, me: &Account, unsaid: Unsaid) {
+    for raw in unsaid.pictures {
+        let Ok(id) = Uuid::parse_str(&raw) else { continue };
+        let mime: Result<Option<String>, sqlx::Error> = async {
+            if still_said(&s.db, &raw).await? {
+                return Ok(None);
+            }
+            sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await
+        }
+        .await;
+        match mime {
+            Ok(Some(mime)) => {
+                if let Err(e) = crate::chat_images::remove(s, me, id, &mime).await {
+                    log::warn!("{}: let go of dm picture {id}: {}", me.name, e.message());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("{}: let go of dm picture {id}: {e}", me.name),
+        }
+    }
+    if let Some(raw) = unsaid.audio {
+        let Ok(id) = Uuid::parse_str(&raw) else { return };
+        let row: Result<Option<(String, Option<String>)>, sqlx::Error> = async {
+            if still_said(&s.db, &raw).await? {
+                return Ok(None);
+            }
+            sqlx::query_as("SELECT mime, posted_kind FROM chat_audio WHERE id = $1").bind(id).fetch_optional(&s.db).await
+        }
+        .await;
+        match row {
+            Ok(Some((mime, posted))) => {
+                if let Err(e) = crate::chat_audio::remove(s, me, id, &mime, posted.as_deref()).await {
+                    log::warn!("{}: let go of dm voice message {id}: {}", me.name, e.message());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("{}: let go of dm voice message {id}: {e}", me.name),
+        }
+    }
+}
+
+async fn delete(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<IdBody>, JsonRejection>) -> Result<StatusCode, ApiError> {
+    let me = me.ok_or_else(not_logged_in)?;
+    let Json(body) = body?;
+    let other = peer(&s.db, &me, name).await?;
+    crate::auth::limit(&s, &format!("rl:dmdelete:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
+    let mut r = s.redis.clone();
+    let unsaid = unsay(&s.db, &mut r, &me, &other, body.id).await?;
+    log::info!("{}: deleted dm {} to {}", me.name, body.id, other.name);
+    let_go(&s, &me, unsaid).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<bool, sqlx::Error> {
     let moved = sqlx::query(
         "INSERT INTO dm_reads (reader_id, peer_id, last_read_id) VALUES ($1, $2, $3)
@@ -552,6 +649,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/dm/{name}/read", put(read))
         .route("/api/dm/{name}/react", put(react))
         .route("/api/dm/{name}/embed/hide", post(hide_embed))
+        .route("/api/dm/{name}/delete", post(delete))
         .route("/api/dm/{name}/search", get(search))
 }
 
@@ -616,4 +714,54 @@ mod tests {
         assert!(lines[1].get("mentions").is_none());
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, friend]).execute(&pool).await.unwrap();
     }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_the_author_deletes_a_dm_and_both_sides_are_told() {
+        use crate::auth::tests::{row, test_db};
+        use redis::AsyncCommands;
+
+        let pool = test_db().await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut r = crate::connect_redis(&url).await;
+        let p = format!("dd{}-", std::process::id());
+        let author = Account { id: row(&pool, &format!("{p}a"), Some("h")).await, name: format!("{p}a") };
+        let friend = Account { id: row(&pool, &format!("{p}f"), Some("h")).await, name: format!("{p}f") };
+        let stranger = Account { id: row(&pool, &format!("{p}s"), Some("h")).await, name: format!("{p}s") };
+        let (said, _) = insert(&pool, author.id, friend.id, "take this back", None, None, (None, None), &[]).await.unwrap();
+        let (answer, _) = insert(&pool, friend.id, author.id, "ok", None, Some(said), (None, None), &[]).await.unwrap();
+        sqlx::query("INSERT INTO dm_reactions (dm_id, emoji, user_id) VALUES ($1, 'fire', $2)").bind(said).bind(friend.id).execute(&pool).await.unwrap();
+
+        let theirs = unsay(&pool, &mut r, &friend, &author, said).await.unwrap_err();
+        assert_eq!(theirs.status(), StatusCode::FORBIDDEN, "the one it was sent to may not delete it");
+        let outside = unsay(&pool, &mut r, &stranger, &author, said).await.unwrap_err();
+        assert_eq!(outside.status(), StatusCode::NOT_FOUND, "nobody outside the pair learns it is there");
+        let still: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dms WHERE id = $1)").bind(said).fetch_one(&pool).await.unwrap();
+        assert!(still);
+
+        let before: Vec<redis::streams::StreamId> = {
+            let reply: redis::streams::StreamRangeReply = r.xrevrange_count(crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            reply.ids
+        };
+        let since = before.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into());
+        assert_eq!(unsay(&pool, &mut r, &author, &friend, said).await.unwrap(), Unsaid::default());
+        let gone: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM dms WHERE id = $1)").bind(said).fetch_one(&pool).await.unwrap();
+        assert!(gone);
+        let reacts: i64 = sqlx::query_scalar("SELECT count(*) FROM dm_reactions WHERE dm_id = $1").bind(said).fetch_one(&pool).await.unwrap();
+        assert_eq!(reacts, 0);
+
+        let after: redis::streams::StreamRangeReply = r.xrange(crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let told = after.ids.iter().find(|e| e.get::<String>("type").as_deref() == Some("dm_delete") && e.get::<i64>("id") == Some(said)).expect("a dm_delete went out");
+        assert_eq!(told.get::<String>("name").as_deref(), Some(friend.name.as_str()));
+        assert_eq!(told.get::<String>("from").as_deref(), Some(author.name.as_str()));
+
+        let sql = format!("{LINE_SELECT} WHERE d.id = $1");
+        let row: LineRow = sqlx::query_as(&sql).bind(answer).fetch_one(&pool).await.unwrap();
+        assert_eq!(line_json(&row)["reply"], json!({ "id": said, "gone": true }), "a reply to it says it is gone");
+        let again = unsay(&pool, &mut r, &author, &friend, said).await.unwrap_err();
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
+
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id, stranger.id]).execute(&pool).await.unwrap();
+    }
+
 }

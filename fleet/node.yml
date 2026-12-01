@@ -71,6 +71,7 @@ services:
       DUMMY_TEXT: ${NODE_DUMMY_TEXT:-}
       DUMMY_RESOLUTION: ${NODE_DUMMY_RESOLUTION:-}
       DUMMY_GROUP: ${NODE_DUMMY_GROUP:-}
+      DUMMY_FPS: ${NODE_DUMMY_FPS:-}
       DUMMY_NAMES: ""
       VIDEO_WS_URL: ws://${HUB_IP:?}:7880/ws
       API_URL: http://api:4000

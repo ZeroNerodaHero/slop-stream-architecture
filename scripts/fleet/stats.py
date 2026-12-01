@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node as slopnode
+
+PROC = os.environ.get("SLOP_STATS_PROC", "/proc")
+EVERY = max(1.0, float(os.environ.get("SLOP_STATS_EVERY", "3")))
+HTTP_TIMEOUT = float(os.environ.get("SLOP_STATS_TIMEOUT", "2"))
+PUBLIC_URL = os.environ.get("SLOP_STATS_PUBLIC_URL", "https://nodentity.xyz/api/health")
+HUB_IFACE = os.environ.get("SLOP_STATS_HUB_IFACE", "wg0")
+STALE_HANDSHAKE = 180
+ERROR_RE = re.compile(r"\b(error|panic|panicked|fatal|failed|refused|timed out|warn)\b", re.I)
+MASKS = [
+    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 ***"),
+    (re.compile(r"(?i)(rtmps?|srt|whip|whep)://[^\s\"']+"), r"\1://***"),
+    (re.compile(r"(?i)\b([a-z0-9_]*(?:token|secret|key|password|passwd|pass|auth|sig|totp|invite|cookie|session)[a-z0-9_]*)(\s*[=:]\s*|\"\s*:\s*\")([^\s\"',&]+)"), r"\1\2***"),
+    (re.compile(r"(?i)([?&](?:token|key|sig|secret|auth|pass|password)=)[^&\s\"']+"), r"\1***"),
+    (re.compile(r"://([^/\s:@]+):([^@\s/]+)@"), r"://\1:***@"),
+    (re.compile(r"\b(?:live_|sk_|ghp_|gho_|xox[abp]-)[A-Za-z0-9_-]{8,}"), "***"),
+    (re.compile(r"\b[A-Fa-f0-9]{32,}\b"), "***"),
+    (re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}"), "***"),
+]
+
+
+def mask(text):
+    for rx, rep in MASKS:
+        text = rx.sub(rep, text)
+    return text
+
+
+def run(args, timeout=8):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, type(e).__name__
+    return r, None
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def human_bytes(n):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if abs(n) < 1024 or unit == "TiB":
+            return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
+        n /= 1024.0
+    return f"{n:.1f}TiB"
+
+
+def human_secs(s):
+    s = int(s)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s"
+    if s < 86400:
+        return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+    return f"{s // 86400}d{(s % 86400) // 3600}h"
+
+
+class Box:
+    def __init__(self):
+        self.pair = slopnode.read_env(os.path.join(slopnode.NODE_DIR, "pair.env"))
+        self.is_node = bool(self.pair.get("NODE_IP"))
+        if self.is_node:
+            self.role = "node"
+            self.name = self.pair.get("NODE_NAME", socket.gethostname())
+            self.ip = self.pair.get("NODE_IP", "")
+            self.iface = slopnode.IFACE
+            hub_ip = self.pair.get("HUB_IP", "10.66.0.1")
+            self.hub_url = os.environ.get("SLOP_STATS_HUB_URL", f"http://{hub_ip}:{slopnode.FLEET_PORT}/health")
+            self.hub_label = f"hub {hub_ip}:{slopnode.FLEET_PORT}"
+        else:
+            env = slopnode.read_env(os.path.join(slopnode.ROOT, ".env"))
+            self.role = "hub"
+            self.name = env.get("MACHINE_NAME") or env.get("ENV_NAME") or socket.gethostname()
+            self.ip = ""
+            self.iface = HUB_IFACE
+            self.hub_url = None
+            self.hub_label = ""
+
+    def ops_token(self):
+        if self.is_node:
+            t = (read(os.path.join(slopnode.NODE_DIR, "ops_token")) or "").strip()
+        else:
+            t = slopnode.read_env(os.path.join(slopnode.ROOT, ".env")).get("OPS_TOKEN", "").strip()
+        return t or None
+
+
+def http_get(url, timeout=HTTP_TIMEOUT, token=None):
+    headers = {"user-agent": "slop-stats"}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
+            body = r.read(256 * 1024)
+            return {"ok": True, "code": r.status, "ms": (time.monotonic() - t0) * 1000, "body": body}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "code": e.code, "ms": (time.monotonic() - t0) * 1000, "why": f"http {e.code}"}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        why = getattr(e, "reason", e)
+        why = "timed out" if isinstance(why, socket.timeout) or "timed out" in str(why) else str(why)
+        return {"ok": False, "code": None, "ms": (time.monotonic() - t0) * 1000, "why": mask(why)[:60]}
+
+
+def as_json(res):
+    try:
+        return json.loads(res.get("body") or b"{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def cpu_sample():
+    text = read(os.path.join(PROC, "stat")) or ""
+    line = text.splitlines()[0] if text else ""
+    try:
+        v = [int(x) for x in line.split()[1:9]]
+        return sum(v), v[3] + v[4]
+    except (ValueError, IndexError):
+        return None
+
+
+def mem():
+    m = {}
+    for line in (read(os.path.join(PROC, "meminfo")) or "").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            try:
+                m[k] = int(v.split()[0]) * 1024
+            except (ValueError, IndexError):
+                pass
+    total = m.get("MemTotal", 0)
+    return total - m.get("MemAvailable", 0), total
+
+
+def loadavg():
+    parts = (read(os.path.join(PROC, "loadavg")) or "").split()
+    return parts[:3] if len(parts) >= 3 else None
+
+
+def uptime():
+    try:
+        return float((read(os.path.join(PROC, "uptime")) or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def disks():
+    out = []
+    seen = set()
+    for path in ("/", "/var/lib/docker"):
+        try:
+            st = os.stat(path)
+            if st.st_dev in seen:
+                continue
+            seen.add(st.st_dev)
+            u = shutil.disk_usage(path)
+            out.append((path, u.used, u.total))
+        except OSError:
+            continue
+    return out
+
+
+def proc_times():
+    out = {}
+    try:
+        pids = [p for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        text = read(os.path.join(PROC, pid, "stat"))
+        if not text or ")" not in text:
+            continue
+        try:
+            comm = text[text.index("(") + 1:text.rindex(")")]
+            rest = text[text.rindex(")") + 2:].split()
+            out[pid] = (comm, int(rest[11]) + int(rest[12]))
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
+def handshakes(iface):
+    r, err = run(["wg", "show", iface, "latest-handshakes"], timeout=5)
+    if r is None or r.returncode != 0:
+        return None
+    now = int(time.time())
+    ages = []
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            t = int(parts[1])
+            ages.append(now - t if t else None)
+    return ages
+
+
+def docker_json_lines(args, timeout):
+    r, err = run([slopnode.DOCKER, *args], timeout=timeout)
+    if r is None:
+        return None, f"{slopnode.DOCKER} {err}"
+    if r.returncode != 0:
+        why = (r.stderr or r.stdout or "").strip().splitlines()
+        return None, mask(why[-1] if why else f"{slopnode.DOCKER} exit {r.returncode}")[:90]
+    rows = []
+    for line in r.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            v = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        rows.extend(v if isinstance(v, list) else [v])
+    return [x for x in rows if isinstance(x, dict)], None
+
+
+def labels(row):
+    raw = row.get("Labels") or ""
+    if isinstance(raw, dict):
+        return raw
+    out = {}
+    for part in raw.split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k] = v
+    return out
+
+
+def container_name(row):
+    n = row.get("Names") or row.get("Name") or ""
+    if isinstance(n, list):
+        n = n[0] if n else ""
+    return n.lstrip("/")
+
+
+class Collector:
+    def __init__(self, box):
+        self.box = box
+        self.lock = threading.Lock()
+        self.data = {}
+        self.stop = threading.Event()
+        self.prev_cpu = None
+        self.prev_procs = None
+        self.prev_at = None
+
+    def put(self, key, value):
+        with self.lock:
+            self.data[key] = (time.time(), value)
+
+    def get(self, key):
+        with self.lock:
+            return self.data.get(key, (None, None))
+
+    def host(self):
+        now = time.monotonic()
+        cpu = cpu_sample()
+        procs = proc_times()
+        pct = None
+        top = []
+        if self.prev_cpu and cpu and cpu[0] > self.prev_cpu[0]:
+            pct = 100.0 * (1 - (cpu[1] - self.prev_cpu[1]) / (cpu[0] - self.prev_cpu[0]))
+        if self.prev_procs is not None and self.prev_at:
+            ticks = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+            dt = max(0.001, now - self.prev_at)
+            for pid, (comm, t) in procs.items():
+                old = self.prev_procs.get(pid)
+                if old and old[0] == comm and t >= old[1]:
+                    p = 100.0 * (t - old[1]) / ticks / dt
+                    if p > 0:
+                        top.append((comm, p, pid))
+        top.sort(key=lambda x: -x[1])
+        self.prev_cpu, self.prev_procs, self.prev_at = cpu, procs, now
+        used, total = mem()
+        self.put("host", {
+            "cpu": pct, "cores": os.cpu_count() or 1, "load": loadavg(), "mem": (used, total),
+            "disks": disks(), "uptime": uptime(), "top": top,
+            "ffmpeg": [x for x in top if x[0].startswith("ffmpeg")],
+            "ffmpeg_count": sum(1 for comm, _ in procs.values() if comm.startswith("ffmpeg")),
+        })
+
+    def tunnel(self):
+        self.put("tunnel", handshakes(self.box.iface))
+
+    def containers(self):
+        rows, err = docker_json_lines(["ps", "-a", "--format", "{{json .}}"], timeout=8)
+        self.put("ps", {"rows": rows or [], "err": err})
+
+    def stats(self):
+        rows, err = docker_json_lines(["stats", "--no-stream", "--format", "{{json .}}"], timeout=15)
+        by = {}
+        for r in rows or []:
+            by[container_name(r)] = r
+        self.put("stats", {"by": by, "err": err})
+
+    def service_ips(self, service):
+        ips = []
+        _, ps = self.get("ps")
+        for row in (ps or {}).get("rows", []):
+            if labels(row).get("com.docker.compose.service") == service and str(row.get("State", "")).lower() == "running":
+                r, _ = run([slopnode.DOCKER, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", container_name(row)], timeout=5)
+                if r is not None and r.returncode == 0:
+                    ips += [ip for ip in r.stdout.split() if ip]
+        return ips
+
+    def endpoint(self, service, port, path, env_key):
+        override = os.environ.get(env_key)
+        if override:
+            urls = [override]
+        else:
+            hosts = ["127.0.0.1"] + ([self.box.ip] if self.box.ip else []) + self.service_ips(service)
+            urls = []
+            for h in hosts:
+                u = f"http://{h}:{port}{path}"
+                if u not in urls:
+                    urls.append(u)
+        last = None
+        for u in urls[:4]:
+            res = http_get(u, timeout=min(HTTP_TIMEOUT, 1.5))
+            res["url"] = u
+            if res["ok"] or res.get("code"):
+                return res
+            last = res
+        return last or {"ok": False, "why": "no address", "url": ""}
+
+    def local(self):
+        api = self.endpoint("api", 4000, "/api/health", "SLOP_STATS_API_URL")
+        agent = self.endpoint("agent", 4300, "/health", "SLOP_STATS_AGENT_URL")
+        metrics = None
+        if agent.get("ok"):
+            token = self.box.ops_token()
+            if token:
+                base = agent["url"].rsplit("/health", 1)[0]
+                m = http_get(base + "/api/metrics", token=token)
+                token = None
+                metrics = {"ok": m["ok"], "why": m.get("why"), "json": as_json(m) if m["ok"] else {}}
+            else:
+                metrics = {"ok": False, "why": "no ops token here", "json": {}}
+        self.put("local", {"api": api, "api_json": as_json(api) if api.get("ok") else {}, "agent": agent, "agent_json": as_json(agent) if agent.get("ok") else {}, "metrics": metrics})
+
+    def hub(self):
+        res = http_get(self.box.hub_url) if self.box.hub_url else None
+        self.put("hub", res)
+
+    def internet(self):
+        self.put("internet", http_get(PUBLIC_URL) if PUBLIC_URL else None)
+
+    def errors(self):
+        seen, ps = self.get("ps")
+        if seen is None:
+            self.containers()
+            _, ps = self.get("ps")
+        found = []
+        for row in (ps or {}).get("rows", []):
+            if str(row.get("State", "")).lower() != "running":
+                continue
+            name = container_name(row)
+            r, _ = run([slopnode.DOCKER, "logs", "--tail", "120", "--timestamps", name], timeout=6)
+            if r is None:
+                continue
+            for line in ((r.stdout or "") + (r.stderr or "")).splitlines():
+                if ERROR_RE.search(line):
+                    found.append((line[:30], name, mask(line.strip())))
+        found.sort(key=lambda x: x[0])
+        self.put("errors", [(n, line) for _, n, line in found[-200:]])
+
+    def loop(self, fn, every):
+        while not self.stop.is_set():
+            try:
+                fn()
+            except Exception as e:
+                self.put(f"crash:{fn.__name__}", mask(f"{type(e).__name__}: {e}"))
+            self.stop.wait(every)
+
+    def start(self):
+        jobs = [(self.host, EVERY), (self.tunnel, EVERY), (self.containers, EVERY), (self.stats, EVERY), (self.local, EVERY), (self.hub, max(EVERY, 5)), (self.internet, max(EVERY, 10)), (self.errors, 15)]
+        for fn, every in jobs:
+            threading.Thread(target=self.loop, args=(fn, every), daemon=True).start()
+
+    def once(self):
+        self.host()
+        time.sleep(0.5)
+        threads = [threading.Thread(target=fn) for fn in (self.host, self.tunnel, self.containers, self.stats, self.hub, self.internet)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.local()
+        self.errors()
+
+
+def check_text(res, label):
+    if res is None:
+        return f"{label} checking..", "dim"
+    if res.get("ok"):
+        return f"{label} ok {res['ms']:.0f}ms", ""
+    return f"{label} unreachable ({res.get('why') or 'no answer'})", "bad"
+
+
+def tunnel_text(box, ages, seen):
+    if seen is None:
+        return f"tunnel {box.iface} checking..", "dim"
+    if ages is None:
+        return f"tunnel {box.iface} down", "bad"
+    if not ages:
+        return f"tunnel {box.iface} no peers", "bad"
+    if box.is_node:
+        a = ages[0]
+        if a is None:
+            return f"tunnel {box.iface} never handshook", "bad"
+        return f"tunnel {box.iface} handshake {human_secs(a)} ago", "bad" if a > STALE_HANDSHAKE else ""
+    fresh = sum(1 for a in ages if a is not None and a <= STALE_HANDSHAKE)
+    return f"tunnel {box.iface} {fresh}/{len(ages)} peers fresh", "" if fresh == len(ages) else "bad"
+
+
+def header_lines(c):
+    box = c.box
+    out = []
+    when = time.strftime("%H:%M:%S %Z")
+    out.append((f"slop stats: {box.name}  {box.ip + '  ' if box.ip else ''}{box.role}  {when}  every {EVERY:.0f}s  read-only", "bold"))
+    _, h = c.get("host")
+    if h:
+        cpu = f"{h['cpu']:.0f}%" if h["cpu"] is not None else ".."
+        load = " ".join(h["load"]) if h["load"] else "?"
+        used, total = h["mem"]
+        disk = "  ".join(f"disk {p} {100 * u / t:.0f}% ({human_bytes(u)} / {human_bytes(t)})" for p, u, t in h["disks"] if t)
+        up = f"  up {human_secs(h['uptime'])}" if h["uptime"] else ""
+        hot = h["cpu"] is not None and h["cpu"] >= 90
+        out.append((f"host   cpu {cpu} of {h['cores']} cores  load {load}  ram {human_bytes(used)} / {human_bytes(total)}  {disk}{up}", "bad" if hot else ""))
+        ff = h["ffmpeg"]
+        ff_total = sum(p for _, p, _ in ff)
+        top = "  ".join(f"{comm} {p:.0f}%" for comm, p, _ in [x for x in h["top"] if x[1] >= 1][:6])
+        out.append((f"ffmpeg {h['ffmpeg_count']} running, {ff_total:.0f}% cpu ({ff_total / max(1, h['cores']):.0f}% of the box)   top: {top or '..'}", "bad" if ff_total / max(1, h["cores"]) >= 80 else ""))
+    else:
+        out.append(("host   reading..", "dim"))
+    seen, ages = c.get("tunnel")
+    parts = [tunnel_text(box, ages, seen)]
+    if box.is_node:
+        seen_h, hub = c.get("hub")
+        parts.append(check_text(hub if seen_h else None, box.hub_label))
+    seen_i, net = c.get("internet")
+    if PUBLIC_URL:
+        parts.append(check_text(net if seen_i else None, "internet"))
+    bad = any(k == "bad" for _, k in parts)
+    out.append(("net    " + "   ".join(t for t, _ in parts), "bad" if bad else ""))
+    if box.is_node:
+        seen_h, hub = c.get("hub")
+        if seen_h and hub and not hub.get("ok"):
+            out.append(("       the hub can't be reached from here. everything below is read from this machine only", "bad"))
+    _, loc = c.get("local")
+    if loc:
+        api, aj = loc["api"], loc["api_json"]
+        if api.get("ok"):
+            bits = [f"api ok {api['ms']:.0f}ms"]
+            for k in ("build", "version", "live"):
+                if aj.get(k) is not None and not isinstance(aj.get(k), (dict, list)):
+                    bits.append(f"{k} {aj[k]}")
+            api_t = " ".join(bits)
+        else:
+            api_t = f"api {'http ' + str(api['code']) if api.get('code') else 'not answering'}"
+        ag, gj = loc["agent"], loc["agent_json"]
+        if ag.get("ok"):
+            ag_t = f"agent ok build {gj.get('build', '?')} up {human_secs(gj.get('up_secs', 0))} {gj.get('samples', '?')} samples"
+        else:
+            ag_t = f"agent {'http ' + str(ag['code']) if ag.get('code') else 'not answering'}"
+        out.append((f"local  {api_t}   {ag_t}", "" if api.get("ok") and ag.get("ok") else "bad"))
+        m = loc.get("metrics")
+        if m and m.get("ok"):
+            samples = m["json"].get("samples") or []
+            s = samples[-1] if samples else {}
+            probs = s.get("problems") or []
+            site = s.get("site") or {}
+            site_t = "  ".join(f"{k} {v}" for k, v in site.items())
+            out.append((f"agent  {len(probs)} problem{'' if len(probs) == 1 else 's'}{': ' + mask('; '.join(probs))[:200] if probs else ''}{'   ' + site_t if site_t else ''}", "bad" if probs else ""))
+    else:
+        out.append(("local  asking api and agent..", "dim"))
+    for key in list(c.data.keys()):
+        if key.startswith("crash:"):
+            out.append((f"{key[6:]} broke: {c.get(key)[1]}", "bad"))
+    return out
+
+
+def container_rows(c):
+    _, ps = c.get("ps")
+    _, st = c.get("stats")
+    rows = []
+    for row in (ps or {}).get("rows", []):
+        name = container_name(row)
+        s = (st or {}).get("by", {}).get(name, {})
+        state = str(row.get("State") or "?")
+        status = str(row.get("Status") or "")
+        m = re.search(r"\((healthy|unhealthy|health: starting)\)", status)
+        health = m.group(1) if m else ""
+        rows.append({
+            "name": name,
+            "service": labels(row).get("com.docker.compose.service", ""),
+            "state": f"{state} {health}".strip(),
+            "status": status,
+            "cpu": s.get("CPUPerc") if isinstance(s.get("CPUPerc"), str) else "",
+            "mem": mem_text(s),
+            "bad": state.lower() not in ("running",) or health == "unhealthy",
+        })
+    rows.sort(key=lambda r: (not r["bad"], r["name"]))
+    return rows, (ps or {}).get("err"), (st or {}).get("err")
+
+
+def mem_text(s):
+    m = s.get("MemUsage")
+    if isinstance(m, str):
+        return m
+    if isinstance(m, (int, float)) and isinstance(s.get("MemLimit"), (int, float)):
+        return f"{human_bytes(m)} / {human_bytes(s['MemLimit'])}"
+    return ""
+
+
+def row_text(r):
+    return f"{r['name'][:34]:<34} {r['state'][:20]:<20} {r['cpu'][:8]:>8}  {r['mem'][:24]:<24} {r['status'][:30]}"
+
+
+def text_snapshot(c):
+    lines = [t for t, _ in header_lines(c)]
+    rows, perr, serr = container_rows(c)
+    lines.append("")
+    if perr:
+        lines.append(f"containers: {perr}")
+    lines.append(f"  {'container':<34} {'state':<20} {'cpu':>8}  {'mem':<24} status")
+    lines += [("! " if r["bad"] else "  ") + row_text(r) for r in rows]
+    if serr:
+        lines.append(f"  docker stats: {serr}")
+    _, errs = c.get("errors")
+    lines.append("")
+    lines.append(f"recent log errors ({len(errs or [])})")
+    lines += [f"  {n[:24]:<24} {line}" for n, line in (errs or [])[-12:]]
+    return lines
+
+
+def screen(scr):
+    import curses
+
+    box = Box()
+    c = Collector(box)
+    c.start()
+    curses.curs_set(0)
+    scr.timeout(1000)
+    cur = 0
+    msg = ""
+    attrs = {"bold": curses.A_BOLD, "bad": curses.A_BOLD, "dim": curses.A_DIM, "": 0}
+    try:
+        while True:
+            h, w = scr.getmaxyx()
+            scr.erase()
+            y = 0
+            for text, kind in header_lines(c):
+                if y < h - 2:
+                    scr.addnstr(y, 0, text, w - 1, attrs.get(kind, 0))
+                y += 1
+            rows, perr, serr = container_rows(c)
+            _, errs = c.get("errors")
+            errs = errs or []
+            cur = max(0, min(cur, len(rows) - 1))
+            y += 1
+            if perr and y < h - 2:
+                scr.addnstr(y, 0, f"containers: {perr}", w - 1, curses.A_BOLD)
+                y += 1
+            if y < h - 2:
+                scr.addnstr(y, 0, f"  {'container':<34} {'state':<20} {'cpu':>8}  {'mem':<24} status", w - 1, curses.A_UNDERLINE)
+            y += 1
+            room = max(0, h - 2 - y - min(len(errs), 6) - 2)
+            first = max(0, cur - room + 1) if room else 0
+            for i, r in enumerate(rows[first:first + room], start=first):
+                attr = curses.A_REVERSE if i == cur else 0
+                if r["bad"]:
+                    attr |= curses.A_BOLD
+                scr.addnstr(y, 0, ("! " if r["bad"] else "  ") + row_text(r), w - 1, attr)
+                y += 1
+            if serr and y < h - 2:
+                scr.addnstr(y, 0, f"  docker stats: {serr}", w - 1, curses.A_DIM)
+                y += 1
+            y += 1
+            if y < h - 2:
+                scr.addnstr(y, 0, f"recent log errors ({len(errs)})  e: all", w - 1, curses.A_UNDERLINE)
+                y += 1
+            for n, line in errs[-max(0, h - 2 - y):] if h - 2 - y > 0 else []:
+                scr.addnstr(y, 0, f"  {n[:24]:<24} {line}", w - 1)
+                y += 1
+            scr.addnstr(h - 2, 0, msg, w - 1)
+            scr.addnstr(h - 1, 0, "j/k: pick  enter: logs  e: log errors  q: quit   read-only, nothing here changes the machine", w - 1)
+            k = scr.getch()
+            if k == -1:
+                continue
+            msg = ""
+            if k in (curses.KEY_UP, ord("k")):
+                cur -= 1
+            elif k in (curses.KEY_DOWN, ord("j")):
+                cur += 1
+            elif k in (ord("q"), 27):
+                return
+            elif k == ord("e"):
+                scr.timeout(-1)
+                slopnode.pager(scr, "log errors, read from this machine", [f"{n}  {line}" for n, line in errs] or ["no errors in the last 120 lines of any container"])
+                scr.timeout(1000)
+            elif k in (10, 13, curses.KEY_ENTER, ord("l")) and rows:
+                name = rows[cur]["name"]
+                r, err = run([slopnode.DOCKER, "logs", "--tail", "300", "--timestamps", name], timeout=10)
+                lines = [mask(x) for x in ((r.stdout or "") + (r.stderr or "")).splitlines()] if r is not None else [f"docker logs: {err}"]
+                scr.timeout(-1)
+                slopnode.pager(scr, f"logs: {name}", lines or [f"no logs for {name}"])
+                scr.timeout(1000)
+    finally:
+        c.stop.set()
+
+
+def main():
+    p = argparse.ArgumentParser(description="read-only local view of this machine: containers, cpu, tunnel, hub, errors. works with the hub down (docs/local-stats.md)")
+    p.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    a = p.parse_args()
+    if a.once or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        c = Collector(Box())
+        c.once()
+        print("\n".join(text_snapshot(c)))
+        return
+    import curses
+
+    curses.wrapper(screen)
+
+
+if __name__ == "__main__":
+    main()

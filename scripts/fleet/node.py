@@ -42,7 +42,7 @@ RELAY_MODES = ("hub", "direct")
 RELAY_UDP = 8189
 IP_CHECK_URL = os.environ.get("SLOP_IP_CHECK_URL", "https://api.ipify.org")
 IP_CHECK_EVERY = 300
-DUMMY_VARS = ("DUMMY_STREAMS", "DUMMY_TEXT", "DUMMY_RESOLUTION", "DUMMY_GROUP")
+DUMMY_VARS = ("DUMMY_STREAMS", "DUMMY_TEXT", "DUMMY_RESOLUTION", "DUMMY_GROUP", "DUMMY_FPS")
 DUMMY_MAX = 20
 
 
@@ -133,6 +133,9 @@ def dummy_problem(key, value):
     elif key == "DUMMY_GROUP":
         if not re.match(r"^[a-z0-9]{0,12}$", v.lower()):
             return f"--dummy-group takes up to 12 letters and digits, got '{value}'"
+    elif key == "DUMMY_FPS":
+        if v and (not v.isdigit() or not 5 <= int(v) <= 30):
+            return f"--dummy-fps takes 5 to 30, got '{value}'"
     return None
 
 
@@ -196,7 +199,8 @@ class Node:
     def dummy_line(self):
         res = self.state.get("DUMMY_RESOLUTION") or "240p"
         text = self.state.get("DUMMY_TEXT") or "(no text)"
-        return f"dummy: {self.dummy_streams()} stream(s) dummy-{self.dummy_group()}-*  {res}  {text}"
+        fps = f"  {self.state['DUMMY_FPS']} fps" if self.state.get("DUMMY_FPS") else ""
+        return f"dummy: {self.dummy_streams()} stream(s) dummy-{self.dummy_group()}-*  {res}  {text}{fps}"
 
     def image(self):
         return f"{self.images}stream-api:{self.tag}"
@@ -236,6 +240,7 @@ class Node:
             env["NODE_DUMMY_TEXT"] = self.state.get("DUMMY_TEXT", "")
             env["NODE_DUMMY_RESOLUTION"] = self.state.get("DUMMY_RESOLUTION", "")
             env["NODE_DUMMY_GROUP"] = self.dummy_group()
+            env["NODE_DUMMY_FPS"] = self.state.get("DUMMY_FPS", "")
         if "database-replica" in services:
             env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL.format(env.get("POSTGRES_PASSWORD", ""))
         return "".join(f"{k}={v}\n" for k, v in env.items())
@@ -498,7 +503,7 @@ class Node:
 
     def ask_dummy(self):
         values = {}
-        for key, label in (("DUMMY_STREAMS", "streams"), ("DUMMY_TEXT", "text (- clears)"), ("DUMMY_RESOLUTION", "resolution (240p 360p 480p 720p 1080p or WxH)"), ("DUMMY_GROUP", "name group (dummy-<group>-mango)")):
+        for key, label in (("DUMMY_STREAMS", "streams"), ("DUMMY_TEXT", "text (- clears)"), ("DUMMY_RESOLUTION", "resolution (240p 360p 480p 720p 1080p or WxH)"), ("DUMMY_GROUP", "name group (dummy-<group>-mango)"), ("DUMMY_FPS", "frame rate, 5 to 30 (- goes back to 10 at 720p and up, 15 below)")):
             cur = self.dummy_group() if key == "DUMMY_GROUP" else self.state.get(key, "")
             try:
                 got = input(f"{label} [{cur}]: ").strip()
@@ -886,7 +891,7 @@ def manager(node, allow_primary):
                 scr.addnstr(y, 0, f"{mark} {r['svc']:<18} {r['container']:<36} {state_text}", w - 1, attr)
                 y += 1
             scr.addnstr(h - 2, 0, state["msg"], w - 1)
-            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  m: relay via hub/direct  h: hub  q: quit", w - 1)
+            scr.addnstr(h - 1, 0, "enter: logs  s: start  x: stop  r: restart  p: pick  d: dummies  m: relay via hub/direct  h: hub  v: local stats  q: quit", w - 1)
             k = scr.getch()
             if k == -1:
                 continue
@@ -904,6 +909,12 @@ def manager(node, allow_primary):
                 state["msg"] = outside(scr, node.ask_dummy) or node.dummy_line()
             elif k == ord("m"):
                 state["msg"] = outside(scr, node.toggle_relay_mode) or node.relay_line()
+            elif k == ord("v"):
+                import stats
+
+                scr.timeout(-1)
+                stats.screen(scr)
+                scr.timeout(2000)
             elif not row:
                 continue
             elif k in (10, 13, curses.KEY_ENTER, ord("l")):
@@ -955,6 +966,7 @@ def main():
     p.add_argument("--dummy-text", help="words drawn big on every fake stream and said in its chat, numbered #1.. when there are several. '' clears")
     p.add_argument("--dummy-resolution", help="240p 360p 480p 720p 1080p or WxH, the bitrate follows. '' goes back to 240p")
     p.add_argument("--dummy-group", help="names become dummy-<group>-mango.., so they don't clash with the hub's. default node<last octet of the tunnel ip>")
+    p.add_argument("--dummy-fps", help="frames a second, 5 to 30. '' goes back to the default: 10 at 720p and up, 15 below. fewer frames, less cpu")
     p.add_argument("--check-ip", action="store_true", help="exit 1 and log a warning when the public ip isn't RELAY_PUBLIC_IP, for cron")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
@@ -980,7 +992,7 @@ def main():
             node.set_relay_mode("direct")
         elif a.relay_direct:
             sys.exit("direct needs --relay-public-ip and --relay-bind-ip too")
-    dummy = {k: v for k, v in zip(DUMMY_VARS, (a.dummy_streams, a.dummy_text, a.dummy_resolution, a.dummy_group)) if v is not None}
+    dummy = {k: v for k, v in zip(DUMMY_VARS, (a.dummy_streams, a.dummy_text, a.dummy_resolution, a.dummy_group, a.dummy_fps)) if v is not None}
     if dummy:
         node.set_dummy(dummy)
         print("r on dummy (or --start) applies it" if "dummy" in node.chosen() else "pick dummy with api and chat to run it: --services api,chat,dummy")
