@@ -56,6 +56,25 @@ new version and ends every stream by surprise.
 Afterwards the swapped containers are checked: running, healthy where the
 image has a check, or the script exits non-zero (no rollback).
 
+With fleet on the hub (`COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` in .env), `api`
+(and `--pull` with an api change, and a full deploy once api and fleet already run) rolls
+instead of swapping (`roll_app`): pages, then `fleet`, a caddy sync and `POST /hub/kick`, then
+api, chat, events and home one instance at a time, then the agent. each instance is drained
+through fleet (`POST /hub/roll`, the `OPS_TOKEN` on curl's stdin), recreated, waited for (docker's
+health, 90 s), confirmed (`done`), soaked 5 s, written to `.roll.json`, then the next. a service
+with one instance first gets a second one beside it (`<svc>-2`, the surge, skipped under 1.5 GB
+available) so the drain isn't refused, and loses it after. an instance that doesn't come back goes
+back to the image id it ran before (tagged `stream-api:rollback-<id>`) and the deploy stops with its
+last 30 log lines; the rest never left the old image. no 502s, and live streams survive (video
+isn't rolled). `ROLL=off ./scripts/deploy.sh api` swaps them all at once, as before, and so does a
+hub without fleet. docs/rolling-deploys.md.
+
+knobs for the roll, from the environment, not `.env.example` (all for tests, the defaults are what
+a deploy wants): `ROLL` (`off` swaps), `FLEET_URL` (default `http://<HUB_WG_IP or 10.66.0.1>:4400`),
+`FLEET_WAIT` (60 s for fleet's health), `ROLL_DRAIN_API` (10), `ROLL_DRAIN` (3, chat, events and
+home), `ROLL_READY` (90), `ROLL_SOAK` (5), `ROLL_WAIT` (120, how long a refused drain is asked
+again), `ROLL_RETRY` (5), `ROLL_SETTLE` (5), `ROLL_FREE_MB` (pretend this many MB are available; the surge needs 1536).
+
 Right after the pages are published (a full deploy, `frontend`, or `--pull` when the
 pages changed) it purges the html from cloudflare, when `CF_PURGE_TOKEN`, `CF_ZONE_ID` and
 `PUBLIC_URL` are all set in .env: one POST for the exact shell urls (`/`, `/groups`, `/live`,
@@ -126,6 +145,7 @@ what the images (pages, api, video, dummy, relay) are built from, as git pathspe
 - `trusted_proxies static ...` is cloudflare's ranges, from cloudflare.com/ips-v4 and /ips-v6; refresh it when they change. only a request from one of them gets its `CF-Connecting-IP` trusted as the client ip; a direct request cannot spoof it, the header is ignored. `trusted_proxies_strict` reads the header right to left, stopping at the first ip that is not a trusted proxy.
 - the `(real_ip)` snippet overwrites `X-Forwarded-For` with the client ip caddy resolved. without it caddy keeps a trusted proxy's own `X-Forwarded-For` and appends, so a visitor could prepend a fake first entry, and `api/src/ratelimit.rs` and `auth.rs` read the first one. every `reverse_proxy` imports it.
 - `http://` redirects to `https://` on the same host.
+- every `reverse_proxy` has `stream_close_delay 1h`. caddy reloads its whole config on each change (a `deploy.sh` reload, every fleet push), and without it closes every proxied websocket of the old config right then: every viewer's video signalling, voice, `/rt`, chat and events. with it the old sockets stay up to an hour. a drained chat instance still closes its own sockets (docs/rolling-deploys.md, A1).
 
 routes on `:443`:
 
@@ -155,6 +175,7 @@ the `https://stats.nodentity.xyz` block (`docs/metrics.md`):
 `handle_errors`:
 
 - `/watch/*` with a 502, 503 or 504 (the api is down: `./scripts/deploy.sh api`, a crash) serves the plain `index.html` from the volume instead of a bare 502, so the spa boots and keeps checking on its own. that one fetch has no preview tags; a bot that unfurls right then gets the generic card. every other route keeps its error.
+- `/api/streams`, `/api/*` (not `/api/metrics`), `/chat/*`, `/rt` and `/events` with caddy's own 502 or 503 (every upstream fleet pushed refused the dial or is marked down: a node lost power) are proxied to the hub's `home`, `api`, `chat` and `events` instead, so the request answers in the seconds before fleet notices and pushes the hub (docs/rolling-deploys.md, a hub fallback inside the request). an app answering 503 itself doesn't come here: caddy passes that through. fleet never rewrites anything under `handle_errors`.
 - a missing `/assets/*` file (a tab on an old build asking for a chunk the new publish removed) is a `no-store` 404, so the next publish or a rollback is asked again. with the catch-all's fallback instead, that tab would cache `index.html` as immutable for a year.
 
 ## the monitor (`monitor/`)
@@ -220,13 +241,48 @@ every knob in the root `.env.example`, with what its comment said. `./scripts/de
 | `STATS_TARGETS`<br>`STATS_TOKENS`<br>`STATS_ALERT_WEBHOOK` | (empty)<br>(empty)<br>(empty) | what the stats monitor watches: `name=url` pairs, comma separated (empty: this box alone, `<ENV_NAME>=https://frontend`; a url may be an agent alone, `http://<ip>:4300`, checked at `/health`); `name=token` for a box whose `OPS_TOKEN` differs from this one's; where down and up are posted. the monitor's `TARGETS`, `OPS_TOKENS` and `ALERT_WEBHOOK` under other names |
 | `STATS_PROBES` | not in `.env.example` | unset: `relay=https://relay.nodentity.xyz`, the monitor's compose default. `name=url` pairs for boxes seen only from outside: a `GET`, no redirects, 5 s, and any http answer is up. empty: none. the monitor's `PROBES` |
 | `STATS_HTTPS_PORT` | (empty) | a port (8443): `deploy.sh stats` also runs the monitor's own caddy on it, so the page answers while the app's caddy restarts, once a cloudflare origin rule sends `stats.nodentity.xyz` there (docs/metrics.md). empty: the app's caddy only |
+| `API_REPLICAS`<br>`CHAT_REPLICAS`<br>`EVENTS_REPLICAS`<br>`HOME_REPLICAS` | `1`<br>`1`<br>`1`<br>`1` | how many of each app process the hub runs, 1 to 8. above 1 needs fleet (`COMPOSE_FILE=docker-compose.yml:fleet/hub.yml`): `deploy.sh` refuses it without. `scripts/fleet/replicas.py` writes the extra ones (`api-2`, `api-3`, ...) to `.replicas.json` (gitignored), and `fleet/hub.yml` hands the counts to fleet, which checks and routes each. lowering one and running `./scripts/deploy.sh api` drains and removes the extra instances. docs/rolling-deploys.md |
 | `VOICE_SECRET` | (empty) | voice channels (the voice container, docker-compose.yml). the api signs grants with it and the voice container redeems them with it. make one: openssl rand -hex 32 stays empty until voice is turned on; empty, the api answers voice joins with a 503. |
 
 not in `.env.example`; `docker-compose.yml` passes it to the api, home and chat containers, unset means off:
 
 | variable | default | what it is |
 |---|---|---|
+| `DRAIN_GRACE` | (empty) | seconds an app process (api, chat, events, home) keeps serving after SIGTERM while its health says `draining` (503), before it stops accepting and closes its websockets with 1001. empty: 5. `0` stops at once, as before. a fraction like `2.5` is fine. `slop-node --force` sets 7 for its recreate, so caddy's own 5 s check sees the instance go. docs/rolling-deploys.md, the in-process drain |
 | `HIDE_TEST_STREAMERS` | (empty) | `1` or `true`: the test streamers (`is_test`, the dummy box's names) are left out of every list, 404 on their profile, watch grant and `/watch` page, and refused go-live. empty or anything else: off, and every answer is as before. read once at boot by the api, by `api home` and by `api chat` (a test stream's faster chat tier is off with it). docs/test-streamers.md |
+
+read by `fleet` on the hub (`fleet/hub.yml` passes it from `.env`), not in `.env.example`:
+
+| variable | default | what it is |
+|---|---|---|
+| `FLEET_SCALE_REALTIME` | (empty) | `1` lets fleet route `chat` and `events` to nodes. off by default. a room's count and the chat send bucket are shared through redis, so two chat instances agree (docs/rolling-deploys.md, A8 and A9); turn it on once `test/fleet/roll-test.sh` has passed on linux with chat on two instances and the hub runs that build: `FLEET_SCALE_REALTIME=1` in `.env`, `docker compose up -d fleet`, then on the node `sudo ./scripts/slop-node --services api,chat,events --start` (`--replicas chat=2,events=2` for more). off again: remove the line, `docker compose up -d fleet`. the hub's own `CHAT_REPLICAS` and `EVENTS_REPLICAS` are routed either way |
+
+set by compose or by hand, never in `.env`:
+
+| variable | default | what it is |
+|---|---|---|
+| `INSTANCE` | `1` | which instance of its service a process is, 1 to 8. `replicas.py` sets it on every instance; the api, chat, events and home answer `X-Served-Instance: <INSTANCE>` beside `X-Served-By` |
+| `BIND` | `0.0.0.0` | the address api, chat, events and home listen on. nothing sets it in compose (a container has its own address). `test/fleet/roll-test.sh` uses it to run the hub's processes on 127.0.0.5 and the node's on 127.0.0.1 on one host. anything that isn't an ip is logged and read as `0.0.0.0` |
+
+## `scripts/slop-node` (`scripts/fleet/node.py`)
+
+the node manager (docs/fleet.md, node manager). what replicas and rolls added:
+
+- `--replicas api=3,chat=2`: how many of api, chat, events and home run on this machine, 1 to 8 each, saved as `REPLICAS` in `/etc/slop-node/node.env`. relay and dummy stay at 1. `--start` applies it.
+- `--roll [api,chat]`: restart those services' instances one at a time through fleet, on the image this machine is set to (all four when none is named). `--start` rolls only what changed.
+- `--no-roll`: with `--start` or `--services`, recreate what changed all at once, as before.
+- `--force`: roll without fleet (it is down, or older), on the process's own drain with `DRAIN_GRACE=7`.
+- `/etc/slop-node/replicas.json` is written by `scripts/fleet/replicas.py` on every apply and roll; don't edit it.
+- `.roll.json` in the repo root is the roll's last step (`slop-stats` shows it). `SLOP_ROLL_FILE` moves it.
+- for tests only, from the environment: `SLOP_ROLL_TIMES=stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1` (the waits, in seconds), `SLOP_NODE_HEALTH=http://127.0.0.1:<port>/health/{service}/{i}` (where an instance's health is asked), `SLOP_NODE_DIR`, `SLOP_FLEET_PORT`.
+
+## `test/fleet/`: the roll tests
+
+- `roll-test.sh`: the whole roll with the real binary. postgres, redis and caddy containers, a real fleet, a hub (api and chat on 127.0.0.5) and a node `pc1` (api on 4000, 4012, 4013, chat on 4100, 4022) as host processes, `node.py --roll api,chat` through `fake-docker-procs`, 20 clients of load (`load.py`) and a `/rt` socket that reconnects like the browser (`ws_client.py`). it asserts no failed request, nothing on the hub, every instance before and after its restart, fleet's steps and one drain per service, every chat line once and in order, then a bad api-2 rolled back. `cargo build -p api && ENGINE="sudo podman" ./test/fleet/roll-test.sh`, linux only, about 4 minutes. `ROLL_TIMES` passes `SLOP_ROLL_TIMES` to node.py for a quicker run, `RECONNECT_MAX` (2) is the socket's allowed gap in seconds. docs/rolling-deploys.md, test plan.
+- `fake-docker-procs`: a `docker` for `roll-test.sh` that runs processes instead of containers: `compose up --force-recreate <svc>-<i>` sends SIGTERM to that port's process and starts the binary again with `BUILD` from the env file's `TAG`. `API_FAIL_START=1` makes api-2's next start exit at once. `proc-start`, `proc-stop` and `proc-alive` are for the test itself.
+- `load.py run|report`, `ws_client.py run|report`: the load and the socket, and what they saw.
+- `deploy-roll-test.sh`: `deploy.sh`'s roll with a fake docker and a fake fleet, on the host.
+- `node-test.sh` and `fleet-test.sh` cover node.py's roll and fleet's roll endpoints (docs/fleet.md, the test table).
 
 ## `docker-compose.yml`
 
@@ -237,6 +293,7 @@ not in `.env.example`; `docker-compose.yml` passes it to the api, home and chat 
 - image names spelled out: compose would derive them from `name:` above, and chat below names the api image by hand, so they must not move with the project name (at `image: ${IMAGES:-}stream-pages:${TAG:-latest}`)
 - not read by caddy. a change forces a restart so the new cert is loaded. (at `PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}`)
 - off turns the per-route request limits off (docs/rate-limits.md). unset: on (at `RATE_LIMITS: ${RATE_LIMITS:-}`)
+- `stop_grace_period: 40s` on api, chat, events and home: on SIGTERM each one drains (docs/rolling-deploys.md, in-process drain): health answers 503 `draining`, it keeps serving for `DRAIN_GRACE` (env, seconds, default 5, `0` stops accepting at once), then finishes what is in flight and closes its sockets with 1001. docker's default of 10s would cut that short.
 - the pages' error reports. a second database in the same postgres, made by the api when missing. the api runs fine without it. see docs/debugging.md (at `DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD}@database:5432/debug`)
 - names starting with dummy- need this password to go live (the dummy box has it) (at `DUMMY_PASSWORD: ${DUMMY_PASSWORD:-}`)
 - what this box is called in /api/health and in stored errors. deploy.sh writes the hostname into .env when it is empty; still empty (by hand) and the api says "unnamed" (at `ENV_NAME: ${ENV_NAME:-}`)

@@ -127,6 +127,38 @@ pub(crate) struct Container {
     pub(crate) check: Option<Check>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) api: Option<ApiHealth>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) instance: Option<u8>,
+}
+
+impl Container {
+    pub(crate) fn first_of(&self, role: &str) -> bool {
+        self.role.as_deref() == Some(role) && self.instance.unwrap_or(1) == 1
+    }
+}
+
+pub(crate) fn role_of(name: &str) -> &str {
+    match name.rsplit_once('-') {
+        Some((base, i)) if matches!(base, "api" | "chat" | "events" | "home") && i.parse::<u8>().is_ok_and(|i| (2..=8).contains(&i)) => base,
+        _ => name,
+    }
+}
+
+pub(crate) fn merge_online(bodies: &[Value]) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    let mut any = false;
+    for body in bodies {
+        let Some(names) = body.as_object() else { continue };
+        any = true;
+        for (name, n) in names {
+            let n = n.as_u64().unwrap_or(0);
+            let have = out.get(name).and_then(Value::as_u64).unwrap_or(0);
+            out.insert(name.clone(), Value::from(have + n));
+        }
+    }
+    any.then_some(Value::Object(out))
 }
 
 const KEEP_CHECK_RUNS: usize = 5;
@@ -270,7 +302,7 @@ impl ApiProbes {
 
     fn attach(&self, containers: &mut [Container], every_secs: u64) {
         for c in containers.iter_mut() {
-            let found = self.from.iter().find(|(n, _)| *n == c.name).or_else(|| self.from.iter().find(|(n, _)| c.service.as_deref() == Some(n.as_str())));
+            let found = self.from.iter().find(|(n, _)| *n == c.name).or_else(|| self.from.iter().find(|(n, _)| c.service.as_deref() == Some(n.as_str()))).or_else(|| self.from.iter().find(|(n, _)| c.first_of(n)));
             let Some((name, url)) = found else { continue };
             let Some(runs) = self.runs.get(name).filter(|r| !r.is_empty()) else { continue };
             c.api = Some(ApiHealth { from: "agent".into(), path: path_of(url), every_secs, runs: runs.iter().cloned().collect() });
@@ -300,9 +332,17 @@ impl Counts {
         }
         let mut site = Site::default();
         let mut any = false;
+        let mut online = Vec::new();
         while let Some(res) = set.join_next().await {
             let Ok(Some((kind, body))) = res else { continue };
+            if role_of(&kind) == "events" {
+                online.push(body);
+                continue;
+            }
             any |= site.fill(&kind, &body, timings);
+        }
+        if let Some(body) = merge_online(&online) {
+            any |= site.fill("events", &body, timings);
         }
         any.then_some(site)
     }
@@ -730,6 +770,8 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         networks: parse_networks(&summary),
         ports: parse_ports(&summary),
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
+        role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
+        instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
         ..Default::default()
     };
     if let Ok(inspect) = docker_get(&socket, &format!("/containers/{id}/json")).await {
@@ -815,7 +857,7 @@ async fn sample_loop(app: App) {
                 vec![]
             }
         };
-        let running: Option<Vec<&str>> = (!containers.is_empty()).then(|| containers.iter().filter(|c| c.state == "running").flat_map(|c| [Some(c.name.as_str()), c.service.as_deref()]).flatten().collect());
+        let running: Option<Vec<&str>> = (!containers.is_empty()).then(|| containers.iter().filter(|c| c.state == "running").flat_map(|c| [Some(c.name.as_str()), c.service.as_deref(), c.instance.unwrap_or(1).eq(&1).then_some(c.role.as_deref()).flatten()]).flatten().collect());
         let timings = collector.collect(&mut problems, running.as_deref()).await;
         let site = match running.as_deref() {
             Some(up) => tokio::join!(probes.run(at, up), counts.read(up, &timings)).1,
@@ -1157,5 +1199,35 @@ mod tests {
         let a = cs[0].api.as_ref().unwrap();
         assert_eq!((a.from.as_str(), a.path.as_str(), a.every_secs, a.runs.len()), ("agent", "/health", 15, 1));
         assert!(cs[1].api.is_none());
+    }
+
+    #[test]
+    fn instances_are_matched_by_their_role_label_and_their_own_entries() {
+        let mut p = ApiProbes { client: reqwest::Client::new(), from: vec![("chat".into(), "http://chat:4100/health".into()), ("chat-2".into(), "http://chat-2:4100/health".into())], runs: HashMap::new() };
+        for n in ["chat", "chat-2"] {
+            p.runs.insert(n.into(), VecDeque::from([ApiRun { ok: true, status: Some(200), ms: 3, ..Default::default() }]));
+        }
+        let ctr = |name: &str, service: &str, i: u8| Container { name: name.into(), service: Some(service.into()), role: Some("chat".into()), instance: Some(i), ..Default::default() };
+        let mut cs = vec![ctr("chat-node9", "chat-renamed", 1), ctr("chat-node9-2", "chat-2", 2), ctr("chat-node9-3", "chat-3", 3)];
+        p.attach(&mut cs, 15);
+        assert!(cs[0].api.is_some(), "instance 1 by its role, whatever its service is called");
+        assert!(cs[1].api.is_some(), "instance 2 by its own entry");
+        assert!(cs[2].api.is_none(), "instance 3 has no entry, and chat's isn't its");
+        assert_eq!(role_of("api-3"), "api");
+        assert_eq!(role_of("events-8"), "events");
+        assert_eq!(role_of("events-9"), "events-9");
+        assert_eq!(role_of("agent-docker"), "agent-docker");
+        assert_eq!(role_of("relay"), "relay");
+    }
+
+    #[test]
+    fn the_online_counts_of_every_events_instance_add_up() {
+        let merged = merge_online(&[json!({ "al": 2, "bo": 1 }), json!({ "al": 1, "cy": 3 }), json!("not a map")]).unwrap();
+        assert_eq!(merged, json!({ "al": 3, "bo": 1, "cy": 3 }));
+        let mut site = Site::default();
+        assert!(site.fill("events", &merged, &[]));
+        assert_eq!((site.named, site.browsers), (Some(3), Some(7)), "one name on two instances is one person, every socket counts");
+        assert!(merge_online(&[json!("ok")]).is_none());
+        assert!(merge_online(&[]).is_none());
     }
 }

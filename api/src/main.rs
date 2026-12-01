@@ -49,6 +49,7 @@ mod reactions;
 mod relay;
 mod replica;
 mod release;
+mod room_count;
 mod rt;
 mod s3;
 mod socket;
@@ -441,8 +442,9 @@ async fn health(State(s): State<AppState>) -> Response {
     );
     let postgres = deploy.is_ok();
     let deploy = deploy.ok().flatten();
-    let ok = postgres && redis;
-    let body = json!({
+    let draining = socket::draining();
+    let ok = postgres && redis && !draining;
+    let mut body = json!({
         "ok": ok,
         "env": s.env_name,
         "version": deploy.as_ref().map(|d| d.0.as_str()),
@@ -463,14 +465,16 @@ async fn health(State(s): State<AppState>) -> Response {
         "emotes": emotes,
         "pages": pages,
     });
+    if draining {
+        body["draining"] = json!(true);
+    }
+    if ok {
+        socket::ready_once();
+    }
     let status = if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(body)).into_response()
 }
 
-pub(crate) async fn build_health() -> Json<Value> {
-    let build = env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into());
-    Json(json!({ "ok": true, "build": build }))
-}
 
 const MAX_BIO_CHARS: usize = 200;
 
@@ -955,6 +959,40 @@ pub(crate) async fn wait_for_signal() {
     log::info!("shutting down");
 }
 
+pub(crate) async fn drain_on_signal() {
+    wait_for_signal().await;
+    let grace = socket::drain_grace(env::var("DRAIN_GRACE").ok().as_deref());
+    socket::start_drain();
+    log::info!("draining: health answers 503, still serving for {}s", grace.as_secs_f64());
+    sleep(grace).await;
+    log::info!("drained: no new connections");
+}
+
+pub(crate) fn listen_addr(bind: Option<&str>, port: u16) -> std::net::SocketAddr {
+    let ip = match bind.map(str::trim).filter(|b| !b.is_empty()) {
+        None => std::net::IpAddr::from([0, 0, 0, 0]),
+        Some(b) => b.parse().unwrap_or_else(|_| {
+            log::warn!("BIND={b} isn't an address: listening on 0.0.0.0");
+            std::net::IpAddr::from([0, 0, 0, 0])
+        }),
+    };
+    std::net::SocketAddr::new(ip, port)
+}
+
+pub(crate) fn listen_on(port: u16) -> std::net::SocketAddr {
+    listen_addr(env::var("BIND").ok().as_deref(), port)
+}
+
+pub(crate) fn build_name() -> String {
+    env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into())
+}
+
+pub(crate) async fn ready_health(mut redis: timings::Redis) -> Response {
+    let redis_ok = tokio::time::timeout(OPTIONAL_PROBE, redis::cmd("PING").query_async::<String>(&mut redis)).await.is_ok_and(|r| r.is_ok());
+    let (status, body) = socket::readiness(redis_ok, socket::draining(), &build_name());
+    (status, Json(body)).into_response()
+}
+
 #[tokio::main]
 async fn main() {
     timings::init_logging();
@@ -1009,6 +1047,10 @@ async fn main() {
         .unwrap_or(4000);
 
     let db = connect_postgres(&database_url).await;
+
+    if matches!(env::args().nth(1).as_deref(), Some("chat" | "events" | "home")) {
+        schema::wait_for_migrations(&db, schema::WAIT_FOR_MIGRATIONS).await;
+    }
 
     if env::args().nth(1).as_deref() == Some("chat") {
         let port = env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(4100);
@@ -1125,20 +1167,22 @@ async fn main() {
         replica: replica::Replica::from_env(),
     };
 
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+    let addr = listen_on(port);
+    let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("bind");
-    log::info!("api on 0.0.0.0:{port}");
+    log::info!("api on {addr}");
     timings::serve();
     tokio::spawn(sweep_sessions(state.clone()));
     tokio::spawn(voice::sweep(state.clone()));
     tokio::spawn(analytics::sampler(state.clone()));
-    multichat::spawn(state.clone());
+    multichat::spawn(state.clone(), &redis_url);
     unfurl::spawn_worker(state.clone(), redis_url.clone());
     axum::serve(listener, router(state))
-        .with_graceful_shutdown(wait_for_signal())
+        .with_graceful_shutdown(drain_on_signal())
         .await
         .expect("server");
+    multichat::settle(socket::DRAIN_LIMIT).await;
 }
 
 #[cfg(test)]
@@ -1154,6 +1198,15 @@ mod tests {
         let long = clean_bio(&"x".repeat(MAX_BIO_CHARS + 1)).unwrap_err();
         assert_eq!((long.0, long.1.as_str()), (StatusCode::BAD_REQUEST, "status: 200 characters at most"));
         assert!(clean_bio(&format!("{}{}", "x ".repeat(100).replace(' ', "   "), "\u{200B}".repeat(50))).is_ok());
+    }
+
+    #[test]
+    fn bind_is_an_address_or_every_address() {
+        assert_eq!(listen_addr(None, 4000).to_string(), "0.0.0.0:4000");
+        assert_eq!(listen_addr(Some(""), 4000).to_string(), "0.0.0.0:4000");
+        assert_eq!(listen_addr(Some(" 127.0.0.5 "), 4100).to_string(), "127.0.0.5:4100");
+        assert_eq!(listen_addr(Some("::1"), 4012).to_string(), "[::1]:4012");
+        assert_eq!(listen_addr(Some("api"), 4000).to_string(), "0.0.0.0:4000");
     }
 
     #[test]

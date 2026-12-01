@@ -171,6 +171,11 @@ def main():
     is_("stats-targets refuses the hub's OPS_TOKEN: it has its own", call("GET", "/stats-targets", headers={"authorization": f"Bearer {OPS}"})[0], 401)
     s, t, _ = call("GET", "/stats-targets", headers={"authorization": f"Bearer {TARGETS}"})
     is_("stats-targets lists each node's agent", (s, [(x["name"], x["url"]) for x in t] if isinstance(t, list) else t), (200, [("pc1", "http://127.0.0.1:4300")]))
+    is_("rolls needs a token", call("GET", "/rolls")[0], 401)
+    is_("rolls refuses a wrong token", call("GET", "/rolls", headers={"authorization": "Bearer nope"})[0], 401)
+    s, r, _ = call("GET", "/rolls", headers={"authorization": f"Bearer {TARGETS}"})
+    is_("rolls answers the monitor's token with active, recent and draining", (s, sorted(r) if isinstance(r, dict) else r), (200, ["active", "draining", "recent"]))
+    is_("and the hub's OPS_TOKEN", call("GET", "/rolls", headers={"authorization": f"Bearer {OPS}"})[0], 200)
     os.rename(REGISTRY, REGISTRY + ".hidden")
     try:
         is_("an unreadable registry is a 503, not an empty list", call("GET", "/stats-targets", headers={"authorization": f"Bearer {TARGETS}"})[0], 503)

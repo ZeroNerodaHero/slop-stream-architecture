@@ -20,15 +20,43 @@ cat > "$T/bin/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_LOG"
 prev=""
+envf=""
 for a in "$@"; do
-  if [ "$prev" = --env-file ]; then cp "$a" "$FAKE_ENV"; fi
+  if [ "$prev" = --env-file ]; then cp "$a" "$FAKE_ENV"; envf="$a"; fi
   prev="$a"
 done
+cname() { if [[ $1 =~ ^(api|chat|events|home)-([2-8])$ ]]; then echo "${BASH_REMATCH[1]}-node9-${BASH_REMATCH[2]}"; else echo "$1-node9"; fi; }
+if [ -n "${FAKE_STATE:-}" ]; then
+  S="$FAKE_STATE"
+  case " $* " in
+    *" up "*)
+      tag="$(sed -n 's/^TAG=//p' "$envf")"; grace="$(sed -n 's/^DRAIN_GRACE=//p' "$envf")"
+      printf 'env TAG=%s DRAIN_GRACE=%s\n' "$tag" "$grace" >> "$FAKE_LOG"
+      if [[ " $* " == *" --force-recreate "* ]]; then
+        n="${*: -1}"; c="$(cname "$n")"
+        if [[ $tag == rollback-* ]]; then echo sha256:old > "$S/$c.image"; rm -f "$S/unhealthy-$n"
+        else echo sha256:new > "$S/$c.image"; [ ! -e "$S/fail-$n" ] || touch "$S/unhealthy-$n"; fi
+      fi
+      exit 0 ;;
+    " image inspect "*) echo sha256:new; exit 0 ;;
+    " inspect "*)
+      c="${*: -1}"; img="$(cat "$S/$c.image" 2>/dev/null || echo sha256:old)"
+      case "$*" in
+        *Config.Labels*) echo "$img h1" ;;
+        *Config.Image*) echo "$img ghcr.io/o/stream-api:oldtag1" ;;
+        *State.Status*) echo "running 0" ;;
+      esac
+      exit 0 ;;
+    " tag "*) exit 0 ;;
+    " stop "*|" rm "*) exit 0 ;;
+  esac
+fi
 case " $* " in
   *" compose version "*) [ -z "${FAKE_NO_COMPOSE:-}" ] || exit 1; echo "Docker Compose version v2" ;;
   *" info "*) [ -z "${FAKE_NO_DAEMON:-}" ] || exit 1; echo 27 ;;
   *" config --services "*) printf '%s\n' api chat events home relay dummy agent agent-docker node-ctl ctl-docker database-replica redis-replica database redis s3 ;;
-  *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s-node9","State":"running","Health":"healthy"}\n' "$s" "$s"; done ;;
+  *" config --no-interpolate "*) cat "$FAKE_CONFIG" ;;
+  *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
   *" logs "*) echo "log line from the fake" ;;
 esac
 exit 0
@@ -37,14 +65,29 @@ cat > "$T/bin/wg" <<'SH'
 #!/usr/bin/env bash
 printf 'peerkey\t%s\n' "$(( $(date +%s) - 7 ))"
 SH
-chmod +x "$T/bin/docker" "$T/bin/wg"
+cat > "$T/bin/ss" <<'SH'
+#!/usr/bin/env bash
+[ -z "${FAKE_SS:-}" ] || printf '%s\n' "$FAKE_SS"
+SH
+chmod +x "$T/bin/docker" "$T/bin/wg" "$T/bin/ss"
+cat > "$T/config.fake.json" <<'JSON'
+{"name":"stream","services":{
+"api":{"container_name":"api-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","restart":"unless-stopped","stop_grace_period":"40s","environment":{"DATABASE_URL":"postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream","MACHINE_NAME":"${NODE_NAME:?}","PORT":"4000"},"ports":["${NODE_IP:?}:4000:4000"],"networks":{"default":null},"volumes":[{"type":"volume","source":"pages-data","target":"/srv","read_only":true}],"extra_hosts":["s3=${HUB_IP:?}"],"build":{"context":"."}},
+"chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100","REDIS_URL":"redis://${HUB_IP:?}:6379/0"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null},"depends_on":{"api":{"condition":"service_healthy"}}},
+"events":{"container_name":"events-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["events"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4101:4100"],"networks":{"default":null}},
+"home":{"container_name":"home-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["home"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4102:4100"],"networks":{"default":null}},
+"agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online"},"networks":{"default":null,"agent-dock":null}},
+"relay":{"container_name":"relay-${NODE_NAME:?}","image":"${IMAGES:-}stream-relay:${TAG:-latest}","environment":{"API_URL":"http://api:4000"}},
+"dummy":{"container_name":"dummy-${NODE_NAME:?}","image":"${IMAGES:-}stream-dummy:${TAG:-latest}","environment":{"API_URL":"http://api:4000"}}
+}}
+JSON
 printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_TRUSTED=no\nNODE_REPLICA=no\n' > "$T/node/pair.env"
 printf 'secret\n' > "$T/node/node_secret"
 printf 'opstoken\n' > "$T/node/ops_token"
 mkdir -p "$T/node/secrets"
 printf 'RATE_LIMITS=\n' > "$T/node/secrets/agent.env"
 
-export SLOP_NODE_DIR="$T/node" SLOP_NODE_NO_SUDO=1 FAKE_LOG="$T/docker.log" FAKE_ENV="$T/env" SLOP_FLEET_PORT=1
+export SLOP_NODE_DIR="$T/node" SLOP_NODE_NO_SUDO=1 FAKE_LOG="$T/docker.log" FAKE_ENV="$T/env" SLOP_FLEET_PORT=1 FAKE_CONFIG="$T/config.fake.json"
 export PATH="$T/bin:$PATH"
 unset IMAGES TAG
 node() { python3 -B "$ROOT/scripts/fleet/node.py" "$@"; }
@@ -66,7 +109,11 @@ is_eq "and the image tag" "$(awk -F= '$1 == "TAG" { print $2 }' "$T/env")" "$wan
 is_eq "and what it runs is saved" "$(awk -F= '$1 == "NODE_SERVICES" { print $2 }' "$T/node/node.env")" "agent,agent-docker,ctl-docker,node-ctl"
 is_eq "the registration node-ctl keeps sending is written beside it" "$(cat "$T/node/wanted/registration.json")" '{"services":["agent"]}'
 check "readable only by root" sh -c "[ \"\$(stat -c %a '$T/node/wanted/registration.json' 2>/dev/null || stat -f %Lp '$T/node/wanted/registration.json')\" = 600 ]"
-check "node-ctl mounts that directory read-only" grep -q 'NODE_DIR:-/etc/slop-node}/wanted:/run/wanted:ro$' "$ROOT/fleet/node.yml"
+check "node-ctl mounts that directory read-only" python3 -B - "$ROOT/fleet/node.yml" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+sys.exit(0 if re.search(r"source: \$\{NODE_DIR:-/etc/slop-node\}/wanted\n\s+target: /run/wanted\n\s+read_only: true\n\s+bind:\n\s+create_host_path: true\n", text) else 1)
+PY
 
 echo "== pinning the hub's tag"
 check "--tag pins a tag" node --tag 54d0ff7
@@ -256,6 +303,303 @@ check "dummy was stopped" grep -q 'stop -t 30 dummy$' "$T/docker.log"
 node --services agent >/dev/null 2>&1 || true
 cp "$T/pair.untrusted" "$T/node/pair.env"
 
+echo "== replicas: the extra instances' compose services"
+replicas() { python3 -B "$ROOT/scripts/fleet/replicas.py" "$@"; }
+printf 'POSTGRES_PASSWORD=plantedPW4c1d9e\nNODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\n' > "$T/planted.env"
+check "replicas.py writes the node's file" replicas --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas.json" api=3 chat=2 events=2 home=1
+check "names, ports, labels, INSTANCE and the -any alias on every instance" python3 -B - "$T/replicas.json" <<'PY2'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+svc = doc["services"]
+assert doc["x-generated-by"] == "scripts/fleet/replicas.py", doc.get("x-generated-by")
+made = sorted(k for k, v in svc.items() if "container_name" in v)
+assert made == ["api-2", "api-3", "chat-2", "events-2"], made
+want = {"api-2": ("api", 2, 4012, 4000), "api-3": ("api", 3, 4013, 4000), "chat-2": ("chat", 2, 4022, 4100), "events-2": ("events", 2, 4032, 4100)}
+for name, (role, i, port, inner) in want.items():
+    s = svc[name]
+    assert s["container_name"] == f"{role}-${{NODE_NAME:?}}-{i}", s["container_name"]
+    assert s["ports"] == [f"${{NODE_IP:?}}:{port}:{inner}"], s["ports"]
+    assert s["labels"] == {"slop.role": role, "slop.instance": str(i)}, s["labels"]
+    assert s["environment"]["INSTANCE"] == str(i)
+    assert s["networks"]["default"]["aliases"] == [f"{role}-any"], s["networks"]
+    assert "depends_on" not in s and "build" not in s, s.keys()
+for role in ("api", "chat", "events", "home"):
+    s = svc[role]
+    assert s["labels"] == {"slop.role": role, "slop.instance": "1"} and s["environment"] == {"INSTANCE": "1"}, s
+    assert s["networks"]["default"]["aliases"] == [f"{role}-any"], s
+    assert "ports" not in s and "container_name" not in s and "image" not in s, s
+assert "home-2" not in svc
+assert svc["api-2"]["image"] == "${IMAGES:-}stream-api:${TAG:-latest}", svc["api-2"]["image"]
+assert svc["chat-2"]["command"] == ["chat"], svc["chat-2"].get("command")
+PY2
+check "no hostname: anywhere, so each instance keeps docker's own (A18)" sh -c "! grep -q '\"hostname\"' '$T/replicas.json'"
+check "no secret in it: the planted password isn't there" sh -c "! grep -q plantedPW4c1d9e '$T/replicas.json'"
+check "the agent hears every instance" python3 -B - "$T/replicas.json" <<'PY2'
+import json, sys
+e = json.load(open(sys.argv[1]))["services"]["agent"]["environment"]
+t, h, c = e["TIMINGS_FROM"].split(","), e["HEALTH_FROM"].split(","), e["COUNTS_FROM"].split(",")
+assert "api-2=http://api-2:9300" in t and "api-3=http://api-3:9300" in t and "chat-2=http://chat-2:9300" in t and "events-2=http://events-2:9300" in t, t
+assert t[0].startswith("api=") and "home-2=http://home-2:9300" not in t, t
+assert "chat-2=http://chat-2:4100/health" in h and "events-2=http://events-2:4100/health" in h and not any(x.startswith("api-2=") for x in h), h
+assert c == ["events=http://events:4100/online", "events-2=http://events-2:4100/online"], c
+PY2
+check "relay asks whichever api instance is up, dummy keeps api:4000" python3 -B - "$T/replicas.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+assert svc["relay"] == {"environment": {"API_URL": "http://api-any:4000"}}, svc["relay"]
+assert "dummy" not in svc
+PY2
+check "one of each still labels instance 1 and leaves the agent alone" sh -c "python3 -B '$ROOT/scripts/fleet/replicas.py' --node --project-directory '$ROOT' -f '$ROOT/docker-compose.yml' -f '$ROOT/fleet/node.yml' --out '$T/replicas1.json' >/dev/null && python3 -B -c 'import json,sys; s=json.load(open(sys.argv[1]))[\"services\"]; sys.exit(0 if sorted(s) == [\"api\", \"chat\", \"events\", \"home\", \"relay\"] else 1)' '$T/replicas1.json'"
+replicas --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --out "$T/replicas-hub.json" api=2 >/dev/null
+check "the hub's file publishes nothing and doesn't touch relay" python3 -B - "$T/replicas-hub.json" <<'PY2'
+import json, sys
+s = json.load(open(sys.argv[1]))["services"]
+a = s["api-2"]
+sys.exit(0 if a["container_name"].endswith("-2") and "ports" not in a and "relay" not in s and a["labels"]["slop.instance"] == "2" else 1)
+PY2
+refuse "relay can't have replicas" replicas --out "$T/x.json" relay=2
+refuse "nor dummy" replicas --out "$T/x.json" dummy=2
+refuse "nor 9 of anything" replicas --out "$T/x.json" api=9
+refuse "nor 0" replicas --out "$T/x.json" api=0
+refuse "nor a service that isn't one" replicas --out "$T/x.json" video=2
+check "the ports match fleet's port_of" python3 -B - "$ROOT/scripts/fleet" "$ROOT/api/src/fleet.rs" <<'PY2'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import replicas
+src = open(sys.argv[2]).read()
+blocks = dict(re.findall(r'"(api|chat|events|home)" => (\d+),', src))
+assert {k: int(v) for k, v in blocks.items()} == replicas.BLOCK, blocks
+ports = [replicas.port_of(s, i) for s in replicas.REPLICABLE for i in range(2, 9)]
+assert len(set(ports)) == len(ports) and min(ports) == 4012 and max(ports) == 4048, ports
+assert [replicas.port_of(s, 1) for s in replicas.REPLICABLE] == [4000, 4100, 4101, 4102]
+assert replicas.port_of("api", 9) is None and replicas.port_of("relay", 2) is None
+PY2
+
+echo "== rolls: one instance at a time through fleet"
+R="$T/rnode"
+S="$T/rstate"
+mkdir -p "$R/secrets" "$S"
+printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=127.0.0.1\nNODE_TRUSTED=yes\nNODE_REPLICA=no\n' > "$R/pair.env"
+printf 'secret\n' > "$R/node_secret"
+printf 'opstoken\n' > "$R/ops_token"
+for s in api chat events home agent; do printf 'POSTGRES_PASSWORD=p\n' > "$R/secrets/$s.env"; done
+cat > "$T/fakefleet.py" <<'PY2'
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+state, log = sys.argv[1], sys.argv[2]
+def note(line):
+    with open(log, "a") as f:
+        f.write(line + "\n")
+def flag(name):
+    return os.path.exists(os.path.join(state, name))
+def take(name):
+    p = os.path.join(state, name)
+    try:
+        n = int(open(p).read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+    if n <= 0:
+        return False
+    open(p, "w").write(str(n - 1))
+    return True
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def send(self, code, body):
+        b = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+    def do_GET(self):
+        parts = self.path.strip("/").split("/")
+        if parts[0] == "health":
+            name = parts[1] if parts[2] == "1" else f"{parts[1]}-{parts[2]}"
+            if flag(f"unhealthy-{name}"):
+                return self.send(503, {"ok": False})
+            return self.send(200, {"ok": True, "build": "newbuild"})
+        self.send(404, {})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        if flag("fleet-404"):
+            return self.send(404, {"error": "not found"})
+        if self.path == "/node/register":
+            note("fleet register " + json.dumps(body, sort_keys=True, separators=(",", ":")))
+            reply = {"ok": True, "services": body.get("services", [])}
+            if not flag("old-fleet"):
+                reply["replicas"] = body.get("replicas", {})
+            return self.send(200, reply)
+        if self.path == "/node/roll":
+            name = body["service"] if body["i"] == 1 else f"{body['service']}-{body['i']}"
+            note(f"fleet roll {body['phase']} {name} {body['k']}/{body['n']}")
+            if body["phase"] in ("restarting", "removing"):
+                if take("conflicts"):
+                    return self.send(409, {"ok": False, "error": "api-3 on hub is draining"})
+                return self.send(200, {"ok": True, "draining": True})
+            if flag(f"unhealthy-{name}"):
+                return self.send(409, {"ok": False, "healthy": False, "error": "not healthy within 15s"})
+            return self.send(200, {"ok": True, "healthy": True, "build": "newbuild"})
+        note("fleet " + self.path)
+        self.send(200, {"ok": True})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(state, "port"), "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY2
+python3 -B "$T/fakefleet.py" "$S" "$T/rdocker.log" &
+FLEET_PID=$!
+trap '{ kill "$FLEET_PID" && wait "$FLEET_PID"; } 2>/dev/null || true; rm -rf "${T:?}"' EXIT
+for _ in $(seq 1 50); do [ -s "$S/port" ] && break; sleep 0.1; done
+FPORT="$(cat "$S/port")"
+rnode() { SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="stop=0,drain_api=0,drain=0,ready=1.5,soak=0,wait=1,retry=0.2,done=1,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" "$@"; }
+flog() { grep -E '^(fleet roll|compose .* up .*--force-recreate|env TAG|tag sha|stop -t|rm -f)' "$T/rdocker.log" | sed -E 's/^compose .* (up -d .*)$/\1/' ; }
+
+refuse "relay can't be given replicas" rnode --replicas relay=2
+refuse "nor dummy" rnode --replicas dummy=2
+refuse "nor 9 api" rnode --replicas api=9
+check "--replicas api=3 is saved" rnode --replicas api=3
+is_eq "in node.env" "$(awk -F= '$1 == "REPLICAS" { print $2 "=" $3 }' "$R/node.env")" "api=3"
+: > "$T/rdocker.log"
+out="$(FAKE_SS='LISTEN 0 4096 10.66.0.9:4013 0.0.0.0:* users:(("nginx",pid=4242,fd=6))' rnode --services api,chat 2>&1 || true)"
+check "a port already taken stops the start and names who has it" sh -c "printf '%s' \"\$1\" | grep -q 'api-3: 10.66.0.9:4013 is already taken by nginx (pid 4242)'" _ "$out"
+refuse "and nothing was started" grep -q ' up ' "$T/rdocker.log"
+: > "$T/rdocker.log"
+check "a fresh start brings up every instance at once: nothing serves yet, so nothing drains" rnode --services api,chat
+check "api, api-2, api-3 and chat in one up" grep -q 'up -d --no-deps --no-build agent agent-docker api api-2 api-3 chat ctl-docker node-ctl$' "$T/rdocker.log"
+check "fleet hears the count" grep -qF 'fleet register {"replicas":{"api":3,"chat":1},"services":["agent","api","chat"]}' "$T/rdocker.log"
+is_eq "and node-ctl's file says it too" "$(cat "$R/wanted/registration.json")" '{"services":["agent","api","chat"],"replicas":{"api":3,"chat":1}}'
+check "the generated compose file is beside it and used" sh -c "grep -q '\"api-3\"' '$R/replicas.json' && grep -q -- '-f $R/replicas.json' '$T/rdocker.log'"
+check "the manager shows each instance in the row format" env SLOP_NODE_DIR="$R" FAKE_STATE="$S" FAKE_PS="api api-2 api-3 chat agent" python3 -B - "$ROOT/scripts/fleet" <<'PY2'
+import sys
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node()
+rows = {r["svc"]: r for r in node.manager_rows(n, False, n.defined(), n.container_rows())}
+assert rows["api"]["container"] == "api-node9", rows["api"]
+assert rows["api #2"]["container"] == "api-node9-2" and rows["api #2"]["state"] == "running healthy" and rows["api #2"]["compose"] == "api-2", rows["api #2"]
+assert rows["api #3"]["i"] == 3 and rows["api #3"]["base"] == "api", rows["api #3"]
+assert "chat #2" not in rows
+order = [r["svc"] for r in node.manager_rows(n, False, n.defined(), n.container_rows())]
+assert order.index("api") + 1 == order.index("api #2") and order.index("api #2") + 1 == order.index("api #3"), order
+PY2
+check "status lists every instance" sh -c "SLOP_NODE_DIR='$R' FAKE_PS='api api-2 api-3' python3 -B '$ROOT/scripts/fleet/node.py' --status | grep -q '^  api-3 *running healthy'"
+
+export FAKE_PS="agent agent-docker ctl-docker node-ctl api api-2 api-3 chat"
+: > "$T/rdocker.log"
+check "--roll api rolls the three instances" rnode --roll api
+want="fleet roll restarting api 1/3
+up -d --no-deps --no-build --force-recreate api
+env TAG=$want_tag DRAIN_GRACE=
+fleet roll done api 1/3
+fleet roll restarting api-2 2/3
+up -d --no-deps --no-build --force-recreate api-2
+env TAG=$want_tag DRAIN_GRACE=
+fleet roll done api-2 2/3
+fleet roll restarting api-3 3/3
+up -d --no-deps --no-build --force-recreate api-3
+env TAG=$want_tag DRAIN_GRACE=
+fleet roll done api-3 3/3"
+is_eq "in order: restarting, recreate, ready, done, next" "$(flog)" "$want"
+is_eq ".roll.json ends on the last instance, done" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["service"], d["k"], d["n"], d["phase"], d["instance"], d["machine"])' "$T/roll.json")" "api 3 3 done 3 node9"
+echo sha256:new > "$S/chat-node9.image"
+: > "$T/rdocker.log"
+check "--start with every instance on the wanted image rolls nothing" rnode --start
+refuse "no recreate" grep -q -- '--force-recreate' "$T/rdocker.log"
+refuse "and no drain" grep -q 'fleet roll' "$T/rdocker.log"
+
+echo sha256:old > "$S/api-node9-2.image"
+: > "$T/rdocker.log"
+check "--start rolls only the instance whose image moved" rnode --start
+is_eq "api-2 alone" "$(flog | grep '^fleet roll')" "fleet roll restarting api-2 1/1
+fleet roll done api-2 1/1"
+check "the rest came up in the plain up, without the app instances" grep -q 'up -d --no-deps --no-build agent agent-docker ctl-docker node-ctl$' "$T/rdocker.log"
+
+echo 2 > "$S/conflicts"
+: > "$T/rdocker.log"
+out="$(rnode --roll api 2>&1)"
+check "a 409 is asked again, then the roll goes on" sh -c "printf '%s' \"\$1\" | grep -c 'fleet says wait: api-3 on hub is draining' | grep -qx 2" _ "$out"
+is_eq "and every instance was rolled" "$(flog | grep -c '^fleet roll done')" 3
+
+echo 99 > "$S/conflicts"
+: > "$T/rdocker.log"
+refuse "a drain refused past the wait stops the roll" rnode --roll api
+refuse "before anything restarted" grep -q -- '--force-recreate' "$T/rdocker.log"
+rm -f "$S/conflicts"
+
+for c in api-node9 api-node9-2 api-node9-3; do echo sha256:old > "$S/$c.image"; done
+touch "$S/fail-api-2"
+: > "$T/rdocker.log"
+out="$(rnode --roll api 2>&1 || true)"
+check "an instance that doesn't come back stops the roll" sh -c "printf '%s' \"\$1\" | grep -q 'roll stopped: api-2 didn.t come up'" _ "$out"
+want="fleet roll restarting api 1/3
+up -d --no-deps --no-build --force-recreate api
+env TAG=$want_tag DRAIN_GRACE=
+fleet roll done api 1/3
+fleet roll restarting api-2 2/3
+up -d --no-deps --no-build --force-recreate api-2
+env TAG=$want_tag DRAIN_GRACE=
+up -d --no-deps --no-build --force-recreate api-2
+env TAG=rollback-old DRAIN_GRACE=
+fleet roll rolled-back api-2 2/3"
+is_eq "it goes back to the image id it ran before, tells fleet, and api-3 is never touched" "$(flog | grep -v '^tag ')" "$want"
+check "the old image id is what it goes back to, not a tag" grep -q '^tag sha256:old ghcr.io/.*/stream-api:rollback-old$' "$T/rdocker.log"
+is_eq "api-2 runs the old image again" "$(cat "$S/api-node9-2.image")" sha256:old
+check "the last log lines of the failed instance are shown" sh -c "printf '%s' \"\$1\" | grep -q 'log line from the fake'" _ "$out"
+is_eq "TAG is pinned back to the old tag" "$(awk -F= '$1 == "TAG" { print $2 }' "$R/node.env")" oldtag1
+is_eq ".roll.json says rolled-back" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["phase"], d["instance"])' "$T/roll.json")" "rolled-back 2"
+rm -f "$S/fail-api-2" "$S/unhealthy-api-2"
+rnode --tag auto >/dev/null
+
+: > "$T/rdocker.log"
+out="$(SLOP_NODE_DIR="$R" SLOP_FLEET_PORT=1 FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" python3 -B "$ROOT/scripts/fleet/node.py" --roll api 2>&1 || true)"
+check "fleet down: the roll stops before anything restarts" sh -c "printf '%s' \"\$1\" | grep -q \"fleet isn't answering on 127.0.0.1:1.*nothing was restarted\"" _ "$out"
+refuse "no recreate" grep -q -- '--force-recreate' "$T/rdocker.log"
+touch "$S/fleet-404"
+out="$(rnode --roll api 2>&1 || true)"
+check "an older fleet without /node/roll says deploy the hub first" sh -c "printf '%s' \"\$1\" | grep -q 'older and has no /node/roll: deploy the hub first'" _ "$out"
+rm -f "$S/fleet-404"
+: > "$T/rdocker.log"
+check "--force rolls without fleet" env SLOP_FLEET_PORT=1 SLOP_NODE_DIR="$R" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B "$ROOT/scripts/fleet/node.py" --roll api --force
+is_eq "on the instance's own drain, 7s of grace" "$(grep -c '^env TAG=.* DRAIN_GRACE=7$' "$T/rdocker.log")" 3
+
+: > "$T/rdocker.log"
+check "restart is a roll of one" env SLOP_NODE_DIR="$R" SLOP_FLEET_PORT="$FPORT" FAKE_STATE="$S" FAKE_LOG="$T/rdocker.log" SLOP_ROLL_FILE="$T/roll.json" SLOP_NODE_HEALTH="http://127.0.0.1:$FPORT/health/{service}/{i}" SLOP_ROLL_TIMES="drain_api=0,drain=0,ready=1.5,soak=0,poll=0.1" python3 -B - "$ROOT/scripts/fleet" <<'PY2'
+import sys
+sys.path.insert(0, sys.argv[1])
+import node
+node.Node().restart("api", 2)
+PY2
+is_eq "api-2 alone, 1/1" "$(flog | grep '^fleet roll')" "fleet roll restarting api-2 1/1
+fleet roll done api-2 1/1"
+refuse "--roll dummy is refused: dummy keeps its own restart" rnode --roll dummy
+
+: > "$T/rdocker.log"
+check "--no-roll --start swaps the old way" rnode --no-roll --start
+check "every instance in the one up" grep -q 'up -d --no-deps --no-build agent agent-docker api api-2 api-3 chat ctl-docker node-ctl$' "$T/rdocker.log"
+refuse "with no fleet roll" grep -q 'fleet roll' "$T/rdocker.log"
+
+touch "$S/old-fleet"
+out="$(rnode --start 2>&1)"
+check "an older fleet's reply without replicas is said plainly" sh -c "printf '%s' \"\$1\" | grep -q \"the hub's fleet is older: only the first instance of each service gets traffic. deploy the hub first\"" _ "$out"
+rm -f "$S/old-fleet"
+
+: > "$T/rdocker.log"
+check "--replicas api=1 --start" rnode --replicas api=1 --start
+want="fleet roll removing api-3 1/2
+stop -t 30 api-node9-3
+rm -f api-node9-3
+fleet roll removing api-2 2/2
+stop -t 30 api-node9-2
+rm -f api-node9-2"
+is_eq "drains and removes 3, then 2" "$(flog | grep -v '^env ')" "$want"
+check "then registers one" grep -qF 'fleet register {"replicas":{"api":1,"chat":1},"services":["agent","api","chat"]}' "$T/rdocker.log"
+refuse "and the generated file has no api-2 any more" grep -q '"api-2"' "$R/replicas.json"
+: > "$T/rdocker.log"
+check "dropping api" rnode --services chat
+check "stops every api instance there is" grep -q 'stop -t 30 api api-2 api-3$' "$T/rdocker.log"
+check "after fleet stopped routing the service" grep -q '^fleet /node/deregister$' "$T/rdocker.log"
+unset FAKE_PS
+
 echo "== node compose file"
 if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
   printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\nRELAY_PUBLIC_IP=35.146.62.110\nRELAY_BIND_IP=192.168.1.50\nNODE_DUMMY_STREAMS=5\nNODE_DUMMY_TEXT=hello this is thinkpad\nNODE_DUMMY_RESOLUTION=1080p\nNODE_DUMMY_GROUP=thinkpad\n' > "$T/compose.env"
@@ -303,10 +647,22 @@ ok = ports == want and e["PUBLIC_IP"] == "35.255.232.228" and e["WEBRTC_IPS_FROM
 print(ports, e.get("PUBLIC_IP"), e.get("WEBRTC_IPS_FROM_INTERFACES"), direct["environment"].get("WEBRTC_IPS_FROM_INTERFACES"))
 sys.exit(0 if ok else 1)
 PY2
-  check "the hub's own compose file is unchanged for relay: no new variable, the interfaces default on" python3 -B - "$ROOT/docker-compose.yml" <<'PY2'
-import sys, yaml
-r = yaml.safe_load(open(sys.argv[1]))["services"]["relay"]
-sys.exit(0 if "WEBRTC_IPS_FROM_INTERFACES" not in r["environment"] and r["ports"] == ["8189:8189/udp"] else 1)
+  : > "$T/empty.env"
+  "$REAL_DOCKER" compose -p stream --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --profile relay --env-file "$T/empty.env" config --no-interpolate --format json > "$T/config-hubfile.json"
+  check "the hub's own compose file is unchanged for relay: no new variable, the interfaces default on" python3 -B - "$T/config-hubfile.json" <<'PY2'
+import json, sys
+r = json.load(open(sys.argv[1]))["services"]["relay"]
+ports = [(str(p.get("published")), int(p["target"]), p.get("protocol"), p.get("host_ip")) for p in r["ports"]] if r["ports"] and isinstance(r["ports"][0], dict) else r["ports"]
+print(r["environment"], ports)
+ok = "WEBRTC_IPS_FROM_INTERFACES" not in r["environment"] and r["environment"]["API_URL"] == "${RELAY_API_URL:-http://api:4000}" and ports in (["8189:8189/udp"], [("8189", 8189, "udp", None)])
+sys.exit(0 if ok else 1)
+PY2
+  check "the hub's app services get 40s to drain, and nothing else changed its stop grace" python3 -B - "$T/config-hubfile.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+graced = sorted(k for k, v in svc.items() if v.get("stop_grace_period"))
+print(graced, [svc[k]["stop_grace_period"] for k in graced])
+sys.exit(0 if graced == ["api", "chat", "events", "home"] and all(svc[k]["stop_grace_period"] == "40s" for k in graced) else 1)
 PY2
   check "dummy: named for the node, publishes to the hub's video over the tunnel, the node's own api and chat, no hub dependencies" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
@@ -318,6 +674,26 @@ print(e)
 sys.exit(0 if ok else 1)
 PY2
   check "the _ping path is one the agent-docker acl lets through" grep -q '_ping' "$ROOT/fleet/agent-docker.cfg"
+  python3 -B "$ROOT/scripts/fleet/replicas.py" --docker "$REAL_DOCKER" --node --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$ROOT/fleet/node.yml" --env-file "$T/planted.env" --out "$T/replicas-real.json" api=3 chat=2 events=2 home=2 >/dev/null
+  check "with a real compose: the generated file holds no secret" sh -c "! grep -q plantedPW4c1d9e '$T/replicas-real.json'"
+  check "and compose takes it on top of the node's files" sh -c "'$REAL_DOCKER' compose -p stream --project-directory '$ROOT' -f '$ROOT/docker-compose.yml' -f '$ROOT/fleet/node.yml' -f '$T/replicas-real.json' --env-file '$T/compose.env' config --format json > '$T/config-replicas.json'"
+  check "every container name is unique, every port on the tunnel address, no hostname" python3 -B - "$T/config-replicas.json" <<'PY2'
+import json, sys
+svc = json.load(open(sys.argv[1]))["services"]
+names = [s.get("container_name") for s in svc.values() if s.get("container_name")]
+assert len(names) == len(set(names)), names
+want = {"api": 4000, "api-2": 4012, "api-3": 4013, "chat-2": 4022, "events-2": 4032, "home-2": 4042}
+for name, port in want.items():
+    s = svc[name]
+    pub = [(p.get("host_ip"), int(p["published"])) for p in s["ports"]]
+    assert pub == [("10.66.0.9", port)], (name, pub)
+    assert not s.get("hostname"), name
+    assert s["labels"]["slop.instance"] == ("1" if name == "api" else name.split("-")[1]), (name, s["labels"])
+    assert "api-any" in (s["networks"]["default"] or {}).get("aliases", []) or not name.startswith("api"), (name, s["networks"])
+assert svc["api-2"]["container_name"] == "api-node9-2" and svc["api-2"]["environment"]["INSTANCE"] == "2"
+assert svc["relay"]["environment"]["API_URL"] == "http://api-any:4000" and svc["dummy"]["environment"]["API_URL"] == "http://api:4000"
+assert "api-2=http://api-2:9300" in svc["agent"]["environment"]["TIMINGS_FROM"]
+PY2
 else
   echo "  skip (no docker compose here)"
 fi
@@ -331,6 +707,9 @@ check "and whether the hub forwards the relay's udp to it" grep -q "printf 'name
 check "and the hub's image tag and build" grep -q "printf 'hub_tag=%s.nhub_build=%s" "$ROOT/scripts/fleet/hub.sh"
 check "pair.sh has --check" sh -c "'$ROOT/scripts/pair.sh' --help | grep -q -- '--check'"
 check "slop-node --help offers --relay-via-hub" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '--relay-via-hub'"
+for flag in --replicas --roll --no-roll --force; do
+  check "slop-node --help documents $flag" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '$flag '"
+done
 check "pair.sh no longer asks apt for docker-compose-v2 alone" sh -c "! grep -q 'missing+=(docker-compose-v2)' '$ROOT/scripts/pair.sh'"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

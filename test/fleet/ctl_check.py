@@ -13,6 +13,7 @@ PORT = int(os.environ["CTL_PORT"])
 SECRET = os.environ["CTL_SECRET"].encode()
 STREAM = os.environ["CTL_STREAM"]
 OTHER = os.environ["CTL_OTHER"]
+INSTANCE = os.environ.get("CTL_INSTANCE", "")
 NO_SHELL = os.environ["CTL_NO_SHELL"].split(",")
 SOCKET = os.environ["CTL_SOCKET"].split(",")
 PASS = 0
@@ -56,8 +57,8 @@ def state(name):
     return None
 
 
-async def shell():
-    path = f"/exec/{STREAM}"
+async def shell(target=STREAM, what="a stack container"):
+    path = f"/exec/{target}"
     url = f"ws://127.0.0.1:{PORT}{path}"
     async with websockets.connect(url, additional_headers=headers("GET", path)) as ws:
         await ws.send(json.dumps({"resize": {"cols": 100, "rows": 30}}))
@@ -70,9 +71,11 @@ async def shell():
             except asyncio.TimeoutError:
                 continue
             seen += m if isinstance(m, bytes) else m.encode()
-        is_("a shell runs commands in a stack container", b"fleet-42" in seen, True)
-        is_("resize reaches the terminal", b"30 100" in seen, True)
+        is_(f"a shell runs commands in {what}", b"fleet-42" in seen, True)
+        is_(f"resize reaches the terminal in {what}", b"30 100" in seen, True)
         await ws.send(b"exit\n")
+    if target != STREAM:
+        return
     try:
         async with websockets.connect(f"ws://127.0.0.1:{PORT}/exec/{OTHER}", additional_headers=headers("GET", f"/exec/{OTHER}")):
             is_("no shell into a container outside the stack", "opened", "refused")
@@ -105,9 +108,9 @@ def main():
 
     status, out = call("GET", "/containers")
     names = sorted(c["name"] for c in out["containers"]) if status == 200 else []
-    is_("the list only has stack containers", names, sorted([STREAM] + NO_SHELL))
+    is_("the list only has stack containers", names, sorted([STREAM] + ([INSTANCE] if INSTANCE else []) + NO_SHELL))
     shells = {c["name"]: c.get("shell") for c in out.get("containers", [])} if status == 200 else {}
-    is_("only the app container offers a shell", sorted(n for n, ok in shells.items() if ok), [STREAM])
+    is_("only the app containers offer a shell, an instance with slop.role too", sorted(n for n, ok in shells.items() if ok), sorted([STREAM] + ([INSTANCE] if INSTANCE else [])))
     for name in SOCKET:
         is_(f"stop on {name}, which holds the docker socket, is refused", call("POST", f"/containers/{name}/stop")[0], 403)
 
@@ -125,6 +128,8 @@ def main():
     is_("it is running again", state(STREAM), "running")
 
     asyncio.run(shell())
+    if INSTANCE:
+        asyncio.run(shell(INSTANCE, "an app instance (api-2, slop.role=api)"))
     print(f"{PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)
 

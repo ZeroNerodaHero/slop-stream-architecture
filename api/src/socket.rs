@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -14,6 +15,75 @@ pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(45);
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const READ_BLOCK_MS: usize = 5000;
+pub(crate) const DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+pub(crate) struct Drain {
+    on: AtomicBool,
+    tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drain {
+    pub(crate) fn new() -> Self {
+        Drain { on: AtomicBool::new(false), tx: tokio::sync::watch::channel(false).0 }
+    }
+
+    pub(crate) fn on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn start(&self) -> bool {
+        let first = !self.on.swap(true, Ordering::Relaxed);
+        self.tx.send_replace(true);
+        first
+    }
+
+    pub(crate) fn watch(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.tx.subscribe()
+    }
+}
+
+fn drain() -> &'static Drain {
+    static DRAIN: OnceLock<Drain> = OnceLock::new();
+    DRAIN.get_or_init(Drain::new)
+}
+
+pub(crate) fn draining() -> bool {
+    drain().on()
+}
+
+pub(crate) fn start_drain() -> bool {
+    drain().start()
+}
+
+pub(crate) fn drain_watch() -> tokio::sync::watch::Receiver<bool> {
+    drain().watch()
+}
+
+pub(crate) fn drain_grace(raw: Option<&str>) -> Duration {
+    match raw.map(str::trim).filter(|v| !v.is_empty()) {
+        None => DRAIN_GRACE,
+        Some(v) => v.parse::<f64>().ok().filter(|s| s.is_finite() && (0.0..=120.0).contains(s)).map(Duration::from_secs_f64).unwrap_or(DRAIN_GRACE),
+    }
+}
+
+pub(crate) fn readiness(redis_ok: bool, draining: bool, build: &str) -> (axum::http::StatusCode, serde_json::Value) {
+    let ok = redis_ok && !draining;
+    let mut body = serde_json::json!({ "ok": ok, "build": build, "redis": redis_ok });
+    if draining {
+        body["draining"] = serde_json::json!(true);
+    }
+    if ok {
+        ready_once();
+    }
+    (if ok { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE }, body)
+}
+
+pub(crate) fn ready_once() {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        log::info!("ready");
+    }
+}
 
 pub(crate) async fn send<T: Serialize>(socket: &mut WebSocket, out: &T) -> Result<(), axum::Error> {
     send_within(socket, out, SEND_TIMEOUT).await
@@ -159,6 +229,44 @@ impl Drop for IpSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draining_instance_says_so_with_a_503() {
+        let (status, body) = readiness(true, false, "a3f8c53");
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body, serde_json::json!({ "ok": true, "build": "a3f8c53", "redis": true }));
+        let (status, body) = readiness(true, true, "a3f8c53");
+        assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!((body["ok"].as_bool(), body["draining"].as_bool()), (Some(false), Some(true)));
+        let (status, body) = readiness(false, false, "a3f8c53");
+        assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["redis"], false);
+        assert!(body.get("draining").is_none());
+    }
+
+    #[test]
+    fn drain_grace_defaults_to_five_seconds_and_zero_is_the_old_behaviour() {
+        assert_eq!(drain_grace(None), DRAIN_GRACE);
+        assert_eq!(drain_grace(Some("")), DRAIN_GRACE);
+        assert_eq!(drain_grace(Some("0")), Duration::ZERO);
+        assert_eq!(drain_grace(Some("7")), Duration::from_secs(7));
+        assert_eq!(drain_grace(Some("2.5")), Duration::from_millis(2500));
+        assert_eq!(drain_grace(Some("-1")), DRAIN_GRACE);
+        assert_eq!(drain_grace(Some("soon")), DRAIN_GRACE);
+        assert_eq!(drain_grace(Some("9999")), DRAIN_GRACE);
+    }
+
+    #[tokio::test]
+    async fn a_drain_starts_once_and_everyone_watching_hears_it() {
+        let d = Drain::new();
+        let mut w = d.watch();
+        assert!(!d.on());
+        assert!(d.start());
+        assert!(!d.start(), "a second signal is the same drain");
+        assert!(d.on());
+        assert!(*w.wait_for(|on| *on).await.unwrap());
+        assert!(*d.watch().borrow(), "a watcher that comes late sees it too");
+    }
 
     #[test]
     fn an_address_holds_at_most_its_sockets_and_gets_them_back() {

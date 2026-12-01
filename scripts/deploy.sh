@@ -559,6 +559,10 @@ compose_up() {
       note "why: the image carries BUILD, so a new commit (or -dirty) is a new video image, and up -d swaps the container."
     fi
   fi
+  if [ "${ROLL:-on}" != off ] && has_fleet && [ "$(read -r st _ <<< "$(container_state api)"; echo "$st")" = running ] \
+     && [ "$(read -r st _ <<< "$(container_state fleet)"; echo "$st")" = running ]; then
+    roll_app
+  fi
   say "${DOCKER[*]} compose up -d ${UP_FLAGS[*]:-}"
   "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"}
   up_voice
@@ -800,6 +804,352 @@ sync_caddy() {
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
 }
 
+APP_ROLE_SERVICES="api chat events home"
+REPLICAS_FILE=".replicas.json"
+ROLL_FILE=".roll.json"
+SURGE_MIN_MB=1536
+ROLL_DRAIN_API="${ROLL_DRAIN_API:-10}"
+ROLL_DRAIN="${ROLL_DRAIN:-3}"
+ROLL_READY="${ROLL_READY:-90}"
+ROLL_SOAK="${ROLL_SOAK:-5}"
+ROLL_WAIT="${ROLL_WAIT:-120}"
+ROLL_RETRY="${ROLL_RETRY:-5}"
+ROLL_SETTLE="${ROLL_SETTLE:-5}"
+
+compose_files() {
+  local v="${COMPOSE_FILE:-$(env_file_value COMPOSE_FILE)}"
+  printf '%s' "${v:-docker-compose.yml}" | tr ':' '\n' | grep -vx "$REPLICAS_FILE" | paste -sd ':' -
+}
+
+has_fleet() { [[ ":$(compose_files):" == *":fleet/hub.yml:"* ]]; }
+
+replicas_of() {
+  local key v
+  key="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')_REPLICAS"
+  v="${!key:-$(env_file_value "$key")}"
+  v="${v:-1}"
+  [[ "$v" =~ ^[1-8]$ ]] || die "$key in $ENV_FILE is '$v': 1 to 8 instances"
+  echo "$v"
+}
+
+instance_name() { if [ "$2" = 1 ]; then echo "$1"; else echo "$1-$2"; fi; }
+
+app_instances() {
+  local s i
+  for s in $APP_ROLE_SERVICES; do
+    if has_fleet; then
+      for i in $(seq 1 "$(replicas_of "$s")"); do instance_name "$s" "$i"; done
+    else
+      echo "$s"
+    fi
+  done | tr '\n' ' '
+}
+
+write_replicas() {
+  local surge="${1:-}" s n f
+  local -a counts=() files=()
+  for s in $APP_ROLE_SERVICES; do
+    n="$(replicas_of "$s")"
+    if [ "$s" = "$surge" ] && [ "$n" = 1 ]; then n=2; fi
+    counts+=("$s=$n")
+  done
+  while IFS= read -r f; do [ -z "$f" ] || files+=(-f "$f"); done < <(compose_files | tr ':' '\n')
+  python3 scripts/fleet/replicas.py --docker "${DOCKER[*]}" --project-directory . "${files[@]}" --out "$REPLICAS_FILE" "${counts[@]}" >/dev/null \
+    || die "scripts/fleet/replicas.py couldn't write $REPLICAS_FILE (its words above). nothing was changed. ROLL=off and all *_REPLICAS at 1 deploy without it"
+  COMPOSE_FILE="$(compose_files):$REPLICAS_FILE"
+  export COMPOSE_FILE
+}
+
+use_replicas() {
+  local s any=0
+  for s in $APP_ROLE_SERVICES; do [ "$(replicas_of "$s")" = 1 ] || any=1; done
+  if ! has_fleet; then
+    [ "$any" = 0 ] || die "*_REPLICAS above 1 in $ENV_FILE need fleet to route and drain them, and this hub has none (COMPOSE_FILE has no fleet/hub.yml). set them back to 1, or COMPOSE_FILE=docker-compose.yml:fleet/hub.yml"
+    rm -f "$REPLICAS_FILE"
+    return 0
+  fi
+  if ! have python3; then
+    [ "$any" = 0 ] || die "*_REPLICAS above 1 need python3 here (scripts/fleet/replicas.py writes their compose services)"
+    return 0
+  fi
+  write_replicas
+}
+
+fleet_url() {
+  local ip
+  ip="$(env_file_value HUB_WG_IP)"
+  printf '%s' "${FLEET_URL:-http://${ip:-10.66.0.1}:4400}"
+}
+
+FLEET_REPLY="${TMPDIR:-/tmp}/slop-deploy-fleet.$$"
+
+fleet_post() {
+  local token code
+  token="$(env_file_value OPS_TOKEN)"
+  : > "$FLEET_REPLY"
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl -s --max-time 30 --config - -X POST -H 'Content-Type: application/json' --data "$2" -o "$FLEET_REPLY" -w '%{http_code}' "$(fleet_url)$1" 2>/dev/null)" || true
+  [[ "$code" =~ ^[1-5][0-9][0-9]$ ]] || code=000
+  echo "$code"
+}
+
+hub_count() { fleet_post /hub/replicas "$(printf '{"service":"%s","n":%s}' "$1" "$2")"; }
+
+fleet_reason() { sed -n 's/.*"error":[[:space:]]*"\([^"]*\)".*/\1/p' "$FLEET_REPLY" 2>/dev/null | head -n 1; }
+
+write_roll() {
+  local tmp
+  tmp="$(mktemp "${ROLL_FILE}.XXXXXX" 2>/dev/null)" || return 0
+  printf '{"machine":"hub","service":"%s","k":%s,"n":%s,"phase":"%s","instance":%s,"since":%s}\n' "$1" "$2" "$3" "$4" "$5" "$(date +%s)" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$ROLL_FILE"
+}
+
+roll_body() {
+  local from to
+  from="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$(instance_name "$2" "$3")" 2>/dev/null || true)"
+  from="${from##*:}"
+  to="${TAG:-}"
+  [[ "$from" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || from=""
+  [[ "$to" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || to=""
+  printf '{"roll":"%s","service":"%s","i":%s,"k":%s,"n":%s,"phase":"%s"%s%s}' "$1" "$2" "$3" "$4" "$5" "$6" \
+    "${from:+,\"from\":\"$from\"}" "${to:+,\"to\":\"$to\"}"
+}
+
+fleet_down() {
+  die "fleet isn't answering on $(fleet_url) ($1). nothing was restarted. ROLL=off ./scripts/deploy.sh ${ORIGINAL_ARGS[*]:-api} swaps all at once without it"
+}
+
+hub_drain() {
+  local body="$1" once="${2:-}" code deadline
+  deadline=$(( $(date +%s) + ROLL_WAIT ))
+  while :; do
+    code="$(fleet_post /hub/roll "$body")"
+    case "$code" in
+      200) return 0 ;;
+      409)
+        [ -z "$once" ] || return 1
+        if [[ "$(fleet_reason)" == *"isn't registered"* ]] && [[ "$body" == *'"removing"'* ]]; then return 0; fi
+        [ "$(date +%s)" -lt "$deadline" ] || die "fleet kept refusing the drain for ${ROLL_WAIT}s: $(fleet_reason). the instance wasn't restarted"
+        note "fleet says wait: $(fleet_reason)"
+        sleep "$ROLL_RETRY" ;;
+      000) fleet_down "no answer" ;;
+      404) fleet_down "404: an older fleet without /hub/roll" ;;
+      401) die "fleet refused the hub's OPS_TOKEN on /hub/roll. nothing was restarted" ;;
+      *) die "fleet refused the roll ($code $(fleet_reason)). nothing was restarted" ;;
+    esac
+  done
+}
+
+hub_done() {
+  local code deadline
+  deadline=$(( $(date +%s) + 60 ))
+  while :; do
+    code="$(fleet_post /hub/roll "$1")"
+    case "$code" in
+      200) return 0 ;;
+      000|5*) [ "$(date +%s)" -lt "$deadline" ] || return 1; sleep "$ROLL_RETRY" ;;
+      *) note "fleet: $(fleet_reason)"; return 1 ;;
+    esac
+  done
+}
+
+wait_instance() {
+  local c="$1" status health restarts code base="" settled="" deadline
+  deadline=$(( $(date +%s) + ROLL_READY ))
+  while :; do
+    read -r status health restarts code <<< "$(container_state "$c")"
+    [ -n "$base" ] || base="$restarts"
+    if [ "$status" = running ] && [ "$restarts" = "$base" ]; then
+      [ "$health" != healthy ] || return 0
+      [ "$health" != unhealthy ] || return 1
+      if [ "$health" = none ]; then
+        [ -n "$settled" ] || settled=$(( $(date +%s) + ROLL_SETTLE ))
+        [ "$(date +%s)" -lt "$settled" ] || return 0
+      fi
+    elif [ "$status" != created ] && [ "$status" != restarting ]; then
+      return 1
+    fi
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
+still_up() {
+  local status health
+  read -r status health _ <<< "$(container_state "$1")"
+  [ "$status" = running ] && [ "$health" != unhealthy ]
+}
+
+recreate() {
+  "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} --force-recreate "$@"
+}
+
+ROLL_FAILED=""
+hub_roll_one() {
+  local rid="$1" s="$2" i="$3" k="$4" n="$5" c old_id back body
+  c="$(instance_name "$s" "$i")"
+  old_id="$("${DOCKER[@]}" inspect -f '{{.Image}}' "$c" 2>/dev/null || true)"
+  body="$(roll_body "$rid" "$s" "$i" "$k" "$n" restarting)"
+  note "roll $s $k/$n restarting (instance $i)"
+  write_roll "$s" "$k" "$n" restarting "$i"
+  hub_drain "$body"
+  if [ "$s" = api ]; then sleep "$ROLL_DRAIN_API"; else sleep "$ROLL_DRAIN"; fi
+  if recreate "$c" && wait_instance "$c" && hub_done "${body/\"restarting\"/\"done\"}" && sleep "$ROLL_SOAK" && still_up "$c"; then
+    write_roll "$s" "$k" "$n" done "$i"
+    note "roll $s $k/$n done (instance $i)"
+    return 0
+  fi
+  printf '\n'
+  "${DOCKER[@]}" compose logs --no-log-prefix --tail 30 "$c" 2>/dev/null || true
+  ROLL_FAILED="$c didn't come up on ${TAG:-the new image}"
+  write_roll "$s" "$k" "$n" rolling-back "$i"
+  if [ -n "$old_id" ]; then
+    back="rollback-${old_id#sha256:}"
+    back="${back:0:21}"
+    "${DOCKER[@]}" tag "$old_id" "$(image_name api | sed "s/:[^:]*$/:$back/")"
+    if TAG="$back" recreate "$c" && wait_instance "$c" && hub_done "${body/\"restarting\"/\"rolled-back\"}"; then
+      write_roll "$s" "$k" "$n" rolled-back "$i"
+      ROLL_FAILED="$ROLL_FAILED, so it went back to the image it ran before ($old_id) and the roll stopped. the other instances never left it"
+      return 1
+    fi
+  fi
+  "${DOCKER[@]}" stop -t 30 "$c" >/dev/null 2>&1 || true
+  write_roll "$s" "$k" "$n" failed "$i"
+  ROLL_FAILED="$ROLL_FAILED, and not on the image before either: it is stopped and stays drained until its lease"
+  return 1
+}
+
+free_mb() {
+  if [ -n "${ROLL_FREE_MB:-}" ]; then echo "$ROLL_FREE_MB"; return 0; fi
+  if [ "$OS" = linux ]; then awk '/^MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0
+  else mem_mb
+  fi
+}
+
+remove_instance() {
+  local rid="$1" s="$2" i="$3" k="$4" n="$5" c
+  c="$(instance_name "$s" "$i")"
+  note "removing $c ($k/$n)"
+  write_roll "$s" "$k" "$n" removing "$i"
+  hub_drain "$(roll_body "$rid" "$s" "$i" "$k" "$n" removing)"
+  if [ "$s" = api ]; then sleep "$ROLL_DRAIN_API"; else sleep "$ROLL_DRAIN"; fi
+  "${DOCKER[@]}" stop -t 30 "$c" >/dev/null 2>&1 || true
+  "${DOCKER[@]}" rm -f "$c" >/dev/null 2>&1 || true
+}
+
+surge_end() {
+  remove_instance "$1" "$2" 2 1 1
+  [ "$(hub_count "$2" 1)" = 200 ] || warn "fleet didn't take $2 back to 1 instance: it keeps checking $2-2 until it restarts"
+  write_replicas
+}
+
+roll_service() {
+  local s="$1" n i k rid c code status
+  local -a fresh=() running=()
+  n="$(replicas_of "$s")"
+  rid="hub-$s-$(date +%s)"
+  for i in $(seq 1 "$n"); do
+    c="$(instance_name "$s" "$i")"
+    read -r status _ <<< "$(container_state "$c")"
+    if [ "$status" = running ]; then running+=("$i"); else fresh+=("$c"); fi
+  done
+  if [ ${#fresh[@]} -gt 0 ]; then
+    say "starting ${fresh[*]}"
+    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "${fresh[@]}"
+    for c in "${fresh[@]}"; do wait_instance "$c" || swap_failed "$c" "$c didn't come up"; done
+  fi
+  [ ${#running[@]} -gt 0 ] || return 0
+  say "rolling $s, one instance at a time (${#running[@]} of them)"
+  if [ "$n" = 1 ] && ! hub_drain "$(roll_body "$rid" "$s" 1 1 1 restarting)" once; then
+    if [ "$(free_mb)" -lt "$SURGE_MIN_MB" ]; then
+      warn "only $(free_mb)MB free, under ${SURGE_MIN_MB}MB: no second $s for the roll. $s restarts in place, a few seconds without it"
+      recreate "$s"
+      return 0
+    fi
+    note "fleet won't drain the only $s ($(fleet_reason)): a second one carries it for the roll"
+    code="$(hub_count "$s" 2)"
+    if [ "$code" != 200 ]; then
+      warn "fleet answered $code to /hub/replicas (older than this deploy.sh?): $s restarts in place"
+      recreate "$s"
+      return 0
+    fi
+    write_replicas "$s"
+    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "$s-2"
+    if ! wait_instance "$s-2"; then
+      "${DOCKER[@]}" compose logs --no-log-prefix --tail 30 "$s-2" 2>/dev/null || true
+      "${DOCKER[@]}" rm -f "$s-2" >/dev/null 2>&1 || true
+      hub_count "$s" 1 >/dev/null
+      write_replicas
+      die "the second $s didn't come up on ${TAG:-the new image} (its log above). nothing else was touched"
+    fi
+    if ! hub_roll_one "$rid" "$s" 1 1 1; then surge_end "$rid" "$s"; die "roll stopped: $ROLL_FAILED"; fi
+    surge_end "$rid" "$s"
+    return 0
+  fi
+  k=0
+  for i in "${running[@]}"; do
+    k=$((k + 1))
+    hub_roll_one "$rid" "$s" "$i" "$k" "${#running[@]}" || die "roll stopped: $ROLL_FAILED"
+  done
+}
+
+remove_extra() {
+  local s n i c rid k
+  for s in $APP_ROLE_SERVICES; do
+    n="$(replicas_of "$s")"
+    rid="hub-$s-$(date +%s)"
+    k=0
+    for i in 8 7 6 5 4 3 2; do
+      [ "$i" -gt "$n" ] || continue
+      c="$(instance_name "$s" "$i")"
+      "${DOCKER[@]}" inspect "$c" >/dev/null 2>&1 || continue
+      k=$((k + 1))
+      remove_instance "$rid" "$s" "$i" "$k" "$k"
+    done
+  done
+}
+
+wait_fleet() {
+  local deadline=$(( $(date +%s) + ${FLEET_WAIT:-60} ))
+  while [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$(fleet_url)/health" 2>/dev/null || true)" != 200 ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || die "fleet didn't answer on $(fleet_url)/health within ${FLEET_WAIT:-60}s of its restart. nothing else was rolled. ROLL=off ./scripts/deploy.sh ${ORIGINAL_ARGS[*]:-api} swaps without it"
+    sleep 1
+  done
+}
+
+roll_app() {
+  local code
+  if [ "${ROLL:-on}" = off ] || ! has_fleet; then
+    if [ "${ROLL:-on}" = off ]; then
+      warn "ROLL=off: api, chat, events, home and agent are swapped all at once, with no drain"
+    else
+      warn "no fleet here (COMPOSE_FILE has no fleet/hub.yml), so nothing drains: api, chat, events, home and agent are swapped all at once"
+    fi
+    local -a apps=()
+    read -r -a apps <<< "$(app_instances)"
+    say "swapping the api, chat, events, home and agent containers"
+    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "${apps[@]}" agent
+    return 0
+  fi
+  if [ "${IMAGES_MODE:-0}" = 1 ] && [[ " ${TARGETS[*]:-} " != *" frontend "* ]]; then
+    build_one pages
+    image_current pages || redeploy_frontend
+  fi
+  say "bringing fleet up to the new image first, so it knows /hub/roll"
+  "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} fleet
+  wait_fleet
+  sync_caddy
+  code="$(fleet_post /hub/kick '{}')"
+  [ "$code" = 200 ] || fleet_down "/hub/kick answered $code"
+  remove_extra
+  local s
+  for s in $APP_ROLE_SERVICES; do roll_service "$s"; done
+  say "swapping the agent"
+  "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} agent
+  rm -f "$FLEET_REPLY"
+}
+
 redeploy_service() {
   if [ "$1" = video ]; then
     warn "redeploying video ends every live stream right now. watchers reconnect on their own; streamers press start again."
@@ -807,8 +1157,7 @@ redeploy_service() {
   build_one "$1"
   if [ "$1" = api ]; then
     "${DOCKER[@]}" compose up -d --no-deps --no-recreate s3
-    say "swapping the api, chat, events, home and agent containers"
-    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} api chat events home agent
+    roll_app
   else
     say "swapping the $1 container"
     "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} "$1"
@@ -975,12 +1324,12 @@ swapped_containers() {
   for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
     case "$t" in
       frontend) out="$out frontend" ;;
-      api) out="$out api chat events home agent" ;;
+      api) out="$out $(app_instances) agent" ;;
       video) out="$out video" ;;
       dummy) out="$out dummy video api" ;;
       stats) out="$out frontend agent" ;;
       caddy) out="$out frontend" ;;
-      compose) out="$out frontend api chat events home database redis video dummy s3 agent" ;;
+      compose) out="$out frontend $(app_instances) database redis video dummy s3 agent" ;;
     esac
     case "$t" in video|voice|compose) ! voice_on || out="$out voice" ;; esac
   done
@@ -1138,6 +1487,12 @@ ${B}other${N}
   ${B}-h, --help${N}                this
 
 ${B}notes${N}
+  api with fleet (COMPOSE_FILE=docker-compose.yml:fleet/hub.yml in .env) rolls: pages, fleet, then api, chat,
+  events and home one instance at a time (fleet drains it, it comes back on the new image, fleet sees it healthy,
+  then the next; a lone instance gets a second one beside it for its turn), then the agent. one that doesn't come
+  back goes back to the image it ran before and the deploy stops. API_REPLICAS CHAT_REPLICAS EVENTS_REPLICAS
+  HOME_REPLICAS in .env (1 to 8, default 1) run more on this box, and need fleet. ROLL=off ./scripts/deploy.sh api
+  swaps them all at once, as before. docs/rolling-deploys.md
   dummy = the fake streams. set DUMMY_STREAMS and DUMMY_PASSWORD in .env first.
   voice = the voice channels: the video image under the compose profile voice, media on udp 7883. on only
   with VOICE_SECRET in .env (docs/voice.md); without it voice is skipped. whenever video is redeployed (a
@@ -1355,6 +1710,7 @@ full_deploy() {
   ensure_db_password
   check_stats_env
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
+  use_replicas
   compose_up
   purge_html_cache
   local ok=1
@@ -1380,6 +1736,7 @@ partial_deploy() {
   ensure_db_password
   check_stats_env
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
+  use_replicas
   say "redeploying: ${TARGETS[*]}   (PUBLIC_IP=$PUBLIC_IP from $ENV_FILE, $([ "$IMAGES_MODE" = 1 ] && echo "images $IMAGES tag $TAG" || echo "building, BUILD=$BUILD"))"
   redeploy_targets
   local -a swapped=(); read -r -a swapped <<< "$(swapped_containers)" || true

@@ -229,8 +229,20 @@ pub(crate) fn mounts_engine_socket(c: &Value) -> bool {
     false
 }
 
+pub(crate) fn exec_service(c: &Value) -> bool {
+    let svc = service(c);
+    if EXEC_SERVICES.contains(&svc) {
+        return true;
+    }
+    let role = c.pointer("/Labels/slop.role").or_else(|| c.pointer("/Config/Labels/slop.role")).and_then(Value::as_str);
+    match svc.rsplit_once('-') {
+        Some((base, i)) => EXEC_SERVICES.contains(&base) && role == Some(base) && matches!(i, "2" | "3" | "4" | "5" | "6" | "7" | "8"),
+        None => false,
+    }
+}
+
 pub(crate) fn shell_ok(c: &Value) -> bool {
-    EXEC_SERVICES.contains(&service(c)) && !mounts_engine_socket(c) && c.pointer("/HostConfig/Privileged").and_then(Value::as_bool) != Some(true)
+    exec_service(c) && !mounts_engine_socket(c) && c.pointer("/HostConfig/Privileged").and_then(Value::as_bool) != Some(true)
 }
 
 pub(crate) fn summary(c: &Value) -> Value {
@@ -473,6 +485,27 @@ mod tests {
         let mut privileged = app("api");
         privileged["HostConfig"] = json!({ "Privileged": true });
         assert!(!shell_ok(&privileged));
+    }
+
+    #[test]
+    fn an_app_instance_has_a_shell_when_its_role_label_says_so() {
+        let inst = |svc: &str, role: Option<&str>| {
+            let mut labels = json!({ "com.docker.compose.project": "stream", "com.docker.compose.service": svc });
+            if let Some(r) = role {
+                labels["slop.role"] = json!(r);
+            }
+            json!({ "Labels": labels, "Mounts": [] })
+        };
+        for (svc, role) in [("api-2", "api"), ("chat-8", "chat"), ("events-3", "events"), ("home-2", "home")] {
+            assert!(shell_ok(&inst(svc, Some(role))), "{svc}");
+        }
+        assert!(shell_ok(&json!({ "Config": { "Labels": { "com.docker.compose.service": "api-2", "slop.role": "api" } } })), "labels from an inspect");
+        for (svc, role) in [("api-2", None), ("api-2", Some("chat")), ("api-9", Some("api")), ("api-1", Some("api")), ("api-+2", Some("api")), ("api-02", Some("api")), ("agent-2", Some("agent")), ("relay-2", Some("relay")), ("node-ctl", Some("api")), ("ctl-docker-2", Some("ctl-docker"))] {
+            assert!(!shell_ok(&inst(svc, role)), "{svc} {role:?}");
+        }
+        let mut holder = inst("api-2", Some("api"));
+        holder["Mounts"] = json!([{ "Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock" }]);
+        assert!(!shell_ok(&holder), "the socket-holder refusal (F17) still wins");
     }
 
     #[test]

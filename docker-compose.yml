@@ -85,6 +85,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: api
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     environment:
       MACHINE_NAME: ${MACHINE_NAME:-${ENV_NAME:-hub}}
@@ -130,6 +131,7 @@ services:
       MODERATION_ENABLED: ${MODERATION_ENABLED:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       PAGES_DIR: /srv
+      DRAIN_GRACE: ${DRAIN_GRACE:-}
       RUST_LOG: info
     volumes:
       - pages-data:/srv:ro
@@ -145,6 +147,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: chat
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["chat"]
     environment:
@@ -156,6 +159,7 @@ services:
       CHAT_PERSIST: ${CHAT_PERSIST:-}
       ADMIN_NAMES: ${ADMIN_NAMES:-}
       HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
+      DRAIN_GRACE: ${DRAIN_GRACE:-}
       RUST_LOG: info
     depends_on:
       api:
@@ -177,6 +181,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: events
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["events"]
     environment:
@@ -186,6 +191,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       PORT: "4100"
       ADMIN_NAMES: ${ADMIN_NAMES:-}
+      DRAIN_GRACE: ${DRAIN_GRACE:-}
       RUST_LOG: info
     depends_on:
       api:
@@ -207,6 +213,7 @@ services:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
     container_name: home
     restart: unless-stopped
+    stop_grace_period: 40s
     logging: *default-logging
     command: ["home"]
     environment:
@@ -217,6 +224,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       VIDEO_URL: http://video:7880
       PORT: "4100"
+      DRAIN_GRACE: ${DRAIN_GRACE:-}
       RUST_LOG: info
     depends_on:
       api:

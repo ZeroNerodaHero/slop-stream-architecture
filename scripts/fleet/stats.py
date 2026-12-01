@@ -75,6 +75,35 @@ def human_secs(s):
     return f"{s // 86400}d{(s % 86400) // 3600}h"
 
 
+ROLL_DONE_SHOWN = 600
+
+
+def roll_line(path=None, now=None):
+    try:
+        with open(path or slopnode.ROLL_FILE) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("service"), str):
+        return None
+    now = time.time() if now is None else now
+    since = d.get("since")
+    age = max(0, int(now - since)) if isinstance(since, (int, float)) else None
+    phase = str(d.get("phase") or "?")
+    k, n = d.get("k"), d.get("n")
+    finished = phase in ("done", "removed") and k == n
+    if finished and (age is None or age > ROLL_DONE_SHOWN):
+        return None
+    text = f"roll: {d['service']} {k}/{n} {phase}"
+    if isinstance(d.get("instance"), int):
+        text += f" (instance {d['instance']})"
+    if age is not None:
+        text += f" · {human_secs(age)}"
+    if d.get("error"):
+        text += f" · {mask(str(d['error']))[:160]}"
+    return text, "bad" if phase in ("rolled-back", "failed", "rolling-back") else ""
+
+
 class Box:
     def __init__(self):
         self.pair = slopnode.read_env(os.path.join(slopnode.NODE_DIR, "pair.env"))
@@ -544,6 +573,9 @@ def text_snapshot(c):
     lines += [("! " if r["bad"] else "  ") + row_text(r) for r in rows]
     if serr:
         lines.append(f"  docker stats: {serr}")
+    roll = roll_line()
+    if roll:
+        lines.append(f"  {roll[0]}")
     _, errs = c.get("errors")
     lines.append("")
     lines.append(f"recent log errors ({len(errs or [])})")
@@ -592,6 +624,10 @@ def screen(scr):
                 y += 1
             if serr and y < h - 2:
                 scr.addnstr(y, 0, f"  docker stats: {serr}", w - 1, curses.A_DIM)
+                y += 1
+            roll = roll_line()
+            if roll and y < h - 2:
+                scr.addnstr(y, 0, f"  {roll[0]}", w - 1, attrs.get(roll[1], 0))
                 y += 1
             y += 1
             if y < h - 2:

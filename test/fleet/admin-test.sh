@@ -108,6 +108,51 @@ for _ in $(seq 1 80); do grep -q "answered 503" "$D/mon/log" && break; sleep 0.5
 mcheck "with the registry unreadable fleet answers 503 and the monitor keeps its list" grep -q "answered 503. keeping the last list" "$D/mon/log"
 mcheck "pc1 is still in the saved list" fleet_file "$D/mon/fleet-targets.json" pc1
 mv "$D/fleet/registry.tsv.hidden" "$D/fleet/registry.tsv"
+
+echo "== the monitor reads /rolls and shows the roll on the hub's card"
+cat > "$D/rolls.py" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+port, token, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        ok = self.headers.get("authorization") == f"Bearer {token}"
+        with open(log, "a") as f:
+            f.write(f"{self.path} {'token' if ok else 'no-token'}\n")
+        now = int(time.time())
+        body = [] if self.path == "/stats-targets" else {
+            "active": [{"id": "r1", "machine": "hub", "service": "api", "k": 2, "n": 3, "phase": "restarting", "instance": 2, "started": now - 60, "updated": now - 14}],
+            "recent": [{"at": now - 14, "machine": "hub", "service": "api", "i": 2, "k": 2, "n": 3, "phase": "restarting", "build": "a3f8c53"}],
+            "draining": [],
+        }
+        b = json.dumps(body).encode()
+        self.send_response(200 if ok else 401)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+python3 "$D/rolls.py" 14430 "$TARGETS_TOKEN" "$D/rolls.log" &
+PIDS+=("$!")
+sleep 0.5
+monitor "$D/mon-rolls" 14423 TARGETS_TOKEN="$TARGETS_TOKEN" TARGETS_URL="http://127.0.0.1:14430/stats-targets"
+for _ in $(seq 1 40); do grep -q '^/rolls token$' "$D/rolls.log" 2>/dev/null && break; sleep 0.25; done
+mcheck "the monitor asks fleet's /rolls beside /stats-targets, with its targets token" grep -q '^/rolls token$' "$D/rolls.log"
+mcheck "and never without it" bash -c "! grep -q 'no-token' '$D/rolls.log'"
+curl -s -m 5 -c "$D/jar" -H 'content-type: application/json' -d '{"user":"t","password":"t-t-t-t-t-t"}' "127.0.0.1:14423/api/monitor/login" >/dev/null
+curl -s -m 5 -b "$D/jar" "127.0.0.1:14423/api/monitor/machines" > "$D/machines.json"
+mcheck "the hub's card carries the roll: api 2/3 restarting, with when it moved" python3 - "$D/machines.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))["machines"]
+hub = next(x for x in m if x["name"] == "hub")
+r = hub.get("roll") or {}
+print(r)
+sys.exit(0 if (r.get("service"), r.get("k"), r.get("n"), r.get("phase"), r.get("instance")) == ("api", 2, 3, "restarting", 2) and r.get("since") else 1)
+PY
+mcheck "the page writes it as text in the card's existing msub line" grep -qF "card.append(el('div', 'msub', \`\${roll.service} \${roll.k}/\${roll.n} \${roll.phase}" "$ROOT/api/src/monitor.html"
 echo "$mpass passed, $mfail failed"
 [ "$mfail" -eq 0 ] || { tail -20 "$D/mon/log"; rc=1; }
 exit "$rc"

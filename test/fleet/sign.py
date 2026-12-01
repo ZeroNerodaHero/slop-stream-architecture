@@ -7,7 +7,7 @@ import sys
 import time
 
 
-def call(port, path, node, secret, body, source="127.0.0.1", ts=None, nonce=None, sig=None, method="POST"):
+def call(port, path, node, secret, body, source="127.0.0.1", ts=None, nonce=None, sig=None, method="POST", timeout=30):
     raw = json.dumps(body, separators=(",", ":")).encode()
     ts = str(int(time.time())) if ts is None else str(ts)
     nonce = nonce or os.urandom(16).hex()
@@ -15,7 +15,7 @@ def call(port, path, node, secret, body, source="127.0.0.1", ts=None, nonce=None
         canon = f"{method}\n{path}\n{ts}\n{nonce}\n{hashlib.sha256(raw).hexdigest()}"
         sig = hmac.new(secret.encode(), canon.encode(), hashlib.sha256).hexdigest()
     headers = {"content-type": "application/json", "x-fleet-node": node, "x-fleet-ts": ts, "x-fleet-nonce": nonce, "x-fleet-sig": sig}
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5, source_address=(source, 0))
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout, source_address=(source, 0))
     c.request(method, path, body=raw, headers=headers)
     r = c.getresponse()
     return r.status, r.read().decode(), headers

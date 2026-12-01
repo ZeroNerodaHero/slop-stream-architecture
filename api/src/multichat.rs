@@ -60,6 +60,10 @@ const PARTS_MAX: usize = 120;
 const BADGES_MAX: usize = 6;
 const OPEN_SECS: u64 = 10;
 const DRAIN: Duration = Duration::from_secs(2);
+pub(crate) const WAKE_KEY: &str = "multichat:wake";
+const WAKE_KEEP: usize = 64;
+const RENEW: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end";
+const RELEASE: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 const KICK_CHECK_EVERY: u32 = 10;
 const KICK_BEAT: Duration = Duration::from_secs(30);
 const TWITCH_WS: &str = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=30";
@@ -554,7 +558,7 @@ fn running() -> &'static Mutex<HashMap<Uuid, AbortHandle>> {
 }
 
 pub(crate) fn wake(s: &AppState, user: Uuid, name: &str) {
-    if !s.destinations.on() {
+    if !s.destinations.on() || crate::socket::draining() {
         return;
     }
     let mut map = running().lock().expect("running");
@@ -565,13 +569,23 @@ pub(crate) fn wake(s: &AppState, user: Uuid, name: &str) {
     map.insert(user, task.abort_handle());
 }
 
-pub(crate) fn spawn(s: AppState) {
+pub(crate) fn spawn(s: AppState, redis_url: &str) {
     if !s.destinations.on() {
         log::info!("platform chat: off (destinations are off)");
         return;
     }
+    let nudge = Arc::new(tokio::sync::Notify::new());
+    match redis::Client::open(redis_url) {
+        Ok(client) => {
+            tokio::spawn(listen_for_wakes(client, nudge.clone()));
+        }
+        Err(e) => log::warn!("platform chat: no wake listener: {e}"),
+    }
     tokio::spawn(async move {
         loop {
+            if crate::socket::draining() {
+                return;
+            }
             match crate::relay::restreamers(&s).await {
                 Ok(list) => {
                     for (user, name) in list {
@@ -580,9 +594,73 @@ pub(crate) fn spawn(s: AppState) {
                 }
                 Err(e) => log::warn!("platform chat: cannot list restreams: {e}"),
             }
-            tokio::time::sleep(SWEEP).await;
+            tokio::select! {
+                _ = tokio::time::sleep(SWEEP) => {}
+                _ = nudge.notified() => {}
+            }
         }
     });
+}
+
+async fn listen_for_wakes(client: redis::Client, nudge: Arc<tokio::sync::Notify>) {
+    use redis::streams::{StreamReadOptions, StreamReadReply};
+    use redis::AsyncCommands;
+    let config = crate::socket::blocking_config(crate::socket::READ_BLOCK_MS);
+    let options = StreamReadOptions::default().block(crate::socket::READ_BLOCK_MS).count(16);
+    let mut last: Option<String> = None;
+    loop {
+        if crate::socket::draining() {
+            return;
+        }
+        let mut con = match client.get_multiplexed_async_connection_with_config(&config).await {
+            Ok(con) => con,
+            Err(e) => {
+                log::warn!("platform chat: wake listener: {e}");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        if last.is_none() {
+            let newest: redis::RedisResult<redis::streams::StreamRangeReply> = con.xrevrange_count(WAKE_KEY, "+", "-", 1).await;
+            last = Some(newest.ok().and_then(|r| r.ids.first().map(|i| i.id.clone())).unwrap_or_else(|| "0-0".to_owned()));
+        }
+        loop {
+            if crate::socket::draining() {
+                return;
+            }
+            let from = last.clone().unwrap_or_else(|| "0-0".to_owned());
+            let reply: redis::RedisResult<Option<StreamReadReply>> = con.xread_options(&[WAKE_KEY], &[&from], &options).await;
+            match reply {
+                Ok(Some(r)) => {
+                    let newest = r.keys.iter().flat_map(|k| k.ids.iter()).map(|i| i.id.clone()).last();
+                    if newest.is_some() {
+                        last = newest;
+                        nudge.notify_one();
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::warn!("platform chat: wake listener: {e}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) async fn settle(limit: Duration) {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let left = running().lock().map(|m| m.values().filter(|h| !h.is_finished()).count()).unwrap_or(0);
+        if left == 0 {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return log::warn!("platform chat: {left} reader(s) still running at exit; their locks expire in {LOCK_SECS}s");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn take_lock(s: &AppState, user: Uuid, token: &str) -> bool {
@@ -591,25 +669,24 @@ async fn take_lock(s: &AppState, user: Uuid, token: &str) -> bool {
 }
 
 async fn renew_lock(s: &AppState, user: Uuid, token: &str) -> bool {
-    let kept: Result<i64, _> = redis::cmd("EVAL")
-        .arg("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end")
-        .arg(1)
-        .arg(lock_key(user))
-        .arg(token)
-        .arg(LOCK_SECS)
-        .query_async(&mut s.redis.clone())
-        .await;
+    let kept: Result<i64, _> = redis::cmd("EVAL").arg(RENEW).arg(1).arg(lock_key(user)).arg(token).arg(LOCK_SECS).query_async(&mut s.redis.clone()).await;
     matches!(kept, Ok(1))
 }
 
+pub(crate) async fn release<C: redis::aio::ConnectionLike>(con: &mut C, key: &str, token: &str) -> bool {
+    let gone: Result<i64, _> = redis::cmd("EVAL").arg(RELEASE).arg(1).arg(key).arg(token).query_async(con).await;
+    matches!(gone, Ok(1))
+}
+
 async fn drop_lock(s: &AppState, user: Uuid, token: &str) {
-    let _: Result<i64, _> = redis::cmd("EVAL")
-        .arg("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end")
-        .arg(1)
-        .arg(lock_key(user))
-        .arg(token)
-        .query_async(&mut s.redis.clone())
-        .await;
+    release(&mut s.redis.clone(), &lock_key(user), token).await;
+}
+
+async fn hand_over<C: redis::aio::ConnectionLike>(con: &mut C, user: Uuid) {
+    let sent: Result<String, _> = redis::cmd("XADD").arg(WAKE_KEY).arg("MAXLEN").arg("~").arg(WAKE_KEEP).arg("*").arg("user").arg(user.to_string()).query_async(con).await;
+    if let Err(e) = sent {
+        log::warn!("platform chat: can't wake another api: {e}");
+    }
 }
 
 struct Source {
@@ -619,13 +696,19 @@ struct Source {
 
 async fn run(s: AppState, user: Uuid, name: String) {
     let token = crate::oauth::random_hex();
-    if !take_lock(&s, user, &token).await {
+    if crate::socket::draining() || !take_lock(&s, user, &token).await {
         return;
     }
     log::info!("{name}: platform chat on");
+    let mut drain = crate::socket::drain_watch();
+    let mut handed = false;
     let mut sources: HashMap<Uuid, Source> = HashMap::new();
     let mut idle: Option<Instant> = None;
     loop {
+        if crate::socket::draining() {
+            handed = true;
+            break;
+        }
         if !renew_lock(&s, user, &token).await {
             log::warn!("{name}: platform chat lost its lock");
             break;
@@ -668,17 +751,27 @@ async fn run(s: AppState, user: Uuid, name: String) {
         if let Err(e) = on {
             log::warn!("{name}: platform chat: {e}");
         }
-        tokio::time::sleep(TICK).await;
+        tokio::select! {
+            _ = tokio::time::sleep(TICK) => {}
+            _ = drain.wait_for(|d| *d) => {}
+        }
     }
     for (id, src) in sources.drain() {
         src.task.abort();
-        if src.platform == "kick" {
+        if src.platform == "kick" && !handed {
             kick_unsubscribe(&s, user, id).await;
         }
     }
-    let _: Result<(), _> = redis::cmd("DEL").arg(on_key(user)).arg(status_key(user)).query_async(&mut s.redis.clone()).await;
+    if !handed {
+        let _: Result<(), _> = redis::cmd("DEL").arg(on_key(user)).arg(status_key(user)).query_async(&mut s.redis.clone()).await;
+    }
     drop_lock(&s, user, &token).await;
-    log::info!("{name}: platform chat off");
+    if handed {
+        hand_over(&mut s.redis.clone(), user).await;
+        log::info!("{name}: platform chat handed to another api (draining)");
+    } else {
+        log::info!("{name}: platform chat off");
+    }
 }
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -1083,6 +1176,27 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_draining_api_releases_only_its_own_lock_and_wakes_the_others() {
+        use redis::AsyncCommands;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut con = redis::Client::open(url.as_str()).unwrap().get_multiplexed_async_connection().await.unwrap();
+        let user = Uuid::from_u128(rand::random());
+        let key = lock_key(user);
+        let _: () = con.set_ex(&key, "theirs", LOCK_SECS).await.unwrap();
+        assert!(!release(&mut con, &key, "mine").await, "another api's lock is not ours to drop");
+        let still: Option<String> = con.get(&key).await.unwrap();
+        assert_eq!(still.as_deref(), Some("theirs"));
+        assert!(release(&mut con, &key, "theirs").await);
+        let gone: Option<String> = con.get(&key).await.unwrap();
+        assert_eq!(gone, None);
+        let before: usize = con.xlen(WAKE_KEY).await.unwrap();
+        hand_over(&mut con, user).await;
+        let after: usize = con.xlen(WAKE_KEY).await.unwrap();
+        assert!(after > before || after >= WAKE_KEEP);
+    }
 
     const KICK_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwS6j25E62mQWkTj45yfp\n6lOv2w8RAg6akCcKid7BZ13c1QhG2Hia0uIRNG5MGkkBwLKFpkprV3QdnA1/12Rz\nNNlCnu+Oh8mnHYX+sJA5Hkk3ktgvZmv7Ylq4xzqZEKoTVIOa5lEsa9mcJxk1X/Yb\n8ORQPNJeTmr2c1ejD81/bhaK+1CDrQrJApJMRAh7Wyw5dWDmEViGRNrZl60D4inZ\nd4EMGGzRKSbYReEtdQs1IFRfwZr9Iu4V9hjvPd5IayvaTh56f/koqHto8dgfWIW2\nAMRcFWkahg3sxncSnGasUZsbp/xPWYxwlpAjHsjn2OSrmTVaFICGRuMPo8wHUWF/\ndQIDAQAB\n-----END PUBLIC KEY-----";
     const KICK_SIG: &str = "FRZx1ls9pGlsBeo3lB2IOrzdXt77pimgm0ieIlrwwU15KgOhYOpthhWRKv0zIhQO3DOLaC+ZAws816c7Way90xu/jNyO80OAuloaxP/8RJcsn9vSjvPT7Gw2C7SdxDVUyzv5kryjWzKBEB5shEkZ6IDrDxSKqrY3wafSapP7a9ULAgzN49eUE2c790jRDUM3UFA8WlcsEWcTMP4FQbYGGCzwY4HrpiTGH/4q6sfSxlSOMLEHL/QPaLzG92w0PBHe39E/z+VLFhJ9H/CObQnos5Byp+qKzt33O7VF3L3Uo7/HD7tBzdr+mr8JOqtQxvIQk7dCucz06iOC2gKQ7A3mSw==";

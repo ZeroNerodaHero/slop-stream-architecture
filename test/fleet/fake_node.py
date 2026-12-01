@@ -17,7 +17,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(401)
             self.end_headers()
             return
-        down = os.path.exists(FLAG)
+        down = os.path.exists(FLAG) or os.path.exists(f"{FLAG}-{port}")
         self.send_response(500 if down else 200)
         self.end_headers()
         if port == 4000:
