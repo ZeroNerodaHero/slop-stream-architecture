@@ -147,7 +147,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
   }
 }
 
-async function machineListAndSidebar(browser, MON) {
+async function machineRowAndSidebar(browser, MON) {
   const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   const errors = [];
@@ -168,36 +168,57 @@ async function machineListAndSidebar(browser, MON) {
     const state = await (await context.request.get(`${MON}/api/monitor`)).json();
     const names = state.targets.map((t) => t.name);
     expect(names.length > 0, 'the monitor watches no box');
-    await page.goto(MON, { waitUntil: 'domcontentloaded' });
     const many = names.length > 1;
-    if (!many) {
-      await page.waitForSelector('.host > .grip', { timeout: 20000 });
-      expect(!(await page.$('#back')), 'one box shows a back button');
-      await page.goto(`${MON}/#box=`, { waitUntil: 'domcontentloaded' });
-    }
-    await page.waitForSelector('#app .machines .mcard', { timeout: 20000 });
-    const cards = await page.$$eval('.mcard[data-box]', (as) => as.map((a) => a.dataset.box));
-    expect(cards.length === names.length && names.every((n) => cards.includes(n)), `cards ${cards.join(',')} for boxes ${names.join(',')}`);
-    expect(!(await page.isVisible('#back')), 'the list shows a back button');
-    const pick = (state.targets.find((t) => t.status === 'up') || state.targets[0]).name;
+    const hashBox = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box');
+    const selected = () => page.$$eval('.mrow .mcard.on', (as) => as.map((a) => a.dataset.box).join(','));
+    const sideBox = () => page.evaluate(() => { const c = document.querySelector('.host aside.side [data-name]'); return c ? c.dataset.name : null; });
 
-    await page.click(`.mcard[data-box="${pick}"]`);
-    await page.waitForSelector('.host > .grip', { timeout: 10000 });
-    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `opening ${pick} gave ${page.url()}`);
-    expect(!(await page.$('header #back')), 'the back button is in the header');
+    await page.goto(MON, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.mrow .mcard', { timeout: 20000 });
+    await page.waitForSelector('.host > .grip', { timeout: 20000 });
+    const cards = await page.$$eval('.mrow .mcard[data-box]', (as) => as.map((a) => a.dataset.box));
+    expect(cards.join(',') === names.join(','), `the row has ${cards.join(',')} for boxes ${names.join(',')}`);
+    expect((await selected()) === names[0], `the first box is not the one selected: "${await selected()}"`);
+    expect((await sideBox()) === names[0], `the sidebar shows ${await sideBox()}, not ${names[0]}`);
+    expect(!(await page.$('#back')), 'there is still a back button');
+    expect(!(await page.isVisible('#box')), 'the host tab shows the box picker beside the row');
+    const rowTop = await page.$eval('.mrow', (r) => r.getBoundingClientRect().bottom);
+    const hostTop = await page.$eval('.host', (h) => h.getBoundingClientRect().top);
+    expect(rowTop <= hostTop, `the row (bottom ${rowTop}) is not above the host view (top ${hostTop})`);
+
+    let pick = names[0];
+    let containers = 'one box';
     if (many) {
-      expect(await page.isVisible('.host .charts > .meta > #back'), 'a box shows no back button on its host line');
-      await page.click('#back');
-      await page.waitForSelector('.machines .mcard', { timeout: 10000 });
+      pick = (state.targets.find((t, i) => i > 0 && t.status === 'up') || state.targets[1]).name;
+      await page.click(`.mrow .mcard[data-box="${pick}"]`);
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, pick, { timeout: 10000 });
+      expect(hashBox() === pick, `selecting ${pick} gave ${page.url()}`);
+      expect((await sideBox()) === pick, `selecting ${pick} shows ${await sideBox()} in the sidebar`);
+      expect((await page.$$('.mrow .mcard')).length === names.length, 'selecting a box changed the row');
       await page.goBack();
-      await page.waitForSelector('.host > .grip', { timeout: 10000 });
-      expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('box') === pick, `browser back went to ${page.url()}`);
-    } else {
-      expect(!(await page.$('#back')), 'one box shows a back button');
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, names[0], { timeout: 10000 });
+      await page.goForward();
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, pick, { timeout: 10000 });
+      const last = names[names.length - 1];
+      await page.goto(`${MON}/#box=${encodeURIComponent(last)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, last, { timeout: 10000 });
+      await page.click(`.mrow .mcard[data-box="${pick}"]`);
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, pick, { timeout: 10000 });
+
+      const fleet = await (await context.request.get(`${MON}/api/monitor/machines`)).json();
+      const want = (fleet.machines || []).map((m) => m.name).sort();
+      await page.click('#views button[data-id="containers"]');
+      await page.waitForSelector('.fleet .fcard', { timeout: 15000 });
+      const shownCards = (await page.$$eval('.fleet .fcard[data-box]', (cs) => cs.map((c) => c.dataset.box))).sort();
+      expect(shownCards.join(',') === want.join(','), `with ${pick} picked on the host tab, containers shows ${shownCards.join(',')} of ${want.join(',')}`);
+      expect(!(await page.isVisible('#box')), 'the containers machines view shows a box picker');
+      await page.click('button[aria-pressed]:has-text("table and graphs")');
+      await page.waitForTimeout(500);
+      expect(!(await page.isVisible('#box')), 'the containers table shows a box picker');
+      await page.click('#views button[data-id="host"]');
+      await page.waitForFunction((b) => document.querySelector('.mrow .mcard.on')?.dataset.box === b, pick, { timeout: 10000 });
+      containers = `containers shows all ${want.length} machines with ${pick} picked`;
     }
-    await page.goBack();
-    await page.waitForSelector('.machines .mcard', { timeout: 10000 });
-    await page.goForward();
     await page.waitForSelector('.host > .grip', { timeout: 10000 });
 
     const start = await sideWidth();
@@ -233,14 +254,18 @@ async function machineListAndSidebar(browser, MON) {
     await page.setViewportSize({ width: 600, height: 900 });
     await page.waitForTimeout(200);
     expect(!(await page.isVisible('.host > .grip')), 'the grip shows on a narrow screen');
+    expect(await page.isVisible('.mrow .mcard.on'), 'the row is gone on a narrow screen');
+    const row = await page.$eval('.mrow', (r) => ({ sw: r.scrollWidth, cw: r.clientWidth, h: r.getBoundingClientRect().height }));
+    expect(row.h < 120, `the row is ${row.h}px high on a narrow screen`);
+    if (names.length >= 3) expect(row.sw > row.cw, `the row does not scroll sideways at 600px: ${JSON.stringify(row)}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${names.length} machine cards, open ${pick}, ${many ? 'back button on the host line and ' : ''}browser back, drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
+    return `a row of ${names.length} machine cards above the host view, ${many ? `select ${pick}, browser back and forward, #box= in the url, ${containers}, ` : ''}drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
   } finally {
     await context.close();
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineListAndSidebar, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -248,7 +273,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineListAndSidebar, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

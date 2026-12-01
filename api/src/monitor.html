@@ -115,20 +115,22 @@
   .host .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; min-width: 0; }
   @media (max-width: 720px) { header.top { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; } .views button { min-height: 28px; } #q { flex: 1 1 140px; width: auto; min-width: 0; } }
   @media (max-width: 720px) { .host { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); } .host > .grip { display: none; } }
-  .back { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin-right: 8px; padding: 0 7px 0 6px; background: var(--bg3); border: 1px solid var(--stroke); color: var(--t1); font-size: 12px; white-space: nowrap; vertical-align: middle; }
-  .back:hover { border-color: var(--blue); }
-  .back b { font-weight: 400; color: var(--t2); }
   .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; align-content: start; }
-  .mcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); }
-  .mcard:hover, .mcard:focus-visible { border-color: var(--blue); text-decoration: none; outline: none; }
+  .mrow { flex: none; display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+  .mcard { flex: 0 0 auto; width: 236px; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--stroke); color: var(--t1); }
+  .mcard:hover, .mcard:focus-visible { border-color: var(--t3); text-decoration: none; outline: none; }
   .mcard.down { border-color: rgb(248 81 73 / .55); }
   .mcard.off { opacity: .7; }
+  .mcard.on { border-color: var(--blue); background: var(--bg3); opacity: 1; }
+  .mcard .mtop { gap: 8px; }
+  .mcard .mname { font-size: 13px; }
+  .mstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; font-size: 11px; color: var(--t3); }
+  .mstats > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .mstats b { font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
   .mtop { display: flex; align-items: center; gap: 10px; }
   .mname { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msub { font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msub .no { color: var(--down); }
-  .mnums { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: 5px 10px; font-size: 12px; color: var(--t3); }
-  .mnums b { font-weight: 500; color: var(--t1); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .meter { height: 4px; background: var(--bg3); }
   .meter i { display: block; height: 100%; background: var(--blue); }
   .meter i.hot { background: var(--warn); } .meter i.full { background: var(--down); }
@@ -159,7 +161,6 @@
   .host .charts > .tile .head { flex-wrap: wrap; row-gap: 0; }
   .host .charts > .tile .label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; }
-  .overview { display: flex; flex-direction: column; gap: 10px; }
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 10px; }
   .cstack { display: grid; grid-template-rows: auto repeat(5, minmax(0, 1fr)); gap: 8px; min-height: 0; }
   .ctrs td { white-space: nowrap; }
@@ -725,13 +726,15 @@
     }
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
-  const allAllowed = () => !(sel.tab === 'containers' && sel.cview === 'arch');
+  const allAllowed = () => sel.tab !== 'host' && !(sel.tab === 'containers' && sel.cview === 'arch');
+  const everyBox = () => sel.tab === 'containers' && sel.cview !== 'arch';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
+    if (everyBox()) return ALL;
     const known = (b) => state.targets.some((t) => t.name === b);
     if (sel.box !== null && known(sel.box)) return sel.box;
     if (sel.box === ALL && allAllowed()) return ALL;
-    if (state.targets.length === 1) return state.targets[0].name;
+    if (sel.tab === 'host' || state.targets.length === 1) return state.targets[0].name;
     if (allAllowed()) return ALL;
     return (state.targets.find((t) => t.status === 'up') || state.targets[0]).name;
   }
@@ -1007,48 +1010,59 @@
     return m;
   };
 
-  function machineCard(t, now) {
-    const a = el('a', `mcard ${t.status}`);
+  function machineCard(t, now, on) {
+    const a = el('a', `mcard ${t.status}${on ? ' on' : ''}`);
     a.href = `#${new URLSearchParams({ box: t.name })}`;
     a.dataset.box = t.name;
-    a.title = `open ${t.name}`;
+    if (on) a.setAttribute('aria-current', 'true');
     a.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      choose({ box: t.name, tab: 'host' });
+      if (!on) choose({ box: t.name });
     });
     const top = el('div', 'mtop');
     top.append(el('span', 'mname', t.name), el('span', `pill ${t.status}`, t.status));
-    const sub = el('div', 'msub');
+    a.append(top);
+    const h = (t.metrics || {}).host;
+    const tip = [t.name, t.status];
     if (t.status === 'down') {
-      sub.textContent = `last seen ${agoWord(agoSecs(now, t.last_ok))}`;
+      const why = el('div', 'msub');
+      why.append(el('span', 'no', t.reason || 'no answer'), ` · last seen ${agoWord(agoSecs(now, t.last_ok))}`);
+      a.append(why);
+      tip.push(why.textContent);
     } else if (t.status === 'off') {
-      sub.textContent = 'switched off on purpose, not checked';
-    } else if (t.status === 'up') {
-      sub.textContent = `for ${human(secsSince(t.since, now))} · 24h ${pct(t.uptime_24h)}`;
-    } else {
-      sub.textContent = 'not checked yet';
-    }
-    sub.title = sub.textContent;
-    a.append(top, sub);
-    const m = t.metrics || {};
-    const h = m.host;
-    if (t.status === 'down' || t.status === 'off') {
-      if (t.status === 'down') {
-        const why = el('div', 'msub no', t.reason || 'no answer');
-        why.title = why.textContent;
-        a.append(why);
-      }
+      a.append(el('div', 'msub', 'switched off on purpose, not checked'));
     } else if (h) {
-      const nums = el('div', 'mnums');
-      nums.append(el('span', null, 'cpu'), meter(has(h.cpu_pct) ? h.cpu_pct / 100 : null), el('b', null, pct1(h.cpu_pct)));
-      nums.append(el('span', null, 'mem'), meter(h.mem_total ? h.mem_used / h.mem_total : null), el('b', null, h.mem_total ? `${bytes(h.mem_used)} / ${bytes(h.mem_total)}` : '—'));
-      nums.append(el('span', null, 'load'), meter(h.cpus && has(h.load1) ? h.load1 / h.cpus : null), el('b', null, num(h.load1)));
-      a.append(nums);
+      const stats = el('div', 'mstats');
+      const stat = (label, frac, value) => {
+        const c = el('span');
+        const head = el('span', null, `${label} `);
+        head.append(el('b', null, value));
+        c.append(head, meter(frac));
+        stats.append(c);
+      };
+      const mem = h.mem_total ? h.mem_used / h.mem_total : null;
+      stat('cpu', has(h.cpu_pct) ? h.cpu_pct / 100 : null, pct1(h.cpu_pct));
+      stat('mem', mem, has(mem) ? pct1(mem * 100) : '—');
+      stat('load', h.cpus && has(h.load1) ? h.load1 / h.cpus : null, num(h.load1));
+      a.append(stats);
+      if (t.status === 'up') tip.push(`for ${human(secsSince(t.since, now))}`, `24h ${pct(t.uptime_24h)}`);
+      if (h.mem_total) tip.push(`mem ${bytes(h.mem_used)} / ${bytes(h.mem_total)}`);
     } else {
-      a.append(el('div', 'msub', m.status ? `no numbers: ${m.status}` : 'no numbers yet'));
+      const m = (t.metrics || {}).status;
+      a.append(el('div', 'msub', m ? `no numbers: ${m}` : 'no numbers yet'));
     }
+    a.title = tip.join(' · ');
     return a;
+  }
+
+  let rowShown = null;
+  function machineRow(shown, now) {
+    const row = el('nav', 'mrow');
+    row.setAttribute('aria-label', 'machines');
+    row.dataset.scroll = 'mrow';
+    row.append(...state.targets.map((t) => guard(t.name, () => machineCard(t, now, t.name === shown))));
+    return row;
   }
 
   function statusCard(t, now) {
@@ -1216,17 +1230,6 @@
     return g;
   }
 
-  function backButton() {
-    if (!state || state.targets.length < 2) return null;
-    const b = el('button', 'back');
-    b.id = 'back';
-    b.type = 'button';
-    b.title = 'back to the list of machines';
-    b.append('← ', el('b', null, 'machines'));
-    b.addEventListener('click', () => choose({ box: ALL, tab: 'host' }));
-    return b;
-  }
-
   function hostTab(t, now) {
     const wrap = el('div', 'host grow');
     const scroller = el('div', 'hcharts');
@@ -1247,16 +1250,12 @@
     wrap.append(scroller, sideGripEl(), side);
     if (!H) {
       const m = el('div', 'meta');
-      const back = backButton();
-      if (back) m.append(back);
       m.append(el('p', status ? 'note' : 'empty', status ? `no numbers from this box yet: ${status}` : 'waiting for the first numbers from this box'));
       charts2.append(m);
       return wrap;
     }
     const meta = el('div', 'meta dim');
-    const back = backButton();
-    if (back) meta.append(back);
-    meta.append([H.hostname && `host ${H.hostname}`, H.cpus && `${H.cpus} cpu${H.cpus > 1 ? 's' : ''}`, has(H.up_secs) && `up ${human(H.up_secs)}`, H.net && `net ${H.net.iface}`, latest && `sampled ${ago(latest.at, now)}`, s && s.agent && `agent ${s.agent.build}, every ${s.agent.every_secs}s`, status, ...((latest && latest.problems) || [])].filter(Boolean).join(' · '));
+    meta.textContent = [H.hostname && `host ${H.hostname}`, H.cpus && `${H.cpus} cpu${H.cpus > 1 ? 's' : ''}`, has(H.up_secs) && `up ${human(H.up_secs)}`, H.net && `net ${H.net.iface}`, latest && `sampled ${ago(latest.at, now)}`, s && s.agent && `agent ${s.agent.build}, every ${s.agent.every_secs}s`, status, ...((latest && latest.problems) || [])].filter(Boolean).join(' · ');
     charts2.append(meta);
     const S = (s && s.host) || {};
     const disk = (H.disk || [])[0];
@@ -1327,10 +1326,9 @@
       if (!mc.error) pane.append(el('p', 'empty', 'loading'));
       return pane;
     }
-    const picked = mc.data.machines.filter((m) => shown === ALL || m.name === shown);
     const grid = el('div', 'machines fleet');
-    grid.append(...picked.map((m) => guard(m.name, () => fleetCard(m, now))));
-    pane.append(picked.length ? grid : el('p', 'empty', shown === ALL ? 'no machines yet' : `${shown} is not in the list yet`));
+    grid.append(...mc.data.machines.map((m) => guard(m.name, () => fleetCard(m, now))));
+    pane.append(mc.data.machines.length ? grid : el('p', 'empty', 'no machines yet'));
     return pane;
   }
   function fleetCard(m, now) {
@@ -1339,8 +1337,8 @@
     const card = el('section', `fcard ${status}${stale ? ' stale' : ''}`);
     card.dataset.box = m.name;
     const top = el('div', 'mtop');
-    const name = button('name', m.name, () => choose({ box: m.name }));
-    name.setAttribute('aria-label', `show only ${m.name}`);
+    const name = button('name', m.name, () => choose({ box: m.name, tab: 'host' }));
+    name.setAttribute('aria-label', `open ${m.name} on the host tab`);
     top.append(name, el('span', `pill ${status}`, status));
     card.append(top);
     const roll = m.roll && typeof m.roll === 'object' && m.roll.service ? m.roll : null;
@@ -1388,7 +1386,7 @@
       a.addEventListener('click', (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        choose({ box: m.name, cview: 'table', cq: c.name, ctr: `${m.name}\u0000${c.name}` });
+        choose({ cview: 'table', cq: c.name, ctr: `${m.name}\u0000${c.name}` });
       });
       const nm = el('span', 'fn', c.service || c.name);
       if (c.service && c.service !== c.name) nm.append(el('span', 'dim', ` ${c.name}`));
@@ -1461,7 +1459,7 @@
     };
   }
   function probeHealth(p, now) {
-    if (!p || !p.checked_at) return { g: 'none', word: 'not yet', tip: 'the monitor has not probed it yet', sum: `GET ${p ? p.url : ''}, any http answer counts as up`, runs: [] };
+    if (!p || !p.checked_at) return { g: 'none', word: 'not yet', tip: 'the monitor has not probed it yet', sum: `GET ${p ? p.url : ''}, an http answer under 500 counts as up`, runs: [] };
     const runs = list(p.recent), last = runs[0];
     const down = p.status === 'down' || (last && !last.ok);
     const g = down ? 'bad' : p.failures > 0 ? 'warn' : 'ok';
@@ -1469,7 +1467,7 @@
     const facts = down
       ? [p.reason, `last seen ${agoWord(agoSecs(now, p.last_ok))}`, `checked ${agoWord(agoSecs(now, p.checked_at))}`]
       : [`answered ${p.http_status} in ${ping(p.latency_ms)}`, p.failures ? `${p.failures} missed in a row` : '', `checked ${agoWord(agoSecs(now, p.checked_at))}`];
-    const sum = [...facts.filter(Boolean), `the monitor GETs ${p.url}; any http answer counts as up, no redirect is followed`].join(' · ');
+    const sum = [...facts.filter(Boolean), `the monitor GETs ${p.url}; an http answer under 500 counts as up, a 5xx is a miss, no redirect is followed`].join(' · ');
     return {
       g, word, sum, tip: `${word} · ${sum}`,
       runs: runs.map((r) => ({ ok: r.ok, text: `${agoWord(agoSecs(now, r.at))} · ${r.ok ? r.status || 'answered' : r.error || 'no answer'} · ${ms(r.ms)}` })),
@@ -3132,9 +3130,8 @@
 
   function renderPicker(shown) {
     const targets = state.targets;
-    if (targets.length <= 1) {
-      const t = targets[0];
-      const sig = t ? `one|${t.name}|${t.status}` : 'none';
+    if (targets.length <= 1 || sel.tab === 'host' || everyBox()) {
+      const sig = 'hidden';
       if ($box.dataset.sig === sig) return;
       $box.dataset.sig = sig;
       $box.replaceChildren();
@@ -3297,17 +3294,15 @@
     }
     if (sel.tab === 'containers') {
       mount(containersTab(shown, now));
-    } else if (shown === ALL) {
-      const pane = el('div', 'pane grow overview');
-      pane.dataset.scroll = 'overview';
-      const list = el('div', 'machines');
-      list.append(...state.targets.map((t) => guard(t.name, () => machineCard(t, now))));
-      pane.append(list);
-      if (looseProbes().length) pane.append(guard('probes', () => probesCard(looseProbes(), now)));
-      mount([pane]);
     } else {
       const t = state.targets.find((x) => x.name === shown);
-      mount([guard(`host · ${t.name}`, () => hostTab(t, now))]);
+      const row = guard('machines', () => machineRow(shown, now));
+      mount([row, guard(`host · ${t.name}`, () => hostTab(t, now))]);
+      if (rowShown !== shown) {
+        rowShown = shown;
+        const card = row.querySelector('.mcard.on');
+        if (card) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
     }
     requestAnimationFrame(() => {
       for (const c of charts) {

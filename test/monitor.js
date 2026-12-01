@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineListAndSidebar, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -238,10 +238,8 @@ async function stateWhen(api, ready, what, ms = 40000) {
       await page.waitForSelector('[data-name="dead"] ul', { timeout: 10000 });
       const events = (await page.textContent('[data-name="dead"] ul')).trim();
       expect(/dead DOWN/.test(events), `dead's events on the page: "${events}"`);
-      await page.click('#back');
-      await page.waitForSelector('.mcard[data-box="local"]', { timeout: 10000 });
-      await page.click('#box > button');
-      await page.click('#box li[data-box="local"]');
+      await page.click('.mcard[data-box="local"]');
+      await page.waitForSelector('.mcard.on[data-box="local"]', { timeout: 10000 });
       expect(/box=local/.test(page.url()), `the url does not name the box: ${page.url()}`);
       if (!OPS_TOKEN) return `"${meta}"`;
       await page.waitForSelector('.tile canvas', { timeout: 15000 });
@@ -262,10 +260,10 @@ async function stateWhen(api, ready, what, ms = 40000) {
     }
   });
 
-  await step('the page lands on the machine list, opens a box, goes back, and the host sidebar resizes and keeps its width', async () => {
+  await step('the host tab has a row of machines above the graphs, containers shows every machine whatever is picked, and the host sidebar resizes and keeps its width', async () => {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
-      return await machineListAndSidebar(browser, MON);
+      return await machineRowAndSidebar(browser, MON);
     } finally {
       await browser.close();
     }

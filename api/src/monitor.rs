@@ -394,7 +394,11 @@ async fn reach(client: &reqwest::Client, url: &str) -> Probe {
     let res = client.get(url).send().await;
     let latency_ms = t0.elapsed().as_millis() as u64;
     match res {
-        Ok(res) => Probe { ok: true, status: Some(res.status().as_u16()), latency_ms, body: None, reason: None },
+        Ok(res) => {
+            let status = res.status().as_u16();
+            let ok = status < 500;
+            Probe { ok, status: Some(status), latency_ms, body: None, reason: (!ok).then(|| format!("{status}: the server answers with an error")) }
+        }
         Err(e) => Probe { ok: false, status: None, latency_ms, body: None, reason: Some(error_text(&e)) },
     }
 }
@@ -1916,7 +1920,7 @@ pub async fn run() -> anyhow::Result<()> {
         log::info!("{}: no OPS_TOKEN, so no error reports from it", t.name);
     }
     if !cfg.probes.is_empty() {
-        log::info!("probing every {}s, any http answer counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
+        log::info!("probing every {}s, an http answer under 500 counts as up: {}", cfg.check_every.as_secs(), cfg.probes.iter().map(|t| format!("{}={}", t.name, t.url)).collect::<Vec<_>>().join(", "));
     }
     let gate = Arc::new(Gate::from_env());
     if gate.is_demo() {
@@ -2759,10 +2763,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_probe_counts_any_answer_and_no_answer_is_down() {
+    async fn a_probe_counts_an_answer_under_500_and_a_5xx_or_no_answer_is_down() {
         let base = serve(
             Router::new()
                 .route("/", get(|| async { (StatusCode::NOT_FOUND, "404 page not found") }))
+                .route("/busy", get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "no backend") }))
+                .route("/broken", get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "") }))
                 .route("/moved", get(|| async { (StatusCode::FOUND, [(axum::http::header::LOCATION, "http://127.0.0.1:9/")], "") })),
         )
         .await;
@@ -2770,6 +2776,11 @@ mod tests {
         assert_eq!((p.ok, p.status, p.reason), (true, Some(404), None));
         let p = reach(&quick(false), &format!("{base}/moved")).await;
         assert_eq!((p.ok, p.status), (true, Some(302)), "a redirect is an answer, not followed");
+        let p = reach(&quick(false), &format!("{base}/busy")).await;
+        assert_eq!((p.ok, p.status, p.reason.as_deref()), (false, Some(503), Some("503: the server answers with an error")), "a 503 is down");
+        let p = reach(&quick(false), &format!("{base}/broken")).await;
+        assert_eq!((p.ok, p.status), (false, Some(500)));
+        assert_eq!(probe_timing("https://relay.nodentity.xyz", &p).err, 1);
         let dead = {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap()
