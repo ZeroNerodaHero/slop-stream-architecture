@@ -48,28 +48,30 @@ export function useSettledPause(paused: boolean, gap: () => number | null, on: b
 
 export function ChatLatestButton({ id, shown, count, onResume }: { id: string; shown: boolean; count: number; onResume: () => void }) {
   return (
-    <Tooltip content="jump to latest">
-      <Button
-        id={id}
-        aria-label="jump to latest"
-        data-paused={shown || undefined}
-        data-count={count}
-        data-float=""
-        tabIndex={shown ? 0 : -1}
-        onClick={onResume}
-        className={cn(FLOAT, !shown && 'pointer-events-none invisible scale-90 opacity-0')}
-      >
-        <RiArrowDownSLine aria-hidden size={20} />
-        {count > 0 && (
-          <span aria-hidden className={PILL}>
-            {count > COUNT_CAP ? `${COUNT_CAP}+` : count}
-          </span>
-        )}
-        <span aria-live="polite" className="sr-only">
-          {count > 0 ? `${count} new ${count === 1 ? 'message' : 'messages'}` : ''}
-        </span>
-      </Button>
-    </Tooltip>
+    <>
+      <Tooltip content="jump to latest">
+        <Button
+          id={id}
+          aria-label="jump to latest"
+          data-paused={shown || undefined}
+          data-count={count}
+          data-float=""
+          tabIndex={shown ? 0 : -1}
+          onClick={onResume}
+          className={cn(FLOAT, !shown && 'pointer-events-none invisible scale-90 opacity-0')}
+        >
+          <RiArrowDownSLine aria-hidden size={16} className="shrink-0" />
+          {count > 0 && (
+            <span aria-hidden className={PILL}>
+              {count > COUNT_CAP ? `${COUNT_CAP}+` : count}
+            </span>
+          )}
+        </Button>
+      </Tooltip>
+      <span aria-live="polite" className="sr-only">
+        {count > 0 ? `${count} new ${count === 1 ? 'message' : 'messages'}` : ''}
+      </span>
+    </>
   );
 }
 
