@@ -79,8 +79,6 @@ import {
   liveGridAtom,
   liveLayoutAtom,
   livePresetsAtom,
-  migrateLayouts,
-  migratePresets,
   livePanelsAtom,
   livePresetAtom,
   liveRailAtom,
@@ -205,9 +203,6 @@ function useHudBeside(on: boolean) {
     };
   }, [on]);
 }
-
-migratePresets();
-migrateLayouts();
 
 function usePresetKeys() {
   useEffect(() => {

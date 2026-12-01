@@ -1,6 +1,6 @@
 # jannies
 
-who may clean a stream's chat. chat only: no janny touches a stream's pictures (thumbnails, the offline picture, scene assets), its about page, socials or calendar, nor direct messages or a group's channels (a group's owners and roles have their own powers, `groups.md`). code: `api/src/janny.rs`, the tables in `api/migrations/0007-jannies.sql`.
+who may clean a stream's chat. chat only: no janny touches a stream's pictures (thumbnails, the offline picture, scene assets), its about page, socials or calendar, nor direct messages or a group's channels (a group's owners and roles have their own powers, `groups.md`). code: `api/src/janny.rs`, the tables in `api/schema.sql`.
 
 ## who
 

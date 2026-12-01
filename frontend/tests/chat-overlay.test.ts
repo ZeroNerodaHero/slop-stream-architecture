@@ -88,14 +88,12 @@ test('adding chat keeps its own box and does not shuffle the videos', () => {
 test('privacy: twitch and kick burn in only when platform chat is set to everyone', () => {
   assert.deepEqual(burnablePlatforms(['twitch', 'kick'], 'everyone'), ['twitch', 'kick']);
   assert.deepEqual(burnablePlatforms(['twitch', 'kick'], 'studio'), []);
-  assert.deepEqual(burnablePlatforms(['twitch'], 'off'), []);
   assert.deepEqual(burnablePlatforms(['kick'], null), ['kick'], 'a viewer gets no mode, only the sources the server already let them see');
   assert.deepEqual(burnablePlatforms([], undefined), []);
   const lines = [line('1', 'ann'), twitch('2', 'tw'), kick('3', 'kk'), line('4', 'bob', { streamer: true })];
   const ids = (out: OverlayLine[]) => out.map((l) => l.id);
   assert.deepEqual(ids(overlayLinesOf(lines, burnablePlatforms(['twitch', 'kick'], 'everyone'), 10)), ['1', '2', '3', '4']);
   assert.deepEqual(ids(overlayLinesOf(lines, burnablePlatforms(['twitch', 'kick'], 'studio'), 10)), ['1', '4']);
-  assert.deepEqual(ids(overlayLinesOf(lines, burnablePlatforms(['twitch', 'kick'], 'off'), 10)), ['1', '4']);
   assert.deepEqual(ids(overlayLinesOf(lines, ['twitch'], 10)), ['1', '2', '4'], 'a platform that is not a source never shows');
 });
 
@@ -280,7 +278,6 @@ test('the settings note and the locked toggles follow the mode and the picks', (
   assert.equal(blockedWhy('slop', studio), null);
   assert.equal(blockedWhy('twitch', everyone), null);
   assert.match(blockedWhy('twitch', studio) ?? '', /studio only/);
-  assert.match(blockedWhy('kick', { sources: ['kick'], external_chat: 'off' }) ?? '', /studio only/);
   assert.equal(blockedWhy('kick', { sources: ['twitch'], external_chat: 'everyone' }), 'kick is not connected');
   assert.equal(blockedWhy('kick', undefined), null);
 });

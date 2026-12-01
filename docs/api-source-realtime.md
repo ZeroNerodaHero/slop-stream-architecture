@@ -405,7 +405,7 @@ or the streamer, nor anyone of their own rank or above. The streamer is a janny 
 stream with every power, the only one besides an admin who names its jannies.
 
 A stream is its `streamers` row, people are accounts: a rename keeps the jannies, the bans
-and the log (0007-jannies.sql). Only a login can be banned or timed out; a nick's line can be
+and the log (api/schema.sql). Only a login can be banned or timed out; a nick's line can be
 deleted. The chat (chat.rs `stream_refusal`) refuses a line or a reaction from someone banned
 or timed out; a deleted line goes from redis and postgres, its copy into `mod_log`, and every
 socket in the room hears a `delete` frame (through the room's reactions stream, chat.rs).

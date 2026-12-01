@@ -374,23 +374,25 @@ async fn dress(i: usize, name: &str, cfg: &Config, http: &reqwest::Client, api: 
     }
 }
 
-fn about_html(i: usize, name: &str) -> String {
+fn about_md(i: usize, name: &str) -> String {
     let opener = ABOUT_OPENERS[i % ABOUT_OPENERS.len()];
     let middle = ABOUT_MIDDLES[(i / ABOUT_OPENERS.len() + i) % ABOUT_MIDDLES.len()];
-    format!("<p>{opener}</p><p>{middle}</p><p>{name} is test stream {}. if you are looking for a real person, try another stream.</p>", i + 1)
+    format!("{opener}\n\n{middle}\n\n{name} is test stream {}. if you are looking for a real person, try another stream.", i + 1)
 }
 
 async fn about_page_empty(http: &reqwest::Client, api: &str, name: &str) -> anyhow::Result<bool> {
-    let res = http.get(format!("{api}/api/streamers/{name}/about-page")).send().await?.error_for_status()?;
+    let res = http.get(format!("{api}/api/streamers/{name}/about-blocks")).send().await?.error_for_status()?;
     let page: serde_json::Value = res.json().await?;
     Ok(page.get("blocks").and_then(serde_json::Value::as_array).is_none_or(Vec::is_empty))
 }
 
 async fn put_about_page(i: usize, name: &str, http: &reqwest::Client, api: &str, secret: &str) -> anyhow::Result<()> {
-    let page = serde_json::json!({
-        "blocks": [{ "type": "text", "x": 24, "y": 24, "z": 1, "w": 520, "h": 220, "html": about_html(i, name) }]
-    });
-    let res = http.put(format!("{api}/api/streamers/{name}/about-page")).header(SECRET_HEADER, secret).json(&page).send().await?;
+    let page = serde_json::json!({ "blocks": [{ "kind": "text", "span": 8, "md": about_md(i, name) }] });
+    let res = http.put(format!("{api}/api/streamers/{name}/about-blocks")).header(SECRET_HEADER, secret).json(&page).send().await?;
+    if !res.status().is_success() {
+        return Err(anyhow!("{} {}", res.status(), res.text().await.unwrap_or_default()));
+    }
+    let res = http.post(format!("{api}/api/streamers/{name}/about-blocks/publish")).header(SECRET_HEADER, secret).send().await?;
     if !res.status().is_success() {
         return Err(anyhow!("{} {}", res.status(), res.text().await.unwrap_or_default()));
     }
@@ -754,10 +756,10 @@ mod tests {
 
     #[test]
     fn the_about_page_says_it_is_fake_and_varies() {
-        let pages: Vec<String> = (0..6).map(|i| about_html(i, "dummy-mango")).collect();
+        let pages: Vec<String> = (0..6).map(|i| about_md(i, "dummy-mango")).collect();
         for page in &pages {
             assert!(page.contains("fake") || page.contains("not a real person"), "{page}");
-            assert!(page.starts_with("<p>") && page.ends_with("</p>"));
+            assert_eq!(page.split("\n\n").count(), 3, "{page}");
         }
         let distinct: std::collections::HashSet<&String> = pages.iter().collect();
         assert_eq!(distinct.len(), pages.len());

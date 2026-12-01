@@ -108,10 +108,6 @@ fn avatar_key(id: Uuid) -> String {
     format!("avatars/{id}.jpg")
 }
 
-fn legacy_avatar_key(name: &str) -> String {
-    format!("avatars/{name}.jpg")
-}
-
 fn jpeg(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, AVATAR_CACHE)], bytes).into_response()
 }
@@ -123,15 +119,6 @@ fn no_picture() -> ApiError {
 fn picture_failed(name: &str, what: &str, err: String) -> ApiError {
     log::error!("s3 avatar {name}: {err}");
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, what)
-}
-
-async fn lift_object(s: &AppState, from: &str, to: &str) -> Result<Option<Vec<u8>>, String> {
-    let Some(bytes) = s3::get(&s.s3, from).await? else { return Ok(None) };
-    s3::put(&s.s3, to, &bytes, "image/jpeg").await?;
-    if let Err(e) = s3::delete(&s.s3, from).await {
-        log::warn!("s3: {from} is at {to} now, but the old copy stayed: {e}");
-    }
-    Ok(Some(bytes))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -147,74 +134,17 @@ async fn get_avatar(State(s): State<AppState>, Name(name): Name, RawQuery(q): Ra
 
 async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
     let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
-    let row: Option<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT id, avatar FROM streamers WHERE name = $1 AND (avatar IS NOT NULL OR avatar_at IS NOT NULL)",
-    )
-    .bind(&name)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((id, legacy)) = row else {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND avatar_at IS NOT NULL")
+        .bind(&name)
+        .fetch_optional(&s.db)
+        .await?;
+    let Some(id) = id else {
         return Err(no_picture());
     };
-    let key = avatar_key(id);
-    match s3::get(&s.s3, &key).await {
+    match s3::get(&s.s3, &avatar_key(id)).await {
         Ok(Some(bytes)) => Ok(jpeg(bytes)),
-        Ok(None) => match lift_object(s, &legacy_avatar_key(&name), &key).await {
-            Ok(Some(bytes)) => Ok(jpeg(bytes)),
-            Ok(None) => match legacy {
-                Some(bytes) => {
-                    lift_legacy(s, id, &name, &bytes).await;
-                    Ok(jpeg(bytes))
-                }
-                None => Err(no_picture()),
-            },
-            Err(e) => match legacy {
-                Some(bytes) => {
-                    log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                    Ok(jpeg(bytes))
-                }
-                None => Err(picture_failed(&name, "could not load the picture", e)),
-            },
-        },
-        Err(e) => match legacy {
-            Some(bytes) => {
-                log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                Ok(jpeg(bytes))
-            }
-            None => Err(picture_failed(&name, "could not load the picture", e)),
-        },
-    }
-}
-
-async fn lift_legacy(s: &AppState, id: Uuid, name: &str, bytes: &[u8]) {
-    if let Err(e) = s3::put(&s.s3, &avatar_key(id), bytes, "image/jpeg").await {
-        log::warn!("s3: could not move {name}'s picture out of postgres: {e}");
-        return;
-    }
-    if let Err(e) = sqlx::query("UPDATE streamers SET avatar = NULL WHERE id = $1 AND avatar IS NOT NULL")
-        .bind(id)
-        .execute(&s.db)
-        .await
-    {
-        log::warn!("postgres: moved {name}'s picture but could not clear the old bytes: {e}");
-    }
-}
-
-pub(crate) async fn lift_pictures(s: &AppState, id: Uuid, name: &str) {
-    if let Err(e) = lift_object(s, &legacy_avatar_key(name), &avatar_key(id)).await {
-        log::warn!("s3: could not lift {name}'s picture to its id before the rename: {e}");
-    }
-    let thumbs: Vec<i64> = match sqlx::query_scalar("SELECT id FROM stream_thumbs WHERE name = $1").bind(name).fetch_all(&s.db).await {
-        Ok(thumbs) => thumbs,
-        Err(e) => {
-            log::warn!("postgres: could not list {name}'s thumbnails before the rename: {e}");
-            return;
-        }
-    };
-    for n in thumbs {
-        if let Err(e) = lift_object(s, &legacy_thumb_key(name, n), &thumb_key(id, n)).await {
-            log::warn!("s3: could not lift {name}'s thumbnail {n} to its id before the rename: {e}");
-        }
+        Ok(None) => Err(no_picture()),
+        Err(e) => Err(picture_failed(&name, "could not load the picture", e)),
     }
 }
 
@@ -296,7 +226,7 @@ async fn put_avatar(
         return Err(picture_failed(&name, "could not save the picture", e));
     }
     let version: i64 = sqlx::query_scalar(
-        "UPDATE streamers SET avatar = NULL, avatar_at = now(), updated_at = now() WHERE id = $1
+        "UPDATE streamers SET avatar_at = now(), updated_at = now() WHERE id = $1
          RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint",
     )
     .bind(id)
@@ -318,16 +248,12 @@ async fn delete_avatar(
         .fetch_optional(&s.db)
         .await?
         .flatten();
-    let mut keys = vec![legacy_avatar_key(&name)];
     if let Some(id) = row_id(&s.db, &name).await? {
-        keys.push(avatar_key(id));
-    }
-    for key in keys {
-        if let Err(e) = s3::delete(&s.s3, &key).await {
+        if let Err(e) = s3::delete(&s.s3, &avatar_key(id)).await {
             return Err(picture_failed(&name, "could not remove the picture", e));
         }
     }
-    sqlx::query("UPDATE streamers SET avatar = NULL, avatar_at = NULL, updated_at = now() WHERE name = $1")
+    sqlx::query("UPDATE streamers SET avatar_at = NULL, updated_at = now() WHERE name = $1")
         .bind(&name)
         .execute(&s.db)
         .await?;
@@ -340,10 +266,6 @@ async fn delete_avatar(
 
 fn thumb_key(id: Uuid, n: i64) -> String {
     format!("thumbs/{id}/{n}.jpg")
-}
-
-fn legacy_thumb_key(name: &str, n: i64) -> String {
-    format!("thumbs/{name}/{n}.jpg")
 }
 
 fn checked_name(raw: &str) -> Result<String, ApiError> {
@@ -401,14 +323,9 @@ async fn get_thumb(State(s): State<AppState>, Path((raw, n)): Path<(String, i64)
     let Some(id) = row_id(&s.db, &name).await? else {
         return Err(no_thumbnail());
     };
-    let key = thumb_key(id, n);
-    match s3::get(&s.s3, &key).await {
+    match s3::get(&s.s3, &thumb_key(id, n)).await {
         Ok(Some(bytes)) => Ok(jpeg(bytes)),
-        Ok(None) => match lift_object(&s, &legacy_thumb_key(&name, n), &key).await {
-            Ok(Some(bytes)) => Ok(jpeg(bytes)),
-            Ok(None) => Err(no_thumbnail()),
-            Err(e) => Err(thumb_failed(&name, "could not load the picture", e)),
-        },
+        Ok(None) => Err(no_thumbnail()),
         Err(e) => Err(thumb_failed(&name, "could not load the picture", e)),
     }
 }
@@ -489,12 +406,8 @@ async fn delete_thumb(
     if !exists {
         return Err(no_thumbnail());
     }
-    let mut keys = vec![legacy_thumb_key(&name, id)];
     if let Some(row) = row_id(&s.db, &name).await? {
-        keys.push(thumb_key(row, id));
-    }
-    for key in keys {
-        if let Err(e) = s3::delete(&s.s3, &key).await {
+        if let Err(e) = s3::delete(&s.s3, &thumb_key(row, id)).await {
             return Err(thumb_failed(&name, "could not remove the picture", e));
         }
     }
@@ -1358,8 +1271,6 @@ mod tests {
         let id = Uuid::parse_str("7f3a1b2c-0000-4000-8000-000000000001").unwrap();
         assert_eq!(thumb_key(id, 7), "thumbs/7f3a1b2c-0000-4000-8000-000000000001/7.jpg");
         assert_eq!(avatar_key(id), "avatars/7f3a1b2c-0000-4000-8000-000000000001.jpg");
-        assert_eq!(legacy_thumb_key("bob", 7), "thumbs/bob/7.jpg");
-        assert_eq!(legacy_avatar_key("bob"), "avatars/bob.jpg");
         assert_eq!(offline_key(id), "offline/7f3a1b2c-0000-4000-8000-000000000001.jpg");
         assert_eq!(asset_key(id, 7, "gif"), "assets/7f3a1b2c-0000-4000-8000-000000000001/7.gif");
         assert_eq!(picture_keys(id, &[7, 9], &[(3, "image/png".into()), (4, "image/svg+xml".into())]).len(), 5);

@@ -6,14 +6,13 @@ there is no moderation there. youtube is not done yet.
 
 ## who sees it
 
-`streamers.external_chat` (migration 0028) is `everyone`, `studio` or `off`. it starts as `everyone`, so
+`streamers.external_chat` is `everyone` or `studio`. it starts as `everyone`, so
 viewers of a streamer with twitch or kick switched on see those lines without the streamer doing anything.
 
 - `everyone`: every viewer gets the lines
 - `studio`: only the streamer, in the studio
-- `off`: an old value, read as `studio`. the streamer always sees platform chat in the studio
 
-the gate runs on the server: the legacy `/chat/<name>` socket, the `rt` chat topic, history and the
+the streamer always sees platform chat in the studio. the gate runs on the server: the `/chat/<name>` socket, the `rt` chat topic, history and the
 since-replay all drop platform lines for someone who should not see them. the streamer flips it with the
 chat toggle on the destinations header (`show platform chat to viewers`): on is `everyone` and reads `all`,
 off is `studio` and reads `you`.
@@ -69,7 +68,7 @@ platform's logo.
 | --- | --- |
 | `POST /api/hooks/kick` | kick's webhook. signed, no login. its own rate limit tier (6000 a minute per ip) |
 | `GET /api/streamers/{name}/chat-sources` | `{ sources: ["twitch", "kick"], external_chat }`, the mode only for the owner |
-| `PUT /api/destinations/external-chat` | `{ mode }`: `studio` or `everyone`; `off` is saved as `studio` |
+| `PUT /api/destinations/external-chat` | `{ mode }`: `studio` or `everyone`; anything else is 400 `mode is studio or everyone` |
 
 ## setting it up
 

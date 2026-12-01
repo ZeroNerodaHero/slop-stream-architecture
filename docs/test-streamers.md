@@ -2,11 +2,11 @@
 
 built, backend only. the fake streams the dummy box plays (`video dummy`, `video/src/dummy.rs`, `spec.md`) are rows in `streamers` like anyone's, flagged `is_test`. the pages draw them like any stream today; the flag is there so they can later be treated as normal streams while still told apart, and so a box can hide them altogether.
 
-the code: `api/src/test_streamers.rs` (the flag, the secret, the hiding), `may_write` and `go_live` in `api/src/main.rs`, `api/src/ratelimit.rs` (the skip), `api/migrations/0017-test-streamers.sql`.
+the code: `api/src/test_streamers.rs` (the flag, the secret, the hiding), `may_write` and `go_live` in `api/src/main.rs`, `api/src/ratelimit.rs` (the skip), `api/schema.sql`.
 
 ## the flag
 
-- **one column**, `is_test boolean NOT NULL DEFAULT false` on `streamers` (`api/migrations/0017-test-streamers.sql`). the migration backfills `is_test = true` for every row named `dummy-%`, the default prefix. a box run with another `DUMMY_PREFIX` needs its own backfill once: `UPDATE streamers SET is_test = true WHERE name LIKE '<prefix>%'`. the dummy box's next write marks its names anyway (below), so the backfill only matters for names the box no longer plays.
+- **one column**, `is_test boolean NOT NULL DEFAULT false` on `streamers` (`api/schema.sql`). the dummy box's next write marks its names (below).
 - **set only by the dummy password.** `may_write` (the gate every `/api/streamers/:name/...` write and go-live go through) takes a name under `DUMMY_PREFIX` only with the right dummy password, and when it does, it upserts the row with `is_test = true` (`test_streamers::mark`: `INSERT ... ON CONFLICT (name) DO UPDATE SET is_test = true WHERE NOT is_test`). idempotent, and it never touches `password_hash` or any other field.
 - **no human path writes it.** no route takes it in a body, and no route clears it. a human cannot get a test row either: signup and oauth signup claim a free row only when it is not a test row (`WHERE password_hash IS NULL AND NOT is_test`, else `name taken`), and a rename onto a test row's name is `name taken`. (names under the prefix were already refused on all of those, with the words they had: `reserved name`, and `that nick belongs to the fake streams. pick another` for chat and guest nicks.) `api passwd`, the box owner's own tool, is left as it was.
 
@@ -47,7 +47,7 @@ not filtered, and why:
 - **groups** (members, roles, badges, bans, timeouts, explore's live members, the room): a membership needs a login, and a test row never has a password.
 - **dms, jannies, `/api/errors`, analytics**: logins only, or the login's own.
 - **follower counts** (`followers` on a profile): they count who follows, and followers are logins.
-- **a name's own sub-resources** (`/avatar`, `/thumbs`, `/assets`, `/offline`, `/about-page`, `/about-file`, `/sessions`) and **the chat** (`/chat/:name`, its history): only reachable by the name, which no list hands out while hiding is on.
+- **a name's own sub-resources** (`/avatar`, `/thumbs`, `/assets`, `/offline`, `/about-blocks`, `/about-file`, `/sessions`) and **the chat** (`/chat/:name`, its history): only reachable by the name, which no list hands out while hiding is on.
 - **the events socket's `/online`**: who has the site open, by login or guest nick, and those refuse the prefix.
 
 the switch is read by three processes, `api`, `home` and `chat`. `docker-compose.yml` passes `HIDE_TEST_STREAMERS` from `.env` to all three; unset (the default) means off.
@@ -62,7 +62,7 @@ a test stream's own grant chats faster in its own room: about one line a second 
 
 - **the bio**, as before: written when `GET /api/streamers/:name` has none.
 - **the avatar**, when that read answered and its `avatar` is null: a 256×256 jpeg made by the box's ffmpeg, the stream's colour from `COLORS` with the first letter of the name past the prefix drawn in white in the stream's font (`DUMMY_FONT`), `PUT /api/streamers/:name/avatar`.
-- **the about page**, when `GET /api/streamers/:name/about-page` answers with no blocks: one text block of three short paragraphs saying it is a fake test stream for styling and debugging and not a real person, worded a little differently per stream (`ABOUT_OPENERS`, `ABOUT_MIDDLES`), `PUT /api/streamers/:name/about-page`.
+- **the about page**, when `GET /api/streamers/:name/about-blocks` answers with no blocks: one text block of three short paragraphs (`ABOUT_OPENERS`, `ABOUT_MIDDLES` in `dummy.rs`) saying it is a fake test stream, `PUT` as the draft and then `POST .../about-blocks/publish`.
 - every write carries `X-Dummy-Password`. a failure in the avatar or the about page is a warn line in the box's log and nothing more: the stream goes on. a read that failed writes nothing, so a box whose streams are hidden does not upload a picture on every try.
 - **go-live refused with a 403** (a wrong password, or hiding on) waits 60s before the next try instead of 5s (`REFUSED_RETRY`).
 - **chat**, while a stream is live and `DUMMY_CHAT` is not off: two sockets per stream in its own room. the stream itself, by its grant with `bot`, says a line every `DUMMY_CHAT_INTERVAL_MS` (default 1000) on the tier above, and a guest nick from `VIEWER_NICKS` says one about every 30s, the nick's rate (`video-source.md`).

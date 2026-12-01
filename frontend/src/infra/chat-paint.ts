@@ -96,7 +96,7 @@ const listOf = (picks: readonly ChatPick[]) => {
 export function blockedWhy(pick: ChatPick, data: ChatSources | undefined): string | null {
   if (pick === 'slop' || !data) return null;
   const mode = data.external_chat ?? null;
-  if (mode === 'off' || mode === 'studio') return `platform chat is studio only, so ${pick} stays off the stream`;
+  if (mode === 'studio') return `platform chat is studio only, so ${pick} stays off the stream`;
   return platformsOf(data.sources).includes(pick) ? null : `${pick} is not connected`;
 }
 

@@ -14,6 +14,6 @@ docker compose --profile tls pull
 docker compose --profile tls up -d --no-build
 ```
 
-fill in `STATS_TARGETS`, `STATS_TOKENS`, `MONITOR_IMAGE`, and `STATS_PUBLIC=true` or `STATS_BASIC_AUTH_USER` and `STATS_BASIC_AUTH_HASH` first. without `--profile tls` there is no caddy and `ssh -L 3002:127.0.0.1:3002 <this-box>` is the door.
+fill in `STATS_TARGETS`, `STATS_TOKENS`, `MONITOR_IMAGE`, `STATS_USER` and `STATS_PASSWORD` first. without `--profile tls` there is no caddy and `ssh -L 3002:127.0.0.1:3002 <this-box>` is the door.
 
 moving it off test-machine: `docs/metrics.md`, "the monitor on a box of its own". the long doc: `docs/debugging.md`.

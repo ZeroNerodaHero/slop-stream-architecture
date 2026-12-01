@@ -14,8 +14,9 @@ same websocket and offer/answer with the session and token it got, plus the
 dummy password. Every api call carries the password as the `X-Dummy-Password`
 header. Before each go-live it writes, when missing, the bio, an avatar (a
 256x256 jpeg its ffmpeg draws: the stream's colour and the name's first letter)
-and an about page saying it is a fake test stream; a failure there is a warn
-line and the stream goes on. A go-live refused with a 403 waits 60s before the
+and an about page saying it is a fake test stream (one text block, put as the
+draft and published through `about-blocks`); a failure there is a
+warn line and the stream goes on. A go-live refused with a 403 waits 60s before the
 next try (docs/test-streamers.md).
 
 Env: DUMMY_STREAMS (how many, 0 = idle), DUMMY_PASSWORD (must match the

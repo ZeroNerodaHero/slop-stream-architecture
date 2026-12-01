@@ -44,12 +44,7 @@ test('nothing saved means every source is on', () => {
   assert.deepEqual(picksOf(null, ['twitch', 'kick']), ['slop', 'twitch', 'kick']);
   assert.deepEqual(picksOf(undefined, []), ['slop']);
   assert.deepEqual(picksOf(42, ['kick']), ['slop', 'kick']);
-});
-
-test('an old single pick becomes a set of one', () => {
-  assert.deepEqual(picksOf('slop', ['twitch', 'kick']), ['slop']);
-  assert.deepEqual(picksOf('kick', ['twitch', 'kick']), ['kick']);
-  assert.deepEqual(picksOf('kick', ['twitch']), ['slop', 'twitch']);
+  assert.deepEqual(picksOf('kick', ['twitch', 'kick']), ['slop', 'twitch', 'kick']);
 });
 
 test('each source toggles on its own and the last one stays on', () => {

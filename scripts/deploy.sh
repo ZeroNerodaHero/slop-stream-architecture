@@ -852,9 +852,6 @@ stats_demo() { local p; p="$(env_file_value STATS_PASSWORD)"; [ -z "$p" ] || [ "
 
 check_stats_env() {
   local k raw
-  for k in STATS_PUBLIC STATS_BASIC_AUTH_USER STATS_BASIC_AUTH_HASH; do
-    [ -z "$(env_file_value "$k")" ] || note "$k in $ENV_FILE is not read any more: https://$STATS_HOST has its own sign-in page (STATS_USER, STATS_PASSWORD). the line can go"
-  done
   for k in STATS_USER STATS_PASSWORD; do
     raw="$(env_file_raw "$k")"
     if [[ "$raw" == *'$'* ]] && ! [[ "$raw" =~ ^\'.*\'$ ]]; then
@@ -880,27 +877,8 @@ monitor_compose() {
 monitor_line() {
   local started
   started="$("${DOCKER[@]}" inspect -f '{{.State.Status}} since {{.State.StartedAt}}' "$MONITOR_CONTAINER" 2>/dev/null || true)"
-  if [ -n "$started" ]; then echo "$MONITOR_CONTAINER $started, compose project $MONITOR_PROJECT. left alone by app deploys; ./scripts/deploy.sh stats deploys it"; return 0; fi
-  started="$("${DOCKER[@]}" inspect -f '{{.State.Status}} since {{.State.StartedAt}}' stats 2>/dev/null || true)"
-  if [ -n "$started" ]; then echo "the old stats container, $started, left alone. ./scripts/deploy.sh stats moves it into its own compose project ($MONITOR_PROJECT), once, keeping its history"
+  if [ -n "$started" ]; then echo "$MONITOR_CONTAINER $started, compose project $MONITOR_PROJECT. left alone by app deploys; ./scripts/deploy.sh stats deploys it"
   else echo "not running here. ./scripts/deploy.sh stats starts it (its own compose project, $MONITOR_PROJECT)"; fi
-}
-
-move_old_stats() {
-  local project
-  project="$("${DOCKER[@]}" inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' stats 2>/dev/null || true)"
-  [ "$project" = stream ] || return 0
-  say "moving the monitor out of the app's compose project, once: the old stats container stops (writing its history), the history goes to the monitor's own volume"
-  "${DOCKER[@]}" stop -t 30 stats >/dev/null
-  monitor_compose create --no-build monitor
-  if "${DOCKER[@]}" volume inspect stream_stats-data >/dev/null 2>&1; then
-    "${DOCKER[@]}" run --rm --network none --user 0:0 --entrypoint bash \
-      -v stream_stats-data:/from:ro -v "${MONITOR_PROJECT}_monitor-data:/to" "$(image_name api)" \
-      -c '[ -e /to/monitor.json ] || { cp -a /from/. /to/ && chown --reference=/from /to; }' \
-      && note "history copied from stream_stats-data, which stays as it was (docker volume rm stream_stats-data once the page looks right)" \
-      || warn "could not copy the old history from stream_stats-data; the monitor starts with none. the old volume is untouched"
-  fi
-  "${DOCKER[@]}" rm stats >/dev/null
 }
 
 wait_monitor() {
@@ -919,7 +897,6 @@ wait_monitor() {
 deploy_monitor() {
   "${DOCKER[@]}" network inspect "$APP_STATS_NETWORK" >/dev/null 2>&1 \
     || die "no docker network $APP_STATS_NETWORK, which caddy reaches the monitor over: the app stack has never been up on this box. ./scripts/deploy.sh first"
-  move_old_stats
   local port; port="$(env_file_value STATS_HTTPS_PORT)"
   say "deploying the monitor, compose project $MONITOR_PROJECT (https://$STATS_HOST, sign-in as $(stats_user)$(! stats_demo || echo ", the demo password")$([ -z "$port" ] || echo "; its own caddy on port $port"))"
   monitor_compose up -d --no-build
@@ -1025,7 +1002,7 @@ record_release() {
   if out="$("${DOCKER[@]}" compose exec -T -e RUST_LOG=warn api api release "$RELEASE" "$commit" 2>&1)"; then
     note "release $RELEASE recorded: what /api/health says under \"version\""
   else
-    warn "could not record release $RELEASE (${out:-no output}). /api/health keeps the one before. an api image older than the deploys table?"
+    warn "could not record release $RELEASE (${out:-no output}). /api/health keeps the one before"
   fi
 }
 

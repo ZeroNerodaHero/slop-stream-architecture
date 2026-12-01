@@ -5,7 +5,6 @@ import { readStage, type Stage } from './stage.ts';
 import { store } from './store.ts';
 
 export const DOCK_PANELS = ['sources', 'source', 'sound'] as const;
-const LEGACY_SOURCE = ['face', 'rig'] as const;
 export type DockPanel = (typeof DOCK_PANELS)[number];
 export type DockTab = DockPanel | 'chat';
 export type ModuleId = DockTab;
@@ -29,8 +28,7 @@ export function readPanels(raw: unknown): LivePanels {
   const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   if (!Array.isArray(p.hidden)) return { hidden: [] };
   const hidden = p.hidden as unknown[];
-  const legacy = LEGACY_SOURCE.every((id) => hidden.includes(id));
-  return { hidden: MODULE_IDS.filter((id) => hidden.includes(id) || (id === 'source' && legacy)) };
+  return { hidden: MODULE_IDS.filter((id) => hidden.includes(id)) };
 }
 
 export const RAIL_SECTIONS = ['studio', 'layout', 'presets', 'thumbnail', 'destinations'] as const;
@@ -199,14 +197,6 @@ export function readSlots(raw: unknown): Slots {
   return slots;
 }
 
-export function seedSlots(oldGrid: unknown, mine: unknown): Slots {
-  const slots = readSlots(null);
-  const m = mine && typeof mine === 'object' ? (mine as Record<string, unknown>) : {};
-  const seed = oldGrid && typeof oldGrid === 'object' ? oldGrid : m.layout === 5 && m.grid && typeof m.grid === 'object' ? m.grid : null;
-  if (seed) slots.c1 = readGrid(seed);
-  return slots;
-}
-
 const MIN_CELL: Record<TileId, { w: number; h: number }> = {
   preview: { w: 3, h: 3 },
   sources: { w: 2, h: 2 },
@@ -258,22 +248,11 @@ function cellOf(raw: unknown): Cell | null {
   return c && [c.x, c.y, c.w, c.h].every((n) => typeof n === 'number' && Number.isFinite(n)) ? (c as Cell) : null;
 }
 
-function legacySourceCell(g: Record<string, unknown>): Cell | null {
-  const face = cellOf(g.face);
-  const rig = cellOf(g.rig);
-  if (face && rig) {
-    const [a, b] = face.y < rig.y || (face.y === rig.y && face.x <= rig.x) ? [face, rig] : [rig, face];
-    if (a.x === b.x && a.w === b.w && a.y + a.h === b.y) return { x: a.x, y: a.y, w: a.w, h: a.h + b.h };
-    if (a.y === b.y && a.h === b.h && a.x + a.w === b.x) return { x: a.x, y: a.y, w: a.w + b.w, h: a.h };
-  }
-  return face ?? rig;
-}
-
 export function readGrid(raw: unknown): Grid {
   const g = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const grid = {} as Grid;
   for (const id of TILE_IDS) {
-    const c = cellOf(g[id]) ?? (id === 'source' ? legacySourceCell(g) : null);
+    const c = cellOf(g[id]);
     grid[id] = c ? clampCell(id, c) : DEFAULT_GRID[id];
   }
   return grid;
@@ -432,34 +411,6 @@ export function withActive(presets: Presets, id: PresetId): Presets {
   return presets.list.some((p) => p.id === id) ? { ...presets, active: id } : presets;
 }
 
-export function migratedPreset(saved: unknown, mine: unknown): Preset | null {
-  if (saved !== null && saved !== undefined) return null;
-  const old = readPreset(mine);
-  return old && (old.stage || old.name) ? old : null;
-}
-
-export function migratedPresets(saved: unknown, single: unknown, mine: unknown): Presets | null {
-  if (saved !== null && saved !== undefined) return null;
-  const kept = readPreset(single) ?? migratedPreset(null, mine);
-  if (!kept || (!kept.stage && !kept.name)) return null;
-  return { list: [{ id: DEFAULT_PRESET, ...kept }], active: DEFAULT_PRESET };
-}
-
-const RETIRED_PRESETS: readonly (readonly string[])[] = [
-  ['sources', 'sound'],
-  ['face', 'rig'],
-  ['source'],
-  ['sources', 'face', 'rig', 'sound'],
-  ['sources', 'source', 'sound']
-];
-
-export function wasRetiredPreset(raw: unknown): boolean {
-  const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  if (!Array.isArray(p.hidden)) return false;
-  const hidden = new Set(p.hidden.filter((id): id is string => typeof id === 'string'));
-  return RETIRED_PRESETS.some((ids) => ids.length === hidden.size && ids.every((id) => hidden.has(id)));
-}
-
 export function presetForKey(key: string, list: readonly Pick<SavedPreset, 'id'>[]): PresetId | null {
   const n = Number(key);
   return Number.isInteger(n) && n >= 1 && n <= list.length && key.length === 1 ? list[n - 1]!.id : null;
@@ -516,13 +467,9 @@ export function unreadWords(count: number): string {
 const json = { getOnInit: true } as const;
 const storedPanelsAtom = atomWithStorage<unknown>('settings.livePanels', readPanels(null), undefined, json);
 const storedLayoutAtom = atomWithStorage<unknown>('settings.liveLayout', 'obs', undefined, json);
-const storedGridAtom = atomWithStorage<unknown>('settings.liveGrid', null, undefined, json);
 const storedSlotsAtom = atomWithStorage<unknown>('settings.liveSlots', null, undefined, json);
 const storedDefaultGridAtom = atomWithStorage<unknown>('settings.liveDefaultGrid', null, undefined, json);
 const storedLayoutNamesAtom = atomWithStorage<unknown>('settings.liveLayoutNames', null, undefined, json);
-const storedMineAtom = atomWithStorage<unknown>('settings.livePresetMine', null, undefined, json);
-const storedPresetAtom = atomWithStorage<unknown>('settings.livePreset', null, undefined, json);
-const storedPresetsDefaultAtom = atomWithStorage<unknown>('settings.livePresetsDefault', false, undefined, json);
 const storedPresetsAtom = atomWithStorage<unknown>('settings.livePresets', null, undefined, json);
 const storedRailAtom = atomWithStorage<unknown>('settings.liveRail', null, undefined, json);
 const storedRailWidthAtom = atomWithStorage<unknown>('settings.liveRailWidth', null, undefined, json);
@@ -651,20 +598,6 @@ export function deletePreset(id: PresetId) {
 
 export function movePreset(id: PresetId, to: number) {
   setPresets(withPresetMoved(store.get(livePresetsAtom), id, to));
-}
-
-export function migratePresets() {
-  const moved = migratedPresets(store.get(storedPresetsAtom), store.get(storedPresetAtom), store.get(storedMineAtom));
-  if (moved) setPresets(moved);
-  if (store.get(storedPresetsDefaultAtom) === true) return;
-  if (wasRetiredPreset(store.get(storedPanelsAtom))) store.set(storedPanelsAtom, readPanels(null));
-  store.set(storedPresetsDefaultAtom, true);
-}
-
-export function migrateLayouts() {
-  if (store.get(storedSlotsAtom) !== null) return;
-  store.set(storedSlotsAtom, seedSlots(store.get(storedGridAtom), store.get(storedMineAtom)));
-  store.set(storedGridAtom, RESET);
 }
 
 export function pickLayout(id: LayoutId) {

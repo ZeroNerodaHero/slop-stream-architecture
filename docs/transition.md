@@ -105,7 +105,6 @@ old pages and a new server will be up together: a tab open for a day keeps its b
 | old api, new gateway | nothing is `XADD`ed to `events`; the tail reads nothing; presence is `online`/`offline` from the sockets alone, `streaming` from the `live:` key the old api still writes | yes, degraded |
 | a `./scripts/deploy.sh api` with sockets open | the events process sends close 1001 and drains 2s (`events.rs`, the chat the same for its rooms); the api, chat and events containers swap together (`deploy.sh`, `redeploy_service`); every browser reconnects, re-hellos, the tail replays ten seconds | yes. a herd of hellos within 3s, see the numbers |
 | a Caddyfile change | reloaded in place (`deploy.sh`); a reload that fails recreates the container and drops every open websocket, the chat's and video's included, and says so | yes, when the reload works |
-| the first draft's `seen:` string, the socket's `seen:` zset | the same key name, two types: `WRONGTYPE` on the first `ZADD`. nothing of the first draft is in the repo, so there is nothing to migrate. a box that ever ran it: `redis-cli --scan --pattern 'seen:*' \| xargs redis-cli DEL` before the gateway starts | n/a |
 
 the two rules the "no" rows need:
 

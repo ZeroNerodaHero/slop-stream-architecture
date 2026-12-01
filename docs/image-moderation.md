@@ -1,7 +1,7 @@
 # Image moderation
 
 Every picture someone uploads is checked by OpenAI's moderation endpoint before the api keeps it.
-The code is `api/src/moderate.rs`, the tables are in migration `0015-image-moderation.sql`, and the
+The code is `api/src/moderate.rs`, the tables are in `api/schema.sql`, and the
 page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 
 ## How it works
@@ -172,7 +172,7 @@ pictures, thumbnails and group pictures are JPEG only. When moderation is off, a
 are accepted as before.
 
 **The `moderated` flag.** `chat_images.moderated` is set to true when the check ran on the upload.
-Rows made before this migration, or while moderation was off, stay false. While moderation is
+Rows made while moderation was off stay false. While moderation is
 on, a line in a stream's chat that names a picture (or a video poster) with `moderated = false`
 is refused with `this picture was never checked, send it again`. So a picture uploaded while
 moderation was off cannot be posted publicly later without a check. A group channel without adult
@@ -194,11 +194,7 @@ runs without postgres or redis. The model file itself is not a picture and is no
 goes through it. It has to fail closed: a check that errors, times out or cannot be reached
 refuses the upload.
 
-**Not checked:** profile.rs `lift_object` and `lift_legacy`. They move old avatars that are
-already being served from their legacy location to the id key on a read. They are not new
-uploads, and checking them would make a plain page view depend on OpenAI. The about page's text
-html (`about_page.rs` `put_page`) is text. The model files and `models/index.json` are not
-pictures.
+**Not checked:** the model files and `models/index.json`; they are not pictures.
 
 Not done specially: `sexual/minors`. It is stored with the other categories and nothing extra
 happens. `omni-moderation-csam-latest` is never called. CSAM detection is Cloudflare's job, see
@@ -206,7 +202,7 @@ the next section.
 
 ## Adult content in groups
 
-Each group has `groups.adult_content` (migration 0015), false by default.
+Each group has `groups.adult_content`, false by default.
 `PUT /api/groups/:group/adult` `{"adult": true|false}` changes it and answers
 `{"adult": ..., "locked": ...}`. 401 for nobody, 404 for no such group. Who may do what
 (`moderate::adult_change`):
@@ -303,7 +299,7 @@ stay: `nsfw` and `graphic` pictures are still blurred in DMs and groups, and the
 pictures in a stream's chat and in groups without adult content. A group's `adult_content` stays
 as its owner set it, so it stays off the lists, and an admin's lock (`adult_locked_by`) stays too
 until a site admin lifts it (`DELETE /api/groups/:group/adult/lock`). To clear the flags too:
-`UPDATE chat_images SET nsfw = false, graphic = false`. The migration is additive, so it can stay.
+`UPDATE chat_images SET nsfw = false, graphic = false`.
 
 ## Follow-ups (not in this PR)
 

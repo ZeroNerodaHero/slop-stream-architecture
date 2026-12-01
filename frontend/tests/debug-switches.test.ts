@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { debug, DEBUG_KEYS, type DebugSink, migrateDebugSettings, onDebugChange, setDebug } from '../src/infra/debug-flag.ts';
+import { debug, type DebugSink, onDebugChange, setDebug } from '../src/infra/debug-flag.ts';
 import { QualityCollector, TimingsCollector } from '../src/infra/debug/collector.ts';
 import { makeEntry, Ring } from '../src/infra/frames.ts';
 import type { StreamStats, VideoLine } from '../src/infra/stream-stats.ts';
@@ -186,48 +186,4 @@ test('twenty on and off cycles per switch leave nothing behind', async () => {
   } finally {
     r.done();
   }
-});
-
-function storage(items: Record<string, string>) {
-  const map = new Map(Object.entries(items));
-  return {
-    map,
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => void map.set(key, value),
-    removeItem: (key: string) => void map.delete(key)
-  };
-}
-
-const NEW_KEYS = Object.values(DEBUG_KEYS);
-
-test('migration: the old switch on turns all three on and is removed', () => {
-  const s = storage({ 'settings.inspector': 'true' });
-  migrateDebugSettings(s);
-  assert.deepEqual(
-    NEW_KEYS.map((k) => s.map.get(k)),
-    ['true', 'true', 'true']
-  );
-  assert.equal(s.map.has('settings.inspector'), false);
-});
-
-test('migration: the old switch off turns all three off and is removed', () => {
-  const s = storage({ 'settings.inspector': 'false' });
-  migrateDebugSettings(s);
-  assert.deepEqual(
-    NEW_KEYS.map((k) => s.map.get(k)),
-    ['false', 'false', 'false']
-  );
-  assert.equal(s.map.has('settings.inspector'), false);
-});
-
-test('migration: no old switch writes nothing', () => {
-  const s = storage({});
-  migrateDebugSettings(s);
-  assert.equal(s.map.size, 0);
-});
-
-test('migration: new keys already there are left untouched', () => {
-  const s = storage({ 'settings.inspector': 'true', [DEBUG_KEYS.timings]: 'false' });
-  migrateDebugSettings(s);
-  assert.deepEqual(Object.fromEntries(s.map), { 'settings.inspector': 'true', [DEBUG_KEYS.timings]: 'false' });
 });

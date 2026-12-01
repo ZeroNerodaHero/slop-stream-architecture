@@ -16,7 +16,6 @@ export const formatOf = (name: string): ModelFormat => {
   const ext = /\.[^.]+$/.exec(name.toLowerCase())?.[0];
   return ext === '.glb' || ext === '.fbx' || ext === '.inp' || ext === '.inx' ? ext : '.vrm';
 };
-const withFormat = (row: Omit<KeptModel, 'format'> & { format?: ModelFormat }): KeptModel => ({ ...row, format: row.format ?? '.vrm' });
 
 export interface KeptDemo {
   id: string;
@@ -87,7 +86,7 @@ async function withDb<T>(otherwise: T, work: (db: IDBDatabase) => Promise<T>): P
 export function listKept(): Promise<KeptModel[]> {
   return withDb<KeptModel[]>([], async (db) => {
     const rows = await answer(db.transaction(META, 'readonly').objectStore(META).getAll() as IDBRequest<KeptModel[]>);
-    return rows.map(withFormat).sort((a, b) => b.added - a.added);
+    return rows.sort((a, b) => b.added - a.added);
   });
 }
 

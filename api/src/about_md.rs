@@ -1,4 +1,4 @@
-use crate::about_page::{decode_entities, http_url, sanitize_html};
+use crate::about_page::{http_url, sanitize_html};
 
 pub(crate) fn render(md: &str) -> String {
     if md.trim().is_empty() {
@@ -302,141 +302,6 @@ pub(crate) fn inline(s: &str, links: bool) -> String {
     out
 }
 
-pub(crate) fn escape_md(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(c, '\\' | '*' | '_' | '~' | '[' | ']') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-pub(crate) fn html_to_md(html: &str) -> String {
-    let mut out = String::new();
-    let mut lists: Vec<(bool, usize)> = Vec::new();
-    let mut links: Vec<Option<String>> = Vec::new();
-    let mut i = 0;
-    let bytes = html.as_bytes();
-    while i < html.len() {
-        if bytes[i] != b'<' {
-            let end = html[i..].find('<').map_or(html.len(), |n| i + n);
-            out.push_str(&escape_md(&decode_entities(&html[i..end])));
-            i = end;
-            continue;
-        }
-        let Some(gt) = html[i..].find('>') else {
-            out.push_str(&escape_md(&decode_entities(&html[i..])));
-            break;
-        };
-        let tag = &html[i + 1..i + gt];
-        i += gt + 1;
-        let close = tag.starts_with('/');
-        let body = tag.trim_start_matches('/');
-        let name: String = body.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-        let attrs = &body[name.len().min(body.len())..];
-        match name.as_str() {
-            "br" => out.push('\n'),
-            "p" | "div" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                }
-            }
-            "h2" | "h3" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                    out.push_str(if name == "h2" { "## " } else { "### " });
-                }
-            }
-            "blockquote" => {
-                if close {
-                    out.push_str("\n\n");
-                } else {
-                    line_start(&mut out);
-                    out.push_str("> ");
-                }
-            }
-            "ul" | "ol" => {
-                if close {
-                    lists.pop();
-                    out.push('\n');
-                } else {
-                    line_start(&mut out);
-                    lists.push((name == "ol", 0));
-                }
-            }
-            "li" => {
-                if close {
-                    line_start(&mut out);
-                } else {
-                    line_start(&mut out);
-                    match lists.last_mut() {
-                        Some((true, n)) => {
-                            *n += 1;
-                            out.push_str(&format!("{n}. "));
-                        }
-                        _ => out.push_str("- "),
-                    }
-                }
-            }
-            "b" | "strong" => out.push_str("**"),
-            "i" | "em" => out.push('*'),
-            "u" => out.push_str("__"),
-            "s" => out.push_str("~~"),
-            "a" => {
-                if close {
-                    if let Some(Some(href)) = links.pop() {
-                        out.push_str("](");
-                        out.push_str(&href);
-                        out.push(')');
-                    }
-                } else {
-                    let href = crate::about_page::href_of(attrs).and_then(|h| http_url(&decode_entities(&h)));
-                    if href.is_some() {
-                        out.push('[');
-                    }
-                    links.push(href);
-                }
-            }
-            _ => {}
-        }
-    }
-    tidy(&out)
-}
-
-fn line_start(out: &mut String) {
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-}
-
-pub(crate) fn text_to_md(text: &str) -> String {
-    tidy(&escape_md(text))
-}
-
-fn tidy(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut blank = 0;
-    for line in s.replace("\r\n", "\n").split('\n') {
-        let line = line.trim_end();
-        if line.is_empty() {
-            blank += 1;
-            continue;
-        }
-        if !out.is_empty() {
-            out.push_str(if blank > 0 { "\n\n" } else { "\n" });
-        }
-        blank = 0;
-        out.push_str(line);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,14 +333,5 @@ mod tests {
         assert_eq!(render("<img src=x onerror=alert(1)>"), "<p>&lt;img src=x onerror=alert(1)&gt;</p>");
         assert_eq!(render("[x](https://a.example/\"onclick=\"y)"), "<p><a href=\"https://a.example/%22onclick=%22y\">x</a></p>");
         assert_eq!(render("\\*not em\\*"), "<p>*not em*</p>");
-    }
-
-    #[test]
-    fn old_html_comes_back_as_markdown() {
-        assert_eq!(html_to_md("<h3>rules</h3><ol><li>be nice</li><li>no <b>spoilers</b></li></ol>"), "### rules\n\n1. be nice\n2. no **spoilers**");
-        assert_eq!(html_to_md("<p>a &amp; b*</p><p><a href=\"https://x.example/\">x</a></p>"), "a & b\\*\n\n[x](https://x.example/)");
-        assert_eq!(html_to_md("<p>one<br>two</p>"), "one\ntwo");
-        assert_eq!(render(&html_to_md("<h3>rules</h3><ol><li>be nice</li></ol>")), "<h3>rules</h3><ol><li>be nice</li></ol>");
-        assert_eq!(text_to_md("1. be nice\n\n\n2. *no*"), "1. be nice\n\n2. \\*no\\*");
     }
 }

@@ -1237,9 +1237,6 @@ pub async fn run() -> anyhow::Result<()> {
     if gate.is_demo() {
         log::warn!("STATS_PASSWORD is the demo password: anyone can sign in to this page as {} / test. set STATS_USER and STATS_PASSWORD in .env", gate.user());
     }
-    if env::var("PUBLIC").is_ok_and(|p| p.trim() == "true") {
-        log::warn!("PUBLIC=true is ignored: the page always asks for STATS_USER and STATS_PASSWORD");
-    }
     if cfg.webhook.is_none() {
         log::info!("no ALERT_WEBHOOK: down and up are logged here and shown on the page, nothing is posted");
     }
