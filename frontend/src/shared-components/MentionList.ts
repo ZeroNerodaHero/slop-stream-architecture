@@ -31,7 +31,7 @@ export interface MentionListProps {
   value: string;
   caret: number;
   onChange: (next: string) => void;
-  input: RefObject<HTMLInputElement | null>;
+  input: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   setCaret: (caret: number | null) => void;
   server: string | null;
   me: string | null | undefined;

@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useMemo, useState } from 'react';
 
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
+import { codeFree } from '@/infra/code-text';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { splitLinks, TALK_FROM } from '@/shared-components/LinkedText';
 import { cn } from '@/utils/cn';
@@ -149,7 +150,7 @@ const LOOKS: Record<Provider, { name: string; bg: string; Icon: RemixiconCompone
 
 export function ChatEmbeds({ text }: { text: string }) {
   const on = useAtomValue(showEmbedsAtom);
-  const embeds = useMemo(() => (on && text ? embedsOf(text) : []), [on, text]);
+  const embeds = useMemo(() => (on && text ? embedsOf(codeFree(text)) : []), [on, text]);
   if (embeds.length === 0) return null;
   return (
     <span data-embeds="" className="mt-1 flex max-w-full flex-col gap-1">

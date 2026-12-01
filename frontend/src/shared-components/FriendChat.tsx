@@ -21,6 +21,7 @@ import { useLocation } from 'react-router-dom';
 import { type DmLine } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { idsOf, isPictureRefusal, MAX_CHAT_IMAGES } from '@/infra/chat-attach';
+import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
   clearDmResults,
@@ -84,6 +85,7 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -94,7 +96,7 @@ const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
 const MIN_H = 260;
 const PEEK_MS = 100;
-const MAX_CHARS = 500;
+const MAX_CHARS = 1500;
 
 const SQUARE = 'relative block shrink-0 border transition-[border-color] duration-150 focus-visible:outline-none';
 const SQUARE_OFF = 'border-transparent hover:border-primaryStroke focus-visible:border-primaryBlue';
@@ -635,7 +637,7 @@ export function FriendChat() {
   });
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
-  const input = useRef<HTMLInputElement | null>(null);
+  const input = useRef<HTMLTextAreaElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const log = useRef<HTMLDivElement | null>(null);
@@ -881,6 +883,10 @@ export function FriendChat() {
     const forThread = name;
     const into = dmAttach(forThread);
     if (!draft.trim() && !into.any()) return;
+    if ([...trimBlankLines(latest.current.drafts[forThread] ?? '')].length > MAX_CHARS) {
+      showDmNotice('too long');
+      return;
+    }
     setSendingFor(forThread);
     await into.settle();
     const error = into.errorOf();
@@ -972,7 +978,7 @@ export function FriendChat() {
 
   const style: CSSProperties | undefined = box ? { left: box.x, top: box.y, width: box.w, height: box.h } : undefined;
   const rail = <Rail dms={people} active={name ?? null} side={side} />;
-  const left = MAX_CHARS - [...draft.trim()].length;
+  const left = MAX_CHARS - [...trimBlankLines(draft)].length;
   const headerButton = mobile ? cn(HEADER_BUTTON, 'flex h-11 w-11 items-center justify-center p-0') : HEADER_BUTTON;
   const headerIcon = mobile ? 20 : 16;
   const inCall = !!name && dmCall?.peer === name && !briefPhase(dmCall.phase);
@@ -1227,7 +1233,7 @@ export function FriendChat() {
                   ))}
                 </div>
               )}
-              <div className={cn('relative flex items-center gap-2', PILL)}>
+              <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[textarea[data-multi]]:rounded-card')}>
                 <label htmlFor="friend-chat-text" className="sr-only">
                   message {name}
                 </label>
@@ -1270,7 +1276,7 @@ export function FriendChat() {
                   {emotes.list}
                   {mentions.list}
                   <label className={cn('flex min-w-0 flex-1 md:contents', FIELD_TAP)}>
-                    <input
+                    <ChatTextBox
                       ref={input}
                       id="friend-chat-text"
                       value={draft}
@@ -1285,13 +1291,17 @@ export function FriendChat() {
                           e.stopPropagation();
                           if (replyTo) setReply(null);
                           else hideDms();
+                          return;
                         }
+                        if (!isSendKey(e)) return;
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
                       }}
                       placeholder="message"
                       aria-label={`message ${name}`}
                       maxLength={MAX_CHARS + 50}
                       autoComplete="off"
-                      className={cn(INPUT, IN_PILL, mobile ? 'min-w-0 flex-1 py-0' : 'h-8 text-sm')}
+                      className={cn(INPUT, IN_PILL, mobile ? 'min-w-0 flex-1 py-0' : 'min-h-8 text-sm')}
                     />
                   </label>
                   <Tooltip content="send">

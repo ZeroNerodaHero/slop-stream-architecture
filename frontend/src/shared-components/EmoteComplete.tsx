@@ -5,8 +5,8 @@ import { cn } from '@/utils/cn';
 import { MATCH_TEXT, matchParts, PICK_DIM, PICK_LIT, PICK_PANEL, PICK_ROW } from '@/utils/match';
 
 export interface EmoteCompleteBox {
-  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => boolean;
-  onSelect: (e: SyntheticEvent<HTMLInputElement>) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => boolean;
+  onSelect: (e: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
   onBlur: () => void;
   role: 'combobox';
   'aria-expanded': boolean;
@@ -23,7 +23,7 @@ export function useEmoteComplete({
 }: {
   value: string;
   onChange: (next: string) => void;
-  input: RefObject<HTMLInputElement | null>;
+  input: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   id?: string;
 }): { box: EmoteCompleteBox; list: ReactNode; open: boolean; caret: number | null; setCaret: (caret: number | null) => void } {
   const mine = useMyEmotes();

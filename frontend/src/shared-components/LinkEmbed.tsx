@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
+import { codeFree } from '@/infra/code-text';
 import { embedImageSrc, firstLink, type LinkEmbed as Embed } from '@/infra/link-embed';
 import { embedOf } from '@/shared-components/ChatEmbeds';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
@@ -27,7 +28,8 @@ const HIDE_SPOT =
 export function LinkEmbed({ embed, text, onHide }: { embed: Embed | null | undefined; text: string; onHide?: () => void }) {
   const on = useAtomValue(showEmbedsAtom);
   const [broken, setBroken] = useState<string | null>(null);
-  if (!on || !embed || playsInline(text)) return null;
+  const outside = codeFree(text);
+  if (!on || !embed || playsInline(outside) || (outside !== text && firstLink(outside) === null)) return null;
   const { url, site, title, image } = embed;
   const picture = image && broken !== image.id ? image : null;
   if (!title && !picture) return null;

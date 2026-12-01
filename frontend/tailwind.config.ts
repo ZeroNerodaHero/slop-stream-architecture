@@ -46,7 +46,8 @@ export default {
         DEFAULT: '150ms'
       },
       fontFamily: {
-        sans: ['"Geist Variable"', 'system-ui', 'sans-serif']
+        sans: ['"Geist Variable"', 'system-ui', 'sans-serif'],
+        code: ['"Geist Mono Variable"', 'ui-monospace', 'monospace']
       },
       keyframes: {
         shake: {

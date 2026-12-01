@@ -7,6 +7,7 @@ import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
 import { Attachments, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
+import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
@@ -271,7 +272,7 @@ export async function sendDm(
   video: string | null = null,
   audio: string | null = null
 ): Promise<string | null> {
-  const text = raw.trim();
+  const text = trimBlankLines(raw);
   if (!text && images.length === 0 && !video && !audio) return 'nothing to say';
   try {
     const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio);

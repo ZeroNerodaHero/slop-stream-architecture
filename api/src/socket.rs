@@ -8,7 +8,7 @@ use serde::Serialize;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024;
+pub(crate) const MAX_FRAME_BYTES: usize = 20 * 1024;
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(20);
 pub(crate) const IDLE_LIMIT: Duration = Duration::from_secs(45);
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
