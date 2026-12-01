@@ -7,7 +7,7 @@ partly built. this is v2 of the fleet spec (2026-11-30), with the stats, securit
 | part | state |
 | --- | --- |
 | 1. `scripts/pair.sh` and `slop-fleet-hub` (`scripts/fleet/hub.sh`) | built, PR (a) |
-| 2. node manager | a plan, PR (b) |
+| 2. node manager (`scripts/node.sh`, `fleet/node.yml`, `fleet/hub.yml`) | built, PR (b) |
 | 3. routing and health | a plan, PR (c) |
 | 4. read replicas | a plan, PR (d) |
 | 5, 6. fleet, node-ctl, stats | a plan, PR (e) |
@@ -48,7 +48,7 @@ The GCP VM stays the public front door and the only primary for data. Physical m
 3. **Hub ports open to WireGuard peers** (DOCKER-USER chain on the hub, everything else from `wg0` is dropped):
    - `4400/tcp` fleet, every node.
    - `5432/tcp` postgres, only nodes with a replica grant or trusted nodes.
-   - `6379/tcp` redis, trusted nodes only (redis has no per-user source limits, so reaching it means full access).
+   - `6379/tcp` redis, `7880/tcp` video, `8333/tcp` s3: trusted nodes only (redis has no per-user source limits, so reaching it means full access).
 4. **Keys are made on the node.** `pair.sh` runs `wg genkey` on the node. Only the public key travels to the hub. WireGuard configs are `0600 root`.
 5. **The hub checks what it writes.** Public keys must match `^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$`; names must match `^[a-z0-9][a-z0-9-]{0,30}$`. Anything else is refused before it touches `wg0.conf` or the registry.
 6. **One writer at a time.** All registry and `wg0` edits happen in `slop-fleet-hub` under `flock /etc/slop-fleet/registry.lock`, so two machines pairing at once can't get the same address.
@@ -56,7 +56,7 @@ The GCP VM stays the public front door and the only primary for data. Physical m
 8. **Never copy `.env`.** A node gets only the secrets for the services it runs (see "secrets").
 9. **Installs come from distro packages** (`apt-get install wireguard-tools docker.io docker-compose-v2`, or Homebrew on macOS). No `curl | sh`.
 10. **Unpair is immediate.** `pair.sh --unpair` (from the node) and `slop-fleet-hub revoke <name>` (from the hub, for a dead or stolen machine) both: remove the peer live (`wg set wg0 peer <pub> remove`) and from `wg0.conf`, delete the registry line, delete the node secret and ops token, drop its firewall grants, drop its replication slot and pg_hba lines, and drop its fleet registrations. The freed address goes to a `revoked` list and is never handed out again until `slop-fleet-hub reclaim <ip>` is run on purpose.
-11. **Rotation.** `slop-fleet-hub rotate <name>` makes a new node secret and ops token; the node picks them up next time it asks fleet (it re-fetches on any 401). Nodes should re-pair (new WireGuard key) every 180 days; `pair.sh --list` flags nodes older than that.
+11. **Rotation.** `pair.sh --rotate` on the node (or `slop-fleet-hub rotate <name>` on the hub) makes a new node secret and ops token; `node.sh --refresh-secrets` then restarts the node's services with them. Nodes should re-pair (new WireGuard key) every 180 days; `pair.sh --list` flags nodes older than that.
 
 ## 1. `scripts/pair.sh` (PR a)
 
@@ -79,15 +79,18 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 
 ## 2. node manager (PR b)
 
-`scripts/node.sh`, a Python curses menu (falls back to plain prompts when there is no terminal). Re-runnable anytime.
+`scripts/node.sh` (runs `scripts/fleet/node.py`, Python curses; plain flags when there is no terminal). Re-runnable anytime. `pair.sh` opens it after pairing.
 
-- Groups: stateless (`api`, `frontend`, `chat`, `events`, `home`, `voice`), video (`relay`, `dummy`), stats (`agent`, `node-ctl`, always on), replicas (`database-replica`, `redis-replica`, off), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
-- `api` and `redis-replica` are greyed out on untrusted nodes.
-- `--allow-primary` asks fleet first and refuses if fleet already has a primary of that kind (fleet holds the lock, not the menu).
-- Saves choices to `/etc/slop-node/node.env` (`NODE_NAME`, `NODE_IP`, `HUB_IP`, `NODE_SERVICES`). Secrets live next to it, never in it.
-- Applies with `docker compose -f docker-compose.yml -f fleet/node.yml up -d --no-deps <services>` and stops the ones you unticked. `fleet/node.yml` is a compose override that points services at the hub (`database` and `redis` at `10.66.0.1`), binds every published port to `${NODE_IP}`, and adds the node-only services. The normal `docker-compose.yml` on the VM is unchanged: no profiles are added to existing services, so `deploy.sh` behaves exactly as before.
-- Status screen: tunnel up and last handshake, each picked service's health, CPU and RAM.
-- Graceful stop: deregister from fleet, wait up to 30 s for in-flight requests, then stop.
+- Groups: stateless (`api`, `chat`, `events`, `home`), stats (`agent`, always on), replicas (`database-replica`, `redis-replica`, added in PR d), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
+- `frontend` stays on the hub: the hub's Caddy is the only front door. Video (`video`, `voice`, `dummy`, the restream `relay`) stays on the hub too for now (see 3, video).
+- The stateless services hold the database write password, so they are greyed out on untrusted nodes, and so is `redis-replica`.
+- `--allow-primary` asks the hub to hand over the lock (`slop-fleet-hub primary claim <kind> <node>`). The hub holds all three at first, so a node only gets one after `sudo slop-fleet-hub primary release <kind> hub` on the hub. Two holders are impossible: the lock lives on the hub under the registry lock, not in the menu.
+- Choices are saved in `/etc/slop-node/node.env` (`NODE_SERVICES`). Secrets live next to it in `/etc/slop-node/secrets/<service>.env`, never in it.
+- Applies with `docker compose -p stream -f docker-compose.yml -f fleet/node.yml up -d --no-deps <services>` and stops the ones you unticked. `fleet/node.yml` points services at the hub (`database`, `redis`, `video` at `10.66.0.1`) and binds every published port to the node's WireGuard address (`!override`, so nothing is published on `0.0.0.0`): api 4000, chat 4100, events 4101, home 4102, agent 4300. The normal `docker-compose.yml` is unchanged, so `deploy.sh` on the VM behaves exactly as before.
+- `fleet/hub.yml` is the hub's side: it publishes postgres 5432, redis 6379, video 7880 and s3 8333 on `10.66.0.1` only. Use it on the hub with `docker compose -f docker-compose.yml -f fleet/hub.yml up -d database redis video s3`. `slop-fleet-hub init` sets `net.ipv4.ip_nonlocal_bind=1` and orders docker after `wg-quick@wg0`, so those ports can't stop the database from starting after a reboot.
+- Status (`s` in the menu, or `--status`): tunnel and last handshake, each picked service's state and health, CPU and RAM.
+- Stopping: `docker compose stop -t 30`, so requests in flight get 30 s. PR (c) adds "deregister from routing first".
+- Flags: `--services api,chat`, `--status`, `--stop-all`, `--allow-primary`, `--refresh-secrets`, `--dry-run`.
 
 ## 3. routing and health (PR c)
 
@@ -153,12 +156,13 @@ Redis:
 
 | who | gets | how |
 | --- | --- | --- |
-| every node | node secret, ops token | printed by `slop-fleet-hub add` over the gcloud ssh channel, stored `0600` in `/etc/slop-node/` |
-| replica node | its own `replicator` password, the hub CA cert | `GET /node/secrets` from fleet, signed |
-| trusted node running `api` | `DATABASE_URL`, `REDIS_URL`, session and seal keys, the rest of what api needs | `GET /node/secrets`, signed, trusted nodes only |
-| other stateless services | only their own variables | `GET /node/secrets`, signed |
+| every node | node secret, ops token | printed by `slop-fleet-hub add` over the ssh channel `pair.sh` uses, stored `0600` in `/etc/slop-node/` |
+| trusted node running `api`, `chat`, `events` or `home` | only that service's variables from the hub's `.env` (an allowlist per service in `slop-fleet-hub secrets`), plus its own ops token in place of the hub's | `node.sh` runs `pair.sh --fetch-secrets <service>` |
+| replica node | its own `replicator` password | PR (d) |
 
-Secrets fetched from fleet are written to `/etc/slop-node/secrets/<service>.env`, `0600`, outside the repo and outside `node.env`. A node re-fetches on any 401. A node running `api` is as trusted as the VM: it holds the primary's write credentials.
+Secrets are fetched over the operator's ssh channel (the same one used for pairing), not from fleet: nothing reachable over WireGuard hands out database credentials. Files land in `/etc/slop-node/secrets/<service>.env`, `0600`, outside the repo and outside `node.env`. `node.sh --refresh-secrets` fetches again after a rotation. A node running `api` is as trusted as the VM: it holds the primary's write credentials.
+
+Trusted nodes reach postgres, redis, video and s3 on the hub (`5432 6379 7880 8333`); untrusted nodes reach only fleet (`4400`), plus postgres if they have a replica grant. The database password is still the compose default (`stream`); the firewall is what keeps untrusted nodes off it, and changing it is worth doing before adding trusted nodes.
 
 ## cost
 
@@ -194,7 +198,7 @@ fleet keeps a per-node byte counter from `wg show wg0 transfer` and shows it in 
 | PR | what | base |
 | --- | --- | --- |
 | (a) | `pair.sh`, `slop-fleet-hub`, WireGuard, `docs/fleet.md`, README quick start, local hub+node test | main |
-| (b) | `node.sh` menu, `fleet/node.yml` override | (a) |
+| (b) | `node.sh` menu, `fleet/node.yml` and `fleet/hub.yml`, secrets allowlist, primary lock | (a) |
 | (c) | fleet core: signed registration, health with hysteresis, Caddy admin push, room pins | (b) |
 | (d) | read replicas: replicator role, slots, replica pool, read-your-writes, breaker | (c) |
 | (e) | fleet UI and admin login, node-ctl, socket proxies, audit log, stats targets, monitor changes, agent fix | (d) |

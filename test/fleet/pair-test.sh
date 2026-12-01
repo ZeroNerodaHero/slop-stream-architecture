@@ -85,6 +85,27 @@ check "a postgres grant for an untrusted node" x hub slop-fleet-hub grant node1 
 check "the grant is in the firewall" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip1/32 -p tcp -m tcp --dport 5432 -j RETURN'"
 refuse "no stray AllowedIPs in wg0.conf" x hub grep -q '0.0.0.0/0' /etc/wireguard/wg0.conf
 
+echo "== secrets and the primary lock"
+x hub sh -c 'mkdir -p /root/slop-stream-architecture && printf "ADMIN_NAMES=billy\nCHAT_PERSIST=1\nOPENAI_API_KEY=sk-not-for-chat\nOPS_TOKEN=hub-only\n" > /root/slop-stream-architecture/.env'
+check "trusted node2 fetches chat's variables" x node2 /repo/scripts/pair.sh --fetch-secrets chat
+check "chat gets what it needs" x node2 sh -c 'grep -q "^CHAT_PERSIST=1$" /etc/slop-node/secrets/chat.env && grep -q "^ADMIN_NAMES=billy$" /etc/slop-node/secrets/chat.env'
+refuse "chat doesn't get the openai key" x node2 grep -q OPENAI /etc/slop-node/secrets/chat.env
+refuse "chat doesn't get the hub's ops token" x node2 grep -q hub-only /etc/slop-node/secrets/chat.env
+check "the secrets file is 0600" sh -c "[ \"\$(${ENGINE[*]} exec node2 stat -c %a /etc/slop-node/secrets/chat.env)\" = 600 ]"
+refuse "untrusted node1 can't fetch api's variables" x node1 /repo/scripts/pair.sh --fetch-secrets api
+check "trusted node2 may reach redis on the hub" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip2/32 -p tcp -m tcp --dport 6379 -j RETURN'"
+refuse "untrusted node1 may not" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip1/32 -p tcp -m tcp --dport 6379'"
+refuse "node1 can't claim the database primary while the hub has it" x node1 /repo/scripts/pair.sh --primary claim database
+x hub slop-fleet-hub primary release database hub >/dev/null
+check "after the hub releases it, node1 can" x node1 /repo/scripts/pair.sh --primary claim database
+refuse "and node2 then can't" x node2 /repo/scripts/pair.sh --primary claim database
+x node1 /repo/scripts/pair.sh --primary release database >/dev/null
+x hub slop-fleet-hub primary claim database hub >/dev/null
+old_secret="$(x node2 cat /etc/slop-node/node_secret)"
+check "node2 rotates its secret" x node2 /repo/scripts/pair.sh --rotate
+check "and gets a new one" sh -c "[ \"\$(${ENGINE[*]} exec node2 cat /etc/slop-node/node_secret)\" != '$old_secret' ]"
+check "that matches the hub's" sh -c "[ \"\$(${ENGINE[*]} exec node2 cat /etc/slop-node/node_secret)\" = \"\$(${ENGINE[*]} exec hub cat /etc/slop-fleet/nodes/node2/secret)\" ]"
+
 echo "== parallel pairing"
 x hub sh -c 'for i in 1 2 3 4 5 6; do (slop-fleet-hub add par$i "$(wg genkey | wg pubkey)" >/dev/null) & done; wait'
 check "six parallel adds got six different addresses" sh -c "[ \"\$(${ENGINE[*]} exec hub sh -c \"awk -F'\t' '/^par/{print \\\$2}' /etc/slop-fleet/registry.tsv | sort -u | wc -l\")\" -eq 6 ]"

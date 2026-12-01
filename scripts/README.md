@@ -11,6 +11,7 @@ run these from the repo root.
 | `dummy-groups.sh` | fake groups; credentials in `.seeded-groups` |
 | `models.sh` | demo vrms in `random-media/vrms` into the bucket. `.models` remembers the folder |
 | `pair.sh` | join this machine to the VM over wireguard (`--ssh user@host`, `--list`, `--unpair`). `fleet/hub.sh` is the VM side, installed there as `slop-fleet-hub`. `docs/fleet.md` |
+| `node.sh` | on a paired machine: pick which services it runs (`--services`, `--status`, `--stop-all`). runs `fleet/node.py` with `fleet/node.yml` |
 | `manage.sh` | read-only terminal ui for postgres and redis (`--db`, `--redis`, `--to`). runs `manage.py` |
 
 `manage.py` is not invoked on its own. it writes nothing: every sql query is in a transaction that is rolled back.

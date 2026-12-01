@@ -20,7 +20,10 @@ CONF="$WG_DIR/$IFACE.conf"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 KEY_RE='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
 IP_RE="^${NET//./\\.}\\.([0-9]{1,3})$"
-GRANT_PORTS="5432 6379"
+GRANT_PORTS="5432"
+TRUSTED_PORTS="5432 6379 7880 8333"
+PRIMARIES="$FLEET_DIR/primaries.tsv"
+PRIMARY_KINDS="database redis s3"
 
 die() { printf 'slop-fleet-hub: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -36,10 +39,13 @@ slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
   revoke <name>                same as remove, for a dead or stolen node
   reclaim <ip>                 let a revoked address be handed out again
   rotate <name>                new node secret and ops token
-  grant <name> <port>          let a node reach 5432 or 6379 on the hub
+  grant <name> 5432            let an untrusted node reach postgres (replicas)
   ungrant <name> <port>
   list [--tsv]                 nodes, addresses, last handshake, transfer
   check-monitor                can the monitor container reach each node's agent
+  primary claim|release|show <database|redis|s3> <name|hub>
+                               the one-primary lock (the hub holds all three at first)
+  secrets <name> <service>     print only the variables that service needs
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
 USAGE
@@ -55,7 +61,10 @@ valid_ip() {
   if [ "$o" -lt 2 ] || [ "$o" -gt 254 ]; then die "bad address '$1'"; fi
 }
 valid_port() {
-  case " $GRANT_PORTS " in *" $1 "*) ;; *) die "port must be one of: $GRANT_PORTS" ;; esac
+  case " $GRANT_PORTS " in
+    *" $1 "*) ;;
+    *) die "only $GRANT_PORTS can be granted one by one. trusted nodes get $TRUSTED_PORTS; redis has no per-user limits, so only trusted nodes may reach it" ;;
+  esac
 }
 
 lock() {
@@ -70,6 +79,10 @@ ensure_dirs() {
   chmod 700 "$FLEET_DIR" "$NODES"
   touch "$REGISTRY" "$REVOKED" "$GRANTS"
   chmod 600 "$REGISTRY" "$REVOKED" "$GRANTS"
+  if [ ! -f "$PRIMARIES" ]; then
+    printf 'database\thub\nredis\thub\ns3\thub\n' > "$PRIMARIES"
+    chmod 600 "$PRIMARIES"
+  fi
 }
 
 field() { awk -F'\t' -v n="$1" -v f="$2" '$1 == n { print $f; exit }' "$REGISTRY"; }
@@ -129,7 +142,7 @@ ensure_jump() {
 
 firewall() {
   have iptables || die "iptables missing"
-  local name port ip
+  local name port ip _pub trusted _rest
   ensure_chain filter "$CHAIN_IN"
   ensure_chain filter "$CHAIN_HOST"
   ensure_chain filter DOCKER-USER
@@ -143,6 +156,12 @@ firewall() {
     [ -n "$ip" ] || continue
     ipt -A "$CHAIN_IN" -s "$ip/32" -p tcp --dport "$port" -j RETURN
   done < "$GRANTS"
+  while IFS=$'\t' read -r name ip _pub trusted _rest; do
+    [ "$trusted" = yes ] || continue
+    for port in $TRUSTED_PORTS; do
+      ipt -A "$CHAIN_IN" -s "$ip/32" -p tcp --dport "$port" -j RETURN
+    done
+  done < "$REGISTRY"
   ipt -A "$CHAIN_IN" -j DROP
   ipt -F "$CHAIN_HOST"
   ipt -A "$CHAIN_HOST" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
@@ -181,11 +200,23 @@ install_wg() {
   fi
 }
 
+docker_after_wg() {
+  [ -d /run/systemd/system ] || return 0
+  local d=/etc/systemd/system/docker.service.d
+  [ -f "$d/slop-fleet.conf" ] && return 0
+  mkdir -p "$d"
+  printf '[Unit]\nWants=wg-quick@%s.service\nAfter=wg-quick@%s.service\n' "$IFACE" "$IFACE" > "$d/slop-fleet.conf"
+  systemctl daemon-reload || true
+}
+
 cmd_init() {
   need_root
   install_wg
   ensure_dirs
   lock
+  docker_after_wg
+  sysctl -q -w net.ipv4.ip_nonlocal_bind=1 >/dev/null 2>&1 || true
+  if [ -d /etc/sysctl.d ]; then printf 'net.ipv4.ip_nonlocal_bind = 1\n' > /etc/sysctl.d/60-slop-fleet.conf; fi
   [ -s "$HUB_KEY" ] || (umask 077; wg genkey > "$HUB_KEY")
   chmod 600 "$HUB_KEY"
   render_conf
@@ -337,9 +368,6 @@ cmd_grant() {
   ensure_dirs
   lock
   exists "$name" || die "$name is not paired"
-  if [ "$port" = 6379 ] && [ "$add" = yes ] && [ "$(field "$name" 4)" != yes ]; then
-    die "redis has no per-user limits, so only trusted nodes may reach it"
-  fi
   awk -F'\t' -v n="$name" -v p="$port" '!($1 == n && $2 == p)' "$GRANTS" > "$GRANTS.tmp"
   mv "$GRANTS.tmp" "$GRANTS"
   if [ "$add" = yes ]; then printf '%s\t%s\n' "$name" "$port" >> "$GRANTS"; fi
@@ -390,6 +418,74 @@ cmd_check_monitor() {
   done < "$REGISTRY"
 }
 
+cmd_primary() {
+  need_root
+  local action="${1:-}" kind="${2:-}" name="${3:-}"
+  case " $PRIMARY_KINDS " in *" $kind "*) ;; *) die "kind must be one of: $PRIMARY_KINDS" ;; esac
+  [ "$name" = hub ] || valid_name "$name"
+  ensure_dirs
+  lock
+  local holder
+  holder="$(awk -F'\t' -v k="$kind" '$1 == k { print $2; exit }' "$PRIMARIES")"
+  case "$action" in
+    claim)
+      if [ -n "$holder" ] && [ "$holder" != "$name" ]; then die "$holder already runs the $kind primary. only one is allowed: release it there first"; fi
+      [ "$name" = hub ] || exists "$name" || die "$name is not paired"
+      ;;
+    release)
+      [ -z "$holder" ] || [ "$holder" = "$name" ] || die "$holder holds the $kind primary, not $name"
+      ;;
+    show) printf '%s=%s\n' "$kind" "${holder:-none}"; return 0 ;;
+    *) die "usage: primary claim|release|show <kind> <name>" ;;
+  esac
+  awk -F'\t' -v k="$kind" '$1 != k' "$PRIMARIES" > "$PRIMARIES.tmp"
+  if [ "$action" = claim ]; then printf '%s\t%s\n' "$kind" "$name" >> "$PRIMARIES.tmp"; fi
+  mv "$PRIMARIES.tmp" "$PRIMARIES"
+  chmod 600 "$PRIMARIES"
+  printf '%s=%s\n' "$kind" "$([ "$action" = claim ] && echo "$name" || echo none)"
+}
+
+hub_env() {
+  local f
+  if [ -s "$FLEET_DIR/env-path" ]; then f="$(cat "$FLEET_DIR/env-path")"; [ -f "$f" ] && { echo "$f"; return; }; fi
+  local found=()
+  for f in /root/slop-stream-architecture/.env /home/*/slop-stream-architecture/.env; do
+    [ -f "$f" ] && found+=("$f")
+  done
+  [ ${#found[@]} -eq 1 ] || die "can't tell which .env is the site's (${#found[@]} found). put its path in $FLEET_DIR/env-path"
+  echo "${found[0]}"
+}
+
+service_keys() {
+  case "$1" in
+    api) echo "RATE_LIMITS DUMMY_PASSWORD HIDE_TEST_STREAMERS ADMIN_NAMES PUBLIC_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET KICK_CLIENT_ID KICK_CLIENT_SECRET STREAM_KEY_ENC YOUTUBE_ENABLED RELAY_URL RELAY_SECRET RESTREAM_DIRECT TURNSTILE_ENABLED TURNSTILE_SITE_KEY TURNSTILE_SECRET CF_PURGE_TOKEN CF_ZONE_ID GROUPS_PER_OWNER VOICE_SECRET S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY S3_SECRET_KEY S3_PATH_STYLE MODERATION_ENABLED OPENAI_API_KEY" ;;
+    chat) echo "RATE_LIMITS CHAT_PERSIST ADMIN_NAMES HIDE_TEST_STREAMERS" ;;
+    events) echo "RATE_LIMITS ADMIN_NAMES" ;;
+    home) echo "RATE_LIMITS HIDE_TEST_STREAMERS" ;;
+    agent) echo "RATE_LIMITS" ;;
+    *) return 1 ;;
+  esac
+}
+
+needs_trust() { case "$1" in api|chat|events|home) return 0 ;; *) return 1 ;; esac; }
+
+cmd_secrets() {
+  need_root
+  local name="${1:-}" svc="${2:-}" keys env k
+  valid_name "$name"
+  ensure_dirs
+  exists "$name" || die "$name is not paired"
+  keys="$(service_keys "$svc")" || die "no secrets are handed out for '$svc'"
+  if needs_trust "$svc" && [ "$(field "$name" 4)" != yes ]; then
+    die "$svc holds the database write password, so it only runs on trusted nodes. re-pair $name with --trusted"
+  fi
+  env="$(hub_env)"
+  for k in $keys; do
+    awk -v k="$k" 'index($0, k "=") == 1 { print; exit }' "$env"
+  done
+  printf 'NODE_OPS_TOKEN=%s\n' "$(cat "$NODES/$name/ops_token")"
+}
+
 cmd_info() {
   require_hub
   printf 'hub_ip=%s\nport=%s\nhub_pubkey=%s\n' "$HUB_IP" "$PORT" "$(hub_pub)"
@@ -409,6 +505,8 @@ main() {
     list) cmd_list "$@" ;;
     info) need_root; cmd_info ;;
     check-monitor) cmd_check_monitor ;;
+    primary) cmd_primary "$@" ;;
+    secrets) cmd_secrets "$@" ;;
     firewall) need_root; ensure_dirs; firewall ;;
     firewall-down) need_root; firewall_down ;;
     -h|--help|help|"") usage ;;

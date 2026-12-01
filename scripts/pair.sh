@@ -25,6 +25,9 @@ YES=no
 DRY=no
 MENU=yes
 TUNNEL_ONLY=no
+SECRETS_FOR=""
+PRIMARY_ACTION=""
+PRIMARY_KIND=""
 
 say()  { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -54,6 +57,9 @@ pair this machine with the hub (the GCP VM) over WireGuard. docs/fleet.md
   ./scripts/pair.sh --ssh user@host      any linux box you can ssh to (linode, a spare pc)
   ./scripts/pair.sh --list               paired machines, addresses, last handshake
   ./scripts/pair.sh --unpair             unpair this machine right now
+  ./scripts/pair.sh --rotate             new node secret and ops token from the hub
+  ./scripts/pair.sh --fetch-secrets SVC  fetch only what SVC needs from the hub (scripts/node.sh does this)
+  ./scripts/pair.sh --primary claim|release database|redis|s3
 
 options:
   --project P --vm NAME --zone Z         skip the gcloud menus
@@ -79,6 +85,9 @@ while [ $# -gt 0 ]; do
     --trusted) TRUSTED=yes ;;
     --list) ACTION=list ;;
     --unpair) ACTION=unpair ;;
+    --rotate) ACTION=rotate ;;
+    --fetch-secrets) ACTION=secrets; SECRETS_FOR="${2:?--fetch-secrets needs a service}"; shift ;;
+    --primary) ACTION=primary; PRIMARY_ACTION="${2:?}"; PRIMARY_KIND="${3:?}"; shift 2 ;;
     --yes|-y) YES=yes ;;
     --dry-run) DRY=yes ;;
     --no-menu) MENU=no ;;
@@ -406,7 +415,39 @@ do_unpair() {
   say "unpaired. the hub forgot this machine and its keys"
 }
 
+do_secrets() {
+  load_pair_env
+  [[ $SECRETS_FOR =~ ^[a-z0-9-]+$ ]] || die "bad service name"
+  local out tmp
+  out="$(hub secrets "$NAME" "$SECRETS_FOR")" || die "the hub refused secrets for $SECRETS_FOR"
+  [ "$DRY" = yes ] && return 0
+  tmp="$(mktemp)"
+  chmod 600 "$tmp"
+  printf '%s\n' "$out" > "$tmp"
+  as_root install -d -m 0700 "$NODE_DIR/secrets"
+  as_root install -m 0600 "$tmp" "$NODE_DIR/secrets/$SECRETS_FOR.env"
+  rm -f "$tmp"
+  note "saved $NODE_DIR/secrets/$SECRETS_FOR.env"
+}
+
+do_rotate() {
+  load_pair_env
+  local out
+  out="$(hub rotate "$NAME")" || die "the hub refused to rotate $NAME"
+  [ "$DRY" = yes ] && return 0
+  save_node "$out"
+  note "new node secret and ops token saved. run ./scripts/node.sh --refresh-secrets to restart services with them"
+}
+
+do_primary() {
+  load_pair_env
+  hub primary "$PRIMARY_ACTION" "$PRIMARY_KIND" "$NAME"
+}
+
 case "$ACTION" in
+  secrets) do_secrets ;;
+  rotate) do_rotate ;;
+  primary) do_primary ;;
   pair) do_pair ;;
   list) do_list ;;
   unpair) do_unpair ;;
