@@ -4,7 +4,7 @@ the short start for a person who just cloned the repo is the root `README.md`. t
 
 the code carries no comments (`.cursor/rules/no-comments.mdc`). where a file's reasons used to be written in it, they are in the source notes at the end of this list.
 
-the database is one file, `api/schema.sql`, applied by the api at boot to an empty database (`api/src/schema.rs`). it is the baseline as of 2026-11-19 (the old migrations folded into it); a change to the tables from here is a new `api/migrations/NNNN-what.sql`, applied at the api's next boot, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
+the database is one file, `api/schema.sql`, applied by the api at boot to an empty database (`api/src/schema.rs`). it is the baseline as of 2026-11-30 (every older migration folded into it, on a wiped deployment); a change to the tables from here is a new `api/migrations/NNNN-what.sql`, applied at the api's next boot, no reset (`api/migrations/README.md`). a `migrate-<n>` left in a topic file (the history block in `groups.md`) is the order things were built in, not a file.
 
 ## the product and the whole
 
