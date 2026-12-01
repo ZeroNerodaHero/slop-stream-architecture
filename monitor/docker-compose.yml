@@ -27,6 +27,7 @@ services:
       TARGETS_URL: ${STATS_TARGETS_URL:-}
       TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
       STATS_FLEET_NET: ${STATS_FLEET_NET:-}
+      STATS_HUB_WG_IP: ${STATS_HUB_WG_IP:-}
       PROBES: ${STATS_PROBES-relay=https://relay.nodentity.xyz}
       OPS_TOKENS: ${STATS_TOKENS:-${OPS_TOKENS:-}}
       OPS_TOKEN: ${OPS_TOKEN:-}

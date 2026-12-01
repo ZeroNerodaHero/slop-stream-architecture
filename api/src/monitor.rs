@@ -103,12 +103,14 @@ struct Config {
     data_dir: PathBuf,
     port: u16,
     build: String,
+    hub_ip: Option<String>,
 }
 
 #[derive(Clone)]
 struct App {
     cfg: Arc<Config>,
     targets: Arc<std::sync::RwLock<Arc<Vec<Target>>>>,
+    machines: Arc<std::sync::RwLock<HashMap<String, Machine>>>,
     store: Arc<Mutex<Store>>,
     metrics: Arc<Mutex<HashMap<String, History>>>,
     faults: Arc<Mutex<crate::fault_log::Log>>,
@@ -743,11 +745,32 @@ fn fleet_name_ok(name: &str) -> bool {
 struct FleetRow {
     target: Target,
     state: String,
+    machine: Machine,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct Machine {
+    ip: Option<String>,
+    priority: Option<u16>,
+    trusted: Option<bool>,
+    state: Option<String>,
+}
+
+fn url_ip(raw: &str) -> Option<String> {
+    match url::Url::parse(raw).ok()?.host() {
+        Some(url::Host::Ipv4(ip)) => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+fn net_ip(raw: &str, net: &Net) -> Option<String> {
+    raw.trim().parse::<std::net::Ipv4Addr>().ok().filter(|ip| net.contains(*ip)).map(|ip| ip.to_string())
 }
 
 #[derive(Default)]
 struct FleetTracker {
     current: Vec<Target>,
+    machines: HashMap<String, Machine>,
     missing: HashMap<String, u32>,
     seen_online: HashSet<String>,
     warned: HashSet<String>,
@@ -768,6 +791,12 @@ impl FleetTracker {
             token: Option<String>,
             #[serde(default)]
             state: String,
+            #[serde(default)]
+            ip: Option<Value>,
+            #[serde(default)]
+            priority: Option<Value>,
+            #[serde(default)]
+            trusted: Option<Value>,
         }
         let rows: Vec<Row> = serde_json::from_slice(body).map_err(|e| format!("bad json: {e}"))?;
         let mut out: Vec<FleetRow> = Vec::new();
@@ -790,7 +819,13 @@ impl FleetTracker {
                 self.warn_once(format!("cap\u{1f}{}", r.name), || format!("STATS_TARGETS_URL: skipping {}: past the {MAX_FLEET_TARGETS}-machine cap", r.name));
                 continue;
             }
-            out.push(FleetRow { target: Target { name: r.name, url, token: r.token.filter(|t| !t.is_empty()), off: false, fleet: true }, state: r.state });
+            let machine = Machine {
+                ip: r.ip.as_ref().and_then(Value::as_str).and_then(|ip| net_ip(ip, net)).or_else(|| url_ip(&url)),
+                priority: r.priority.as_ref().and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()),
+                trusted: r.trusted.as_ref().and_then(Value::as_bool),
+                state: Some(r.state.clone()).filter(|s| !s.is_empty()),
+            };
+            out.push(FleetRow { target: Target { name: r.name, url, token: r.token.filter(|t| !t.is_empty()), off: false, fleet: true }, state: r.state, machine });
         }
         Ok(out)
     }
@@ -840,11 +875,20 @@ impl FleetTracker {
             }
             t.off = r.state == "offline-expected" || (r.state == "unknown" && !self.seen_online.contains(&t.name));
             self.missing.remove(&t.name);
+            self.machines.insert(t.name.clone(), r.machine);
             out.push(t);
         }
         out.extend(kept);
+        self.machines.retain(|name, _| out.iter().any(|t| &t.name == name));
         self.current = out.clone();
         out
+    }
+
+    fn machines(&self) -> HashMap<String, Machine> {
+        self.current
+            .iter()
+            .map(|t| (t.name.clone(), self.machines.get(&t.name).cloned().unwrap_or_else(|| Machine { ip: url_ip(&t.url), ..Default::default() })))
+            .collect()
     }
 
     fn with_static(&mut self, fixed: &[Target], fleet: &[Target]) -> Vec<Target> {
@@ -968,6 +1012,7 @@ async fn fleet_loop(app: App, mut tracker: FleetTracker) {
             }
         };
         let fleet = tracker.update(rows);
+        *app.machines.write().unwrap_or_else(|e| e.into_inner()) = tracker.machines();
         let want = tracker.with_static(&app.cfg.targets, &fleet);
         if *app.targets() == want {
             continue;
@@ -1318,6 +1363,91 @@ async fn series(State(app): State<App>, Query(q): Query<SeriesQuery>) -> Respons
     Json(out).into_response()
 }
 
+fn image_tag(image: &str) -> Option<String> {
+    let image = image.trim();
+    let short = |d: &str| d.trim_start_matches("sha256:").chars().take(12).collect::<String>();
+    if image.starts_with("sha256:") {
+        return Some(short(image)).filter(|s| !s.is_empty());
+    }
+    let (base, digest) = match image.split_once('@') {
+        Some((b, d)) => (b, Some(d)),
+        None => (image, None),
+    };
+    let last = base.rsplit('/').next().unwrap_or(base);
+    match last.split_once(':') {
+        Some((_, tag)) if !tag.is_empty() => Some(tag.to_owned()),
+        _ => digest.map(short).filter(|s| !s.is_empty()),
+    }
+}
+
+fn machine_view(t: &Target, hub: bool, meta: Option<&Machine>, hub_ip: Option<&str>, s: Option<&TargetState>, h: Option<&History>) -> Value {
+    let latest = h.and_then(|h| h.latest.as_ref());
+    let containers: Vec<Value> = latest
+        .map(|l| {
+            l.containers
+                .iter()
+                .map(|c| {
+                    json!({
+                        "name": c.name,
+                        "service": c.service,
+                        "project": c.project,
+                        "tag": image_tag(&c.image),
+                        "state": c.state,
+                        "health": c.health,
+                        "up_since": c.up_since,
+                        "restarts": c.restarts,
+                        "cpu_pct": c.cpu_pct,
+                        "mem_bytes": c.mem_bytes,
+                        "mem_limit": c.mem_limit,
+                        "exit_code": c.exit_code,
+                        "check": c.check,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (role, ip, priority, trusted) = if hub {
+        ("hub", hub_ip.map(str::to_owned), Some(crate::fleet::HUB_PRIORITY), Some(true))
+    } else if t.fleet {
+        ("node", meta.and_then(|m| m.ip.clone()), meta.and_then(|m| m.priority), meta.and_then(|m| m.trusted))
+    } else {
+        ("box", None, None, None)
+    };
+    json!({
+        "name": t.name,
+        "role": role,
+        "ip": ip,
+        "priority": priority,
+        "trusted": trusted,
+        "fleet_state": if t.fleet { meta.and_then(|m| m.state.clone()) } else { None },
+        "status": s.map(|s| s.status).unwrap_or_default(),
+        "since": s.and_then(|s| s.since),
+        "last_ok": s.and_then(|s| s.last_ok),
+        "checked_at": s.and_then(|s| s.checked_at),
+        "reason": s.and_then(|s| s.reason.clone()),
+        "seen": latest.map(|l| l.at),
+        "agent_build": h.and_then(|h| h.agent.as_ref()).and_then(|a| a.get("build")).and_then(Value::as_str),
+        "metrics_status": h.and_then(|h| h.status.clone()),
+        "containers": containers,
+    })
+}
+
+async fn machines(State(app): State<App>) -> Json<Value> {
+    let targets = app.targets();
+    let meta = app.machines.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let hub = app.cfg.targets.first().map(|t| t.name.clone());
+    let store = app.store.lock().await;
+    let m = app.metrics.lock().await;
+    let out: Vec<Value> = targets
+        .iter()
+        .map(|t| {
+            let is_hub = !t.fleet && hub.as_deref() == Some(t.name.as_str());
+            machine_view(t, is_hub, meta.get(&t.name), app.cfg.hub_ip.as_deref(), store.targets.iter().find(|s| s.name == t.name), m.get(&t.name))
+        })
+        .collect();
+    Json(json!({ "now": Utc::now(), "machines": out }))
+}
+
 #[derive(Deserialize)]
 struct TargetQuery {
     target: String,
@@ -1600,6 +1730,7 @@ fn config() -> Config {
             Net::parse(FLEET_NET).unwrap_or(Net { base: 0x0a42_0000, mask: 0xffff_0000 })
         }),
     };
+    let hub_ip = hub_ip(env::var("STATS_HUB_WG_IP").ok().as_deref(), targets_url.as_deref(), &fleet_net);
     Config {
         targets,
         targets_url,
@@ -1614,7 +1745,18 @@ fn config() -> Config {
         data_dir: PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "/data".into())),
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
+        hub_ip,
     }
+}
+
+fn hub_ip(set: Option<&str>, targets_url: Option<&str>, net: &Net) -> Option<String> {
+    if let Some(v) = set.map(str::trim).filter(|v| !v.is_empty()) {
+        return v.parse::<std::net::Ipv4Addr>().ok().map(|ip| ip.to_string()).or_else(|| {
+            log::warn!("STATS_HUB_WG_IP={v} is not an ipv4 address, ignored");
+            None
+        });
+    }
+    targets_url.and_then(url_ip).filter(|ip| net_ip(ip, net).is_some())
 }
 
 pub async fn run() -> anyhow::Result<()> {
@@ -1662,6 +1804,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = App {
         cfg: cfg.clone(),
         targets: Arc::new(std::sync::RwLock::new(Arc::new(targets))),
+        machines: Arc::new(std::sync::RwLock::new(tracker.machines())),
         store: Arc::new(Mutex::new(store)),
         metrics: Arc::new(Mutex::new(metrics)),
         faults: Arc::new(Mutex::new(faults)),
@@ -1695,6 +1838,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/timings/series", get(timing_series))
         .route("/api/monitor/timings/errors", get(timing_faults))
         .route("/api/monitor/architecture", get(architecture))
+        .route("/api/monitor/machines", get(machines))
         .route_layer(axum::middleware::from_fn_with_state(app.gate.clone(), crate::monitor_gate::require));
     let doors = Router::new()
         .route("/api/monitor/login", post(crate::monitor_gate::login))
@@ -1771,6 +1915,104 @@ mod tests {
         let wide = Net::parse("127.0.0.0/8").unwrap();
         assert!(fleet_url("http://127.0.0.1:4300", &wide).is_ok());
         assert!(Net::parse("10.66.0.0/33").is_none() && Net::parse("10.66.0.0").is_none() && Net::parse("x/8").is_none());
+    }
+
+    #[test]
+    fn old_fleet_rows_without_the_machine_fields_still_parse() {
+        let mut t = FleetTracker::default();
+        let got = feed(&mut t, json!([row("pc1", "10.66.0.3", "online"), {"name":"pc2","url":"http://10.66.0.4:4300","token":"t"}]));
+        assert_eq!(names(&got), ["pc1", "pc2"]);
+        let m = t.machines();
+        assert_eq!(m["pc1"], Machine { ip: Some("10.66.0.3".into()), priority: None, trusted: None, state: Some("online".into()) });
+        assert_eq!(m["pc2"], Machine { ip: Some("10.66.0.4".into()), ..Default::default() });
+    }
+
+    #[test]
+    fn new_fleet_fields_are_carried_and_bad_ones_drop_alone() {
+        let mut t = FleetTracker::default();
+        let got = feed(&mut t, json!([
+            {"name":"eve","url":"http://10.66.0.3:4300","token":"t","state":"unreachable","ip":"10.66.0.3","priority":1,"trusted":true},
+            {"name":"odd","url":"http://10.66.0.5:4300","token":"t","state":"online","ip":"169.254.169.254","priority":"x","trusted":"yes"},
+            {"name":"big","url":"http://10.66.0.6:4300","token":"t","state":"online","priority":70000}
+        ]));
+        assert_eq!(names(&got), ["eve", "odd", "big"]);
+        let m = t.machines();
+        assert_eq!(m["eve"], Machine { ip: Some("10.66.0.3".into()), priority: Some(1), trusted: Some(true), state: Some("unreachable".into()) });
+        assert_eq!(m["odd"], Machine { ip: Some("10.66.0.5".into()), priority: None, trusted: None, state: Some("online".into()) });
+        assert_eq!(m["big"].priority, None);
+    }
+
+    #[test]
+    fn a_fleet_state_change_keeps_the_target_and_only_moves_the_machine() {
+        let mut t = FleetTracker::default();
+        let a = feed(&mut t, json!([{"name":"eve","url":"http://10.66.0.3:4300","token":"t","state":"online","priority":1}]));
+        let b = feed(&mut t, json!([{"name":"eve","url":"http://10.66.0.3:4300","token":"t","state":"unreachable","priority":1}]));
+        assert_eq!(a, b, "the watched target is the same, so nothing reconciles");
+        assert_eq!(t.machines()["eve"].state.as_deref(), Some("unreachable"));
+        feed(&mut t, json!([]));
+        assert_eq!(t.machines()["eve"].state.as_deref(), Some("unreachable"), "a missing machine keeps its last facts while it waits");
+        feed(&mut t, json!([]));
+        feed(&mut t, json!([]));
+        assert!(t.machines().is_empty() && t.machines.is_empty());
+    }
+
+    #[test]
+    fn saved_fleet_targets_still_load_and_get_their_ip_from_the_url() {
+        let saved: Vec<Target> = serde_json::from_value(json!([{"name":"eve","url":"http://10.66.0.3:4300","token":"t","off":false,"fleet":true}])).unwrap();
+        let mut t = FleetTracker::default();
+        t.seed(saved, &net());
+        assert_eq!(t.machines()["eve"], Machine { ip: Some("10.66.0.3".into()), ..Default::default() });
+    }
+
+    #[test]
+    fn the_hub_ip_comes_from_the_env_or_the_fleet_url() {
+        let n = net();
+        assert_eq!(hub_ip(Some("10.66.0.9"), Some("http://10.66.0.1:4400/stats-targets"), &n).as_deref(), Some("10.66.0.9"));
+        assert_eq!(hub_ip(Some(" "), Some("http://10.66.0.1:4400/stats-targets"), &n).as_deref(), Some("10.66.0.1"));
+        assert_eq!(hub_ip(Some("nope"), Some("http://10.66.0.1:4400/stats-targets"), &n), None);
+        assert_eq!(hub_ip(None, Some("http://fleet:4400/stats-targets"), &n), None);
+        assert_eq!(hub_ip(None, Some("http://127.0.0.1:4400/stats-targets"), &n), None);
+        assert_eq!(hub_ip(None, None, &n), None);
+    }
+
+    #[test]
+    fn image_tags_are_the_tag_alone() {
+        for (image, want) in [
+            ("ghcr.io/owner/stream-api:30b022d", Some("30b022d")),
+            ("localhost:5000/stream-api:abc", Some("abc")),
+            ("redis:7-alpine", Some("7-alpine")),
+            ("localhost:5000/stream-api", None),
+            ("caddy", None),
+            ("postgres@sha256:0123456789abcdef0123", Some("0123456789ab")),
+            ("postgres:17@sha256:0123456789abcdef0123", Some("17")),
+            ("sha256:fedcba9876543210", Some("fedcba987654")),
+            ("", None),
+        ] {
+            assert_eq!(image_tag(image).as_deref(), want, "{image}");
+        }
+    }
+
+    #[test]
+    fn the_machine_view_has_no_token_url_or_registry_path() {
+        let t = Target { name: "eve".into(), url: "http://10.66.0.3:4300".into(), token: Some("sekret-token".into()), off: false, fleet: true };
+        let meta = Machine { ip: Some("10.66.0.3".into()), priority: Some(1), trusted: Some(false), state: Some("unreachable".into()) };
+        let s = TargetState { name: "eve".into(), url: t.url.clone(), status: Status::Down, reason: Some("no answer in 5s".into()), ..Default::default() };
+        let mut h = History::default();
+        h.latest = Some(Sample { at: at(60), containers: vec![Container { name: "api".into(), image: "ghcr.io/owner/stream-api:30b022d".into(), state: "running".into(), health: Some("unhealthy".into()), restarts: Some(2), ..Default::default() }], ..Default::default() });
+        h.agent = Some(json!({ "build": "30b022d", "up_secs": 5 }));
+        let v = machine_view(&t, false, Some(&meta), Some("10.66.0.1"), Some(&s), Some(&h));
+        assert_eq!((v["role"].as_str(), v["ip"].as_str(), v["priority"].as_u64(), v["trusted"].as_bool(), v["fleet_state"].as_str()), (Some("node"), Some("10.66.0.3"), Some(1), Some(false), Some("unreachable")));
+        assert_eq!((v["status"].as_str(), v["agent_build"].as_str(), v["seen"].as_str()), (Some("down"), Some("30b022d"), Some(at(60).to_rfc3339_opts(SecondsFormat::AutoSi, true).as_str())));
+        assert_eq!((v["containers"][0]["tag"].as_str(), v["containers"][0]["health"].as_str(), v["containers"][0]["restarts"].as_u64()), (Some("30b022d"), Some("unhealthy"), Some(2)));
+        let text = v.to_string();
+        for leak in ["sekret-token", "token", "ghcr.io", ":4300", "\"url\""] {
+            assert!(!text.contains(leak), "the machine view has {leak} in it: {text}");
+        }
+        let hub = machine_view(&Target { fleet: false, ..t.clone() }, true, None, Some("10.66.0.1"), None, None);
+        assert_eq!((hub["role"].as_str(), hub["ip"].as_str(), hub["priority"].as_u64(), hub["trusted"].as_bool(), hub["fleet_state"].as_str()), (Some("hub"), Some("10.66.0.1"), Some(100), Some(true), None));
+        assert_eq!(hub["containers"], json!([]));
+        let other = machine_view(&Target { fleet: false, ..t }, false, Some(&meta), Some("10.66.0.1"), None, None);
+        assert_eq!((other["role"].as_str(), other["ip"].as_str(), other["priority"].as_u64()), (Some("box"), None, None));
     }
 
     #[test]
@@ -2097,8 +2339,10 @@ mod tests {
                 data_dir: std::env::temp_dir(),
                 port: 0,
                 build: "b1".into(),
+                hub_ip: Some("10.66.0.1".into()),
             }),
             targets: Arc::new(std::sync::RwLock::new(Arc::new(vec![target]))),
+            machines: Arc::default(),
             store: Arc::new(Mutex::new(Store { targets: vec![t], probes: vec![] })),
             metrics: Arc::default(),
             faults: Arc::default(),
@@ -2111,13 +2355,14 @@ mod tests {
         }
     }
 
-    const DATA: [&str; 6] = [
+    const DATA: [&str; 7] = [
         "/api/monitor",
         "/api/monitor/metrics?target=prod&range=1h",
         "/api/monitor/timings?range=1h",
         "/api/monitor/timings/series?target=prod&range=1h&key=x",
         "/api/monitor/timings/errors?target=prod&key=x",
         "/api/monitor/architecture?target=prod",
+        "/api/monitor/machines",
     ];
 
     async fn sign_in(c: &reqwest::Client, base: &str, user: &str, password: &str) -> reqwest::Response {
@@ -2175,6 +2420,8 @@ mod tests {
             let res = c.get(format!("{base}{path}")).header("cookie", &cookie).send().await.unwrap();
             assert_ne!(res.status(), 401, "{path} signed in");
         }
+        let ms: Value = c.get(format!("{base}/api/monitor/machines")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+        assert_eq!((ms["machines"][0]["name"].as_str(), ms["machines"][0]["role"].as_str(), ms["machines"][0]["ip"].as_str(), ms["machines"][0]["priority"].as_u64()), (Some("prod"), Some("hub"), Some("10.66.0.1"), Some(100)));
 
         let out = c.post(format!("{base}/api/monitor/logout")).header("cookie", &cookie).send().await.unwrap();
         assert_eq!(out.status(), 204);
