@@ -1,0 +1,491 @@
+# rolling deploys and replicas
+
+planned, not built. phase 1 of `feat/rolling-deploys`: the design, a hard audit of the code for single-instance assumptions, the build order, the tests and the commands to run after it merges. every claim here was read from the code on `main` at `a76b2be`; paths are from the repo root.
+
+## what billy asked for
+
+in his words:
+
+- "implement rolling deploys"
+- "have like a paramter to set on how much api instances each thing has. i want test machine api to be a backup but the think pad runs like 3 instances of the api"
+- "each one reloads after the next can we daisy chain basically by doing hte following when we start a restart we have the docker emit like a restarting thing then when it is done it emits its done and we do a counter"
+- "do this for all the services except for dummy"
+- "have it so it that we have multiple instances of things connected to the client and then also update the fe to have logic for this"
+
+what that means here:
+
+1. a count per machine and per service: the thinkpad (`eve-thinkpad-t490`, `10.66.0.3`) runs 3 `api`, and can run more than one `chat`, `events` and `home`. the hub (test-machine, the GCP VM) keeps 1 of each by default and is the backup.
+2. a deploy restarts one instance at a time. each one says "restarting", is drained, comes back on the new image, says "done", and a counter goes `k/N`. never all at once. an instance that doesn't come back healthy is rolled back and the roll stops.
+3. the browser holds sockets to whichever instance it got, survives its instance going away without a flash, and catches up on what it missed.
+
+## where things stand today
+
+- `fleet` (`api/src/fleet.rs`) knows one instance per service per machine. `SERVICES` (`fleet.rs:41`) pins the port: api 4000, chat 4100, events 4101, home 4102, relay 8889 (checked on 9300). `NodeInfo.services` is a set of names (`fleet.rs:151`), `checks` is keyed by service name (`fleet.rs:152`).
+- `Fleet::upstreams` (`fleet.rs:182`) puts every healthy node instance and `@hub` in one list sorted by priority, and `load_balancing()` (`fleet.rs:581`) sets caddy's `first` policy. so today the best upstream takes everything and the rest only get traffic when it is down: failover, not balancing.
+- caddy finds the routes fleet owns by their hub dial (`api:4000`, `chat:4100`, `events:4100`, `home:4100`, `relay:8889`; `walk`, `fleet.rs:591`), so the hub's dial must stay in the list or fleet loses the route.
+- `sync_caddy` (`fleet.rs:630`) sends one admin request per changed path (upstreams, then health_checks, then load_balancing, per route).
+- the node side (`scripts/fleet/node.py`) runs services with `docker compose -p stream -f docker-compose.yml -f fleet/node.yml`, container names `<service>-<node>` (`fleet/node.yml`). `restart` (`node.py:521`) is `up -d --force-recreate` with no drain. `stop` (`node.py:505`) deregisters the whole service from fleet, sleeps `DRAIN_SECS` (30), then `compose stop -t 30`.
+- the hub side (`scripts/deploy.sh`) swaps `api chat events home agent` in one `compose up -d` (`redeploy_service`, `deploy.sh:803`), then `check_swapped` waits for them. every app process on the hub restarts at the same moment.
+- `FLEET_SCALE_REALTIME` (`fleet.rs:679`, passed by `fleet/hub.yml`) keeps `chat` and `events` hub-only unless it is `1`, because their fan-out "hasn't been proven with two instances" (`docs/fleet.md`, routing). the audit below proves the fan-out and finds what else is in the way.
+
+## design
+
+### 1. replicas: how many of each, where
+
+**the setting.**
+
+- node: `sudo ./scripts/slop-node --replicas api=3,chat=2,events=2,home=1`. saved as `REPLICAS=api=3,chat=2,events=2,home=1` in `/etc/slop-node/node.env` next to `NODE_SERVICES`. a service not named stays at 1. `r` in the manager asks for it too. allowed: `api`, `chat`, `events`, `home`, each 1 to 8. `relay` and `dummy` are refused (see "what is not rolled").
+- hub: `API_REPLICAS`, `CHAT_REPLICAS`, `EVENTS_REPLICAS`, `HOME_REPLICAS` in the hub's `.env`, default 1. `deploy.sh` owns them like its other keys, and `fleet/hub.yml` passes them to `fleet`.
+
+**ports.** the first instance keeps the port it has now, so an old fleet, the agent, `pair.sh --check`, the stats tool and everything that dials `api:4000` keeps working. extra instances get a block of their own, all bound to the node's tunnel address:
+
+| service | instance 1 | instance i (2..8) | range |
+| --- | --- | --- | --- |
+| api | 4000 | 4010 + i | 4012-4018 |
+| chat | 4100 | 4020 + i | 4022-4028 |
+| events | 4101 | 4030 + i | 4032-4038 |
+| home | 4102 | 4040 + i | 4042-4048 |
+
+nothing in the repo uses 4012-4048 (checked against `fleet/node.yml`, `docker-compose.yml`, `scripts/pair.sh`, `scripts/fleet/*`, `api/src/fleet*.rs`, `api/src/node_ctl.rs`). the node's other ports (4300 agent, 4301 node-ctl, 8889 whip, 9300 relay health, 8189/udp relay media) are outside it. inside the container every instance listens on its usual port (4000 or 4100), and each container has its own timings port 9300 that is never published.
+
+the port is a pure function `port_of(service, i)` in `fleet.rs`, used by fleet, `node.py` and the tests. a node never sends a port, only a count, so it can't point caddy at its own node-ctl (4301) or anything else.
+
+**names.**
+
+- node: instance 1 is the compose service `api`, container `api-<node>` (as now). instance i is service `api-<i>`, container `api-<node>-<i>`.
+- hub: instance 1 stays `api` (`deploy.sh`, the monitor's `HEALTH_FROM` and the docs depend on that name). instance i is service and container `api-<i>`, reached by caddy and fleet as `api-<i>:4000` on the compose network. nothing new is published on the hub.
+- every instance carries the label `slop.role=<service>` and `slop.instance=<i>`, and the env `INSTANCE=<i>`. responses carry `X-Served-Instance: <i>` beside the existing `X-Served-By: <machine>`. `X-Served-By` keeps its format so the stored `client_errors.machine` and the monitor's machine tags don't change.
+
+**how the extra instances are made.** compose can't `--scale` these: `fleet/node.yml` sets `container_name: api-${NODE_NAME}` and a fixed host port, and `docker-compose.yml` sets `container_name: api` on the hub. a new `scripts/fleet/replicas.py` (python 3 stdlib, used by `node.py` as a module and by `deploy.sh` as a command):
+
+1. runs `docker compose <same -f files> config --no-interpolate --format json <service>`. `--no-interpolate` keeps `${POSTGRES_PASSWORD}` and the like as placeholders, so the generated file never holds a secret.
+2. copies the merged service as `<service>-<i>`: a new `container_name`, `ports` replaced with the instance's port on `${NODE_IP}` (none on the hub), `INSTANCE` added, the two labels added, `depends_on` dropped, and the network alias `<service>-any` on every instance including the first.
+3. writes the generated services to `/etc/slop-node/replicas.json` on a node, or `.replicas.json` in the repo root on the hub (added to `.gitignore`), and adds that file as one more `-f`. compose reads json as yaml.
+
+the `-any` alias lets a sidecar on the same machine reach any instance through docker's dns: `relay`'s `API_URL` moves to `http://api-any:4000`, so it keeps working while instance 1 restarts. `dummy` keeps `http://api:4000` and its current behaviour, as billy asked.
+
+**registration.** `POST /node/register` gains a field, `{"services":["api","chat"],"replicas":{"api":3,"chat":2}}`. fleet checks each count is 1 to 8 and the service is one `allowed()` (`fleet.rs:213`) already lets that node run. `services` keeps its meaning, so `allowed()` and the trusted rules don't change. a missing `replicas` means 1 of each.
+
+- an old node on a new fleet: no `replicas`, one instance on the old port. nothing changes.
+- a new node on an old fleet: the `Services` struct (`fleet.rs:330`) doesn't deny unknown fields, so the old fleet takes the registration and routes only instance 1. fleet's reply gains `"replicas"`, and `node.py` says plainly when the reply doesn't have it: `the hub's fleet is older: only the first instance of each service gets traffic. deploy the hub first`.
+
+**health per instance.** `check_once` (`fleet.rs:511`) makes one job per instance. checks are keyed `api`, `api-2`, `api-3` (instance 1 keeps the bare name, so `/routes`, the fleet page and `stale_builds` read the same as before). fleet also checks the hub's own instances now, `http://api-<i>:4000/api/health` over the compose network. it already reaches redis there, and `api:4000` stays the last resort even when fleet calls it unhealthy, as now.
+
+**balancing, tiers and the hub as backup.** caddy has no tiers. its selection policies pick one upstream from those that are available: `first`, `random`, `random_choose`, `least_conn`, `round_robin`, `ip_hash`, `uri_hash`, `header`, `cookie` in every caddy 2, `client_ip_hash` and `query` since 2.7, `weighted_round_robin` since 2.8. `first` won't spread 3 equal instances (the first takes everything). `least_conn`, `round_robin` or `weighted_round_robin` over a list that includes the hub would hand the hub its share of normal traffic. so fleet does the tiers and caddy does the balancing inside one tier:
+
+- fleet groups the healthy, not-draining instances by priority (node priority from the registry, `HUB_PRIORITY` 100 for the hub's instances) and pushes **only the best tier that has at least one healthy instance**. a tier is every instance of that service on every machine with that priority, so two machines both at `ahead` share one.
+- the policy is `least_conn`, with `try_duration 2s` and `try_interval 250ms` as now. least-conn counts open requests per upstream, and a websocket is an open request, so new sockets go to the instance holding the fewest. after a roll, the instance that just came back fills up first. `round_robin` would leave it light until users happened to reconnect.
+- fleet also sets the transport's `dial_timeout` to 1s on these routes. a dead tunnel peer otherwise stalls each try for caddy's default dial timeout before the next upstream is tried.
+- when the best tier is the hub alone, the list is the hub's instances, as today.
+- **the hub's route keeps working without fleet.** caddy restarts and `deploy.sh`'s `reload_caddy` bring the Caddyfile back, so routes go back to hub-only until fleet pushes again (within 5s, `SYNC_EVERY`), the same as now.
+- **finding the route without the hub dial.** once the best tier is the thinkpad, the pushed list no longer holds `api:4000`, and `walk` (`fleet.rs:591`) would stop recognising the route. `walk` learns to recognise a route by any dial fleet itself could have pushed: the hub names (`api`, `api-<i>`) or `<a registry ip>:<port_of(service, i)>`. the ports are unique per service, so a dial names its service.
+- **a hub fallback inside the request.** if every instance in the pushed tier dies at once (the thinkpad loses power), caddy's active check (5s) and fleet (3 failures at 2s) take a few seconds to notice. in that window a request would end in caddy's 502 or 503. a `handle_errors` block in `frontend/Caddyfile` sends those routes to the hub instead:
+
+```
+	@streams_down {
+		path /api/streams
+		expression `{err.status_code} in [502, 503]`
+	}
+	handle @streams_down {
+		reverse_proxy home:4100 {
+			import real_ip
+		}
+	}
+	@api_down {
+		path /api/*
+		expression `{err.status_code} in [502, 503]`
+	}
+	handle @api_down {
+		reverse_proxy api:4000 {
+			import real_ip
+		}
+	}
+```
+
+  this goes inside the site's existing `handle_errors`, after its `/watch/*` handler. `/chat/*` and `/rt` go to `chat:4100` and `/events` to `events:4100` the same way. `/api/streams` comes before `/api/*`, as it does in the routes above. `/watch/*` keeps its own error handler (serve `index.html`), so a dead api still shows the shell. the 502/503 here are caddy's own proxy errors (dial failed, no upstream available), not an app answering 503: caddy hands an upstream's 503 to the browser and doesn't run `handle_errors` for it. a body is only lost when the upstream died mid-request, and caddy wouldn't retry that either. `walk` skips everything under `errors`, so fleet never rewrites this fallback.
+
+**flipping priority.** the thinkpad first, the hub as backup:
+
+```
+sudo slop-fleet-hub priority eve-thinkpad-t490 ahead
+```
+
+`ahead` is 10, ahead of the hub's 100 (`docs/fleet.md`, priority). that is the only command. after it, everything is automatic:
+
+- the thinkpad's healthy instances take all traffic, spread by least-conn.
+- one of them down (a roll, a crash) means the other two take it. the hub sees nothing.
+- all of them down means fleet pushes the hub's tier. until fleet notices, the Caddyfile fallback catches the requests.
+- the thinkpad healthy again (2 passes, `UP_AFTER`) means it takes traffic back.
+
+to put the hub first again: `sudo slop-fleet-hub priority eve-thinkpad-t490 backup` (200).
+
+### 2. the daisy chain: one instance at a time
+
+**the steps, per instance.** one orchestrator per machine runs them: `node.py` on a node, `deploy.sh` on the hub. both call the same fleet endpoints. for instance `k` of `N`:
+
+1. **restarting.** the orchestrator asks fleet for the drain: `POST /node/roll {"roll":"<id>","service":"api","i":2,"k":2,"n":3,"phase":"restarting","from":"<old tag>","to":"<new tag>"}`. it is signed like every node call (`fleet_sign`). the hub's `deploy.sh` sends the same to `POST /hub/roll` with `Authorization: Bearer $OPS_TOKEN` over `10.66.0.1:4400`.
+2. **fleet decides.** fleet refuses with 409 when any of these hold:
+   - another instance of that service is already draining anywhere (one drain per service, fleet-wide).
+   - draining this one would leave no healthy instance of the service outside it. the hub's `api:4000` counts while it is healthy.
+   - the instance isn't registered.
+   on yes it marks the instance `draining` (persisted in `fleet.json`, with a lease of 180s), drops it from caddy in the same push, and writes the event. the orchestrator waits and asks again on a 409, up to 2 minutes, then stops the roll with nothing restarted.
+3. **drain.** the orchestrator waits the service's drain time: api 10s, so requests in flight finish through caddy. chat, events and home wait 3s, enough for caddy to stop sending them new sockets. their open sockets are closed by the process itself in step 4.
+4. **restart.** `docker compose up -d --no-deps --force-recreate <svc>-<i>` on the new image, with `stop_grace_period: 40s` on the app services. inside the process (see "in-process drain"), SIGTERM:
+   - flips readiness to false.
+   - keeps serving for `DRAIN_GRACE` (5s).
+   - stops accepting.
+   - finishes requests in flight.
+   - closes every websocket with 1001.
+   - releases what it holds (multichat locks).
+   - exits.
+5. **wait for ready.** the orchestrator polls the instance's own health on its own port (`http://<NODE_IP>:<port>/api/health` or `/health`) until it answers ok with the new `build`, for at most 90s. then it asks fleet: `POST /node/roll {..."phase":"done"}`. fleet probes the instance right there (2 passes, 1s apart, the same `read_probe`), clears `draining`, pushes it back into caddy and answers `{"ok":true,"healthy":true}`. it answers 409 if it can't see it healthy within 15s.
+6. **soak and count.** the orchestrator waits 5s more and checks the instance is still healthy (flapping is caught here, not on the next instance). then it moves the counter to `k/N` and goes to the next instance.
+
+**when an instance doesn't come back.** a timeout in step 5 or 6, a crash loop, or a fleet 409 on `done` all lead to the same thing:
+
+1. the orchestrator recreates that instance on the image it ran before (it reads the image id from `docker inspect` before step 4, not the tag, so a moved tag can't fool it).
+2. it waits for it the same way and sends `phase: "rolled-back"`.
+3. it stops the roll with a non-zero exit and the last 30 log lines of the failed instance, as `swap_failed` (`deploy.sh:712`) does now.
+
+the other instances never left the old image. on a node, `node.py` also pins `TAG` back to the old tag in `node.env` and says how to retry. a second failure (the old image doesn't come back either) leaves the instance stopped and drained: the others still serve, and the message says so.
+
+**the order.**
+
+| where | order | why |
+| --- | --- | --- |
+| hub | `pages`, then `fleet`, then api 1..N, chat 1..N, events 1..N, home 1..N, then `agent` | the new fleet must know `/hub/roll` before anything asks it. api first because only the api role runs migrations (`main.rs:1031`, `schema::ensure`), and chat, events and home return before it (`main.rs:1013-1029`), so they must not start on a new image before an api has migrated. pages first because every api instance reads `index.html` from the shared `pages-data` volume at request time (`profile.rs:1253`). |
+| node | `pages-<node>`, then api 1..N, chat, events, home | the same. the node's api instances share the node's `pages-data`. |
+| machines | the hub first, then each node | a node's roll needs the new fleet. the hub's migration lands before a node's new instances start. |
+
+**when a roll happens.**
+
+- hub: `deploy.sh api`, a full deploy or `--pull` with an api change rolls the app services instead of swapping them together.
+- node: `slop-node --start` (and the manager's apply) rolls a service whose image or config changed, instead of a bare `compose up -d`, which recreates every changed container at once. `slop-node --roll [api,chat]` rolls on purpose (the same image is fine: a restart). `r` in the manager rolls that service, not a hard recreate.
+- a node follows the hub's tag (`follow_hub_tag`, `node.py:476`). nothing rolls a node by itself: billy runs `slop-node --start` there after the hub's deploy, as now.
+
+**the surge for a single instance.** with one instance (the hub's default) and nothing else healthy for that service, a drain is refused. so `deploy.sh` surges:
+
+1. it starts `<svc>-2` on the new image and waits for it the same way.
+2. fleet routes it beside instance 1.
+3. it drains and recreates instance 1.
+4. it drains and removes `<svc>-2`.
+
+it costs one extra container's memory for a minute (the VM's memory is checked by `mem_mb`, `deploy.sh:48`; the surge is skipped with a warning under 1.5 GB free). with the thinkpad first, the hub's instances carry no traffic and a surge is never needed.
+
+**without fleet.** a hub with no `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` has no `fleet`, so nothing drains. `deploy.sh` then refuses `*_REPLICAS` above 1 and swaps as it does today, with one warning line. `ROLL=off ./scripts/deploy.sh api` and `slop-node --no-roll` do the same on purpose: the old swap, for when the roll itself is broken.
+
+**where the events go.**
+
+- **fleet** is the record. `Fleet` gains `rolls: BTreeMap<String, Roll>`, keyed `<machine>/<service>`: `{id, from, to, n, k, phase, instance, started, updated, error}`. it also keeps a ring of the last 200 events `{at, machine, service, i, k, n, phase, build}`. both are saved in `fleet.json` with the rest (`save`, `fleet.rs:298`), so a fleet restart mid-roll keeps the drained instance drained.
+  - a drain past its 180s lease is cleared by `check_once` with phase `lease-expired`, and health decides from then on. a node that died mid-roll doesn't keep an instance out of caddy forever.
+  - fleet logs one line per event: `roll eve-thinkpad-t490 api 2/3 restarting a3f8c53 -> 9d01e22`.
+- **`GET /rolls`** on fleet (the `TARGETS_TOKEN` the monitor already has, or the hub's `OPS_TOKEN`) answers `{"active":[...],"recent":[...]}`.
+- **the instance itself** logs `draining` on SIGTERM and `ready` on its first healthy answer. readiness in its health answer (`"draining": true`, 503) is the instance's own "restarting". its first ok answer with the new build is its own "done". so the roll still shows in fleet's checks when the orchestrator's calls are lost.
+- **the stats page.** the monitor reads `/rolls` beside `/stats-targets` (`docs/fleet.md`, stats integration): every 30s, and every 5s while `active` isn't empty. it is one small json, and the monitor already holds the token. the machine's card shows `api 2/3 restarting · 14s` in the line where it shows state, in the existing text style, and the events list gets the roll events with the machine tag. nothing new is drawn.
+- **`slop-stats`** on the machine itself reads `.roll.json` in the repo root. `node.py` and `deploy.sh` rewrite it whole on every step (`{service, k, n, phase, instance, since}`), and it shows as one line under the container rows. no token, no network, so it works when the tunnel is down.
+
+**the in-process drain.** today nothing in the process knows it is draining:
+
+- api `/api/health` (`main.rs:426`) answers 503 only when postgres or redis is down.
+- chat, events and home answer `build_health` (`main.rs:470`), a constant `{"ok":true}`.
+- on SIGTERM, `with_graceful_shutdown` stops accepting at once (`main.rs:1139`, `chat.rs:632`, `events.rs:330`, `home.rs:76`).
+
+the change:
+
+- a shared `Drain` (an `AtomicBool` and a `watch`) in `socket.rs` beside `DRAIN_LIMIT`.
+- `wait_for_signal` (`main.rs:947`) sets it, logs `draining`, sleeps `DRAIN_GRACE` (default 5s, `0` keeps today's behaviour) and only then returns, so axum stops accepting after caddy and fleet have seen the 503.
+- api health answers `{"ok":false,"draining":true}` with 503 while draining.
+- chat, events and home get a real readiness answer: redis `PING` and not draining. it is still cheap, still `/health`, and still the compose healthcheck's path.
+- chat and events already close sockets with 1001 (`chat.rs:1028`, `chat.rs:2018`, `events.rs:1066`, `rt.rs:768`). the reason becomes `draining`, and the code stays 1001: `/rt` in the browser already treats 1001 as "the server restarted, come back in 0 to 1.5s" (`frontend/src/infra/rt/core.ts:376-390`).
+- `DRAIN_LIMIT` (2s, `socket.rs:14`) stays: by then the sockets have been told.
+
+**every service, and what is not rolled.**
+
+| service | rolled | how |
+| --- | --- | --- |
+| api | yes | hub and node, per instance, drained through fleet, api first for migrations |
+| chat | yes | the same. holds `/rt` and the legacy `/chat/*` sockets, closed 1001 on drain |
+| events | yes | the same. legacy `/events` sockets |
+| home | yes | the same. `/api/streams`, no sockets |
+| pages | yes, first | a one-shot that swaps files into the volume with renames (`frontend/publish-pages.sh`). it already doesn't interrupt anything, so "rolling" means it runs before the apis that read it |
+| fleet | restart, no drain | one per hub. caddy keeps what fleet pushed while fleet is down (`docs/fleet.md`, failure modes), so a restart costs no traffic. its in-memory nonces and fleet page logins go, as now. it restarts before the apps so they can use `/hub/roll` |
+| monitor | not part of app deploys | its own compose project, moved only by `deploy.sh stats` (`deploy.sh:4`, `MONITOR_RULE`). one instance, history in a json file. a restart is a few seconds of the stats page, nothing user-facing |
+| agent | restart, no drain | stats only, no user traffic |
+| video | no | the SFU holds every live WebRTC session in memory. a restart ends every stream (`compose_up` warns, `deploy.sh:557`). rolling it needs a second SFU and moving sessions, a separate project |
+| voice | no | the same as video: calls live in that process |
+| relay | no | one per machine, and the hub's public 8189/udp is DNATed to exactly one node (`slop-fleet-hub relay-forward`, `scripts/fleet/hub.sh:268`). two instances can't share a udp port, and a restream can't move mid-stream. it keeps today's recreate. it moves its `API_URL` to `api-any` so an api roll doesn't break it |
+| postgres, redis | never | the single primary. redis runs without persistence (`--save "" --appendonly no`, `docker-compose.yml`), so a restart drops live keys, chat streams and rate counters. never touched by a roll |
+| frontend (caddy) | no, reload only | the one front door. `caddy reload` (`reload_caddy`, `deploy.sh:759`) is graceful for http, and keeps websockets open with `stream_close_delay` (audit A1). a recreate drops every connection, so it stays a deliberate step, run before the apps roll |
+| dummy | no | billy's exception. it keeps exactly what it does now (`redeploy_dummy`, `deploy.sh:833`; recreate on the node) |
+| database-replica, redis-replica | no | a node's read copy. the api falls back to the primary when it is gone (`docs/fleet.md`, read replicas) |
+
+### 3. the browser
+
+the frontend audit found nine sockets. what each one needs:
+
+- **`/rt`** (the default: events and room chat in one socket in a SharedWorker; `frontend/src/infra/rt/core.ts`). it already does most of it:
+  - backoff 250ms doubling to 30s with up to 50% jitter (`frontend/src/infra/rt/wire.ts:132-139`).
+  - a 1001 close resets the backoff and waits a random 0 to 1.5s (`core.ts:376-390`).
+  - on `ready` it re-sends its set with `since` per chat topic (`core.ts:410`, `core.ts:501-516`). the server replays up to 100 lines from the redis stream, or sends `gap`, and the page fills that over http (`chat-atoms.ts:1073`).
+  - any chat instance can take a resumed socket: the room's lines are a redis stream (`chat.rs:1501`) and the ticket is a redis key (`rt.rs:596-627`).
+
+  what it lacks is the look during the 0 to 1.5s:
+  - `hangUp` (`core.ts:355-374`) clears presences and counts.
+  - your own presence goes `offline` whenever the link isn't open (`frontend/src/infra/events.ts:72`).
+  - the chat header goes from `live` to `closed` (`ChatPanel.tsx:1298`).
+  - send is disabled (`chat-atoms.ts:396`).
+
+  the fix: a close with 1001, or any close the reconnect fixes within 3s, keeps the last presences, counts, the `live` word and your own presence as they were. sends made in that window wait in the queue and go out on `ready`. after 3s it shows what it shows today. nothing new is drawn: the page stays as it was.
+- **legacy `/events`** (only with `/rt` off: `?rt=0`). after an open socket closes it waits a flat 3s with no jitter (`frontend/src/infra/events.worker.ts:140-150`, `frontend/src/infra/events.ts:214-226`), so every such browser on a drained instance comes back in the same second. the fix: 1001 waits a random 0 to 1.5s, anything else 3s plus up to 50%. it has no resume, and doesn't need one: on `link open` the notifications, DMs, rooms, home and calls each refetch over http (`notification-atoms.ts:356-360`, `dm-atoms.ts:524-531`, `room-atoms.ts:545`, `home-atoms.ts:195`, `call-room-atoms.ts:95-96`), and those reads hit postgres, the same on every instance.
+- **legacy `/chat/<room>`** (`/rt` off, and the streamer's own chat): already jittered (`chat-atoms.ts:1561-1564`), resumes with `since` (`chat-atoms.ts:881-885`). it gets the same 1001 fast path and the same 3s hold on `live` and send.
+- **video `/ws`, preview, publish, voice.** these go to `video` and `voice`, which aren't rolled, so a roll alone doesn't touch them. a caddy config change does (audit A1): the watch page tears the player down on a close (`watch-atoms.ts:524`, `watch-atoms.ts:551-554`), publishing stops (`publish-atoms.ts:1249`), voice rejoins. the fix is on caddy's side (`stream_close_delay`), not in the page. two small changes ride along: the watch page's retry (3s doubling, no jitter, `watch-atoms.ts:275-284`) and preview's (`preview.ts:85-100`) get up to 50% jitter, so a video restart doesn't bring every watcher back in the same second.
+- **sessions across instances.**
+  - the login cookie (`login`) is an opaque token looked up in the postgres `logins` table on every request (`api/src/auth.rs:203-252`). there is no signing key, so any instance takes any cookie.
+  - oauth state, signup tokens and the desktop handoff live in redis with GETDEL (`oauth.rs:372`, `oauth.rs:843`, `oauth.rs:914`, `oauth.rs:349-357`).
+  - `/rt` tickets are redis keys (`rt.rs:596-627`). the guest key is in postgres (`guests.rs:15`).
+  - nothing to change.
+- **chat and DM state.** chat lines and their `since` ids come from the room's redis stream, the same on every instance. DMs, notifications and reads are refetched on reconnect (above). a line sent in the 0 to 1.5s gap waits in the queue (above) instead of failing.
+- **the fleet page's terminal** (`app/fleet/FleetTerminal.tsx:47`) talks to `fleet`, which isn't replicated. it is left alone.
+
+## audit
+
+severity: **high** breaks users or data with 3 instances or during a roll; **medium** wrong numbers or weaker limits; **low** cosmetic or a corner case.
+
+### A. single-instance assumptions in the code
+
+| # | where | what breaks with 3 instances or during a roll | severity | fix |
+| --- | --- | --- | --- | --- |
+| A1 | `frontend/Caddyfile` (no `stream_close_delay` on any `reverse_proxy`), `api/src/fleet.rs:630-656` (`sync_caddy`) | caddy reloads its whole config on every admin change, and by default closes every proxied websocket of the old config when it does, unless `stream_close_delay` is set (caddy 2.7+). each fleet change (a node up or down, a drain, a ready) is one or more reloads: `sync_caddy` sends one request per changed path, upstreams and health_checks and load_balancing per route. that is every `/ws` (video), `/voice`, `/rt`, `/chat/*` and `/events` socket on the site, not just the ones to the instance that moved. a roll of 3 api instances is 6 changes, each of which would drop every viewer's video signalling, and the watch page tears its player down on that close. it already happens today whenever the thinkpad flaps. | high | `stream_close_delay 1h` on every `reverse_proxy` in the Caddyfile, and fleet keeps it on the handlers it rewrites. `sync_caddy` builds the whole changed `servers` object and sends one `PATCH /config/apps/http/servers`, so one change is one reload. confirm it in the fleet test first (step 1): a websocket through caddy stays open across a fleet push, and closes on one without the delay. a drained chat instance still closes its own sockets with 1001, so the delay never keeps a socket on a dead instance. |
+| A2 | `api/src/fleet.rs:581` `load_balancing()`, `fleet.rs:182` `upstreams()` | the `first` policy sends everything to the first upstream. 3 equal instances would be 1 busy and 2 idle, and the hub's place in the same list makes it a peer, not a backup. | high (for the goal) | tiers in fleet, `least_conn` inside the tier, `dial_timeout` 1s, and the `handle_errors` hub fallback (design 1). |
+| A3 | `api/src/fleet.rs:591` `walk` | it finds a route by its hub dial. with the thinkpad's tier alone in the list, the next sync no longer finds the route and stops managing it. | high (once A2 lands) | recognise any dial fleet could have pushed (design 1). a unit test with a route whose list has no hub dial. |
+| A4 | `api/src/fleet.rs:151-152` `NodeInfo`, `fleet.rs:41` `SERVICES` | one instance per service per machine: one port, one check. | high (for the goal) | `replicas` per service, `port_of`, checks per instance, `draining` per instance (design 1 and 2). |
+| A5 | `scripts/fleet/node.py:505` `stop`, `node.py:521` `restart` | `stop` deregisters the whole service, and `restart` is a hard `--force-recreate` with no drain. with 3 instances, restarting one would either drop all three from caddy or cut the one without warning. | high | per-instance drain through `/node/roll`, `restart` becomes a roll of one. |
+| A6 | `scripts/deploy.sh:803-816` `redeploy_service`, `deploy.sh:973` `swapped_containers` | every app process on the hub restarts at once. with the hub as the only tier, that is a few seconds of 502s on every deploy. | high (today too) | `roll_app` in `deploy.sh` (design 2). `swapped_containers` and `check_swapped` learn the instance names. |
+| A7 | `api/src/main.rs:426-468` (`health`), `main.rs:470-473` (`build_health`), `main.rs:947-956` (`wait_for_signal`) | no readiness. api health ignores shutdown; chat, events and home health is a constant ok. on SIGTERM axum stops accepting at once, so anything that dialled before caddy dropped the instance gets a refused or reset connection. without a fleet drain (`docker stop` by hand, a crash) nothing tells caddy before it fails. | high | the in-process drain (design 2): readiness false, `DRAIN_GRACE` before the listener closes, a real `/health` for chat, events and home. |
+| A8 | `api/src/chat.rs:165`, `chat.rs:187`, `chat.rs:199` (`Event::count(room.viewers())`), `api/src/rt.rs:1005-1007`, `chat.rs:75` (`rooms_viewers`) | a room's viewer count is the sockets on this instance only. with 3 chat instances, each third of a room sees a different, smaller number. | medium (high once `FLEET_SCALE_REALTIME=1`) | each chat instance keeps its per-room count in redis: `HSET roomcount:<room> <HOSTNAME> <n>` and a timestamp field, written on change and every 10s. the count sent is the sum of fields fresher than 30s. the existing broadcast of a count change moves onto the room's reaction stream (`chat.rs:2180-2240` reads it), so every instance tells its sockets. a unit test with two `Rooms` and one redis. |
+| A9 | `api/src/chat.rs:1191-1230` (`Limiter`) | the message and reaction token buckets are per process. a user reconnecting to another instance gets a full bucket, and tabs on different instances each get their own. | medium | the bucket moves to redis: one Lua script, a token bucket in a hash per speaker and room, the same tiers. it fails open like `ratelimit.rs:218` when redis errors. `/rt` holds one socket per browser through the SharedWorker, so in practice this is tabs without SharedWorker and reconnects. |
+| A10 | `api/src/socket.rs:108-145` (`IpSlots`, 32 chat and 20 rt at `chat.rs:614-615`, 20 events at `events.rs:357`), `chat.rs:156` (`MAX_SOCKETS_PER_IP`, 8 per room) | sockets per ip are counted per instance, so the real cap is N times the number. | low | left as is, written down here. the caps stop one browser opening hundreds of sockets on one process, and that still holds per process. the per-ip connect rate is already shared (redis, `rt-socket` 60/min in `ratelimit.rs`). with 3 instances the worst case is 60 rt sockets per ip instead of 20. |
+| A11 | `api/src/multichat.rs:571-586`, `multichat.rs:620-670` | the per-user Twitch/Kick reader is owned through a redis `SET NX EX 45` lock renewed every 15s. that part is right for N instances. but SIGTERM doesn't release it, so after a restart that user's platform chat is gone for up to 45s plus the 20s sweep. a roll would do that once per api instance. | medium | on drain, the api releases every lock it holds (the existing compare-and-delete) and signals another instance to take it: `PUBLISH multichat:wake <user>`, which the sweep loop also listens for. the gap becomes about a second. a test: two instances, SIGTERM the owner, the other takes the user within 2s. |
+| A12 | `api/src/main.rs:1013-1029`, `main.rs:1031` (`schema::ensure` only in the api role) | chat, events and home never migrate. on a new image they can query a column an api hasn't added yet. | medium | the order (api first, design 2). chat, events and home also wait at startup until `schema_migrations` has every migration their build knows (`schema::MIGRATIONS`, `schema.rs:6`), polling for at most 60s, then start anyway with a warning. |
+| A13 | `api/src/schema.rs:38-46` | migrations take `pg_advisory_lock(839201)` and each runs in its own transaction, so 3 apis starting together are safe. what a roll adds: an old instance runs against the new schema until it is rolled. | medium (a rule) | a rule in `api/migrations/README.md` and here: a migration must keep the previous build working (add columns nullable or with a default, never rename or drop in the same release; drop in the next one). a failing migration crash-loops the first new api (`main.rs:1031`, `.expect("schema")`), the roll times out on it and rolls it back, and the rest never leave the old image. |
+| A14 | `api/src/agent.rs:216-224`, `agent.rs:271-277`, `agent.rs:818`, `api/src/timings.rs:767-775`, `timings.rs:828`, `docker-compose.yml` (`TIMINGS_FROM`, `HEALTH_FROM`, `COUNTS_FROM`), `fleet/node.yml` (the same for nodes) | the agent matches these by exact container name or compose service. a service `api-2` is skipped. `http://api:9300` reads one random instance. a room's count from `COUNTS_FROM` is one instance's. | medium | the agent also matches the `slop.role` label. `replicas.py` writes per-instance entries into the agent's environment in the generated file (`api-2=http://api-2:9300`, ...). the monitor sums `online` across instances of one role. |
+| A15 | `api/src/monitor.rs:1379-1388` (`with_poll`), `monitor.rs:296-301` | the monitor puts its `/api/health` poll on the first container named `api` (else the first with service `api`), so other instances get none. container series are keyed by name, so a name that changes splits a series. | low | the poll keys by `slop.role` and `slop.instance`. names are stable per instance (`api-<node>-2` is always instance 2), so series don't split. |
+| A16 | `api/src/node_ctl.rs:80` (`EXEC_SERVICES`) | the shell is allowed only where the compose service is exactly `api`, `chat`, `events` or `home`, so instance 2 has no shell on the fleet page. | low | also allow a service matching `^(api\|chat\|events\|home)-[2-8]$` with the label `slop.role` in that list. the socket-holder refusal (Red Team F17) is unchanged. a `ctl-test.sh` case. |
+| A17 | `api/src/events.rs:171` (`Hello` takes only `nick`) | the events socket has no resume: DMs, notifications, reads, group and call events sent while a browser was reconnecting aren't replayed. | low | fine: every listener refetches over http on `link open` (design 3). the `/rt` path has `since` for chat topics. kept as is. |
+| A18 | `api/src/events.rs:345`, `events.rs:375` | presence entries are keyed `HOSTNAME:<counter>`. a drained instance skips `mark_last` on purpose (`events.rs:1065`, `rt.rs:767`), so a user stays "here" across a restart. a crashed one leaves entries for up to 90s. two instances with one `HOSTNAME` would remove each other's entries. | low | docker's hostname is the container id, unique per container and new on every recreate, so it is fine. `replicas.py` must not set `hostname:`, and a test asserts the generated services have none. |
+| A19 | `api/src/dm_calls.rs:315`, `dm_calls.rs:469` | a call's ring timeout and the left-room grace are in-process `sleep`s. | low | fine: if that instance goes, `voice::sweep` on any api instance ends the call (`Due::Missed`, `voice.rs:661-682`, `dm_calls.rs:494-529`). |
+| A20 | `api/src/main.rs:1133-1137` (`sweep_sessions`, `voice::sweep`, `analytics::sampler`, `multichat::spawn`, `unfurl::spawn_worker`), `api/src/debug.rs:110-123` (`debug::housekeeping`) | these run in every api instance with no leader. | low | fine, each is safe to run N times. `sweep_sessions` hands each row to one winner (`UPDATE ... RETURNING`). the sampler is `ON CONFLICT DO NOTHING`. voice and DM calls end through an atomic Lua `TAKE`. unfurl is a `BRPOP` queue. housekeeping deletes idempotently. the cost is 3 times the polls to video's `/live` and `/viewers`, a few small requests a minute. multichat is A11. notify, janny, test_streamers, cf_purge and release have no timers (per request, or a cli subcommand). |
+| A21 | `api/src/multichat.rs:395` (`RULES`, 10s cache), `main.rs:96` (`live_cache`, 1s), `follows.rs:303-309` (`recent_cache`), `home.rs:35` (the live table, healed every 30s) | caches per process. instances can disagree for up to the cache's age. | low | fine: the same age they have today, just seen from more than one process. |
+| A22 | `api/src/auth.rs:88` (`HASHING`, 4), `chat_videos.rs:29`, `chat_audio.rs:35` (2 ffmpeg each), `moderate.rs:22` (`ASKS`) | concurrency caps per process add up across instances on one machine: 3 apis on the thinkpad may run 12 argon2 hashes and 6 ffmpeg jobs at once. | low | fine on a t490 (4 cores, 8 threads). written down so a smaller node doesn't get 3. `slop-node --replicas` warns when the count times 1 core is above the machine's cores. |
+| A23 | sessions, CSRF, oauth, turnstile, guest key, `STREAM_KEY_ENC` | none in memory. logins are postgres rows (`auth.rs:203-207`), oauth state is redis with GETDEL (`oauth.rs:843`), CSRF is SameSite=Lax plus the oauth state cookie, turnstile asks Cloudflare (`turnstile.rs:83`) and keeps nothing, the guest key is in postgres (`guests.rs:15`), `STREAM_KEY_ENC` comes from env. | none | nothing to change. every instance on a machine gets the same env file, so env-derived keys match. a node's come from the hub's `.env` through `--fetch-secrets`. |
+| A24 | `api/src/ratelimit.rs:173-182` (`hit`), `ratelimit.rs:228` | route limits are redis `INCR`, shared. requests without `X-Forwarded-For` aren't counted, which is what keeps fleet's and caddy's health probes out of the 60/min `/api/health` limit (`ratelimit.rs:62`). | none | nothing to change. caddy's active health checks don't send `X-Forwarded-For` (`import real_ip` is a `header_up` on proxied requests only). the container test checks probes aren't limited. |
+| A25 | `api/src/fleet_gate.rs:127-130`, `monitor_gate.rs:27-28`, `fleet_sign.rs:62` | fleet's and the monitor's logins and nonces are in memory. | none | fine: one fleet and one monitor, never replicated. a fleet restart logs the fleet page out, as documented. |
+| A26 | `api/src/chat.rs:2143` | the history row goes to postgres in a fire-and-forget task. a SIGTERM during the insert loses the row (the redis copy stays). | low | the drain waits for these: chat holds a `JoinSet` of pending inserts and the drain awaits it (bounded by `DRAIN_LIMIT`). |
+| A27 | `frontend/publish-pages.sh` | it deletes assets the new build doesn't have. an open tab on the old build can 404 a lazy chunk. | low | not new and not caused by the roll (it happens on every deploy today). out of scope. |
+
+`FLEET_SCALE_REALTIME`: it is off because "their fanout looks like it goes through redis, but that hasn't been proven with two instances" (`docs/fleet.md`). the read says the fan-out is right:
+
+- chat writes `XADD` to the room's stream (`chat.rs:1501`), and every instance with a socket in the room tails it with `XREAD BLOCK` (`chat.rs:2180-2240`).
+- events publishes to the `events` stream (`presence.rs:19`), and every instance tails it (`events.rs:1082-1120`).
+
+a line said on instance A reaches a socket on B. what was wrong is A8, A9 and A11. after those, and after the container test shows 2 chat instances passing lines both ways and agreeing on a count, the plan turns `FLEET_SCALE_REALTIME=1` on in the hub's `.env`. turning it off again is that one line.
+
+### B. the plan's own failure modes
+
+| # | what happens | what the plan does |
+| --- | --- | --- |
+| B1 | fleet is down when a roll starts | `/node/roll` can't be reached, so nothing is drained and nothing restarts. the roll stops with "fleet isn't answering on 10.66.0.1:4400". `--force` rolls anyway on the in-process drain alone: readiness goes false, caddy's own active check (5s) and passive check take the instance out, and `DRAIN_GRACE` must then be at least 7s, which `--force` sets. |
+| B2 | fleet dies mid-roll | the drained instance is in `fleet.json`. a fleet that comes back keeps it out until `done` or the 180s lease. the orchestrator's `done` call is retried for 60s, then it rolls back that instance and stops. caddy keeps routing on what was pushed last. |
+| B3 | fleet starts and pushes before it has checked anything | `load` (`fleet.rs:291`) brings back `healthy` flags from `fleet.json`, possibly stale. the new fleet doesn't push to caddy until it has run one full check round (about 2s). |
+| B4 | caddy reloads (deploy) mid-roll | a reload brings the Caddyfile back, hub-only, for up to 5s. if the hub's api is the instance being rolled, that is a few seconds with nothing. so `deploy.sh` runs `sync_caddy` before any roll, then `POST /hub/kick` (OPS_TOKEN) to make fleet push now, and waits for `/routes` to show the pushed upstreams before the first drain. a reload by hand mid-roll is caught by fleet's sync within 5s, and the `handle_errors` fallback covers the gap. |
+| B5 | caddy is recreated (not reloaded) | every connection drops. that only happens when the Caddyfile changed under a running caddy (`sync_caddy`, `deploy.sh:784`). it stays its own step, before the apps roll, and says so. |
+| B6 | the node goes offline mid-roll (power, tunnel) | fleet's checks fail and the node leaves caddy (3 failures). the lease clears the drain. the hub's tier takes the traffic. the roll on that node died with it. `slop-node --start` after it comes back finishes it: each instance is compared to the wanted image, and the ones already on it are skipped. |
+| B7 | a bad image (crashes, or healthy but wrong) | a crash or no health in 90s rolls back that instance and stops (design 2). "healthy but wrong" isn't caught by health. the soak (5s) catches a crash right after start. a slower failure is billy's `--tag <old>` and another roll, one instance at a time. |
+| B8 | health flaps | `done` needs 2 passes in fleet, then the soak re-checks. fleet's own hysteresis stays (3 down, 2 up, `fleet.rs:25-26`). an instance that flaps during the soak counts as failed and is rolled back. |
+| B9 | two rolls of one service at once (the hub's deploy and a node's `--start`) | fleet allows one drain per service, fleet-wide. the second waits on 409, up to 2 minutes. |
+| B10 | a drain would leave nothing | fleet refuses it (design 2). with the hub at 1 instance and no node healthy, `deploy.sh` surges. |
+| B11 | port collisions | 4012-4048 are free on every machine in the repo's files. `replicas.py` refuses a count above 8. `node.py` checks the port isn't already bound on `NODE_IP` (`ss -ltn`) before it starts an instance, and names the process that holds it. |
+| B12 | the node firewall | `pair.sh` doesn't open ports one by one. the DOCKER-USER rule drops any connection to the node's tunnel address that isn't from the hub (`pair.sh:380`, `--ctorigdst <ip> --ctdir ORIGINAL ! -s <hub>`), and ufw allows `in on wg-slop from 10.66.0.1` on every port (`pair.sh:481-484`). so the new ports work with no firewall change, and are still open only to the hub. `pair-test.sh` "node ports and services" learns the new ranges and still asserts every published port is on `NODE_IP`. |
+| B13 | the hub's firewall | `slop-fleet-hub`'s `CHAIN_IN` (`hub.sh:191-214`) limits what wg peers may open on the hub (4400, and 5432/6379/7880/8333 for trusted nodes). hub-to-node connections are the hub's own outbound and aren't limited. nothing to change. the relay's DNAT (`hub.sh:268-270`) is untouched. |
+| B14 | fleet signing and allowed services | `/node/roll` is a signed node call like `/node/register`: the same `signed_node` (`fleet.rs:313`), source address check, nonce and 30s window. it may only name a service the node registered and a count it registered. `/hub/roll` and `/hub/kick` need the hub's `OPS_TOKEN` (`hub_authorized`, `fleet.rs:424`), so a node can't drain the hub. `allowed()` is unchanged. |
+| B15 | stats targets | unchanged: one agent per machine (`/stats-targets`, `docs/fleet.md`). instances show as containers under that machine (A14, A15). |
+| B16 | `container_name` collisions | `fleet/node.yml` sets `container_name: api-${NODE_NAME}`, so `--scale` can't work. the generated services each set their own (`api-<node>-<i>`), and compose never sees two services with one name. a test runs `docker compose config` on the generated file and asserts every name is unique. |
+| B17 | an old node build on a new fleet, or the reverse | registration (design 1): either way only instance 1 is routed, nothing breaks, and `node.py` says which side is older. an old node has no `/node/roll` calls, so it restarts the way it does today. an old fleet answers 404 on `/node/roll`, and the new `node.py` treats that as B1. it never restarts without a drain unless told `--force`. |
+| B18 | mixed builds during a roll | for a minute two builds answer requests. the api is versioned with the pages: `version.json` and the build in each health answer. migrations follow A13. the frontend already copes with a newer backend because old tabs outlive every deploy today. |
+| B19 | the generated compose file goes stale | `replicas.py` runs on every apply and roll, from the compose files in that checkout, and replaces the generated file whole. a hand edit is overwritten, and the file's first key says so in a field compose ignores (`x-generated-by: scripts/fleet/replicas.py`). |
+| B20 | lowering a count (`--replicas api=1`) | the extra instances are drained one at a time through `/node/roll` with `phase: "removing"`, stopped and removed. then the new count is registered. |
+| B21 | `docker compose up` on the node by hand with the old files | it doesn't know the generated file and leaves the extra instances alone (compose doesn't remove services it doesn't know without `--remove-orphans`). `node.py` never passes `--remove-orphans`. |
+
+### C. rollback
+
+- **one instance**: automatic, during the roll (design 2).
+- **a whole release**:
+  - hub: `TAG=<old> ./scripts/deploy.sh api` with images, or `git checkout <old> && ./scripts/deploy.sh api` with builds. this is a roll too, one instance at a time.
+  - node: `sudo ./scripts/slop-node --tag <old> --start` rolls the node back. `--tag auto` follows the hub again later.
+- **the roll machinery itself**: `ROLL=off ./scripts/deploy.sh api` and `sudo ./scripts/slop-node --no-roll --start` swap all at once, as today.
+- **replicas**: `sudo ./scripts/slop-node --replicas api=1` and `API_REPLICAS=1` in the hub's `.env` (then `./scripts/deploy.sh api`) go back to one instance each.
+- **priority**: `sudo slop-fleet-hub priority eve-thinkpad-t490 backup` puts the hub first again.
+- **realtime on nodes**: remove `FLEET_SCALE_REALTIME=1` from the hub's `.env` and `docker compose up -d fleet`.
+- **the code**: each step below is its own commit, and the fleet changes are backward compatible both ways (B17). reverting the merge and redeploying the hub, then the node, is safe in that order.
+
+## build order
+
+each step builds, passes its tests and changes nothing visible until the next one uses it. rust follows the repo's style: no `cargo fmt` in `api/`, no comments anywhere, migrations append-only (this plan adds none).
+
+1. **caddy keeps sockets across reloads.**
+   - pin `caddy:2-alpine` to one minor (`caddy:2.10-alpine`, or whatever `docker compose exec frontend caddy version` shows on the hub, if newer) in `docker-compose.yml`, `monitor/docker-compose.yml` and `test/fleet/fleet-test.sh`.
+   - add `stream_close_delay 1h` to every `reverse_proxy` in `frontend/Caddyfile`.
+   - `sync_caddy` sends one `PATCH` of the whole `servers` object.
+   - verify: `fleet-test.sh` gains a websocket echo upstream (a small python one, `test/fleet/ws_echo.py`) behind `/ws`, and asserts that a socket stays open across 3 fleet pushes. a run with the delay removed must fail that check, to prove the test sees the bug. `caddy list-modules | grep selection_policies` in the test logs the policies the pinned image has.
+2. **in-process drain.**
+   - `Drain` in `socket.rs`, `wait_for_signal` with `DRAIN_GRACE`.
+   - api health gets `draining`. chat, events and home get a readiness `/health`.
+   - multichat releases its locks and publishes the wake (A11). chat awaits pending history inserts (A26).
+   - rust unit tests: health is 503 `draining` after the flag, `DRAIN_GRACE=0` is today's behaviour, the multichat release script only deletes our own lock.
+3. **fleet: replicas, tiers, least-conn.**
+   - `port_of`, `replicas` in register, checks per instance, the hub's instances from `*_REPLICAS`.
+   - tiered `upstreams`, `least_conn`, `dial_timeout`, the `walk` changes (A3, skip `errors`), the first-round wait (B3).
+   - unit tests:
+     - port_of and its range.
+     - a count of 0 or 9 is refused, and so is an untrusted node with `replicas`.
+     - the best tier only.
+     - two machines at one priority share a tier.
+     - the hub tier when the node tier is empty.
+     - a route found with no hub dial.
+     - `errors` untouched.
+     - an old registration means 1.
+     - a `load_balancing` of `least_conn`.
+   - `fleet-test.sh`:
+     - 3 fake instances on 127.0.0.1 ports 4000, 4012, 4013 (`fake_node.py` takes a port list).
+     - caddy spreads 60 requests over all three (each answers its port).
+     - one down leaves two.
+     - all down sends traffic to the hub.
+4. **fleet: rolls.**
+   - `/node/roll`, `/hub/roll`, `/hub/kick`, `/rolls`.
+   - `draining` with the lease, one drain per service, refusing a drain that leaves nothing, `rolls` and the event ring in `fleet.json`.
+   - unit tests:
+     - a second drain gets 409.
+     - the last healthy instance can't be drained.
+     - the lease expires.
+     - `done` without health is 409.
+     - a fleet restart keeps a drain.
+   - `fleet-test.sh`: a drain leaves caddy in the same push, `done` brings it back, and an unsigned or wrong-node roll is refused.
+5. **the Caddyfile fallback.**
+   - the `handle_errors` block (design 1).
+   - verify: `fleet-test.sh` routes to a node, kills the fake node without a check in between (`SIGKILL`, and a `down` flag fleet can't see yet), and every request still answers from the hub.
+6. **`scripts/fleet/replicas.py`.**
+   - make the generated services, `-any` aliases and agent env entries (A14). no `hostname:` (A18).
+   - verify: `node-test.sh` with its fake docker runs it on `fleet/node.yml` and checks:
+     - the names and ports.
+     - no secret in the output (it greps for a planted password).
+     - `docker compose config` accepts the result (when a real docker is there).
+7. **`node.py`: `--replicas`, `--roll`, `--no-roll`, `--force`.**
+   - `apply` starts and registers the instances.
+   - `stop` drains per instance.
+   - `restart` is a roll of one.
+   - the roll writes `.roll.json` and rolls back.
+   - the manager shows each instance as a row (`api #2`) in the existing row format.
+   - verify: `node-test.sh` with the fake docker and a fake fleet:
+     - the order of calls (roll restarting, recreate, health, done, next).
+     - a timeout leads to a rollback with the old image id and a stop.
+     - fleet down stops before anything restarts.
+     - `--replicas api=1` drains and removes 2 and 3.
+     - the port-in-use check.
+8. **`deploy.sh`: `roll_app`.**
+   - `*_REPLICAS`, the surge, `ROLL=off`, caddy before the roll and the kick (B4), and `check_swapped` with instance names.
+   - verify: a new `test/fleet/deploy-roll-test.sh` drives `deploy.sh api` against a fake docker (the `node-test.sh` pattern) and a fake fleet, and checks the order (pages, fleet, api..., chat..., events..., home..., agent), the surge with one instance, and `ROLL=off`. `dbpass-test.sh` still passes.
+9. **stats.**
+   - the agent matches by `slop.role` (A14).
+   - the monitor polls by role and instance (A15) and reads `/rolls`.
+   - the card's roll line, `slop-stats` reads `.roll.json`, node-ctl allows the instance shells (A16).
+   - verify: `stats-test.sh` with a fake `.roll.json`, `admin-test.sh` with a fake fleet answering `/rolls`, a `ctl-test.sh` case for `api-2`, and monitor unit tests for the summing.
+10. **realtime across instances.**
+    - the redis room count (A8), the redis chat bucket (A9), and chat, events and home waiting for migrations (A12).
+    - rust tests against a real redis where the existing chat tests already use one, otherwise unit tests on the Lua through a fake.
+11. **frontend.**
+    - the 3s hold for `/rt` and legacy chat (presence, counts, `live`, the send queue).
+    - jitter and the 1001 fast path for legacy events, watch and preview.
+    - node unit tests in `frontend/tests/`:
+      - `rt-core.test.ts` with the existing `FakeClock`: a 1001 close and a reconnect inside 3s never set the phase to closed and never clear presences, and a send in the gap goes out after `ready`.
+      - a new `events-retry.test.ts` for the legacy jitter.
+12. **the container roll test** (below), then `FLEET_SCALE_REALTIME=1` documented as on for nodes, then `docs/fleet.md` and `docs/scripts-and-config.md` updated to match.
+
+## test plan
+
+**`test/fleet/roll-test.sh`** (new), structured like `fleet-test.sh`: `ENGINE` picks docker or `sudo podman`, `FLEET_BIN` the api binary (`cargo build -p api` first), every real service in a container or a host process on 127.0.0.x, no VM.
+
+- **set up**:
+  - postgres and redis containers, on the host network like the test's caddy.
+  - `weed mini` for s3.
+  - a stub `PAGES_DIR` with an `index.html`.
+  - a real caddy (the pinned image) with a Caddyfile cut from `frontend/Caddyfile`: the `/api/*`, `/rt` and `handle_errors` blocks, with `stream_close_delay`.
+  - a real `api fleet` with a registry of one trusted node `pc1` at `127.0.0.1`, priority 10.
+- **3 api instances and 2 chat instances** as host processes of the real binary on 4000, 4012, 4013 (api) and 4100, 4022 (chat), with `RATE_LIMITS` loosened for the load and `DRAIN_GRACE=2`.
+  - the "hub" is one more api on 127.0.0.5:4000, so caddy's `api:4000` is a real api.
+  - `node.py --roll api,chat` runs with `SLOP_DOCKER` pointing at `test/fleet/fake-docker-procs`. it answers `compose up -d --force-recreate api-2` by sending SIGTERM to that port's process, waiting for it to exit, and starting the same binary again with `BUILD=new`.
+- **load**: `test/fleet/load.py` (stdlib):
+  - 20 concurrent clients loop `GET /api/me` and `GET /api/health` through caddy for the whole roll, recording status and `X-Served-Instance`.
+  - one more client does a `POST` that writes (a profile status update for a seeded test account), to cover writes in flight.
+- **a websocket**: `test/fleet/ws_client.py` opens `/rt` through caddy, subscribes to a chat topic and posts a line every second through the other chat instance's `/rt`. it records the lines it gets, its close codes and how long each reconnect took. it reconnects the way the browser does: 1001 leads to 0 to 1.5s, `since` the last id.
+- **asserts**:
+  - zero failed requests: every answer is 200, or the 401 `/api/me` gives logged out. no 502 or 503, and no connection errors.
+  - every instance served requests before and after its restart, and each one's health ends on `build: new`.
+  - fleet's `/rolls` shows `api 1/3 .. 3/3` and `chat 1/2 .. 2/2`, each `restarting` then `done`, never two instances of one service draining at once, and a final `phase: done`.
+  - the websocket was closed with 1001 at most once per chat instance and reconnected within 2s each time. it has every line posted during the roll, none twice (by id), in order.
+  - the hub's api got no requests, because the node tier always had 2 or more healthy instances.
+  - **rollback**: a second roll whose `api-2` start runs a binary that exits at once (`API_FAIL_START=1` in the fake docker) ends with `rolled-back`, a non-zero exit from `node.py`, `api-2` on the old build serving again, and the load still at zero failures.
+- run: `cargo build -p api && ENGINE=docker ./test/fleet/roll-test.sh`, and `ENGINE="sudo podman"` on linux.
+
+**rust unit tests**: fleet (steps 3 and 4), drain and health (step 2), the room count and the bucket (step 10), `node_ctl` (A16). `cargo test -p api`.
+
+**the browser**: the repo's browser tests are plain node scripts that drive the `playwright` library (`test/*.js`, run by `./scripts/test.sh`). there is no `playwright.config`. `test/live-modules.js` is the pattern for a mocked backend: a vite dev server, `context.routeWebSocket`, `page.route`. a new `test/rt-roll.js`:
+
+- serves the app from `vite` with a fake `/rt` through `routeWebSocket`. it answers `hello` with `ready` and `sub` with lines, and the test can close it with 1001.
+- `/api/me`, the chat history and the ticket answer through `page.route`.
+- asserts:
+  - after a 1001 close the page opens a new `/rt` within 2s, and its `sub` carries `since` with the last line's id.
+  - the header still says `live` throughout. `#my-presence` never shows `offline`.
+  - a line typed during the gap is sent after `ready`, not lost.
+  - no chat skeleton appears. the room's lines are the same before and after, plus the replayed ones, no duplicates.
+- the same with a plain close (1006) that comes back after 5s: here the page may show `closed`, and must recover with no lost lines.
+- `SharedWorker` is deleted in a second run, so the in-tab socket is covered too.
+- run: `./scripts/test.sh http://localhost:5173 rt-roll`, after `npm run dev` in `frontend`.
+
+## morning checklist (draft)
+
+after the PR merges and CI has pushed images for the merge commit. the hub first, then the thinkpad. every step can be undone with the line under it.
+
+**on the hub** (ssh in, `cd` to the repo):
+
+1. `git pull` and look at `.env`: `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` must be there, or there is no fleet and no roll.
+2. `docker compose exec frontend caddy version`: the pinned image must be at least that version. if the hub runs a newer one, bump the pin before deploying.
+3. `./scripts/deploy.sh --pull`. this is the last all-at-once swap on the hub, because the roll is in the new `deploy.sh`.
+   - it moves caddy (the Caddyfile changed: one recreate, every socket drops once, browsers come back), pages, fleet, then api, chat, events, home.
+   - watch for `healthy: HTTP 200`.
+   - undo: `git checkout <old commit> && ./scripts/deploy.sh --pull`.
+4. `curl -s -H "authorization: Bearer $(grep ^OPS_TOKEN= .env | cut -d= -f2-)" http://10.66.0.1:4400/routes | python3 -m json.tool | head -40`: the build is new, and the thinkpad is listed with its current services.
+5. `./scripts/deploy.sh api`: the first real roll, on the same image. watch the `roll api 1/1 restarting .. done` lines (one instance on the hub, so a surge), and the stats page's machine card.
+   - undo: `ROLL=off ./scripts/deploy.sh api`.
+
+**on the thinkpad** (`cd` to the repo):
+
+6. `git pull`.
+7. `sudo ./scripts/slop-node --start`. the node follows the hub's tag. this one is still the old manager's swap, since the roll is in the new `node.py`, so each service restarts once and the hub covers.
+   - undo: `sudo ./scripts/slop-node --tag <old tag> --start`.
+8. `sudo ./scripts/slop-node --replicas api=3`, then `sudo ./scripts/slop-node --start`. it starts `api-eve-thinkpad-t490-2` and `-3` on 4012 and 4013 and registers 3.
+   - undo: `sudo ./scripts/slop-node --replicas api=1 --start`.
+9. `sudo ./scripts/slop-node --status`: three api rows, healthy.
+
+**on the hub again:**
+
+10. `sudo slop-fleet-hub priority eve-thinkpad-t490 ahead`. within 2s `/routes` shows the api upstreams as the thinkpad's three, and the hub only as the fallback.
+    - undo: `sudo slop-fleet-hub priority eve-thinkpad-t490 backup`.
+11. `curl -sI https://<site>/api/health | grep -i x-served`, a few times: `X-Served-By: eve-thinkpad-t490`, `X-Served-Instance` 1, 2 and 3.
+
+**the real test, on the thinkpad:**
+
+12. `sudo ./scripts/slop-node --roll api`. watch the stats page or `sudo ./scripts/slop-stats` show `api 1/3 .. 3/3`, with a chat open in a browser: no `closed`, no reload, nothing missed.
+13. later, once step 10 of the build order is deployed and `roll-test.sh` has passed with chat on two instances: `FLEET_SCALE_REALTIME=1` in the hub's `.env`, `docker compose up -d fleet`, then `sudo ./scripts/slop-node --replicas api=3,chat=2,events=2 --start`.
+    - undo: remove the line, `docker compose up -d fleet`.
+
+if anything is wrong at any point: `sudo slop-fleet-hub priority eve-thinkpad-t490 backup` sends everything to the hub in 2s. that is the one command to remember.
