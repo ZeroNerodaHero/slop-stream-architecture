@@ -9,6 +9,7 @@ import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { hideBotsAtom } from '@/infra/atoms/settings-atoms';
 import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
+import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { relayUrl } from '@/infra/relay';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
@@ -67,7 +68,7 @@ export function isBotLine(line: ChatLine): boolean {
 
 export type ChatPhase = 'off' | 'connecting' | 'open' | 'closed';
 
-export const MAX_CHAT_CHARS = 500;
+export const MAX_CHAT_CHARS = 1500;
 export { MAX_CHAT_IMAGES };
 const KEEP_LINES = 500;
 const RETRY_FIRST_MS = 250;
@@ -391,7 +392,7 @@ export class ChatRoom {
     const phase = this.phaseAtom;
     const reader = this.readerAtom;
     this.canSendAtom = atom((get) => {
-      const length = chars(get(draft).trim());
+      const length = chars(trimBlankLines(get(draft)));
       return !get(sending) && get(phase) === 'open' && !get(reader) && length <= MAX_CHAT_CHARS && (length > 0 || get(attached));
     });
   }
@@ -730,7 +731,7 @@ export class ChatRoom {
       return;
     }
     const ws = this.ws;
-    const text = store.get(this.draftAtom).trim();
+    const text = trimBlankLines(store.get(this.draftAtom));
     const pictures = this.attach.pictures();
     const images = idsOf(pictures);
     const clip = this.attach.video();

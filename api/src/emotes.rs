@@ -510,6 +510,7 @@ mod tests {
         let worst = max_raw_chars(500);
         assert_eq!(worst, 125 * 42);
         assert!(worst < crate::socket::MAX_FRAME_BYTES - 200);
+        assert!(max_raw_chars(crate::chat::MAX_TEXT_CHARS) < crate::socket::MAX_FRAME_BYTES - 1024);
         let line = format!("<:ab:{ID}>").repeat(125);
         assert_eq!(shown_chars(&line), 500);
         assert_eq!(line.chars().count(), worst);

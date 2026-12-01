@@ -2,7 +2,6 @@ import { RiArrowLeftSLine, RiArrowRightSLine, RiArrowUpLine, RiCloseLine, RiLoad
 import { useAtomValue } from 'jotai';
 import {
   type FocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type SyntheticEvent,
@@ -55,6 +54,7 @@ import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
+import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
@@ -119,10 +119,6 @@ function StandingBar({ room, standing }: { room: ChatRoom; standing: ChatStandin
       {standing.reason && <span className="text-xs text-textTertiary">{standing.reason}</span>}
     </div>
   );
-}
-
-function isSendKey(e: ReactKeyboardEvent<HTMLInputElement>): boolean {
-  return e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229;
 }
 
 function waitWords(seconds: number): string {
@@ -1132,7 +1128,7 @@ export function ChatPanel({
   const server = channel !== undefined;
   const bar = useChatWindowBar();
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const textRef = useRef<HTMLInputElement | null>(null);
+  const textRef = useRef<HTMLTextAreaElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
   const sendKeepsFocus = useRef(false);
   const room = chatRoomFor(name, server);
@@ -1464,7 +1460,7 @@ export function ChatPanel({
                 ))}
               </div>
             )}
-            <div className={cn('relative flex items-center gap-2', PILL)}>
+            <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[textarea[data-multi]]:rounded-card')}>
               {emotes.list}
               {mentions.list}
               {!recording && (
@@ -1498,7 +1494,7 @@ export function ChatPanel({
                 <>
                   <label className={cn('relative flex min-w-0 flex-1', FIELD_TAP)}>
                     <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
-                    <input
+                    <ChatTextBox
                       ref={textRef}
                       id="chat-text"
                       value={draft}
@@ -1524,7 +1520,7 @@ export function ChatPanel({
                       placeholder="comment"
                       aria-label={`comment as ${asStreamer ? name : speaker}`}
                       autoComplete="off"
-                      className={cn(INPUT, 'h-8 min-w-0 flex-1 text-sm', IN_PILL)}
+                      className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL)}
                     />
                   </label>
                   <Tooltip content={wait > 0 ? `${tier.words}. the next in ${waitWords(wait)}` : 'send'}>

@@ -2,8 +2,10 @@ import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 
 import { isSameOrigin, linkHref } from '@/infra/about';
-import { onlyEmotes, splitEmotes, useEmotes } from '@/infra/emotes';
+import { hasCode, splitCode } from '@/infra/code-text';
+import { onlyEmotes, plainEmotes, splitEmotes, useEmotes } from '@/infra/emotes';
 import { splitMentions } from '@/infra/mention-text';
+import { CodeBlock, InlineCode } from '@/shared-components/ChatCode';
 import { Emote } from '@/shared-components/Emote';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { Mention } from '@/shared-components/Mention';
@@ -66,18 +68,31 @@ export function splitLinks(text: string): Part[] {
 }
 
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
-  const parts = splitEmotes(text);
-  const emotes = useEmotes(parts.flatMap((p) => (typeof p === 'string' ? [] : [p.id])));
-  const jumbo = onlyEmotes(parts);
+  const pieces = splitCode(text);
+  const coded = hasCode(pieces);
+  const words = pieces.map((piece) => (typeof piece === 'string' ? splitEmotes(piece) : null));
+  const emotes = useEmotes(words.flatMap((parts) => (parts ? parts.flatMap((p) => (typeof p === 'string' ? [] : [p.id])) : [])));
+  const jumbo = !coded && words[0] ? onlyEmotes(words[0]) : false;
   return (
     <>
-      {parts.map((part, i) =>
-        typeof part === 'string' ? (
-          <Links key={i} text={part} mentions={mentions} />
-        ) : (
-          <Emote key={i} id={part.id} name={part.name} info={emotes.get(part.id)} jumbo={jumbo} />
-        )
-      )}
+      {pieces.map((piece, n) => {
+        if (typeof piece !== 'string') {
+          const code = plainEmotes(piece.code);
+          return piece.block ? <CodeBlock key={n} code={code} lang={piece.lang} /> : <InlineCode key={n} code={code} />;
+        }
+        const parts = words[n] ?? [];
+        return (
+          <Fragment key={n}>
+            {parts.map((part, i) =>
+              typeof part === 'string' ? (
+                <Links key={i} text={part} mentions={mentions} />
+              ) : (
+                <Emote key={i} id={part.id} name={part.name} info={emotes.get(part.id)} jumbo={jumbo} />
+              )
+            )}
+          </Fragment>
+        );
+      })}
     </>
   );
 }

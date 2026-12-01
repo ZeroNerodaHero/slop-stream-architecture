@@ -31,7 +31,7 @@ use crate::{owns_session, Name, Owner};
 
 const HISTORY_LINES: usize = 200;
 pub(crate) const KEEP_LINES: usize = 500;
-pub(crate) const MAX_TEXT_CHARS: usize = 500;
+pub(crate) const MAX_TEXT_CHARS: usize = 1500;
 const MAX_NICK_CHARS: usize = 24;
 pub(crate) const ROOM_TTL_SECS: i64 = 7 * 24 * 3600;
 const ANON_TIER: Tier = Tier { burst: 2.0, window: Duration::from_secs(60) };
@@ -1224,7 +1224,7 @@ impl Limiter {
 
 #[allow(clippy::type_complexity)]
 pub(crate) fn parse_say(text: String, image: Option<String>, images: Vec<String>, video: Option<String>, audio: Option<String>) -> Result<Option<(String, Vec<String>, Option<String>, Option<String>)>, &'static str> {
-    let text = clean_text(&text);
+    let text = clean_lines(&text);
     let images = picture_ids(image, images)?;
     let video = video_id(video)?;
     let audio = audio_id(audio)?;
@@ -2401,16 +2401,40 @@ pub(crate) fn valid_nick(nick: &str) -> bool {
 const MAX_COMBINING: usize = 4;
 
 pub(crate) fn clean_text(raw: &str) -> String {
+    scrub(raw, 2, false).trim().to_owned()
+}
+
+const MAX_LINE_BREAKS: usize = 3;
+
+pub(crate) fn clean_lines(raw: &str) -> String {
+    let text = scrub(raw, MAX_LINE_BREAKS, true);
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        if c == '\n' {
+            start = i + 1;
+        } else if !c.is_whitespace() {
+            break;
+        }
+    }
+    let kept = text[start..].trim_end();
+    if kept.contains('\n') {
+        kept.to_owned()
+    } else {
+        kept.trim_start().to_owned()
+    }
+}
+
+fn scrub(raw: &str, max_breaks: usize, tabs: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut newlines = 0;
     let mut marks = 0;
     for c in raw.chars() {
         if c == '\n' {
             newlines += 1;
-            if newlines > 2 {
+            if newlines > max_breaks {
                 continue;
             }
-        } else if c.is_control() || is_invisible(c) {
+        } else if (c.is_control() && !(tabs && c == '\t')) || is_invisible(c) {
             continue;
         } else if !c.is_whitespace() {
             newlines = 0;
@@ -2425,7 +2449,7 @@ pub(crate) fn clean_text(raw: &str) -> String {
         }
         out.push(c);
     }
-    out.trim().to_owned()
+    out
 }
 
 fn is_invisible(c: char) -> bool {
@@ -2676,6 +2700,9 @@ mod tests {
         assert_eq!(parse_say("   ".into(), None, Vec::new(), None, None), Ok(None));
         assert_eq!(parse_say("   ".into(), None, Vec::new(), Some(" ".into()), None), Ok(None), "an empty video is none");
         assert_eq!(parse_say("x".repeat(MAX_TEXT_CHARS + 1), None, Vec::new(), None, None), Err("too long"));
+        assert_eq!(parse_say("x".repeat(MAX_TEXT_CHARS), None, Vec::new(), None, None).map(|s| s.map(|(t, ..)| t.chars().count())), Ok(Some(1500)));
+        let code = "\n\n```rs\n\tfn main() {\n\n\n\n\n        go();\n    }\n```  \n\n";
+        assert_eq!(parse_say(code.into(), None, Vec::new(), None, None), Ok(Some(("```rs\n\tfn main() {\n\n\n        go();\n    }\n```".into(), Vec::new(), None, None))));
         assert_eq!(parse_say(String::new(), Some("not-an-id".into()), Vec::new(), None, None), Err("bad picture"));
         assert_eq!(parse_say(String::new(), None, Vec::new(), Some("not-an-id".into()), None), Err("bad video"));
         let id = "6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e";
@@ -3000,6 +3027,11 @@ mod tests {
     #[test]
     fn text_is_trimmed_and_control_free() {
         assert_eq!(clean_text("  hi  "), "hi");
+        assert_eq!(clean_lines("  hi  "), "hi");
+        assert_eq!(clean_lines("\n \n  a\n    b \n\n"), "  a\n    b");
+        assert_eq!(clean_lines("a\n\n\n\n\nb"), "a\n\n\nb");
+        assert_eq!(clean_lines("a\tb\u{7}c"), "a\tbc");
+        assert_eq!(clean_lines(" \n\t\n "), "");
         assert_eq!(clean_text("a\tb\u{7}c"), "abc");
         assert_eq!(clean_text("a\r\nb"), "a\nb");
         assert_eq!(clean_text("\n\n\nhi\n\n\n"), "hi");

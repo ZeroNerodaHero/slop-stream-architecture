@@ -1,4 +1,5 @@
 @import '@fontsource-variable/geist/index.css';
+@import '@fontsource-variable/geist-mono/index.css';
 
 @tailwind base;
 @tailwind components;

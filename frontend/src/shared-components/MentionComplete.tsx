@@ -12,7 +12,7 @@ const MentionList = lazy(() =>
   import('@/shared-components/MentionList').then((m) => ({ default: m.mentionList({ h: createElement, useState, useEffect, useLayoutEffect }) }))
 );
 
-export type MentionKeys = ((e: KeyboardEvent<HTMLInputElement>) => boolean) | null;
+export type MentionKeys = ((e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => boolean) | null;
 
 export interface MentionLink {
   cache: (room: string) => Map<string, Mention[]>;
@@ -32,7 +32,7 @@ export function useMentionComplete({
 }: {
   value: string;
   onChange: (next: string) => void;
-  input: RefObject<HTMLInputElement | null>;
+  input: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   id: string;
   emotes: ReturnType<typeof useEmoteComplete>;
   ctx: string | null;
