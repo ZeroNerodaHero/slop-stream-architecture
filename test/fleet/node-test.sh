@@ -130,7 +130,8 @@ sed -i.bak 's/^NODE_TRUSTED=no$/NODE_TRUSTED=yes/' "$T/node/pair.env"
 printf 'POSTGRES_PASSWORD=p\n' > "$T/node/secrets/api.env"
 printf 'RELAY_SECRET=0123456789abcdef0123\nPUBLIC_URL=https://nodentity.xyz\n' > "$T/node/secrets/relay.env"
 out="$(node --services api,relay 2>&1 || true)"
-check "relay waits for its public and lan addresses" sh -c "printf '%s' \"\$1\" | grep -q -- '--relay-public-ip and --relay-bind-ip'" _ "$out"
+check "relay via the hub (the default) waits for the hub's public ip when HUB_ENDPOINT isn't one" sh -c "printf '%s' \"\$1\" | grep -q -- '--relay-via-hub <ip>'" _ "$out"
+refuse "--relay-direct needs the router addresses first" node --relay-direct
 refuse "a bind address of 0.0.0.0 (F18)" node --relay-bind-ip 0.0.0.0
 refuse "or the node's tunnel address (F18)" node --relay-bind-ip 10.66.0.9
 refuse "or a public ip that isn't an ip" node --relay-public-ip 'x;rm'
@@ -160,6 +161,51 @@ check "stopping relay keeps api" node --services api
 check "relay was stopped" grep -q 'stop -t 30 relay$' "$T/docker.log"
 is_eq "and compose falls back to the tunnel address for relay's ports when it isn't picked" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 10.66.0.9
 check "--check-ip has nothing to check without relay" node --check-ip
+
+echo "== relay via the hub, no router port forward"
+refuse "--relay-via-hub with HUB_ENDPOINT not an ip and no ip given" node --relay-via-hub
+refuse "a tunnel address as the hub's public ip" node --relay-via-hub 10.66.0.1
+refuse "or something that isn't an ip" node --relay-via-hub 'x;rm'
+refuse "or both modes at once" node --relay-via-hub 35.255.232.228 --relay-direct
+printf 'HUB_ENDPOINT=35.255.232.228\n' >> "$T/node/pair.env"
+check "--relay-via-hub takes the hub's ip from HUB_ENDPOINT" node --relay-via-hub
+is_eq "saved as the mode" "$(awk -F= '$1 == "RELAY_MODE" { print $2 }' "$T/node/node.env")" hub
+is_eq "and the router addresses are kept for later" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/node/node.env")" 192.168.1.50
+: > "$T/docker.log"
+check "a trusted node starts api and relay via the hub" node --services api,relay
+check "relay comes up" grep -q 'up -d --no-deps --no-build agent agent-docker api ctl-docker node-ctl relay$' "$T/docker.log"
+is_eq "ice advertises the hub's public ip" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/env")" 35.255.232.228
+is_eq "the media port binds the node's tunnel address, where the hub forwards it" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 10.66.0.9
+is_eq "and only the hub's address is offered, not the container's" "$(awk -F= '$1 == "RELAY_INTERFACE_IPS" { print $2 }' "$T/env")" false
+out="$(node --status)"
+check "status says the relay goes through the hub and what to run there" sh -c "printf '%s' \"\$1\" | grep -q 'relay: via the hub. streamers send to 35.255.232.228:8189/udp.*slop-fleet-hub relay-forward node9'" _ "$out"
+check "and has no public ip alert: the home ip doesn't matter" sh -c "! printf '%s' \"\$1\" | grep -q 'public ip is'" _ "$out"
+check "--check-ip passes via the hub even though the home ip moved" node --check-ip
+check "--relay-via-hub <ip> overrides HUB_ENDPOINT" node --relay-via-hub 35.255.232.229
+node --services api,relay >/dev/null
+is_eq "and goes into ice" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/env")" 35.255.232.229
+check "--relay-direct goes back to the router port forward" node --relay-direct
+node --services api,relay >/dev/null
+is_eq "with the lan bind address" "$(awk -F= '$1 == "RELAY_BIND_IP" { print $2 }' "$T/env")" 192.168.1.50
+is_eq "the home's public ip" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/env")" 35.146.99.1
+is_eq "and the interfaces on, as before" "$(awk -F= '$1 == "RELAY_INTERFACE_IPS" { print $2 }' "$T/env")" true
+check "--relay-via-hub again" node --relay-via-hub
+python3 -B - "$ROOT/scripts/fleet" "$T/node" <<'PY' && ok "a node.env from before this change, with the router addresses and no mode, stays direct" || bad "a node.env from before this change, with the router addresses and no mode, stays direct"
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node()
+n.state = {"RELAY_PUBLIC_IP": "35.146.62.110", "RELAY_BIND_IP": "192.168.1.50"}
+direct = n.relay_mode() == "direct" and n.relay_env()["RELAY_BIND_IP"] == "192.168.1.50"
+n.state = {}
+hub = n.relay_mode() == "hub" and n.relay_env()["RELAY_PUBLIC_IP"] == "35.255.232.228"
+sys.exit(0 if direct and hub else 1)
+PY
+: > "$T/docker.log"
+node --services api >/dev/null
+is_eq "relay off: compose falls back to the tunnel address again" "$(awk -F= '$1 == "RELAY_PUBLIC_IP" { print $2 }' "$T/env"):$(awk -F= '$1 == "RELAY_INTERFACE_IPS" { print $2 }' "$T/env")" 10.66.0.9:true
+grep -v '^HUB_ENDPOINT=' "$T/node/pair.env" > "$T/pair.tmp" && cat "$T/pair.tmp" > "$T/node/pair.env"
 unset SLOP_IP_CHECK_URL
 
 echo "== fake streams on a node"
@@ -233,6 +279,24 @@ ok = ports == want and r["environment"]["API_URL"] == "http://api:4000" and r["e
 print(ports, r["environment"])
 sys.exit(0 if ok else 1)
 PY2
+  printf 'NODE_NAME=node9\nNODE_IP=10.66.0.9\nHUB_IP=10.66.0.1\nNODE_OPS_TOKEN=t\nRELAY_PUBLIC_IP=35.255.232.228\nRELAY_BIND_IP=10.66.0.9\nRELAY_INTERFACE_IPS=false\n' > "$T/compose-hub.env"
+  check "the node compose file is valid with relay via the hub" sh -c "'$REAL_DOCKER' compose -p stream --project-directory '$ROOT' -f '$ROOT/docker-compose.yml' -f '$ROOT/fleet/node.yml' --env-file '$T/compose-hub.env' config --format json > '$T/config-hub.json'"
+  check "relay via the hub: every port on the tunnel address, the hub's ip in ice, only that ip offered" python3 -B - "$T/config-hub.json" "$T/config.json" <<'PY2'
+import json, sys
+r = json.load(open(sys.argv[1]))["services"]["relay"]
+direct = json.load(open(sys.argv[2]))["services"]["relay"]
+ports = sorted((p.get("host_ip"), int(p["published"]), p.get("protocol")) for p in r["ports"])
+want = [("10.66.0.9", 8189, "udp"), ("10.66.0.9", 8889, "tcp"), ("10.66.0.9", 9300, "tcp")]
+e = r["environment"]
+ok = ports == want and e["PUBLIC_IP"] == "35.255.232.228" and e["WEBRTC_IPS_FROM_INTERFACES"] == "false" and direct["environment"]["WEBRTC_IPS_FROM_INTERFACES"] == "true"
+print(ports, e.get("PUBLIC_IP"), e.get("WEBRTC_IPS_FROM_INTERFACES"), direct["environment"].get("WEBRTC_IPS_FROM_INTERFACES"))
+sys.exit(0 if ok else 1)
+PY2
+  check "the hub's own compose file is unchanged for relay: no new variable, the interfaces default on" python3 -B - "$ROOT/docker-compose.yml" <<'PY2'
+import sys, yaml
+r = yaml.safe_load(open(sys.argv[1]))["services"]["relay"]
+sys.exit(0 if "WEBRTC_IPS_FROM_INTERFACES" not in r["environment"] and r["ports"] == ["8189:8189/udp"] else 1)
+PY2
   check "dummy: named for the node, publishes to the hub's video over the tunnel, the node's own api and chat, no hub dependencies" python3 -B - "$T/config.json" <<'PY2'
 import json, sys
 svc = json.load(open(sys.argv[1]))["services"]
@@ -252,6 +316,8 @@ check "scripts/slop-node is executable" test -x "$ROOT/scripts/slop-node"
 check "and opens node.py" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '--tag'"
 check "pair.sh has --whoami" sh -c "'$ROOT/scripts/pair.sh' --help | grep -q -- '--whoami'"
 check "hub whoami says the node's priority" grep -q 'whoami) printf .*priority=' "$ROOT/scripts/fleet/hub.sh"
+check "and whether the hub forwards the relay's udp to it" grep -q 'whoami) printf .*relay_forward=' "$ROOT/scripts/fleet/hub.sh"
+check "slop-node --help offers --relay-via-hub" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '--relay-via-hub'"
 check "pair.sh no longer asks apt for docker-compose-v2 alone" sh -c "! grep -q 'missing+=(docker-compose-v2)' '$ROOT/scripts/pair.sh'"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

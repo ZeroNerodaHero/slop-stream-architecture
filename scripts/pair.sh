@@ -335,18 +335,28 @@ in_fleet_net() {
   [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
 }
 
+node_relay_mode() {
+  local env
+  env="$(as_root cat "$NODE_DIR/node.env" 2>/dev/null || true)"
+  kv RELAY_MODE "$env"
+}
+
 node_fw_hooks() {
-  local ip="$1" hub_ip="$2" input drop legacy
+  local ip="$1" hub_ip="$2" relay_mode="${3:-}" input drop legacy leak
   input="INPUT -i %i ! -s $hub_ip -j DROP"
+  leak="DOCKER-USER -p udp -m udp --sport 8189 ! -o %i -j DROP"
   drop="DOCKER-USER -m conntrack --ctorigdst $ip --ctdir ORIGINAL ! -s $hub_ip -j DROP"
   legacy="DOCKER-USER -m conntrack --ctorigdst $ip ! -s $hub_ip -j DROP"
   printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$input" "$input"
   printf 'PostUp = iptables -w -N DOCKER-USER 2>/dev/null || true\n'
   printf 'PostUp = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
   printf 'PostUp = iptables -w -C %s 2>/dev/null || iptables -w -I %s\n' "$drop" "$drop"
+  printf 'PostUp = while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
+  if [ "$relay_mode" = hub ]; then printf 'PostUp = iptables -w -I %s\n' "$leak"; fi
   printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$input"
   printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$drop"
   printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$legacy"
+  printf 'PostDown = while iptables -w -D %s 2>/dev/null; do :; done\n' "$leak"
 }
 
 write_node_conf() {
@@ -584,7 +594,7 @@ do_firewall() {
   in_fleet_net "$ip" && in_fleet_net "$hub_ip" || die "bad NODE_IP or HUB_IP in $NODE_DIR/pair.env"
   conf="$(wg_conf_path)"
   as_root test -f "$conf" || die "$conf is missing"
-  hooks="$(node_fw_hooks "$ip" "$hub_ip")"
+  hooks="$(node_fw_hooks "$ip" "$hub_ip" "$(node_relay_mode)")"
   tmp="$(mktemp)"
   chmod 600 "$tmp"
   as_root cat "$conf" | HOOKS="$hooks" awk '
@@ -602,6 +612,7 @@ do_firewall() {
     as_root bash -c "${hook//%i/$WG_IFACE}"
   done < <(printf '%s\n' "$hooks" | grep '^PostUp = ')
   note "node firewall applied: only $hub_ip may open connections to $ip, replies go out"
+  if [ "$(node_relay_mode)" = hub ]; then note "relay via the hub: udp from port 8189 leaves only through $WG_IFACE, so streamers never see this network's address"; fi
 }
 
 do_whoami() {

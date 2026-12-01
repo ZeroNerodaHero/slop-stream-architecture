@@ -230,6 +230,7 @@ services:
     environment:
       API_URL: http://api:4000
       PUBLIC_IP: ${RELAY_PUBLIC_IP:?}
+      WEBRTC_IPS_FROM_INTERFACES: ${RELAY_INTERFACE_IPS:-true}
 
 networks:
   agent-dock:

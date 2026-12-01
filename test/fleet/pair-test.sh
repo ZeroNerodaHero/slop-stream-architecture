@@ -20,7 +20,7 @@ is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')";
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
 
 cleanup() {
-  e rm -f -t 1 hub node1 node2 node3 svc >/dev/null 2>&1 || true
+  e rm -f -t 1 hub node1 node2 node3 svc cli >/dev/null 2>&1 || true
   e network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -129,7 +129,7 @@ is_eq "the new drop is there once" "$(du_count "$du_new")" 1
 check "wg-slop.conf now carries the new hooks" x node1 grep -q -- '--ctdir ORIGINAL' /etc/wireguard/wg-slop.conf
 check "pair.sh --firewall runs again" x node1 /repo/scripts/pair.sh --firewall
 is_eq "and adds nothing twice" "$(du_count "$du_new"):$(in_count)" 1:1
-is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 4
+is_eq "the conf keeps one set of hooks" "$(x node1 grep -c '^PostUp = ' /etc/wireguard/wg-slop.conf)" 5
 x node1 sh -c 'wg-quick down wg-slop && wg-quick up wg-slop' >/dev/null 2>&1
 is_eq "a tunnel restart leaves one copy of each rule" "$(du_count "$du_new"):$(in_count)" 1:1
 check "and the hub still reaches the forwarded port" x hub curl -s -m 3 -o /dev/null "http://$ip1:4302/"
@@ -137,6 +137,79 @@ check "wg-quick down takes the node rules away" sh -c "${ENGINE[*]} exec node1 w
 x node1 wg-quick up wg-slop >/dev/null 2>&1
 x node1 iptables -t nat -D PREROUTING -d "$ip1" -p tcp --dport 4302 -j DNAT --to-destination "$SVC:4302"
 e rm -f -t 1 svc >/dev/null
+
+echo "== relay media through the hub, no router port forward"
+CLI=172.31.66.40
+e run -d --name cli --hostname cli --network "$NET" --ip "$CLI" "$IMAGE" sleep infinity >/dev/null
+x -d node2 python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind((sys.argv[1], 8189))
+while True:
+    d, a = s.recvfrom(4096)
+    s.sendto(("saw %s %d " % (a[0], len(d))).encode() + d, a)
+' "$ip2" >/dev/null
+udp_ask() { x cli python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(2)
+s.sendto(b"x" * int(sys.argv[2]), (sys.argv[1], 8189))
+d, a = s.recvfrom(4096)
+print("%s:%d %s" % (a[0], a[1], " ".join(d.decode().split()[:3])))
+' "$HUB" "${1:-32}"; }
+fwd_count() { x hub sh -c "iptables -t nat -S SLOP-FLEET-RELAY 2>/dev/null | grep -c -- '-j DNAT' || true"; }
+jump_count() { x hub sh -c "{ iptables -t nat -S PREROUTING; iptables -t nat -S POSTROUTING; iptables -S FORWARD; } | grep -c -- '-j SLOP-FLEET-RELAY' || true"; }
+x hub iptables -P FORWARD DROP
+refuse "before relay-forward, udp 8189 on the hub reaches nothing" udp_ask
+is_eq "and the hub has no relay rules" "$(fwd_count):$(jump_count)" 0:0
+is_eq "relay-forward with no name says off" "$(x hub slop-fleet-hub relay-forward | head -1)" relay_forward=off
+refuse "relay-forward refuses an untrusted node" x hub slop-fleet-hub relay-forward node1
+refuse "relay-forward refuses a node that isn't paired" x hub slop-fleet-hub relay-forward ghost
+refuse "relay-forward refuses a bad name" x hub slop-fleet-hub relay-forward 'a;rm'
+is_eq "and nothing got forwarded" "$(fwd_count):$(jump_count)" 0:0
+check "relay-forward node2" x hub slop-fleet-hub relay-forward node2
+check "relay-forward node2 again" x hub slop-fleet-hub relay-forward node2
+is_eq "one DNAT and one jump in each of PREROUTING, POSTROUTING and FORWARD" "$(fwd_count):$(jump_count)" 1:3
+is_eq "a client on the internet side gets an answer from the hub's address and port" "$(udp_ask | cut -d' ' -f1)" "$HUB:8189"
+is_eq "the node sees the hub's tunnel address, so the reply goes back through the tunnel" "$(udp_ask | cut -d' ' -f3)" 10.66.0.1
+is_eq "a 1300 byte datagram (bigger than webrtc's 1200) gets through whole" "$(udp_ask 1300 | cut -d' ' -f4)" 1300
+check "the hub firewall re-applies" x hub slop-fleet-hub firewall
+is_eq "and adds nothing twice" "$(fwd_count):$(jump_count)" 1:3
+check "wg0.conf runs the hub firewall on up and down" sh -c "${ENGINE[*]} exec hub grep -qx 'PostUp = /usr/local/sbin/slop-fleet-hub firewall' /etc/wireguard/wg0.conf && ${ENGINE[*]} exec hub grep -qx 'PostDown = /usr/local/sbin/slop-fleet-hub firewall-down' /etc/wireguard/wg0.conf"
+x hub slop-fleet-hub firewall-down
+is_eq "firewall-down (wg-quick down) takes the forward away" "$(fwd_count):$(jump_count)" 0:0
+check "but keeps which node holds it" x hub grep -qx node2 /etc/slop-fleet/relay-forward
+x hub slop-fleet-hub firewall
+is_eq "firewall (wg-quick up, so every boot) brings it back once" "$(fwd_count):$(jump_count)" 1:3
+is_eq "and it still answers" "$(udp_ask | cut -d' ' -f1)" "$HUB:8189"
+check "show names the node and says live" sh -c "${ENGINE[*]} exec hub slop-fleet-hub relay-forward | grep -qx relay_forward=node2 && ${ENGINE[*]} exec hub slop-fleet-hub relay-forward | grep -qx live=yes"
+check "node2's whoami says the hub forwards to it" sh -c "${ENGINE[*]} exec node2 /repo/scripts/pair.sh --whoami | grep -qx relay_forward=yes"
+check "node1's says it doesn't" sh -c "${ENGINE[*]} exec node1 /repo/scripts/pair.sh --whoami | grep -qx relay_forward=no"
+check "fleet can read which node holds it" x hub grep -qx node2 /etc/slop-fleet/relay-forward
+check "relay-forward off" x hub slop-fleet-hub relay-forward off
+check "relay-forward off again" x hub slop-fleet-hub relay-forward off
+is_eq "off takes every rule and jump away" "$(fwd_count):$(jump_count)" 0:0
+refuse "and the chains are gone" x hub sh -c 'iptables -S SLOP-FLEET-RELAY || iptables -t nat -S SLOP-FLEET-RELAY || iptables -t nat -S SLOP-FLEET-RELAY-POST'
+refuse "and udp 8189 reaches nothing again" udp_ask
+refuse "and the holder file is gone" x hub test -e /etc/slop-fleet/relay-forward
+x hub slop-fleet-hub firewall
+is_eq "off stays off when the firewall is applied again" "$(fwd_count):$(jump_count)" 0:0
+x hub iptables -P FORWARD ACCEPT
+leak_count() { x node2 sh -c "iptables -S DOCKER-USER | grep -c -- '--sport 8189' || true"; }
+x node2 sh -c 'printf "RELAY_MODE=hub\n" > /etc/slop-node/node.env'
+check "pair.sh --firewall on a node relaying via the hub" x node2 /repo/scripts/pair.sh --firewall
+is_eq "adds the drop for udp from port 8189 that isn't going into the tunnel, once" "$(leak_count)" 1
+x node2 /repo/scripts/pair.sh --firewall >/dev/null
+is_eq "and once after running again" "$(leak_count)" 1
+x node2 sh -c 'wg-quick down wg-slop && wg-quick up wg-slop' >/dev/null 2>&1
+is_eq "and once after a tunnel restart" "$(leak_count)" 1
+check "it is the rule node.py checks for" x node2 iptables -w -C DOCKER-USER -p udp -m udp --sport 8189 ! -o wg-slop -j DROP
+x node2 sh -c 'printf "RELAY_MODE=direct\n" > /etc/slop-node/node.env'
+x node2 /repo/scripts/pair.sh --firewall >/dev/null
+is_eq "direct mode takes it away again" "$(leak_count)" 0
+x node2 rm -f /etc/slop-node/node.env
+x hub slop-fleet-hub relay-forward node2 >/dev/null
+e rm -f -t 1 cli >/dev/null
 
 echo "== node priority"
 reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }
@@ -332,6 +405,8 @@ x hub slop-fleet-hub remove fresh >/dev/null
 echo "== hub-side revoke (stolen node)"
 key2="$(x node2 sh -c 'wg pubkey < /etc/slop-node/wg.key')"
 check "revoke node2 from the hub alone" x hub slop-fleet-hub revoke node2
+refuse "revoking the relay-forward node drops the holder" x hub test -e /etc/slop-fleet/relay-forward
+is_eq "and its forward rules" "$(fwd_count):$(jump_count)" 0:0
 refuse "node2 is gone from wg show" sh -c "${ENGINE[*]} exec hub wg show wg0 peers | grep -qxF '$key2'"
 refuse "node2 can't reach the hub with its old key" x node2 ping -c1 -W2 10.66.0.1
 refuse "node2 can't ask the hub for anything any more (F14)" x node2 /repo/scripts/pair.sh --rotate
