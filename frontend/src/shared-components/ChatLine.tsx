@@ -261,7 +261,6 @@ export function LineActions({
   menu?: LineMenuItem[];
 }) {
   const items: LineMenuItem[] = [];
-  if (onReply) items.push({ key: 'reply', label: 'reply', onPick: onReply });
   if (text) items.push({ key: 'copy', label: 'copy text', onPick: () => void navigator.clipboard?.writeText(plainEmotes(text)).catch(() => undefined) });
   items.push(...menu);
   return (

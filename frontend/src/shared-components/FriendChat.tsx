@@ -832,12 +832,6 @@ export function FriendChat() {
     []
   );
 
-  if (!open) return null;
-
-  function setDraft(text: string) {
-    if (name) setDrafts((prev) => ({ ...prev, [name]: text }));
-  }
-
   const setReply = useCallback(
     (line: DmLine | null) => {
       if (name) setReplies((prev) => ({ ...prev, [name]: line }));
@@ -858,6 +852,12 @@ export function FriendChat() {
     },
     [name]
   );
+
+  if (!open) return null;
+
+  function setDraft(text: string) {
+    if (name) setDrafts((prev) => ({ ...prev, [name]: text }));
+  }
 
   function closeSearch() {
     setSearching(false);
