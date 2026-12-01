@@ -36,7 +36,7 @@ import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker
 import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
 import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
-import { ChatLatestButton, ChatPausedBar, isEndKey, MOBILE_BOTTOM_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
+import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { useTouchChat } from '@/infra/mobile';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
@@ -59,7 +59,7 @@ import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { CHIP, CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
-import { keepFocus } from '@/infra/keyboard';
+import { keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { cn } from '@/utils/cn';
 
 const PEEK_MS = 300;
@@ -876,6 +876,8 @@ function ChatLog({
   const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unhook = useRef<(() => void) | null>(null);
   const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  const lastTop = useRef(0);
+  const snapFrame = useRef(0);
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
@@ -899,19 +901,21 @@ function ChatLog({
 
   const repin = useCallback(() => {
     if (!following.current || gliding.current) return;
-    let frame = 0;
+    cancelAnimationFrame(snapFrame.current);
     const pass = (left: number) => {
+      const el = scroller.current;
+      if (!following.current || gliding.current || (el && userScrolling(el))) return;
       toBottom();
-      if (left > 0) frame = requestAnimationFrame(() => pass(left - 1));
+      if (left > 0) snapFrame.current = requestAnimationFrame(() => pass(left - 1));
+      else if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
     };
-    frame = requestAnimationFrame(() => pass(4));
-    return () => cancelAnimationFrame(frame);
+    snapFrame.current = requestAnimationFrame(() => pass(4));
   }, [toBottom]);
 
   const settle = useCallback(() => {
     const el = scroller.current;
     if (!touch || !el || following.current || gliding.current) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight > MOBILE_BOTTOM_PX) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
     following.current = true;
     room.setFollowing(true);
     toBottom();
@@ -956,7 +960,9 @@ function ChatLog({
       el.addEventListener('wheel', grab, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
+      const unwatch = watchScrollIntent(el);
       unhook.current = () => {
+        unwatch();
         el.removeEventListener('wheel', grab);
         el.removeEventListener('touchstart', grab);
         el.removeEventListener('pointerdown', grab);
@@ -969,6 +975,12 @@ function ChatLog({
     (e: SyntheticEvent<HTMLElement>) => {
       const el = e.currentTarget;
       room.noteScroll(el.scrollTop);
+      const rose = el.scrollTop < lastTop.current - 1;
+      lastTop.current = el.scrollTop;
+      if (following.current && !gliding.current && rose && userScrolling(el) && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) {
+        following.current = false;
+        room.setFollowing(false);
+      }
       if (following.current) {
         anchorRef.current = null;
         return;
@@ -1034,6 +1046,7 @@ function ChatLog({
       resizer.current?.disconnect();
       unhook.current?.();
       stopGlide();
+      cancelAnimationFrame(snapFrame.current);
     },
     [stopGlide]
   );
@@ -1046,14 +1059,18 @@ function ChatLog({
       data={lines as ChatLine[]}
       firstItemIndex={FIRST_INDEX}
       initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
-      followOutput={(atBottom) => (atBottom ? 'auto' : false)}
-      {...(touch ? { atBottomThreshold: MOBILE_BOTTOM_PX } : {})}
+      followOutput={() => (following.current ? 'auto' : false)}
+      atBottomThreshold={FOLLOW_PX}
       atBottomStateChange={(atBottom) => {
-        if (gliding.current && !atBottom) return;
+        if (!atBottom) {
+          repin();
+          return;
+        }
         stopGlide();
-        following.current = atBottom;
-        room.setFollowing(atBottom);
+        following.current = true;
+        room.setFollowing(true);
       }}
+      totalListHeightChanged={repin}
       startReached={() => void room.loadOlder()}
       onScroll={onScroll}
       computeItemKey={(_, line) => line.id}

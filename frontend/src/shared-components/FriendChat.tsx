@@ -51,7 +51,7 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard } from '@/infra/keyboard';
+import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { COMPOSER_BOTTOM, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
@@ -68,7 +68,7 @@ import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
-import { ChatLatestButton, ChatPausedBar, isEndKey, MOBILE_BOTTOM_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
+import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { Face } from '@/shared-components/Face';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
@@ -94,7 +94,6 @@ const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
 const MIN_H = 260;
 const PEEK_MS = 100;
-const STUCK_PX = 40;
 const MAX_CHARS = 500;
 
 const SQUARE = 'relative block shrink-0 border transition-[border-color] duration-150 focus-visible:outline-none';
@@ -789,7 +788,6 @@ export function FriendChat() {
   useBottomPin(log, stuck, `${name}:${open}`);
 
   const touch = useTouchChat();
-  const nearPx = touch ? MOBILE_BOTTOM_PX : STUCK_PX;
   const logGap = useCallback(() => {
     const el = log.current;
     return el ? el.scrollHeight - el.scrollTop - el.clientHeight : null;
@@ -805,7 +803,7 @@ export function FriendChat() {
       frame = requestAnimationFrame(() => {
         const el = log.current;
         if (!el || settling.current) return;
-        if (!stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > MOBILE_BOTTOM_PX) return;
+        if (!stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > FOLLOW_PX) return;
         stuck.current = true;
         el.scrollTop = el.scrollHeight;
         setPaused(false);
@@ -927,10 +925,11 @@ export function FriendChat() {
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (settling.current) {
-      if (el.scrollHeight - el.scrollTop - el.clientHeight <= nearPx) settling.current = false;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX) settling.current = false;
       return;
     }
-    stuck.current = stuckAfterScroll(el, stuck.current, nearPx);
+    stuck.current = stuckAfterScroll(el, stuck.current, FOLLOW_PX);
+    if (stuck.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1 && !userScrolling(el)) el.scrollTop = el.scrollHeight;
     if (stuck.current) unpause();
     else setPaused(true);
     if (el.scrollTop < 48 && name && thread?.loaded && !thread.start && !prepending.current) {
