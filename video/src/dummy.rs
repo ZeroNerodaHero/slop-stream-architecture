@@ -39,7 +39,11 @@ const GIFS_PER_STREAM: usize = 3;
 const CORNERS: [(bool, bool); 4] = [(false, false), (true, true), (true, false), (false, true)];
 const HEIGHTS: [u32; 3] = [106, 80, 92];
 const BACKDROP_ROWS: u32 = 12;
-const BACKDROP_TEXT: &str = "this is 240p";
+const BASE_HEIGHT: u32 = 240;
+const BASE_PIXELS: f64 = 426.0 * 240.0;
+const BASE_KBPS: f64 = 180.0;
+const TEXT_MAX_CHARS: usize = 48;
+const GREET_EVERY: u64 = 20;
 const CLOCK: &str = r"%{pts\:gmtime\:0\:%H\\\:%M\\\:%S}";
 
 #[derive(Clone)]
@@ -54,6 +58,29 @@ struct Config {
     gifs: Vec<PathBuf>,
     chat: bool,
     chat_every: Duration,
+    text: Option<String>,
+    numbered: bool,
+    size: Size,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Size {
+    w: u32,
+    h: u32,
+}
+
+impl Size {
+    fn px(&self, v: u32) -> u32 {
+        (v as f64 * self.h as f64 / BASE_HEIGHT as f64).round().max(1.0) as u32
+    }
+
+    fn kbps(&self) -> u32 {
+        (BASE_KBPS * ((self.w * self.h) as f64 / BASE_PIXELS).powf(0.88)).round().clamp(100.0, 4000.0) as u32
+    }
+
+    fn threads(&self) -> u32 {
+        if self.h >= 720 { 2 } else { 1 }
+    }
 }
 
 enum Sprite<'a> {
@@ -185,7 +212,10 @@ pub async fn run() -> anyhow::Result<()> {
         return Err(anyhow!("ffmpeg (or nice) not found"));
     }
 
-    let prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
+    let mut prefix = std::env::var("DUMMY_PREFIX").unwrap_or_else(|_| "dummy-".into());
+    if let Some(group) = group_of(std::env::var("DUMMY_GROUP").ok().as_deref()) {
+        prefix = format!("{prefix}{group}-");
+    }
     let names = stream_names(count, &prefix, &std::env::var("DUMMY_NAMES").unwrap_or_default());
 
     let cfg = Config {
@@ -199,12 +229,19 @@ pub async fn run() -> anyhow::Result<()> {
         gifs: load_gifs(&std::env::var("DUMMY_GIFS").unwrap_or_else(|_| "/usr/share/dummy-gifs".into())),
         chat: chat_on(std::env::var("DUMMY_CHAT").ok().as_deref()),
         chat_every: chat_every(std::env::var("DUMMY_CHAT_INTERVAL_MS").ok().as_deref()),
+        text: clean_text(&std::env::var("DUMMY_TEXT").unwrap_or_default()),
+        numbered: count > 1,
+        size: resolution(std::env::var("DUMMY_RESOLUTION").ok().as_deref()),
     };
     if cfg.api_url.is_none() {
         log::error!("API_URL is empty. video needs the api's go-live grant for every publish");
         return wait_for_signal().await;
     }
     log::info!("{} dummy stream(s): {}", cfg.names.len(), cfg.names.join(", "));
+    log::info!("picture {}x{} at {}k", cfg.size.w, cfg.size.h, cfg.size.kbps());
+    if let Some(text) = &cfg.text {
+        log::info!("DUMMY_TEXT: {text:?} on the backdrop and in chat");
+    }
     match (cfg.chat, &cfg.chat_ws_url) {
         (false, _) => log::info!("DUMMY_CHAT is off: the streams run without chatter"),
         (true, None) => log::info!("CHAT_WS_URL is empty: the streams run without chatter"),
@@ -270,6 +307,45 @@ fn stream_names(count: usize, prefix: &str, raw: &str) -> Vec<String> {
     names
 }
 
+fn group_of(raw: Option<&str>) -> Option<String> {
+    let group: String = raw.unwrap_or("").trim().to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).take(12).collect();
+    (!group.is_empty()).then_some(group)
+}
+
+fn clean_text(raw: &str) -> Option<String> {
+    let kept: String = raw.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '!' | '?' | '-' | '_') { c } else { ' ' }).collect();
+    let text: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TEXT_MAX_CHARS).collect();
+    let text = text.trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+fn banner(text: &str, i: usize, numbered: bool) -> String {
+    if numbered { format!("{text} #{}", i + 1) } else { text.to_owned() }
+}
+
+fn resolution(raw: Option<&str>) -> Size {
+    let v = raw.unwrap_or("").trim().to_ascii_lowercase();
+    let named = match v.trim_end_matches('p') {
+        "" | "240" => Some((426, 240)),
+        "360" => Some((640, 360)),
+        "480" => Some((854, 480)),
+        "720" => Some((1280, 720)),
+        "1080" => Some((1920, 1080)),
+        _ => None,
+    };
+    let picked = named
+        .or_else(|| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
+        })
+        .filter(|&(w, h)| (64..=3840).contains(&w) && (64..=2160).contains(&h));
+    let (w, h) = picked.unwrap_or_else(|| {
+        log::warn!("DUMMY_RESOLUTION={v:?}: use 240p 360p 480p 720p 1080p or WxH. staying at 240p");
+        (426, 240)
+    });
+    Size { w: w & !1, h: h & !1 }
+}
+
 fn chat_on(raw: Option<&str>) -> bool {
     !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
 }
@@ -322,7 +398,7 @@ async fn publish_once(i: usize, name: &str, cfg: &Config, http: &reqwest::Client
             tokio::spawn(chatter(
                 format!("{chat}/chat/{name}"),
                 serde_json::json!({ "type": "hello", "nick": name, "session": owner.as_ref().map(|g| g.session), "token": owner.as_ref().map(|g| g.token), "bot": true }),
-                Script::new(&OWNER_LINES, &OWNER_ANSWERS, name, i + 7),
+                Script::new(&OWNER_LINES, &OWNER_ANSWERS, name, i + 7).greeting(cfg.text.as_deref().map(|t| banner(t, i, cfg.numbered))),
                 cfg.chat_every,
             )),
         ],
@@ -539,6 +615,8 @@ struct Script {
     state: u64,
     last: Option<usize>,
     asked: bool,
+    greeting: Option<String>,
+    turn: u64,
 }
 
 impl Script {
@@ -548,7 +626,12 @@ impl Script {
     }
 
     fn seeded(lines: &'static [&'static str], answers: &'static [&'static str], name: &str, state: u64) -> Script {
-        Script { lines, answers, name: name.to_owned(), state: state | 1, last: None, asked: false }
+        Script { lines, answers, name: name.to_owned(), state: state | 1, last: None, asked: false, greeting: None, turn: 0 }
+    }
+
+    fn greeting(mut self, greeting: Option<String>) -> Script {
+        self.greeting = greeting.map(|g| g.chars().take(CHAT_MAX_CHARS).collect());
+        self
     }
 
     fn roll(&mut self) -> u64 {
@@ -559,6 +642,14 @@ impl Script {
     }
 
     fn next(&mut self) -> String {
+        self.turn += 1;
+        if let Some(greeting) = self.greeting.clone() {
+            if self.turn % GREET_EVERY == 1 {
+                self.asked = false;
+                self.last = self.lines.iter().position(|l| self.said(l) == greeting);
+                return greeting;
+            }
+        }
         let roll = self.roll();
         if self.asked && !self.answers.is_empty() && roll % 2 == 0 {
             self.asked = false;
@@ -677,23 +768,37 @@ fn bounce(speed: usize, from_far: bool, span: &str) -> String {
     format!("abs(mod(t*{speed}{phase}\\,2*({span}))-({span}))")
 }
 
-fn backdrop(font: &str) -> String {
-    let row = [BACKDROP_TEXT; 5].join("      ");
+fn backdrop(font: &str, size: Size) -> String {
+    let label = format!("this is {}p", size.h);
+    let row = [label.as_str(); 5].join("      ");
     (0..BACKDROP_ROWS)
         .map(|r| {
-            let x = if r % 2 == 0 { 6 } else { -48 };
-            format!(",drawtext=fontfile={font}:text='{row}':fontcolor=0x2b313b:fontsize=12:x={x}:y={}", 4 + 20 * r)
+            let x = if r % 2 == 0 { size.px(6) as i64 } else { -(size.px(48) as i64) };
+            format!(",drawtext=fontfile={font}:text='{row}':fontcolor=0x2b313b:fontsize={}:x={x}:y={}", size.px(12), size.px(4 + 20 * r))
         })
         .collect()
 }
 
-fn spawn_ffmpeg(name: &str, i: usize, video_port: u16, audio_port: u16, cfg: &Config) -> anyhow::Result<Child> {
+fn headline(font: &str, size: Size, text: &str) -> String {
+    let chars = text.chars().count().max(1) as f64;
+    let fit = 0.9 * size.w as f64 / (0.62 * chars);
+    let font_size = fit.min(0.14 * size.h as f64).floor().max(8.0) as u32;
+    format!(
+        "drawtext=fontfile={font}:text='{text}':fontcolor=white:fontsize={font_size}:borderw={}:bordercolor=black@0.8:box=1:boxcolor=black@0.45:boxborderw={}:x=(w-text_w)/2:y=(h-text_h)/2,",
+        size.px(2),
+        size.px(6)
+    )
+}
+
+fn graphs(name: &str, i: usize, cfg: &Config, sprites: &[Sprite<'_>]) -> (String, String) {
+    let size = cfg.size;
     let base = format!(
-        "color=c=0x0f1115:s=426x240:r={FPS},trim=end_frame=1{backdrop},loop=loop=-1:size=1[out0];sine=frequency={freq}:sample_rate=48000,volume=0.15[out1]",
-        backdrop = backdrop(&cfg.font),
+        "color=c=0x0f1115:s={w}x{h}:r={FPS},trim=end_frame=1{backdrop},loop=loop=-1:size=1[out0];sine=frequency={freq}:sample_rate=48000,volume=0.15[out1]",
+        w = size.w,
+        h = size.h,
+        backdrop = backdrop(&cfg.font, size),
         freq = 220 + 55 * (i % 8)
     );
-    let sprites = sprites(cfg, i);
 
     let mut graph = String::new();
     let mut last = "[0:v]".to_owned();
@@ -702,22 +807,36 @@ fn spawn_ffmpeg(name: &str, i: usize, video_port: u16, audio_port: u16, cfg: &Co
             Sprite::Gif(_) => graph.push_str(&format!(
                 "[{}:v]scale=-2:{},format=yuva420p,loop=loop=-1:size={GIF_FRAMES},setpts=N/{FPS}/TB[s{j}];",
                 j + 1,
-                HEIGHTS[(i + j) % HEIGHTS.len()]
+                size.px(HEIGHTS[(i + j) % HEIGHTS.len()]) & !1
             )),
-            Sprite::Box(color) => graph.push_str(&format!("color=c={color}:s=98x54:r={FPS}[s{j}];")),
+            Sprite::Box(color) => graph.push_str(&format!("color=c={color}:s={}x{}:r={FPS}[s{j}];", size.px(98) & !1, size.px(54) & !1)),
         }
         let (from_right, from_bottom) = CORNERS[(i + j) % CORNERS.len()];
-        let x = bounce(50 + 15 * ((i + 2 * j) % 5), from_right, "W-w");
-        let y = bounce(35 + 12 * ((2 * i + 3 * j) % 5), from_bottom, "H-h");
+        let x = bounce(size.px((50 + 15 * ((i + 2 * j) % 5)) as u32) as usize, from_right, "W-w");
+        let y = bounce(size.px((35 + 12 * ((2 * i + 3 * j) % 5)) as u32) as usize, from_bottom, "H-h");
         graph.push_str(&format!("{last}[s{j}]overlay=x='{x}':y='{y}'[v{j}];"));
         last = format!("[v{j}]");
     }
     graph.push_str(&format!(
-        "{last}drawtext=fontfile={font}:text='{name}':fontcolor=white:fontsize=25:x=14:y=12:box=1:boxcolor=black@0.55:boxborderw=7,\
-         drawtext=fontfile={font}:text='{CLOCK}':fontcolor=0x9aa3b2:fontsize=20:x=14:y=h-32:box=1:boxcolor=black@0.55:boxborderw=5[vout]",
-        font = cfg.font
+        "{last}{headline}drawtext=fontfile={font}:text='{name}':fontcolor=white:fontsize={name_size}:x={left}:y={top}:box=1:boxcolor=black@0.55:boxborderw={name_border},\
+         drawtext=fontfile={font}:text='{CLOCK}':fontcolor=0x9aa3b2:fontsize={clock_size}:x={left}:y=h-{bottom}:box=1:boxcolor=black@0.55:boxborderw={clock_border}[vout]",
+        font = cfg.font,
+        headline = cfg.text.as_deref().map(|t| headline(&cfg.font, size, &banner(t, i, cfg.numbered))).unwrap_or_default(),
+        name_size = size.px(25),
+        left = size.px(14),
+        top = size.px(12),
+        name_border = size.px(7),
+        clock_size = size.px(20),
+        bottom = size.px(32),
+        clock_border = size.px(5)
     ));
+    (base, graph)
+}
 
+fn spawn_ffmpeg(name: &str, i: usize, video_port: u16, audio_port: u16, cfg: &Config) -> anyhow::Result<Child> {
+    let size = cfg.size;
+    let sprites = sprites(cfg, i);
+    let (base, graph) = graphs(name, i, cfg, &sprites);
     let mut cmd = Command::new("nice");
     cmd.args(["-n", "19", "ffmpeg"]).args(["-hide_banner", "-loglevel", "warning", "-nostdin"]).args(["-re", "-f", "lavfi", "-i", &base]);
     for sprite in &sprites {
@@ -725,9 +844,10 @@ fn spawn_ffmpeg(name: &str, i: usize, video_port: u16, audio_port: u16, cfg: &Co
             cmd.arg("-i").arg(path);
         }
     }
-    cmd.args(["-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1"])
+    let threads = size.threads().to_string();
+    cmd.args(["-filter_threads", &threads, "-filter_complex_threads", &threads, "-threads", &threads])
         .args(["-filter_complex", &graph])
-        .args(["-map", "[vout]", "-c:v", "libvpx", "-b:v", "180k", "-deadline", "realtime", "-cpu-used", "16"])
+        .args(["-map", "[vout]", "-c:v", "libvpx", "-b:v", &format!("{}k", size.kbps()), "-deadline", "realtime", "-cpu-used", "16"])
         .args(["-g", &FPS.to_string(), "-keyint_min", &FPS.to_string(), "-pix_fmt", "yuv420p"])
         .args(["-f", "rtp", "-rtpflags", "skip_rtcp", &format!("rtp://127.0.0.1:{video_port}?pkt_size=1200")])
         .args(["-map", "0:1", "-c:a", "libopus", "-compression_level", "0", "-b:a", "48k", "-ar", "48000", "-ac", "2"])
@@ -796,6 +916,89 @@ mod tests {
         assert_eq!(chat_every(Some("10")), Duration::from_millis(250));
         assert_eq!(chat_every(Some("0")), Duration::from_millis(250));
         assert_eq!(chat_every(Some("999999")), Duration::from_millis(60_000));
+    }
+
+    #[test]
+    fn the_resolution_is_named_or_wxh_and_falls_back_to_240p() {
+        assert_eq!(resolution(None), Size { w: 426, h: 240 });
+        assert_eq!(resolution(Some("")), Size { w: 426, h: 240 });
+        assert_eq!(resolution(Some("240p")), Size { w: 426, h: 240 });
+        assert_eq!(resolution(Some(" 1080P ")), Size { w: 1920, h: 1080 });
+        assert_eq!(resolution(Some("720")), Size { w: 1280, h: 720 });
+        assert_eq!(resolution(Some("480p")), Size { w: 854, h: 480 });
+        assert_eq!(resolution(Some("360p")), Size { w: 640, h: 360 });
+        assert_eq!(resolution(Some("801x601")), Size { w: 800, h: 600 });
+        assert_eq!(resolution(Some("4k")), Size { w: 426, h: 240 });
+        assert_eq!(resolution(Some("10x10")), Size { w: 426, h: 240 });
+    }
+
+    #[test]
+    fn the_bitrate_grows_with_the_picture() {
+        assert_eq!(resolution(Some("240p")).kbps(), 180);
+        let steps: Vec<u32> = ["240p", "360p", "480p", "720p", "1080p"].iter().map(|r| resolution(Some(r)).kbps()).collect();
+        assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+        assert!((2000..=3000).contains(&steps[4]), "{steps:?}");
+        assert_eq!(resolution(Some("240p")).px(25), 25);
+        assert_eq!(resolution(Some("1080p")).px(25), 113);
+    }
+
+    #[test]
+    fn the_text_is_cleaned_for_ffmpeg_and_numbered_when_there_are_many() {
+        assert_eq!(clean_text(""), None);
+        assert_eq!(clean_text("  :'\\%  "), None);
+        assert_eq!(clean_text("hello this is gcp").as_deref(), Some("hello this is gcp"));
+        assert_eq!(clean_text("it's 100%: a,b;c\nd").as_deref(), Some("it s 100 a b c d"));
+        assert_eq!(clean_text(&"x".repeat(80)).map(|t| t.len()), Some(TEXT_MAX_CHARS));
+        assert_eq!(banner("hello this is thinkpad", 2, true), "hello this is thinkpad #3");
+        assert_eq!(banner("hello this is gcp", 0, false), "hello this is gcp");
+        assert_eq!(group_of(Some(" ThinkPad-T490 ")).as_deref(), Some("thinkpadt490"));
+        assert_eq!(group_of(Some("--")), None);
+        assert_eq!(group_of(None), None);
+    }
+
+    #[test]
+    fn the_owner_says_the_text_first_and_now_and_then() {
+        let mut script = Script::seeded(&OWNER_LINES, &OWNER_ANSWERS, "dummy-mango", 3).greeting(Some("hello this is gcp".into()));
+        let said: Vec<String> = (0..45).map(|_| script.next()).collect();
+        assert_eq!(said[0], "hello this is gcp");
+        assert_eq!(said[20], "hello this is gcp");
+        assert_eq!(said[40], "hello this is gcp");
+        assert_eq!(said.iter().filter(|l| *l == "hello this is gcp").count(), 3);
+        assert!(said.windows(2).all(|w| w[0] != w[1]));
+        let mut plain = Script::seeded(&OWNER_LINES, &OWNER_ANSWERS, "dummy-mango", 3).greeting(None);
+        assert!((0..45).all(|_| plain.next() != "hello this is gcp"));
+    }
+
+    fn config(text: Option<&str>, size: &str, count: usize) -> Config {
+        Config {
+            names: stream_names(count, "dummy-", ""),
+            prefix: "dummy-".into(),
+            password: None,
+            video_ws_url: String::new(),
+            api_url: None,
+            chat_ws_url: None,
+            font: std::env::var("DUMMY_FONT").unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf".into()),
+            gifs: std::env::var("DUMMY_GIFS").map(|d| load_gifs(&d)).unwrap_or_default(),
+            chat: false,
+            chat_every: CHAT_EVERY,
+            text: text.and_then(clean_text),
+            numbered: count > 1,
+            size: resolution(Some(size)),
+        }
+    }
+
+    #[test]
+    fn the_picture_carries_the_text_at_the_picked_size() {
+        let cfg = config(Some("hello this is thinkpad"), "1080p", 5);
+        let (base, graph) = graphs("dummy-tango", 2, &cfg, &sprites(&cfg, 2));
+        assert!(base.starts_with("color=c=0x0f1115:s=1920x1080:"), "{base}");
+        assert!(base.contains("this is 1080p"), "{base}");
+        assert!(graph.contains("text='hello this is thinkpad #3'"), "{graph}");
+        assert!(graph.contains("text='dummy-tango'"), "{graph}");
+        let plain = config(None, "", 1);
+        let (base, graph) = graphs("dummy-mango", 0, &plain, &sprites(&plain, 0));
+        assert!(base.starts_with("color=c=0x0f1115:s=426x240:"), "{base}");
+        assert!(base.contains("this is 240p") && !graph.contains("bordercolor"), "{graph}");
     }
 
     #[test]

@@ -210,6 +210,8 @@ enum Out {
     },
     #[serde(rename = "dm_react")]
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
+    #[serde(rename = "dm_delete")]
+    DmDelete { id: i64, from: String, to: String },
     #[serde(rename = "dm_embed")]
     DmEmbed { id: i64, from: String, to: String, embed: Option<crate::unfurl::Embed> },
     #[serde(rename = "dm_read")]
@@ -818,6 +820,10 @@ impl Gateway {
                 let on = entry.get::<String>("on").as_deref() == Some("1");
                 self.tell(&[&from, &name], Out::DmReact { id, from: from.clone(), to: name.clone(), emoji, on }).await;
             }
+            "dm_delete" => {
+                let (Some(from), Some(id)): (Option<String>, Option<i64>) = (entry.get("from"), entry.get("id")) else { return };
+                self.tell(&[&from, &name], Out::DmDelete { id, from: from.clone(), to: name.clone() }).await;
+            }
             "dm_embed" => {
                 let (Some(from), Some(id)): (Option<String>, Option<i64>) = (entry.get("from"), entry.get("id")) else { return };
                 let embed = crate::unfurl::parse_stored(entry.get::<String>("embed").as_deref());
@@ -1313,6 +1319,13 @@ mod tests {
         assert_eq!(regate_around("deleted"), (false, true));
         assert_eq!(regate_around("voice"), (false, false));
         assert_eq!(regate_around("held"), (false, false));
+    }
+
+    #[test]
+    fn a_dm_delete_frame_names_the_line_and_both_sides() {
+        let text = serde_json::to_string(&Out::DmDelete { id: 12, from: "alice".into(), to: "billy".into() }).unwrap();
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "dm_delete", "id": 12, "from": "alice", "to": "billy" }));
     }
 
     #[test]

@@ -449,6 +449,9 @@ async fn stats_targets(State(app): State<App>, headers: HeaderMap) -> Response {
                 "url": format!("http://{}:4300", n.ip),
                 "token": fleet::node_file(&app.cfg.dir, &n.name, "ops_token"),
                 "state": f.state(&n.name),
+                "ip": n.ip,
+                "priority": n.priority,
+                "trusted": n.trusted,
             })
         })
         .collect();

@@ -26,6 +26,7 @@ import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-la
 import {
   clearDmResults,
   type Dm,
+  deleteDm,
   dmActiveAtom,
   dmAttach,
   dmJumpAtom,
@@ -564,7 +565,16 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmV
           <LinkEmbed embed={line.embed} text={line.text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
         </>
       }
-      actions={<LineActions onReact={(emoji) => void reactDm(peer, line, emoji)} reactions={line.reactions} me={me} onReply={() => onReply(line)} text={line.text} />}
+      actions={
+        <LineActions
+          onReact={(emoji) => void reactDm(peer, line, emoji)}
+          reactions={line.reactions}
+          me={me}
+          onReply={() => onReply(line)}
+          text={line.text}
+          onDelete={mine ? () => void deleteDm(peer, line) : undefined}
+        />
+      }
       reactions={<ReactionChips reactions={line.reactions ?? []} me={me} onReact={(emoji) => void reactDm(peer, line, emoji)} />}
       quote={
         line.reply && (

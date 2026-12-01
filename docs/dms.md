@@ -107,12 +107,19 @@ a reaction may be a group's custom emote by its id, for a member of its group (`
 
 a line may carry a group's custom emotes, `<:name:id>` in its words, as a room's line does (`chat.md` "emotes"). `POST /api/dm/:name` settles them after the rate (`emotes::settle`): each one the writer is not in the group of goes back to plain `:name:`, and `too long` counts each as its `:name:`. the window's box has the same `:` list (`#friend-chat-emotes`), and the lines draw them the same way.
 
+## deleting a line
+
+`POST /api/dm/:name/delete` with `{ id }` takes back a line the login wrote to `name`: 204, and the row is gone for both, the room chat's way (a hard delete, `chat::remove_line`'s). its reactions go with it (`ON DELETE CASCADE`); a line that answered it reads back as `{ id, gone: true }`, which the window draws as the deleted quote; search, the list's last line and the unread count are counted from the rows, so they follow. its pictures, a video's poster with its video, and a voice message are taken down from storage (`chat_images::remove`, `chat_audio::remove`) unless another line still holds them. an unread inbox row from the writer goes when no unread line from them is left (`notify::dm_unsaid`). 403 `only who sent it deletes it` for a line the other wrote, 404 `no such line` for one not in the pair, 429 past 60 a minute (`rl:dmdelete:name:`). it goes out as a `dm_delete` fact to both. the window drops the line at once and puts it back with a notice when the api says no.
+
+the `...` menu on a line of one's own, in a thread and in a room's chat, has `delete` under `copy text`, in the danger colour; the first press turns it to `sure?` and the second deletes. in a stream's chat the speaker may delete their own line without being a janny (`janny::delete_line`, `said_by`).
+
 ## the facts, the frames
 
 | fact on `events` | the gateway | the frame |
 |---|---|---|
 | `type dm name <to> from <from> id text at [images] [reply]` | to every socket that *is* `to` and every socket that *is* `from` (`Gateway::tell`, the own-name index, not the watchers'). `images` is the ids joined by commas, left out of the fact and the frame when the line has none; `reply` the quote of the line it answers (json in the fact, an object in the frame), left out for none | `{"type":"dm","id":12,"from":"alice","to":"billy","text":"hi","at":1729…,"images":["6b1e…"]}` |
 | `type dm_react name <to> from <from> id emoji on` | to every socket that *is* `to` and every socket that *is* `from`, as the line went. `on` is 1 or 0 | `{"type":"dm_react","id":12,"from":"alice","to":"billy","emoji":"🔥","on":true}` |
+| `type dm_delete name <to> from <from> id` | to every socket that *is* `to` and every socket that *is* `from`, as the line went | `{"type":"dm_delete","id":12,"from":"alice","to":"billy"}` |
 | `type dm_read name <reader> peer <peer> id` | to every socket that is `reader` | `{"type":"dm_read","name":"billy","peer":"alice","id":12}` |
 
 the writer's own devices get the `dm` frame too: the page that sent it already has the line from the 201 and drops the frame by id; its other tabs learn it from the frame alone. a socket that is nobody (a guest) is never one of the two names and hears nothing. the inbox row a line makes (`notifications.md`, `notify::messaged`) carries the words as before; a line of pictures alone is a row with none, and the list says `a picture` for it.

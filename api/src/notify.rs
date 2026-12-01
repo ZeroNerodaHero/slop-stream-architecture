@@ -265,6 +265,21 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str) -> Resul
     Ok(())
 }
 
+pub(crate) async fn dm_unsaid(db: &PgPool, to: Uuid, from: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM notifications n WHERE n.user_id = $1 AND n.kind = 'dm' AND n.actor_id = $2 AND n.read_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM dms u WHERE u.from_id = $2 AND u.to_id = $1
+               AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = $2), 0)
+           )",
+    )
+    .bind(to)
+    .bind(from)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn dm_read(db: &PgPool, reader: Uuid, peer: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE notifications SET read_at = now() WHERE user_id = $1 AND kind = 'dm' AND actor_id = $2 AND read_at IS NULL")
         .bind(reader)
