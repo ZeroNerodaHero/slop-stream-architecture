@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { LINGER_MS } from '../src/infra/rt/core.ts';
-import { retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers, rtWanted } from '../src/infra/rt/wire.ts';
+import { HOLD_MS, retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers, rtWanted } from '../src/infra/rt/wire.ts';
 import { rig } from './rt-harness.ts';
 
 test('the first tab opens one socket and says hello with its nick', () => {
@@ -188,6 +188,91 @@ test('a 1001 restart comes back after a random 0-1.5s, not a backoff', () => {
   assert.equal(sockets.length, 2);
 });
 
+test('a 1001 close that comes back inside 3s never shows closed, keeps what it knew and says resumed', () => {
+  const { clock, core, sockets, tab, up } = rig();
+  const a = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['chat:a', 'presence:p'] });
+  s.hear({ type: 'presence', name: 'p', presence: 'online' });
+  s.hear({ type: 'count', topic: 'chat:a', count: 4 });
+  const phases = a.phases().length;
+  clock.rolls = [1];
+  s.serverClose(1001);
+  assert.equal(core.holding(), true);
+  const b = tab();
+  assert.deepEqual(b.phases(), ['open'], 'a tab that comes in during the hold is told open');
+  clock.advance(1500);
+  assert.equal(sockets.length, 2);
+  assert.equal(a.phases().length, phases, 'no phase at all while it redials');
+  up();
+  assert.equal(core.holding(), false);
+  assert.equal(a.phases().length, phases, 'still open, never closed');
+  assert.ok(!a.phases().slice(phases).includes('closed'));
+  assert.equal(a.got.filter((m) => m.kind === 'resumed').length, 1);
+  clock.advance(HOLD_MS * 2);
+  assert.equal(a.phases().length, phases, 'the hold timer is gone');
+});
+
+test('sends in the gap queue and go out on ready, in order, once each', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['chat:a'] });
+  s.serverClose(1001);
+  a.send({ kind: 'ask', rid: '1', ask: { type: 'say', topic: 'chat:a', text: 'one' } });
+  a.send({ kind: 'ask', rid: '2', ask: { type: 'say', topic: 'chat:a', text: 'two' } });
+  assert.deepEqual(a.answers(), [], 'not nacked');
+  clock.advance(1500);
+  const again = up();
+  const says = again.sent.filter((f) => f.type === 'say');
+  assert.deepEqual(
+    says.map((f) => f.text),
+    ['one', 'two']
+  );
+  const subAt = again.sent.findIndex((f) => f.type === 'sub');
+  assert.ok(subAt >= 0 && subAt < again.sent.indexOf(says[0]!), 'the set goes before the lines');
+  again.hear({ type: 'ack', rid: says[0]!.rid, id: '8-0' });
+  again.hear({ type: 'ack', rid: says[1]!.rid, id: '9-0' });
+  assert.deepEqual(a.answers(), [
+    { type: 'ack', rid: '1', id: '8-0' },
+    { type: 'ack', rid: '2', id: '9-0' }
+  ]);
+  again.serverClose(1001);
+  clock.advance(1500);
+  const third = up();
+  assert.equal(third.sent.filter((f) => f.type === 'say').length, 0, 'nothing is sent twice');
+});
+
+test('a hold that is not fixed in 3s shows what it shows today and nacks the queue', () => {
+  const { clock, core, tab, up, sockets } = rig();
+  const a = tab();
+  const s = up();
+  a.send({ kind: 'set', topics: ['chat:a'] });
+  s.serverClose(1001);
+  a.send({ kind: 'ask', rid: '1', ask: { type: 'say', topic: 'chat:a', text: 'one' } });
+  clock.advance(HOLD_MS - 1);
+  assert.equal(a.phases().slice(-1)[0], 'open');
+  for (const sock of sockets.slice(1)) sock.serverClose(1006);
+  clock.advance(1);
+  assert.equal(core.holding(), false);
+  assert.notEqual(a.phases().slice(-1)[0], 'open');
+  assert.deepEqual(a.answers(), [{ type: 'nack', rid: '1', error: 'chat is down' }]);
+  clock.advance(RETRY_MAX_MS);
+  const back = up();
+  assert.deepEqual(a.phases().slice(-1), ['open']);
+  assert.equal(a.got.filter((m) => m.kind === 'resumed').length, 0, 'a plain reopen, not a resume');
+  assert.equal(back.sent.filter((f) => f.type === 'say').length, 0);
+});
+
+test('a socket that never opened does not hold', () => {
+  const { clock, sockets, tab } = rig();
+  const a = tab();
+  sockets[0]!.serverClose(1006);
+  assert.deepEqual(a.phases().slice(-1), ['closed']);
+  clock.advance(250);
+  assert.equal(sockets.length, 2);
+});
+
 test('a socket that hears nothing for 45s is cut by the watchdog and redialled', () => {
   const { clock, sockets, tab, up } = rig();
   const a = tab();
@@ -200,9 +285,11 @@ test('a socket that hears nothing for 45s is cut by the watchdog and redialled',
   assert.equal(sockets.length, 1, 'beats keep it');
   clock.advance(WATCHDOG_MS);
   assert.notEqual(s.closedBy, null);
-  assert.deepEqual(a.phases().slice(-1), ['closed']);
+  assert.deepEqual(a.phases().slice(-1), ['open'], 'held for 3s');
   clock.advance(250);
   assert.equal(sockets.length, 2);
+  clock.advance(HOLD_MS);
+  assert.notEqual(a.phases().slice(-1)[0], 'open', 'not back in 3s: shown as it is');
 });
 
 test('a fill after the history lands names only its topic, from the id the tab holds', () => {
@@ -267,7 +354,13 @@ test('say is answered on the tab that asked, under its own rid; a close nacks wh
   assert.deepEqual(a.answers(), [{ type: 'nack', rid: '1', error: 'chat is down' }]);
   clock.advance(250);
   a.send({ kind: 'ask', rid: '2', ask: { type: 'react', topic: 'chat:a', id: '7-0', emoji: 'x', on: true } });
-  assert.deepEqual(a.answers()[1], { type: 'nack', rid: '2', error: 'chat is down' }, 'not ready yet');
+  assert.equal(a.answers().length, 1, 'held: it waits for ready');
+  const again = up();
+  assert.equal(again.sent.filter((f) => f.type === 'react').length, 1, 'and goes out once on ready');
+  again.serverClose(1006);
+  clock.advance(HOLD_MS + 1);
+  a.send({ kind: 'ask', rid: '3', ask: { type: 'react', topic: 'chat:a', id: '7-0', emoji: 'x', on: true } });
+  assert.deepEqual(a.answers().slice(-1), [{ type: 'nack', rid: '3', error: 'chat is down' }], 'past the hold, not ready is down');
 });
 
 test('an unanswered ask is nacked after 10s', () => {

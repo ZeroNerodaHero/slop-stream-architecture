@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { connectRelay, type RelayReply, waitForIceGathering } from '@/infra/relay';
+import { jittered } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 
 export const previewStreamsAtom = atom<Readonly<Record<string, MediaStream>>>({});
@@ -93,10 +94,13 @@ function again(name: string, session: Session, ended: Ended) {
   }
   retries.set(
     name,
-    window.setTimeout(() => {
-      retries.delete(name);
-      if (wanted.has(name) && !sessions.has(name)) void start(name);
-    }, wait)
+    window.setTimeout(
+      () => {
+        retries.delete(name);
+        if (wanted.has(name) && !sessions.has(name)) void start(name);
+      },
+      jittered(wait, Math.random)
+    )
   );
 }
 

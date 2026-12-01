@@ -1,4 +1,5 @@
 import type { GroupBadge } from '@/infra/api';
+import { jittered, restartDelay } from './rt/wire.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
@@ -148,6 +149,15 @@ export type FromWorker =
 
 export const TAB_PING_MS = 15_000;
 export const TAB_DEAD_MS = 60_000;
+export const LINK_RETRY_MS = 3000;
+export const LINK_BACKOFF_MAX_MS = 60_000;
+
+export function linkRetryDelay(code: number, wasOpen: boolean, failures: number, random: () => number): number {
+  if (code === 1001) return restartDelay(random);
+  if (wasOpen) return jittered(LINK_RETRY_MS, random);
+  const base = Math.min(LINK_BACKOFF_MAX_MS, LINK_RETRY_MS * 2 ** Math.max(0, failures - 1));
+  return Math.round(base * (0.75 + random() * 0.5));
+}
 
 export interface FrameEntry {
   at: number;

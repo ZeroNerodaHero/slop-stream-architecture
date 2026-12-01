@@ -5,6 +5,7 @@ import {
   type FrameEntry,
   type FromWorker,
   type LinkPhase,
+  linkRetryDelay,
   makeEntry,
   parseServerFrame,
   type Presence,
@@ -17,8 +18,6 @@ import {
 
 const scope = self as unknown as SharedWorkerGlobalScope;
 const SOURCE = '/events';
-const RECONNECT_MS = 3000;
-const BACKOFF_MAX_MS = 60_000;
 
 interface Tab {
   port: MessagePort;
@@ -127,24 +126,21 @@ function connect() {
     } else if (frame.type === 'error' && /nick|account|fake/.test(frame.error)) refusedNick = nick;
     broadcast({ kind: 'frame', frame });
   };
-  socket.onclose = () => {
+  socket.onclose = (e) => {
     if (ws !== socket) return;
     ws = null;
     setPhase('closed');
-    scheduleReconnect();
+    scheduleReconnect(e.code);
   };
   socket.onerror = () => {
   };
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(code: number) {
   if (reconnectTimer || tabs.size === 0) return;
-  let wait = RECONNECT_MS;
-  if (!wasOpen) {
-    failures++;
-    const base = Math.min(BACKOFF_MAX_MS, RECONNECT_MS * 2 ** (failures - 1));
-    wait = Math.round(base * (0.75 + Math.random() * 0.5));
-  }
+  if (code === 1001) failures = 0;
+  else if (!wasOpen) failures++;
+  const wait = linkRetryDelay(code, wasOpen, failures, Math.random);
   wasOpen = false;
   reconnectTimer = setTimeout(connect, wait);
 }

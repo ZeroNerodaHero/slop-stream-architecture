@@ -12,10 +12,10 @@ import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { relayUrl } from '@/infra/relay';
-import { acquireTopic, listenTopic, onRtFrame, onRtPhase, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
+import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify, rtOn } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
-import { channelOf, chatTopicOf, type RtFrame, type Subbed } from '@/infra/rt/wire';
+import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
@@ -346,6 +346,8 @@ export class ChatRoom {
   private ws: WebSocket | null = null;
   private rt: RtHold | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private hold: ReturnType<typeof setTimeout> | null = null;
+  private queued: { key: string; say: Record<string, unknown> }[] = [];
   private leaving: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private bucket: { tokens: number; at: number };
@@ -511,6 +513,9 @@ export class ChatRoom {
   private hangUp() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.hold) clearTimeout(this.hold);
+    this.hold = null;
+    this.queued = [];
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.close();
@@ -754,7 +759,7 @@ export class ChatRoom {
     const clip = this.attach.video();
     const video = clip?.video ?? null;
     const audio = this.attach.voice()?.audio;
-    const live = this.rt ? store.get(this.phaseAtom) === 'open' : ws !== null && ws.readyState === WebSocket.OPEN;
+    const live = this.rt ? store.get(this.phaseAtom) === 'open' : this.hold !== null || (ws !== null && ws.readyState === WebSocket.OPEN);
     if (!live || (!text && images.length === 0 && !video && !audio)) return;
     if (chars(text) > MAX_CHAT_CHARS) {
       this.showNotice('too long');
@@ -792,10 +797,12 @@ export class ChatRoom {
         if (lost) this.restore(lost, answer.error);
         this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, false);
       });
-    } else if (ws) {
+    } else {
       if (this.server) say.channel = this.channel;
-      record(`/chat/${this.key}`, 'out', say);
-      ws.send(JSON.stringify(say));
+      if (this.hold === null && ws) {
+        record(`/chat/${this.key}`, 'out', say);
+        ws.send(JSON.stringify(say));
+      } else this.queued.push({ key, say });
     }
     const asStreamer = store.get(this.asStreamerAtom);
     const line: ChatLine = {
@@ -863,7 +870,7 @@ export class ChatRoom {
     }
 
     this.loadHistory();
-    store.set(this.phaseAtom, 'connecting');
+    if (this.hold === null) store.set(this.phaseAtom, 'connecting');
     const ws = (this.server ? null : takeWarmChat(this.key)) ?? trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
     this.ws = ws;
     this.me = known;
@@ -887,6 +894,12 @@ export class ChatRoom {
       record(source, 'out', hello);
       ws.send(JSON.stringify(hello));
       this.greeted = true;
+      if (this.hold) clearTimeout(this.hold);
+      this.hold = null;
+      for (const { say } of this.queued.splice(0)) {
+        record(source, 'out', say);
+        ws.send(JSON.stringify(say));
+      }
       store.set(this.phaseAtom, 'open');
       store.set(this.asStreamerAtom, owner !== null || this.me === this.key);
       if (this.server) this.sendSince();
@@ -908,15 +921,30 @@ export class ChatRoom {
       this.retries = 0;
       this.onWire(msg, this.server && typeof msg.channel === 'string' ? msg.channel : null);
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (this.ws !== ws) return;
-      store.set(this.phaseAtom, 'closed');
+      if (store.get(this.phaseAtom) === 'open' && this.hold === null) this.hold = setTimeout(() => this.endHold(), HOLD_MS);
+      if (this.hold === null) store.set(this.phaseAtom, 'closed');
       this.ws = null;
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        if (this.joins.size > 0) this.connect();
-      }, retryAfter(this.retries++));
+      if (e.code === 1001) this.retries = 0;
+      this.timer = setTimeout(
+        () => {
+          this.timer = null;
+          if (this.joins.size > 0) this.connect();
+        },
+        e.code === 1001 ? restartDelay(Math.random) : retryAfter(this.retries++)
+      );
     };
+  }
+
+  private endHold() {
+    this.hold = null;
+    if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, this.ws ? 'connecting' : 'closed');
+    for (const { key } of this.queued.splice(0)) {
+      const at = this.inFlight.findIndex((sent) => sent.key === key);
+      const [lost] = at >= 0 ? this.inFlight.splice(at, 1) : [];
+      if (lost) this.restore(lost, null);
+    }
   }
 
   private onAck(key: string, id: string) {
@@ -1008,6 +1036,11 @@ export class ChatRoom {
         if (this.rt !== rt || phase === 'open') return;
         rt.synced = false;
         if (store.get(this.phaseAtom) === 'open') store.set(this.phaseAtom, 'closed');
+      }),
+      onRtResume(() => {
+        if (this.rt !== rt || store.get(this.phaseAtom) !== 'open') return;
+        if (this.server) void this.refreshReactions();
+        else void this.refreshLatest();
       })
     );
     if (rtHolds(topic)) this.rtOpened(rt);

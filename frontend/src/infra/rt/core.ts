@@ -5,6 +5,7 @@ import {
   compareIds,
   covers,
   type HelloOut,
+  HOLD_MS,
   isChatTopic,
   isLineId,
   MISMATCH_RESEND_MS,
@@ -75,6 +76,7 @@ export type FromCore =
   | { kind: 'frame'; frame: RtFrame }
   | { kind: 'answer'; rid: string; answer: Answer }
   | { kind: 'stale'; build: string }
+  | { kind: 'resumed' }
   | { kind: 'tap'; dir: 'in' | 'out'; frame: unknown };
 
 export interface Port {
@@ -104,6 +106,12 @@ interface Pending {
   timer: unknown;
 }
 
+interface Queued {
+  tab: Tab;
+  rid: string;
+  ask: Ask;
+}
+
 export class RtCore {
   readonly build: string;
   private readonly url: string;
@@ -115,6 +123,9 @@ export class RtCore {
   private ws: SocketLike | null = null;
   private ready = false;
   private phase: RtPhase = 'off';
+  private shown: RtPhase = 'off';
+  private hold: unknown = null;
+  private queued: Queued[] = [];
   private failures = 0;
   private retry: unknown = null;
   private watchdog: unknown = null;
@@ -165,7 +176,7 @@ export class RtCore {
         this.nick = msg.nick;
         this.guest = msg.guest ?? null;
         if (changed) this.identify();
-        port.post({ kind: 'phase', phase: this.phase });
+        port.post({ kind: 'phase', phase: this.shown });
         if (this.subbed && this.ready) port.post({ kind: 'frame', frame: this.subbed as unknown as RtFrame });
         if (this.me) port.post({ kind: 'frame', frame: this.me });
         if (this.linger !== null) {
@@ -234,18 +245,50 @@ export class RtCore {
     return this.latest.get(topic);
   }
 
+  holding(): boolean {
+    return this.hold !== null;
+  }
+
   stop() {
     this.clock.clearInterval(this.resync);
     this.clock.clearInterval(this.sweep);
     for (const tab of this.tabs.values()) this.drop(tab);
+    this.endHold();
     this.hangUp();
     this.setPhase('off');
   }
 
   private setPhase(next: RtPhase) {
-    if (this.phase === next) return;
     this.phase = next;
-    for (const tab of this.tabs.values()) tab.port.post({ kind: 'phase', phase: next });
+    this.show();
+  }
+
+  private show() {
+    if (this.hold !== null || this.shown === this.phase) return;
+    this.shown = this.phase;
+    for (const tab of this.tabs.values()) tab.port.post({ kind: 'phase', phase: this.shown });
+  }
+
+  private startHold() {
+    if (this.hold !== null || this.shown !== 'open' || this.tabs.size === 0) return;
+    this.hold = this.clock.setTimeout(() => {
+      this.hold = null;
+      this.endHold();
+    }, HOLD_MS);
+  }
+
+  private endHold() {
+    if (this.hold !== null) this.clock.clearTimeout(this.hold);
+    this.hold = null;
+    if (!this.ready) this.forget();
+    for (const q of this.queued.splice(0)) q.tab.port.post({ kind: 'answer', rid: q.rid, answer: { type: 'nack', rid: q.rid, error: 'chat is down' } });
+    this.show();
+  }
+
+  private forget() {
+    this.subbed = null;
+    this.presences.clear();
+    this.counts.clear();
   }
 
   private computeUnion(): { topics: string[]; peek: string[] } {
@@ -279,6 +322,7 @@ export class RtCore {
   private drop(tab: Tab) {
     if (!this.tabs.delete(tab.port)) return;
     this.retap();
+    this.queued = this.queued.filter((q) => q.tab !== tab);
     for (const [rid, p] of this.pending) {
       if (p.tab !== tab) continue;
       this.clock.clearTimeout(p.timer);
@@ -294,6 +338,7 @@ export class RtCore {
       this.linger = this.clock.setTimeout(() => {
         this.linger = null;
         if (this.tabs.size > 0) return;
+        this.endHold();
         this.hangUp();
         this.setPhase('off');
       }, LINGER_MS);
@@ -356,9 +401,7 @@ export class RtCore {
     const socket = this.ws;
     this.ws = null;
     this.ready = false;
-    this.subbed = null;
-    this.presences.clear();
-    this.counts.clear();
+    if (this.hold === null) this.forget();
     if (this.watchdog !== null) this.clock.clearTimeout(this.watchdog);
     this.watchdog = null;
     if (this.mismatch !== null) this.clock.clearTimeout(this.mismatch);
@@ -374,6 +417,7 @@ export class RtCore {
   }
 
   private closed(code: number) {
+    this.startHold();
     this.hangUp();
     this.failAll('chat is down');
     this.setPhase(this.tabs.size > 0 ? 'closed' : 'off');
@@ -399,7 +443,13 @@ export class RtCore {
 
   private onFrame(frame: RtFrame) {
     switch (frame.type) {
-      case 'ready':
+      case 'ready': {
+        const resumed = this.hold !== null;
+        if (resumed) {
+          this.clock.clearTimeout(this.hold);
+          this.forget();
+        }
+        this.hold = null;
         this.ready = true;
         this.failures = 0;
         this.setPhase('open');
@@ -408,7 +458,10 @@ export class RtCore {
           this.toAll(frame);
         }
         this.sendSub(true);
+        for (const q of this.queued.splice(0)) this.ask(q.tab, q.rid, q.ask);
+        if (resumed) for (const tab of this.tabs.values()) tab.port.post({ kind: 'resumed' });
         return;
+      }
       case 'subbed':
         this.onSubbed(frame as unknown as Subbed);
         this.toAll(frame);
@@ -518,6 +571,10 @@ export class RtCore {
   private ask(tab: Tab, rid: string, ask: Ask) {
     const socket = this.ws;
     const topic = normalTopic(ask.topic);
+    if (this.hold !== null && !this.ready && isChatTopic(topic)) {
+      this.queued.push({ tab, rid, ask });
+      return;
+    }
     if (!socket || !this.ready || socket.readyState !== OPEN || !isChatTopic(topic)) {
       tab.port.post({ kind: 'answer', rid, answer: { type: 'nack', rid, error: 'chat is down' } });
       return;
