@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
 
 use crate::fleet_sign::{self, Nonces, Signed};
@@ -26,6 +27,7 @@ pub(crate) const DOWN_AFTER: u32 = 3;
 pub(crate) const UP_AFTER: u32 = 2;
 const MAX_BODY: usize = 16 * 1024;
 const PIN_TTL_SECS: u64 = 30;
+pub(crate) const REREGISTER_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Svc {
@@ -152,6 +154,7 @@ pub(crate) struct NodeInfo {
     pub(crate) checks: BTreeMap<String, Check>,
     pub(crate) off: bool,
     pub(crate) agent: Check,
+    #[serde(skip)]
     pub(crate) relay: Option<RelayLoad>,
 }
 
@@ -185,18 +188,22 @@ impl Fleet {
             if s.realtime && !scale_realtime {
                 continue;
             }
+            if s.name == "relay" {
+                if let Some(fwd) = relay_forward {
+                    if let Some(node) = registry.iter().find(|n| n.name == fwd && n.trusted) {
+                        out.insert(s.name, vec![format!("{}:{}", node.ip, s.port)]);
+                    }
+                    continue;
+                }
+            }
             let mut ups: Vec<(u16, String)> = Vec::new();
             for node in registry {
                 let Some(info) = self.nodes.get(&node.name) else { continue };
                 if info.off || !info.services.contains(s.name) || (s.trusted && !node.trusted) {
                     continue;
                 }
-                let pinned = s.name == "relay" && relay_forward.is_some();
-                if pinned && relay_forward != Some(node.name.as_str()) {
-                    continue;
-                }
                 if info.checks.get(s.name).is_some_and(|c| c.healthy) {
-                    ups.push((if pinned { 0 } else { node.priority }, format!("{}:{}", node.ip, s.port)));
+                    ups.push((node.priority, format!("{}:{}", node.ip, s.port)));
                 }
             }
             if ups.is_empty() {
@@ -225,6 +232,7 @@ pub(crate) fn allowed(node: &Node, services: &[String]) -> Result<BTreeSet<Strin
 pub(crate) struct Config {
     pub(crate) dir: PathBuf,
     data: PathBuf,
+    legacy: Option<PathBuf>,
     port: u16,
     caddy: Option<String>,
     scale_realtime: bool,
@@ -248,6 +256,9 @@ pub(crate) struct App {
     pub(crate) gate: Arc<crate::fleet_gate::Gate>,
     pub(crate) db: Option<sqlx::PgPool>,
     pub(crate) admins: Vec<String>,
+    ready: Arc<AtomicBool>,
+    saving: Arc<AtomicBool>,
+    save_lock: Arc<Mutex<()>>,
 }
 
 fn now() -> i64 {
@@ -274,11 +285,14 @@ pub(crate) fn registry(dir: &Path) -> Result<Vec<Node>, Response> {
     }
 }
 
+pub(crate) fn node_name_ok(name: &str) -> bool {
+    (1..=31).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !name.starts_with('-')
+}
+
 pub(crate) fn relay_forward(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("relay-forward")).ok()?;
     let name = text.split_whitespace().next()?;
-    let ok = name.len() <= 31 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !name.starts_with('-');
-    ok.then(|| name.to_owned())
+    node_name_ok(name).then(|| name.to_owned())
 }
 
 pub(crate) fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
@@ -288,21 +302,96 @@ pub(crate) fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
     std::fs::read_to_string(dir.join("nodes").join(name).join(file)).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-async fn load(data: &Path) -> Fleet {
-    match tokio::fs::read(data.join(STATE_FILE)).await {
-        Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
-        Err(_) => Fleet::default(),
+pub(crate) fn load(data: &Path) -> Fleet {
+    let path = data.join(STATE_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            log::warn!("fleet: no {} yet, so no node is registered until each one sends its registration again (within {}s)", path.display(), REREGISTER_EVERY.as_secs());
+            return Fleet::default();
+        }
+        Err(e) => {
+            log::error!("fleet: can't read {}: {e}. starting with no registrations; nodes send theirs again within {}s", path.display(), REREGISTER_EVERY.as_secs());
+            return Fleet::default();
+        }
+    };
+    match serde_json::from_slice::<Fleet>(&bytes) {
+        Ok(f) => {
+            log::info!("fleet: {} node(s) back from {}", f.nodes.len(), path.display());
+            f
+        }
+        Err(e) => {
+            let bad = data.join(format!("{STATE_FILE}.bad"));
+            let kept = match std::fs::write(&bad, &bytes) {
+                Ok(()) => format!("kept it as {}", bad.display()),
+                Err(w) => format!("couldn't keep a copy ({w})"),
+            };
+            log::error!("fleet: {} doesn't parse ({e}). {kept}. starting with no registrations; nodes send theirs again within {}s", path.display(), REREGISTER_EVERY.as_secs());
+            Fleet::default()
+        }
+    }
+}
+
+pub(crate) fn write_state(data: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = data.join(format!("{STATE_FILE}.tmp"));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(body)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, data.join(STATE_FILE))
+}
+
+pub(crate) fn adopt(legacy: &Path, data: &Path) {
+    if legacy == data || !legacy.is_dir() {
+        return;
+    }
+    let from = legacy.join(STATE_FILE);
+    let to = data.join(STATE_FILE);
+    if !to.exists() && from.is_file() {
+        match std::fs::copy(&from, &to) {
+            Ok(_) => log::info!("fleet: took {} over from {}", STATE_FILE, legacy.display()),
+            Err(e) => log::error!("fleet: can't copy {} to {}: {e}", from.display(), to.display()),
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(legacy.join("totp")) else { return };
+    let dir = data.join("totp");
+    for e in entries.flatten() {
+        let dest = dir.join(e.file_name());
+        if dest.exists() || !e.path().is_file() {
+            continue;
+        }
+        let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(e.path(), &dest)).and_then(|_| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600))
+        });
+        match copied {
+            Ok(()) => log::info!("fleet: took the fleet page's 2fa for {} over from {}", e.file_name().to_string_lossy(), legacy.display()),
+            Err(err) => log::error!("fleet: can't copy {}: {err}", e.path().display()),
+        }
     }
 }
 
 async fn save(app: &App) {
+    let _held = app.save_lock.lock().await;
     let body = {
         let f = app.fleet.lock().await;
         serde_json::to_vec_pretty(&*f).unwrap_or_default()
     };
-    let tmp = app.cfg.data.join(format!("{STATE_FILE}.tmp"));
-    if tokio::fs::write(&tmp, body).await.is_ok() {
-        let _ = tokio::fs::rename(&tmp, app.cfg.data.join(STATE_FILE)).await;
+    let data = app.cfg.data.clone();
+    let res = tokio::task::spawn_blocking(move || write_state(&data, &body)).await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    let path = app.cfg.data.join(STATE_FILE);
+    match res {
+        Ok(()) => {
+            if !app.saving.swap(true, Ordering::Relaxed) {
+                log::info!("fleet: {} is written again", path.display());
+            }
+        }
+        Err(e) => {
+            if app.saving.swap(false, Ordering::Relaxed) {
+                log::error!("fleet: can't write {}: {e}. registrations and drains won't survive a fleet restart until this is fixed", path.display());
+            }
+        }
     }
 }
 
@@ -342,17 +431,32 @@ async fn register(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketA
         Ok(s) => s,
         Err(e) => return refuse(StatusCode::FORBIDDEN, &e),
     };
-    {
+    let changed = {
         let mut f = app.fleet.lock().await;
         let info = f.nodes.entry(node.name.clone()).or_default();
+        let changed = info.off || info.services != services;
         info.off = false;
         info.checks.retain(|k, _| services.contains(k));
         info.services = services.clone();
+        changed
+    };
+    if changed {
+        save(&app).await;
+        app.kick.notify_one();
+        log::info!("{} registered {:?}", node.name, services);
     }
-    save(&app).await;
-    app.kick.notify_one();
-    log::info!("{} registered {:?}", node.name, services);
     Json(json!({ "ok": true, "services": services })).into_response()
+}
+
+async fn hello(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let node = match signed_node(&app, &method, &uri, &headers, peer, &body).await {
+        Ok(n) => n,
+        Err(r) => return r,
+    };
+    let f = app.fleet.lock().await;
+    let info = f.nodes.get(&node.name);
+    let services = info.map(|i| i.services.clone()).unwrap_or_default();
+    Json(json!({ "ok": true, "services": services, "off": info.is_some_and(|i| i.off), "every_secs": REREGISTER_EVERY.as_secs() })).into_response()
 }
 
 async fn deregister(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
@@ -405,6 +509,9 @@ async fn relay_load(State(app): State<App>, ConnectInfo(peer): ConnectInfo<Socke
         Err(r) => return r,
     };
     let Ok(r) = serde_json::from_slice::<RelayReport>(&body) else { return refuse(StatusCode::BAD_REQUEST, "bad json") };
+    if !r.upload_bps.is_finite() || !r.forwarded_bps.is_finite() {
+        return refuse(StatusCode::BAD_REQUEST, "bad numbers");
+    }
     let mut f = app.fleet.lock().await;
     f.nodes.entry(node.name).or_default().relay = Some(RelayLoad { upload_bps: r.upload_bps.max(0.0), forwarded_bps: r.forwarded_bps.max(0.0), at: now() });
     Json(json!({ "ok": true })).into_response()
@@ -490,7 +597,7 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
             json!({ "name": n.name, "ip": n.ip, "trusted": n.trusted, "priority": n.priority, "behind_hub": n.priority > HUB_PRIORITY, "state": f.state(&n.name), "services": info.services, "checks": info.checks, "agent_build": info.agent.build, "stale": !stale.is_empty(), "stale_builds": stale })
         })
         .collect();
-    Json(json!({ "build": app.cfg.build, "nodes": nodes, "relay_forward": forward, "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
+    Json(json!({ "build": app.cfg.build, "nodes": nodes, "relay_forward": forward, "ready": app.ready.load(Ordering::Relaxed), "saving": app.saving.load(Ordering::Relaxed), "upstreams": f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref()) })).into_response()
 }
 
 async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe {
@@ -508,8 +615,8 @@ async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> Probe 
     }
 }
 
-async fn check_once(app: &App) {
-    let Ok(reg) = registry(&app.cfg.dir) else { return };
+async fn check_once(app: &App) -> bool {
+    let Ok(reg) = registry(&app.cfg.dir) else { return false };
     let names: BTreeSet<String> = reg.iter().map(|n| n.name.clone()).collect();
     let jobs: Vec<(String, String, String, Option<String>)> = {
         let mut f = app.fleet.lock().await;
@@ -556,6 +663,7 @@ async fn check_once(app: &App) {
         save(app).await;
         app.kick.notify_one();
     }
+    true
 }
 
 async fn check_loop(app: App) {
@@ -563,7 +671,10 @@ async fn check_loop(app: App) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        check_once(&app).await;
+        if check_once(&app).await && !app.ready.swap(true, Ordering::Relaxed) {
+            log::info!("fleet: first check round done, routing caddy from now on");
+            app.kick.notify_one();
+        }
     }
 }
 
@@ -582,20 +693,28 @@ pub(crate) fn load_balancing() -> Value {
     json!({ "selection_policy": { "policy": "first" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
 }
 
-pub(crate) fn plan_caddy(servers: &Value, want: &BTreeMap<&'static str, Vec<String>>) -> Vec<(String, Value)> {
+pub(crate) fn plan_caddy(servers: &Value, want: &BTreeMap<&'static str, Vec<String>>, ips: &[String]) -> Vec<(String, Value)> {
     let mut out = Vec::new();
-    walk(servers, String::new(), want, &mut out);
+    walk(servers, String::new(), want, ips, &mut out);
     out
 }
 
-fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out: &mut Vec<(String, Value)>) {
+pub(crate) fn route_of(dials: &[&str], ips: &[String]) -> Option<Svc> {
+    let routed = || SERVICES.iter().filter(|s| !s.local.is_empty());
+    routed()
+        .find(|s| dials.iter().any(|d| s.local.contains(d)))
+        .or_else(|| routed().find(|s| dials.iter().any(|d| d.rsplit_once(':').is_some_and(|(ip, port)| port == s.port.to_string() && ips.iter().any(|i| i == ip)))))
+        .copied()
+}
+
+fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips: &[String], out: &mut Vec<(String, Value)>) {
     match v {
         Value::Object(map) => {
             if map.get("handler").and_then(Value::as_str) == Some("reverse_proxy") {
                 if let Some(ups) = map.get("upstreams").and_then(Value::as_array) {
                     let dials: Vec<&str> = ups.iter().filter_map(|u| u.get("dial").and_then(Value::as_str)).collect();
-                    let local = SERVICES.iter().find_map(|s| dials.iter().find(|d| s.local.contains(d)).map(|d| (s, *d)));
-                    if let Some((s, hub)) = local {
+                    if let Some(s) = route_of(&dials, ips) {
+                        let hub = s.local[0];
                         let next: Vec<Value> = match want.get(s.name) {
                             Some(list) if !list.is_empty() => list.iter().map(|d| json!({ "dial": if d == HUB_UPSTREAM { hub } else { d.as_str() } })).collect(),
                             _ => vec![json!({ "dial": hub })],
@@ -603,7 +722,7 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out
                         if ups != &next {
                             out.push((format!("{path}/upstreams"), Value::Array(next.clone())));
                         }
-                        let checks = health_checks(s);
+                        let checks = health_checks(&s);
                         if next.len() > 1 && map.get("health_checks") != Some(&checks) {
                             out.push((format!("{path}/health_checks"), checks));
                         }
@@ -615,12 +734,12 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out
                 }
             }
             for (k, child) in map {
-                walk(child, format!("{path}/{k}"), want, out);
+                walk(child, format!("{path}/{k}"), want, ips, out);
             }
         }
         Value::Array(items) => {
             for (i, child) in items.iter().enumerate() {
-                walk(child, format!("{path}/{i}"), want, out);
+                walk(child, format!("{path}/{i}"), want, ips, out);
             }
         }
         _ => {}
@@ -629,6 +748,9 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out
 
 async fn sync_caddy(app: &App) {
     let Some(sock) = app.cfg.caddy.as_deref() else { return };
+    if !app.ready.load(Ordering::Relaxed) {
+        return;
+    }
     let Ok(reg) = registry(&app.cfg.dir) else { return };
     let forward = relay_forward(&app.cfg.dir);
     let want = {
@@ -640,7 +762,8 @@ async fn sync_caddy(app: &App) {
         Ok((code, _)) => return log::warn!("caddy admin answered {code}"),
         Err(e) => return log::warn!("caddy admin: {e}"),
     };
-    for (path, value) in plan_caddy(&servers, &want) {
+    let ips: Vec<String> = reg.iter().map(|n| n.ip.clone()).collect();
+    for (path, value) in plan_caddy(&servers, &want, &ips) {
         let body = serde_json::to_vec(&value).unwrap_or_default();
         let full = format!("/config/apps/http/servers{path}");
         let method = if path.ends_with("/health_checks") || path.ends_with("/load_balancing") { "PUT" } else { "PATCH" };
@@ -674,6 +797,7 @@ fn config() -> Config {
     Config {
         dir: PathBuf::from(get("FLEET_DIR").unwrap_or_else(|| "/fleet".into())),
         data: PathBuf::from(get("DATA_DIR").unwrap_or_else(|| "/data".into())),
+        legacy: get("LEGACY_DATA_DIR").map(PathBuf::from),
         port: get("PORT").and_then(|p| p.parse().ok()).unwrap_or(4400),
         caddy: get("CADDY_ADMIN_SOCKET"),
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
@@ -714,6 +838,7 @@ fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(own_health))
         .route("/node/register", post(register))
+        .route("/node/hello", post(hello))
         .route("/node/deregister", post(deregister))
         .route("/node/off", post(off))
         .route("/node/relay", post(relay_load))
@@ -727,6 +852,9 @@ fn router(app: App) -> Router {
 pub async fn run() -> anyhow::Result<()> {
     let cfg = Arc::new(config());
     tokio::fs::create_dir_all(&cfg.data).await?;
+    if let Some(legacy) = cfg.legacy.as_deref() {
+        adopt(legacy, &cfg.data);
+    }
     if cfg.caddy.is_none() {
         log::warn!("no CADDY_ADMIN_SOCKET: fleet tracks health but doesn't change routing");
     }
@@ -749,7 +877,7 @@ pub async fn run() -> anyhow::Result<()> {
     }
     let admins: Vec<String> = env::var("ADMIN_NAMES").unwrap_or_default().split(',').map(|n| n.trim().to_lowercase()).filter(|n| crate::valid_name(n)).collect();
     let app = App {
-        fleet: Arc::new(Mutex::new(load(&cfg.data).await)),
+        fleet: Arc::new(Mutex::new(load(&cfg.data))),
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
@@ -758,8 +886,12 @@ pub async fn run() -> anyhow::Result<()> {
         gate: Arc::new(gate(&cfg.data)),
         db,
         admins,
+        ready: Arc::new(AtomicBool::new(false)),
+        saving: Arc::new(AtomicBool::new(true)),
+        save_lock: Arc::new(Mutex::new(())),
         cfg: cfg.clone(),
     };
+    save(&app).await;
     if let Ok(reg) = registry(&cfg.dir) {
         log::info!("fleet: {} paired node(s) in {}", reg.len(), cfg.dir.display());
     }
@@ -848,12 +980,15 @@ mod tests {
         assert_eq!(health_checks(&relay)["active"]["port"], 9300);
         assert!(health_checks(&svc("api").unwrap())["active"].get("port").is_none());
         let servers = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "relay:8889" }] }] }] } });
-        let plan = plan_caddy(&servers, &f.upstreams(&reg, false, None));
+        let ips = vec!["10.66.0.3".to_owned(), "10.66.0.4".to_owned()];
+        let plan = plan_caddy(&servers, &f.upstreams(&reg, false, None), &ips);
         let ups = plan.iter().find(|(p, _)| p.ends_with("/upstreams")).map(|(_, v)| v.clone());
         assert_eq!(ups, Some(json!([{ "dial": "10.66.0.3:8889" }, { "dial": "relay:8889" }])));
         assert!(plan.iter().any(|(p, v)| p.ends_with("/health_checks") && v["active"]["port"] == 9300));
         let pinned = json!({ "srv0": { "routes": [{ "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "10.66.0.3:8889" }] }] }] } });
-        assert!(plan_caddy(&pinned, &f.upstreams(&reg, false, None)).is_empty());
+        assert!(plan_caddy(&pinned, &f.upstreams(&reg, false, Some("pc")), &ips).is_empty());
+        assert_eq!(plan_caddy(&pinned, &BTreeMap::new(), &ips), vec![("/srv0/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "relay:8889" }]))], "a route holding only a node's dial is still fleet's");
+        assert!(plan_caddy(&pinned, &BTreeMap::new(), &[]).is_empty(), "a dial on an address that isn't paired is left alone");
     }
 
     #[test]
@@ -870,7 +1005,7 @@ mod tests {
         }
         assert_eq!(f.upstreams(&reg, false, None).get("relay"), Some(&vec!["10.66.0.5:8889".to_owned(), HUB_UPSTREAM.to_owned(), "10.66.0.3:8889".to_owned()]));
         let up = f.upstreams(&reg, false, Some("pc"));
-        assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned(), HUB_UPSTREAM.to_owned()]));
+        assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "the hub runs no relay, so relay:8889 is never a fallback while a node holds the forward");
         assert_eq!(up.get("api"), Some(&vec!["10.66.0.5:4000".to_owned(), HUB_UPSTREAM.to_owned(), "10.66.0.3:4000".to_owned()]), "only relay follows the forward");
         assert_eq!(f.upstreams(&reg, false, Some("gone")).get("relay"), None);
         let dir = std::env::temp_dir().join(format!("fleet-relay-forward-{}", std::process::id()));
@@ -881,6 +1016,85 @@ mod tests {
         std::fs::write(dir.join("relay-forward"), "../etc\n").unwrap();
         assert_eq!(relay_forward(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_relay_forward_holder_keeps_the_relay_route_before_any_check_or_registration() {
+        let reg = vec![node("pc", "10.66.0.3", true), node("guest", "10.66.0.4", false)];
+        let mut f = Fleet::default();
+        assert_eq!(f.upstreams(&reg, false, Some("pc")).get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]), "fleet lost its state: the forward still names the node");
+        let mut i = NodeInfo { services: ["relay", "api"].map(String::from).into(), ..Default::default() };
+        i.checks.insert("relay".into(), Check { fails: 1, ..Default::default() });
+        f.nodes.insert("pc".into(), i);
+        let up = f.upstreams(&reg, false, Some("pc"));
+        assert_eq!(up.get("relay"), Some(&vec!["10.66.0.3:8889".to_owned()]));
+        assert_eq!(up.get("api"), None, "api still waits for its checks");
+        assert_eq!(f.upstreams(&reg, false, Some("guest")).get("relay"), None, "an untrusted node never gets the relay route");
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fleet-{tag}-{}-{}", std::process::id(), crate::fleet_gate::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn registrations_survive_a_restart_and_a_bad_file_is_kept_not_dropped() {
+        let dir = scratch("state");
+        assert!(load(&dir).nodes.is_empty());
+        let mut f = Fleet::default();
+        let mut i = NodeInfo { services: ["api", "relay"].map(String::from).into(), relay: Some(RelayLoad { upload_bps: f64::INFINITY, forwarded_bps: 0.0, at: 1 }), ..Default::default() };
+        i.checks.insert("api".into(), healthy());
+        f.nodes.insert("eve-thinkpad-t490".into(), i);
+        write_state(&dir, &serde_json::to_vec_pretty(&f).unwrap()).unwrap();
+        let back = load(&dir);
+        assert_eq!(back.nodes["eve-thinkpad-t490"].services, f.nodes["eve-thinkpad-t490"].services);
+        assert!(back.nodes["eve-thinkpad-t490"].checks["api"].healthy);
+        assert!(back.nodes["eve-thinkpad-t490"].relay.is_none(), "relay load is runtime only, so a float caddy can't write never breaks the file");
+        std::fs::write(dir.join(STATE_FILE), b"{\"nodes\": {\"pc\": {\"services\": 7}}}").unwrap();
+        assert!(load(&dir).nodes.is_empty());
+        assert_eq!(std::fs::read(dir.join("fleet.json.bad")).unwrap(), b"{\"nodes\": {\"pc\": {\"services\": 7}}}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_state_file_from_before_any_new_field_still_loads() {
+        let dir = scratch("old");
+        std::fs::write(dir.join(STATE_FILE), r#"{"nodes":{"pc":{"services":["api"],"checks":{"api":{"healthy":true,"fails":0,"passes":9,"last_ok":5,"since":1,"build":"a"}},"off":false,"agent":{},"relay":{"upload_bps":1.0,"forwarded_bps":0.0,"at":3}}},"later":1}"#).unwrap();
+        let f = load(&dir);
+        assert!(f.nodes["pc"].checks["api"].healthy);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_volume_is_taken_over_once() {
+        let legacy = scratch("legacy");
+        let data = scratch("data");
+        std::fs::write(legacy.join(STATE_FILE), "{}").unwrap();
+        std::fs::create_dir_all(legacy.join("totp")).unwrap();
+        std::fs::write(legacy.join("totp").join("billy"), "KEY").unwrap();
+        adopt(&legacy, &data);
+        assert_eq!(std::fs::read_to_string(data.join(STATE_FILE)).unwrap(), "{}");
+        assert_eq!(std::fs::read_to_string(data.join("totp").join("billy")).unwrap(), "KEY");
+        std::fs::write(legacy.join(STATE_FILE), "{\"nodes\":{}}").unwrap();
+        adopt(&legacy, &data);
+        assert_eq!(std::fs::read_to_string(data.join(STATE_FILE)).unwrap(), "{}", "a state file of its own is never overwritten");
+        let _ = std::fs::remove_dir_all(&legacy);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn fleet_keeps_its_state_where_root_without_capabilities_can_write() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let hub = std::fs::read_to_string(root.join("fleet/hub.yml")).unwrap();
+        let docker = std::fs::read_to_string(root.join("api/Dockerfile")).unwrap();
+        let section = &hub[hub.find("\n  fleet:\n").unwrap()..];
+        let section = &section[..section.find("\nvolumes:").unwrap_or(section.len())];
+        let data = section.lines().find_map(|l| l.trim().strip_prefix("DATA_DIR:")).map(str::trim).unwrap();
+        assert!(section.contains("user: \"0:0\"") && section.contains("cap_drop: [\"ALL\"]"), "{section}");
+        assert!(section.lines().any(|l| l.trim().starts_with("- ") && l.trim().ends_with(&format!(":{data}"))), "DATA_DIR {data} is a volume of its own");
+        let made: Vec<&str> = docker.lines().filter(|l| l.contains("mkdir")).flat_map(|l| l.split_whitespace()).filter(|w| w.starts_with('/')).collect();
+        assert!(!made.contains(&data), "the image makes {data} owned by app, a new volume there copies that owner, and root without CAP_DAC_OVERRIDE can't write it");
     }
 
     fn healthy() -> Check {
@@ -921,7 +1135,7 @@ mod tests {
         ] } });
         let mut want = BTreeMap::new();
         want.insert("api", vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]);
-        let plan = plan_caddy(&servers, &want);
+        let plan = plan_caddy(&servers, &want, &["10.66.0.2".to_owned()]);
         let paths: Vec<&str> = plan.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, vec![
             "/srv0/routes/0/handle/0/routes/0/handle/0/upstreams",
@@ -956,7 +1170,7 @@ mod tests {
         }
         assert!(order(&f).is_empty(), "no healthy node: the hub alone, which is caddy's own config");
         let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "10.66.0.3:4000" }, { "dial": "api:4000" } ] } ] } ] } });
-        let plan = plan_caddy(&servers, &BTreeMap::new());
+        let plan = plan_caddy(&servers, &BTreeMap::new(), &[]);
         assert_eq!(plan, vec![("/s/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "api:4000" }]))], "the hub is found even when it isn't first");
     }
 
@@ -1012,7 +1226,7 @@ mod tests {
     #[test]
     fn caddy_plan_is_empty_when_nothing_changed() {
         let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ] } ] } ] } });
-        assert!(plan_caddy(&servers, &BTreeMap::new()).is_empty());
+        assert!(plan_caddy(&servers, &BTreeMap::new(), &[]).is_empty());
     }
 
     #[test]

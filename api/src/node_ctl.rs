@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -22,6 +24,10 @@ const STOP_GRACE_SECS: u64 = 10;
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(STOP_GRACE_SECS * 2 + 10);
 const MAX_BODY: usize = 4 * 1024;
 pub(crate) const SHELL: &[&str] = &["/bin/sh"];
+const HELLO_EVERY: Duration = Duration::from_secs(10);
+const FLEET_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_WANTED: usize = 16;
+const MAX_REPLICAS: u64 = 8;
 
 struct Config {
     port: u16,
@@ -29,6 +35,122 @@ struct Config {
     secret: Vec<u8>,
     hub_ip: Option<IpAddr>,
     project: String,
+    name: Option<String>,
+    fleet_url: String,
+    wanted: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    Knows(BTreeSet<String>),
+    Old,
+    Down,
+}
+
+pub(crate) fn wanted_body(text: &str) -> Option<(BTreeSet<String>, Vec<u8>)> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let name_ok = |n: &str| (1..=32).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let list = v.get("services")?.as_array()?;
+    if list.len() > MAX_WANTED {
+        return None;
+    }
+    let services: BTreeSet<String> = list.iter().map(|s| s.as_str().filter(|n| name_ok(n)).map(str::to_owned)).collect::<Option<_>>()?;
+    let mut body = json!({ "services": services });
+    if let Some(r) = v.get("replicas") {
+        let r = r.as_object()?;
+        if r.len() > MAX_WANTED {
+            return None;
+        }
+        let replicas: BTreeMap<String, u64> = r.iter().map(|(k, n)| n.as_u64().filter(|n| (1..=MAX_REPLICAS).contains(n) && name_ok(k)).map(|n| (k.clone(), n))).collect::<Option<_>>()?;
+        body["replicas"] = json!(replicas);
+    }
+    Some((services, serde_json::to_vec(&body).ok()?))
+}
+
+pub(crate) fn due(wanted: &BTreeSet<String>, heard: &Heard, since: Option<Duration>) -> bool {
+    let stale = since.is_none_or(|d| d >= crate::fleet::REREGISTER_EVERY);
+    match heard {
+        Heard::Down => false,
+        Heard::Old => stale,
+        Heard::Knows(k) => k != wanted || stale,
+    }
+}
+
+async fn to_fleet(http: &reqwest::Client, cfg: &Config, name: &str, path: &str, body: &[u8]) -> Result<(u16, String), String> {
+    let ts = chrono::Utc::now().timestamp().to_string();
+    let nonce = crate::fleet_gate::random_hex(16);
+    let sig = fleet_sign::sign(&cfg.secret, "POST", path, &ts, &nonce, body);
+    let res = http
+        .post(format!("{}{path}", cfg.fleet_url))
+        .header("content-type", "application/json")
+        .header(fleet_sign::H_NODE, name)
+        .header(fleet_sign::H_TS, ts)
+        .header(fleet_sign::H_NONCE, nonce)
+        .header(fleet_sign::H_SIG, sig)
+        .body(body.to_vec())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let code = res.status().as_u16();
+    Ok((code, res.text().await.unwrap_or_default()))
+}
+
+async fn hear(http: &reqwest::Client, cfg: &Config, name: &str) -> Heard {
+    match to_fleet(http, cfg, name, "/node/hello", b"{}").await {
+        Ok((200, body)) => {
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let known = v.get("services").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+            known.map(Heard::Knows).unwrap_or(Heard::Old)
+        }
+        Ok((404, _)) => Heard::Old,
+        _ => Heard::Down,
+    }
+}
+
+async fn reregister_loop(cfg: Arc<Config>) {
+    let Some(name) = cfg.name.clone() else {
+        return log::warn!("node-ctl: no MACHINE_NAME, so it can't send this node's registration to fleet again");
+    };
+    let Ok(http) = reqwest::Client::builder().timeout(FLEET_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build() else { return };
+    log::info!("node-ctl: keeps {} registered with fleet at {}", cfg.wanted.display(), cfg.fleet_url);
+    let mut last: Option<Instant> = None;
+    let mut failing = false;
+    let mut unreadable = false;
+    let mut tick = tokio::time::interval(HELLO_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let Ok(text) = std::fs::read_to_string(&cfg.wanted) else { continue };
+        let Some((services, body)) = wanted_body(&text) else {
+            if !std::mem::replace(&mut unreadable, true) {
+                log::warn!("node-ctl: {} isn't a registration it can send", cfg.wanted.display());
+            }
+            continue;
+        };
+        unreadable = false;
+        let heard = hear(&http, &cfg, &name).await;
+        if !due(&services, &heard, last.map(|t| t.elapsed())) {
+            continue;
+        }
+        match to_fleet(&http, &cfg, &name, "/node/register", &body).await {
+            Ok((200, _)) => {
+                last = Some(Instant::now());
+                if matches!(&heard, Heard::Knows(k) if *k != services) || std::mem::replace(&mut failing, false) {
+                    log::info!("node-ctl: fleet has this node's registration again: {services:?}");
+                }
+            }
+            Ok((code, why)) => {
+                if !std::mem::replace(&mut failing, true) {
+                    log::warn!("node-ctl: fleet refused the registration: {code} {}", why.chars().take(200).collect::<String>());
+                }
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut failing, true) {
+                    log::warn!("node-ctl: can't send the registration to fleet: {e}");
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -293,9 +415,10 @@ fn config() -> anyhow::Result<Config> {
     let secret_file = get("NODE_SECRET_FILE").unwrap_or_else(|| "/run/node_secret".into());
     let secret = std::fs::read_to_string(&secret_file).map_err(|e| anyhow::anyhow!("{secret_file}: {e}"))?.trim().as_bytes().to_vec();
     anyhow::ensure!(secret.len() >= 32, "{secret_file} is too short to be a node secret");
+    let hub = get("HUB_IP").unwrap_or_else(|| "10.66.0.1".into());
     let hub_ip = match get("CTL_CHECK_SOURCE").as_deref() {
         Some("0") => None,
-        _ => Some(get("HUB_IP").unwrap_or_else(|| "10.66.0.1".into()).parse()?),
+        _ => Some(hub.parse()?),
     };
     Ok(Config {
         port: get("PORT").and_then(|p| p.parse().ok()).unwrap_or(4301),
@@ -303,6 +426,9 @@ fn config() -> anyhow::Result<Config> {
         secret,
         hub_ip,
         project: get("COMPOSE_PROJECT").unwrap_or_else(|| "stream".into()),
+        name: get("MACHINE_NAME").filter(|n| crate::fleet::node_name_ok(n)),
+        fleet_url: get("FLEET_URL").unwrap_or_else(|| format!("http://{hub}:4400")).trim_end_matches('/').to_owned(),
+        wanted: PathBuf::from(get("WANTED_FILE").unwrap_or_else(|| "/run/wanted/registration.json".into())),
     })
 }
 
@@ -312,6 +438,7 @@ pub async fn run() -> anyhow::Result<()> {
         Some(ip) => log::info!("node-ctl: signed requests from {ip} only, containers of project {}", cfg.project),
         None => log::warn!("node-ctl: CTL_CHECK_SOURCE=0, signed requests are accepted from any address"),
     }
+    tokio::spawn(reregister_loop(cfg.clone()));
     let app = App { cfg: cfg.clone(), nonces: Arc::new(Nonces::default()) };
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -346,6 +473,34 @@ mod tests {
         let mut privileged = app("api");
         privileged["HostConfig"] = json!({ "Privileged": true });
         assert!(!shell_ok(&privileged));
+    }
+
+    #[test]
+    fn the_wanted_registration_is_sent_as_written_and_nothing_else() {
+        let (s, body) = wanted_body(r#"{"services":["api","relay","agent"],"replicas":{"api":3},"extra":"x"}"#).unwrap();
+        assert_eq!(s, ["agent", "api", "relay"].map(String::from).into());
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "services": ["agent", "api", "relay"], "replicas": { "api": 3 } }));
+        let (_, plain) = wanted_body(r#"{"services":[]}"#).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), json!({ "services": [] }), "an old file has no replicas, and none are made up");
+        assert!(wanted_body(r#"{"services":["API"]}"#).is_none());
+        assert!(wanted_body(r#"{"services":["api"],"replicas":{"api":9}}"#).is_none());
+        assert!(wanted_body(r#"{"services":"api"}"#).is_none());
+        assert!(wanted_body("not json").is_none());
+    }
+
+    #[test]
+    fn it_registers_again_when_fleet_forgot_or_a_minute_passed() {
+        let want: BTreeSet<String> = ["api", "relay"].map(String::from).into();
+        let minute = crate::fleet::REREGISTER_EVERY;
+        let soon = Some(Duration::from_secs(10));
+        assert!(due(&want, &Heard::Knows(BTreeSet::new()), soon), "fleet restarted and lost it: right away");
+        assert!(due(&want, &Heard::Knows(["api".to_owned()].into()), soon));
+        assert!(!due(&want, &Heard::Knows(want.clone()), soon));
+        assert!(due(&want, &Heard::Knows(want.clone()), Some(minute)));
+        assert!(due(&want, &Heard::Knows(want.clone()), None), "the first time after node-ctl starts");
+        assert!(!due(&want, &Heard::Old, soon), "an older fleet without /node/hello gets it every minute");
+        assert!(due(&want, &Heard::Old, Some(minute)));
+        assert!(!due(&want, &Heard::Down, None), "nothing is sent while fleet can't be reached");
     }
 
     #[test]
