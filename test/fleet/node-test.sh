@@ -170,6 +170,7 @@ refuse "or too many" node --dummy-streams 99
 refuse "text that would break ffmpeg or the env file" node --dummy-text "it's \$HOME: 100%"
 refuse "a resolution it doesn't know" node --dummy-resolution 4k
 refuse "a group with a dash" node --dummy-group think-pad
+refuse "a frame rate out of range" node --dummy-fps 60
 check "--dummy-streams, --dummy-text, --dummy-resolution and --dummy-group are saved" node --dummy-streams 5 --dummy-text "hello this is thinkpad" --dummy-resolution 1080P --dummy-group ThinkPad
 is_eq "count in node.env" "$(awk -F= '$1 == "DUMMY_STREAMS" { print $2 }' "$T/node/node.env")" 5
 is_eq "text in node.env" "$(awk -F= '$1 == "DUMMY_TEXT" { print $2 }' "$T/node/node.env")" "hello this is thinkpad"
@@ -191,6 +192,11 @@ is_eq "the group" "$(awk -F= '$1 == "NODE_DUMMY_GROUP" { print $2 }' "$T/env")" 
 is_eq "and the dummy password from api's secrets" "$(awk -F= '$1 == "DUMMY_PASSWORD" { print $2 }' "$T/env")" dpw
 out="$(node --status)"
 check "status says what the dummies run" sh -c "printf '%s' \"\$1\" | grep -q 'dummy: 5 stream(s) dummy-thinkpad-\\*  1080p  hello this is thinkpad'" _ "$out"
+check "--dummy-fps is saved" node --dummy-fps 12
+is_eq "fps in node.env" "$(awk -F= '$1 == "DUMMY_FPS" { print $2 }' "$T/node/node.env")" 12
+check "and shown" sh -c "python3 -B '$ROOT/scripts/fleet/node.py' --status | grep -q '1080p  hello this is thinkpad  12 fps'"
+check "--dummy-fps '' goes back to the default" node --dummy-fps ''
+is_eq "fps gone from node.env" "$(awk -F= '$1 == "DUMMY_FPS" { print $2 }' "$T/node/node.env")" ""
 check "--dummy-group '' goes back to node<octet>" node --dummy-group ''
 check "which names them after the tunnel address" sh -c "python3 -B '$ROOT/scripts/fleet/node.py' --status | grep -q 'dummy-node9-'"
 : > "$T/docker.log"

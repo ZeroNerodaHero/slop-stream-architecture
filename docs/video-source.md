@@ -49,7 +49,7 @@ They start after go-live and are aborted when the stream ends.
 - DUMMY_CHAT: on unless `0`, `off` or `false` (any case, `chat_on`); off, the
   streams run with no chatter.
 
-`const FPS`: The frame rate, and the keyframe interval in frames: a keyframe every second. ffmpeg cannot
+`const FPS_SMALL`, `const FPS_BIG`, `fn frame_rate`: The frame rate (`DUMMY_FPS`, 5 to 30; 15 below 720p, 10 at 720p and up, where libvpx costs the most per frame), and the keyframe interval in frames: a keyframe every second. ffmpeg cannot
 be asked for one (the PLIs video forwards when a watcher joins are read and dropped in
 `publish_on`), so a new watcher of a dummy waits for the next one on this schedule: half a
 second on average, at most one. docs/keyframes.md.
@@ -89,17 +89,17 @@ second. It starts at the far end, or at zero (half a period in) when `from_far` 
 `fn spawn_ffmpeg`: A dark frame, a few gifs bouncing around it like the old dvd logo, the name on top, a running
 clock at the bottom. Each gif starts in its own corner at its own speed and height, and the
 deal differs per stream, so you can tell them apart at a glance. Audio is a quiet tone, pitch
-per stream. Small (426×240, 180 kbps, `-cpu-used 16`) and `FPS` (15) on purpose: the dummies share a small box with
+per stream. Small (426×240, 180 kbps, `-cpu-used 16`) and 15 fps on purpose: the dummies share a small box with
 real streams. ffmpeg runs under `nice -n 19` (nice execs it, so `kill` still reaches ffmpeg),
 and the container has `cpu_shares: 128`.
 
 The gifs are inputs of their own, read once (no `-stream_loop`), and `overlay` moves them:
 its `x`/`y` are evaluated per frame with `t` the time. (`drawbox`, which the box used to be,
 evaluates once, and its `t` is the thickness: it never moved.) Each gif goes through
-`scale=-2:<HEIGHTS>,format=yuva420p,loop=loop=-1:size=GIF_FRAMES,setpts=N/FPS/TB`: decode,
+`fps=<fps>,scale=-2:<HEIGHTS>,format=yuva420p,loop=loop=-1:size=GIF_SECONDS*fps,setpts=N/<fps>/TB`: decode,
 scale and the pixel format conversion happen once per frame of the gif, and `loop` replays
 the converted frames from memory forever, `setpts` giving them a steady clock again.
-`GIF_FRAMES` is 20 s of `FPS` (300 frames). `loop` keeps only the frames the gif has (the bundled
+`fps` drops gif frames to the stream's rate so they play at their own speed at 10 fps too. The cache is 20 s (`GIF_SECONDS`) of frames (300 at 15 fps). `loop` keeps only the frames the gif has (the bundled
 ones are at most 92, a few MB a gif; a full 300 at 106 tall is about 15 MB).
 Dockerfile.dummy cuts every gif to 20 s (`-t 20`) so none is longer than the cache. A longer
 one would replay only its first 20 s. The image also shrank the gifs to the size and rate
