@@ -33,7 +33,6 @@
   .views button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 12px; color: var(--t2); font-weight: 500; white-space: nowrap; }
   .views button:hover { color: var(--t1); }
   .views button[aria-selected="true"] { color: var(--t1); border-bottom-color: var(--blue); }
-  .views button small { color: var(--t3); font-weight: 400; margin-left: 5px; font-size: 11px; }
   .spacer { flex: 1 1 auto; }
   .dot { display: inline-block; width: 8px; height: 8px; flex: none; background: var(--t3); }
   .dot.up, .dot.ok { background: var(--up); } .dot.down, .dot.bad { background: var(--down); }
@@ -3203,12 +3202,6 @@
         return b;
       }));
     }
-    const target = shown === ALL ? null : shown;
-    const tot = totalsFor(target);
-    const badge = (pred) => {
-      const rows = tot.filter((r) => pred(r.kind) && r.kind !== 'session');
-      return rows.length ? count(rows.reduce((s, r) => s + r.n, 0)) : '';
-    };
     const sig = TABS.map((t) => t.id).join('|');
     if ($views.dataset.sig !== sig) {
       $views.dataset.sig = sig;
@@ -3234,9 +3227,7 @@
       const on = id === sel.tab;
       b.setAttribute('aria-selected', String(on));
       b.tabIndex = on ? 0 : -1;
-      const extra = id === 'endpoints' ? badge((k) => ENDPOINT_KINDS.includes(k)) : id === 'calls' ? badge((k) => !ENDPOINT_KINDS.includes(k)) : '';
       b.replaceChildren(document.createTextNode(TABS.find((x) => x.id === id).label));
-      if (extra) b.append(el('small', null, extra));
     }
     $main.setAttribute('aria-labelledby', `view-${sel.tab}`);
   }
