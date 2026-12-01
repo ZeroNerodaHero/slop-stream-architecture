@@ -407,6 +407,8 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_USER` | the stats page's user. empty: `test` |
 | `STATS_PASSWORD` | its password, in single quotes when it has a `$`. empty: `test`, the demo login, which deploy and the monitor's log warn about |
 | `STATS_TARGETS` | the boxes to watch, `name=url` comma separated. empty: this box alone, `<ENV_NAME>=https://frontend`. a url may be an agent alone (`http://10.128.0.3:4300`): its `/health` is the check |
+| `STATS_TARGETS_URL` | not in `.env.example`. a fleet hub's `http://10.66.0.1:4400/stats-targets`: its paired machines are added to `STATS_TARGETS`, re-read every 30 s, at most 20, a static name wins over a fleet one, the last list is kept while fleet is down, and an `offline-expected` machine is grey, not down (docs/fleet.md, 6) |
+| `STATS_TARGETS_TOKEN` | the bearer token for `STATS_TARGETS_URL`. empty: `OPS_TOKEN` |
 | `STATS_PROBES` | not in `.env.example`. boxes seen only from outside, `name=url` comma separated, any http answer is up (above). unset: `relay=https://relay.nodentity.xyz`; empty: none |
 | `STATS_TOKENS` | `name=token` for boxes whose `OPS_TOKEN` is not this box's |
 | `STATS_ALERT_WEBHOOK` | where the monitor posts down and up (discord or slack style). empty: the page and the log only |

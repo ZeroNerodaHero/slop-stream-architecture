@@ -197,6 +197,7 @@ const AuthPage = lazy(() => import('@/app/auth/AuthPage').then((m) => ({ default
 const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
 const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
 const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
+const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
   const { server } = useParams<{ server: string }>();
@@ -216,6 +217,15 @@ function LiveRoute() {
 }
 
 export const router = createBrowserRouter([
+  {
+    path: '/fleet',
+    errorElement: <CrashPage />,
+    element: (
+      <Suspense fallback={null}>
+        <FleetPage />
+      </Suspense>
+    )
+  },
   {
     element: <Shell />,
     errorElement: <CrashPage />,

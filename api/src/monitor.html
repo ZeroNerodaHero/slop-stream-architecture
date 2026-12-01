@@ -74,7 +74,7 @@
   button.name { background: none; border: 0; padding: 0; }
   button.name:hover { color: var(--blue); }
   .pill { padding: 1px 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: rgb(15 17 21); }
-  .pill.up, .pill.ok { background: var(--up); } .pill.down, .pill.bad { background: var(--down); } .pill.unknown, .pill.done, .pill.outside, .pill.none { background: var(--t3); } .pill.warn { background: var(--warn); }
+  .pill.up, .pill.ok { background: var(--up); } .pill.down, .pill.bad { background: var(--down); } .pill.unknown, .pill.off, .pill.done, .pill.outside, .pill.none { background: var(--t3); } .pill.warn { background: var(--warn); }
   .bar { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin: 10px 0 4px; }
   .bar i { display: block; height: 8px; background: var(--bg3); }
   .bar i.ok { background: var(--up); } .bar i.some { background: var(--warn); } .bar i.bad { background: var(--down); }
@@ -962,6 +962,7 @@
     if (has(t.latency_ms)) top.append(el('span', 'dim mono', `${t.latency_ms} ms`));
     if (t.status === 'up' && t.failures > 0) top.append(el('span', 'note', `${t.failures} missed check${t.failures > 1 ? 's' : ''}: ${t.reason || ''}`));
     if (t.status === 'down' && t.reason) top.append(el('span', 'no', t.reason));
+    if (t.status === 'off') top.append(el('span', 'muted', 'switched off on purpose, not checked'));
     if (t.status === 'down') top.append(el('span', 'muted', `last seen ${agoWord(agoSecs(now, t.last_ok))}`));
     card.append(top);
     const own = state.probes.find((p) => p.name === t.name);

@@ -443,6 +443,26 @@ sync_env_keys() {
   rm -f "$tmp"
 }
 
+ensure_db_password() {
+  local pw cid
+  pw="$(env_file_value POSTGRES_PASSWORD)"
+  [ -z "$pw" ] || return 0
+  pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  cid="$("${DOCKER[@]}" compose ps -a -q database 2>/dev/null || true)"
+  if [ -n "$cid" ]; then
+    note "the database already has data: moving it off the old shared password"
+    "${DOCKER[@]}" start "$cid" >/dev/null
+    for _ in $(seq 1 30); do
+      "${DOCKER[@]}" exec "$cid" pg_isready -U stream -d stream >/dev/null 2>&1 && break
+      sleep 1
+    done
+    printf "ALTER ROLE stream PASSWORD '%s';\n" "$pw" | "${DOCKER[@]}" exec -i "$cid" psql -v ON_ERROR_STOP=1 -U stream -d stream -q >/dev/null \
+      || die "could not give the database its new password. nothing was changed in $ENV_FILE"
+  fi
+  set_env_key POSTGRES_PASSWORD "$pw"
+  say "made a database password: POSTGRES_PASSWORD in $ENV_FILE"
+}
+
 refresh_env() {
   [ -f "$ENV_FILE" ] || return 0
   sync_env_keys
@@ -1332,6 +1352,7 @@ full_deploy() {
   open_firewall
   write_env
   pick_env_name
+  ensure_db_password
   check_stats_env
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
   compose_up
@@ -1356,6 +1377,7 @@ partial_deploy() {
   ensure_swap
   pick_build_jobs
   refresh_env
+  ensure_db_password
   check_stats_env
   if [ "$IMAGES_MODE" = 1 ]; then setup_images_mode; else setup_build_mode; fi
   say "redeploying: ${TARGETS[*]}   (PUBLIC_IP=$PUBLIC_IP from $ENV_FILE, $([ "$IMAGES_MODE" = 1 ] && echo "images $IMAGES tag $TAG" || echo "building, BUILD=$BUILD"))"

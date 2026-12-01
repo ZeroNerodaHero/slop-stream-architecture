@@ -175,35 +175,41 @@ pub(crate) fn allowed(node: &Node, services: &[String]) -> Result<BTreeSet<Strin
     Ok(out)
 }
 
-struct Config {
-    dir: PathBuf,
+pub(crate) struct Config {
+    pub(crate) dir: PathBuf,
     data: PathBuf,
     port: u16,
     caddy: Option<String>,
     scale_realtime: bool,
     check_source: bool,
     ops_token: Option<String>,
+    pub(crate) pages: PathBuf,
+    pub(crate) ctl_port: u16,
 }
 
 #[derive(Clone)]
-struct App {
-    cfg: Arc<Config>,
-    fleet: Arc<Mutex<Fleet>>,
+pub(crate) struct App {
+    pub(crate) cfg: Arc<Config>,
+    pub(crate) fleet: Arc<Mutex<Fleet>>,
     nonces: Arc<Nonces>,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
+    pub(crate) ctl_http: reqwest::Client,
     redis: Option<redis::aio::ConnectionManager>,
     kick: Arc<tokio::sync::Notify>,
+    pub(crate) gate: Arc<crate::fleet_gate::Gate>,
+    pub(crate) db: Option<sqlx::PgPool>,
+    pub(crate) admins: Vec<String>,
 }
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-fn registry(dir: &Path) -> Vec<Node> {
+pub(crate) fn registry(dir: &Path) -> Vec<Node> {
     std::fs::read_to_string(dir.join("registry.tsv")).map(|t| parse_registry(&t)).unwrap_or_default()
 }
 
-fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
+pub(crate) fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
     if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || name.is_empty() {
         return None;
     }
@@ -343,7 +349,7 @@ pub(crate) fn pick_relay(fleet: &Fleet, now: i64) -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-fn hub_authorized(app: &App, headers: &HeaderMap) -> bool {
+pub(crate) fn hub_authorized(app: &App, headers: &HeaderMap) -> bool {
     let Some(want) = app.cfg.ops_token.as_deref() else { return false };
     let got = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
     crate::fleet_sign::hex(&sha2_digest(got)) == crate::fleet_sign::hex(&sha2_digest(want))
@@ -555,7 +561,33 @@ fn config() -> Config {
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
         check_source: get("FLEET_CHECK_SOURCE").as_deref() != Some("0"),
         ops_token: get("OPS_TOKEN"),
+        pages: PathBuf::from(get("PAGES_DIR").unwrap_or_else(|| "/pages".into())),
+        ctl_port: get("CTL_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::fleet_ui::CTL_PORT),
     }
+}
+
+fn list(v: Option<String>, default: &str) -> Vec<String> {
+    v.unwrap_or_else(|| default.to_owned()).split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
+}
+
+fn gate(data: &Path) -> crate::fleet_gate::Gate {
+    let get = |k: &str| env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    crate::fleet_gate::Gate::new(
+        list(get("FLEET_HOSTS"), "10.66.0.1:4400"),
+        list(get("FLEET_ORIGINS"), "http://10.66.0.1:4400"),
+        get("FLEET_COOKIE_SECURE").as_deref() == Some("1"),
+        data.join("totp"),
+    )
+}
+
+pub async fn totp_setup(name: &str) -> anyhow::Result<()> {
+    let name = name.trim().to_lowercase();
+    let data = PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "/data".into()));
+    let url = crate::fleet_gate::write_totp(&data.join("totp"), &name)?;
+    println!("{name}: add this to an authenticator app (it replaces any older one):");
+    println!("{url}");
+    println!("this is the only time it is shown.");
+    Ok(())
 }
 
 fn router(app: App) -> Router {
@@ -567,6 +599,7 @@ fn router(app: App) -> Router {
         .route("/node/relay", post(relay_load))
         .route("/pin", post(pin))
         .route("/routes", get(routes_view))
+        .merge(crate::fleet_ui::routes())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .with_state(app)
 }
@@ -587,12 +620,24 @@ pub async fn run() -> anyhow::Result<()> {
         },
         Err(_) => None,
     };
+    let db = match env::var("DATABASE_URL").ok().filter(|u| !u.trim().is_empty()) {
+        Some(url) => sqlx::postgres::PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(3)).connect_lazy(&url).ok(),
+        None => None,
+    };
+    if db.is_none() {
+        log::warn!("no DATABASE_URL: the fleet page can't log anyone in and keeps no audit log");
+    }
+    let admins: Vec<String> = env::var("ADMIN_NAMES").unwrap_or_default().split(',').map(|n| n.trim().to_lowercase()).filter(|n| crate::valid_name(n)).collect();
     let app = App {
         fleet: Arc::new(Mutex::new(load(&cfg.data).await)),
         nonces: Arc::new(Nonces::default()),
         http: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
+        ctl_http: reqwest::Client::builder().timeout(Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build()?,
         redis,
         kick: Arc::new(tokio::sync::Notify::new()),
+        gate: Arc::new(gate(&cfg.data)),
+        db,
+        admins,
         cfg: cfg.clone(),
     };
     log::info!("fleet: {} paired node(s) in {}", registry(&cfg.dir).len(), cfg.dir.display());
