@@ -1617,7 +1617,14 @@ fn probed(store: &Store) -> Vec<crate::architecture::Probed> {
         .collect()
 }
 
-async fn architecture(State(app): State<App>, Query(q): Query<TargetQuery>) -> Response {
+#[derive(Deserialize)]
+struct ArchQuery {
+    target: Option<String>,
+}
+
+async fn architecture(State(app): State<App>, Query(q): Query<ArchQuery>) -> Response {
+    let Some(target) = q.target else { return every_architecture(&app).await };
+    let q = TargetQuery { target };
     let (poll, probes) = {
         let store = app.store.lock().await;
         (polled(&app, &store, &q.target), probed(&store))
@@ -1633,6 +1640,33 @@ async fn architecture(State(app): State<App>, Query(q): Query<TargetQuery>) -> R
     crate::architecture::add_probes(&mut out, &probes);
     out["target"] = json!(q.target);
     out["status"] = json!(h.status);
+    out["now"] = json!(Utc::now());
+    Json(out).into_response()
+}
+
+async fn every_architecture(app: &App) -> Response {
+    let targets = app.targets();
+    let hub = app.cfg.targets.first().map(|t| t.name.clone());
+    let (machines, probes) = {
+        let store = app.store.lock().await;
+        let m = app.metrics.lock().await;
+        let mut machines: Vec<crate::architecture::Machine> = targets
+            .iter()
+            .map(|t| {
+                let is_hub = !t.fleet && hub.as_deref() == Some(t.name.as_str());
+                let s = store.targets.iter().find(|s| s.name == t.name);
+                crate::architecture::Machine {
+                    name: t.name.clone(),
+                    role: if is_hub { "hub" } else if t.fleet { "node" } else { "box" },
+                    status: json!({ "status": s.map(|s| s.status).unwrap_or_default(), "reason": s.and_then(|s| s.reason.clone()), "last_ok": s.and_then(|s| s.last_ok), "metrics": m.get(&t.name).and_then(|h| h.status.clone()) }),
+                    sample: m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|l| with_poll(l, polled(app, &store, &t.name))),
+                }
+            })
+            .collect();
+        machines.sort_by_key(|m| m.role != "hub");
+        (machines, probed(&store))
+    };
+    let mut out = crate::architecture::merged(&machines, &probes);
     out["now"] = json!(Utc::now());
     Json(out).into_response()
 }

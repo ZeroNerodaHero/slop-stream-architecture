@@ -302,6 +302,24 @@
   .arch text { font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--t1); }
   .arch .lane-box { fill: none; stroke: var(--stroke); }
   .arch .lane-label { fill: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .arch .lane-m .lane-label { text-transform: none; letter-spacing: .02em; font-size: 11.5px; }
+  .arch .lane-label .ln { fill: var(--t1); font-weight: 600; font-size: 12.5px; }
+  .arch .lane-m .lane-box { stroke: var(--t3); }
+  .arch .lane-down .lane-box { stroke: var(--down); stroke-dasharray: 5 4; }
+  .arch text.lane-empty { fill: var(--t3); font-size: 11.5px; }
+  .arch .node rect.hl { display: none; fill: none; stroke: var(--blue); stroke-width: 1.5; }
+  .arch .tchip rect { fill: var(--bg); stroke-width: 1; }
+  .arch .tchip text { font-size: 9px; letter-spacing: .04em; }
+  .arch.filtered .lane { opacity: .55; }
+  .arch.filtered .lane.lm { opacity: 1; }
+  .arch.filtered .lane.lm .lane-box { stroke: var(--blue); }
+  .arch.filtered .node { opacity: .2; }
+  .arch.filtered .node.fn { opacity: .55; }
+  .arch.filtered .node.fm { opacity: 1; }
+  .arch.filtered .node.fm rect.hl { display: inline; }
+  .arch.filtered .edge { opacity: .06; }
+  .arch.filtered .edge.fe { opacity: 1; }
+  .arch.filtered .edge.fe path { stroke-width: 1.8; }
   .arch .node { cursor: pointer; }
   .arch .node rect.box { fill: var(--bg3); stroke-width: 1; }
   .arch .node:hover rect.box, .arch .node.pinned rect.box { fill: rgb(40 45 58); }
@@ -344,6 +362,7 @@
   .arch .edge.d-in path { stroke: var(--blue); }
   .arch .edge.d-out path { stroke: var(--violet); }
   .arch .edge.v-depends_on path { stroke-dasharray: 2 4; }
+  .arch .edge.x-box path { stroke-dasharray: 7 4; }
   .arch .edge.cut path { stroke: var(--down); stroke-dasharray: 6 3; }
   .arch .edge.off path { opacity: .35; }
   .arch .elabel { display: none; }
@@ -352,6 +371,7 @@
   .arch .edge.hot .elabel { display: inline; }
   .arch.focus .edge:not(.hot) { opacity: .1; }
   .arch.focus .node:not(.hot) { opacity: .35; }
+  .arch.focus .node.hot, .arch.focus .edge.hot { opacity: 1; }
   .arch .edge.hot path { stroke-width: 2.25; }
   .arch .edge.hot.d-inter path { stroke: var(--t1); }
   .arch .edge.hot .elabel text { fill: var(--t1); }
@@ -361,6 +381,40 @@
   .nets button { background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 7px; color: var(--t2); }
   .nets button:hover, .nets button[aria-pressed="true"] { color: var(--t1); border-color: var(--t3); }
   .nets i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
+  .afbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; flex: none; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
+  .tags button { display: inline-flex; align-items: center; gap: 5px; background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 7px; color: var(--t2); }
+  .tags button:hover { color: var(--t1); border-color: var(--t3); }
+  .tags button[aria-pressed="true"] { color: var(--t1); border-color: var(--blue); }
+  i.tsw { display: inline-block; flex: none; width: 8px; height: 8px; }
+  .afright { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-left: auto; min-width: 0; }
+  .afchips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .afchip { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; background: rgb(30 38 56); border: 1px solid var(--blue); padding: 1px 6px; font-size: 12px; color: var(--t1); }
+  .afchip span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .afchip .x { color: var(--t3); }
+  .afchip:hover .x { color: var(--t1); }
+  .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
+  .afclear:hover { color: var(--t1); border-color: var(--t3); }
+  .afbtn { width: auto; gap: 5px; padding: 0 8px; font-size: 12px; }
+  .afn:empty { display: none; }
+  .afn { min-width: 16px; padding: 0 4px; background: var(--blue); color: var(--bg); font-size: 11px; line-height: 15px; text-align: center; }
+  .afmenu { width: 300px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px); overflow: auto; padding: 4px 0 6px; }
+  .afh { padding: 8px 10px 3px; font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; }
+  .afgrp .fitem { gap: 7px; }
+  .afnote { margin-left: auto; padding-left: 10px; color: var(--t3); font-size: 11px; }
+  .afq { display: block; width: calc(100% - 20px); margin: 2px 10px 4px; padding: 3px 7px; background: var(--bg); border: 1px solid var(--stroke); color: var(--t1); font-size: 12px; }
+  .afq:focus { outline: none; border-color: var(--blue); }
+  .aflist { max-height: 220px; overflow: auto; }
+  .afnone { padding: 4px 10px; font-size: 12px; }
+  .tchip { display: inline-block; padding: 0 5px; border: 1px solid; font-size: 11px; line-height: 15px; text-transform: lowercase; }
+  .archl > p.note:empty { display: none; }
+  @media (max-width: 720px) {
+    .archv { display: flex; flex-direction: column; overflow: auto; }
+    .archv > .archl { flex: none; }
+    .archv .arch-wrap { flex: none; height: 66vh; }
+    .archv > .side { flex: none; overflow: visible; }
+    .afright { margin-left: 0; justify-content: flex-start; }
+  }
   .keyline { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 11px; color: var(--t3); align-items: center; flex: none; }
   .np-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .np-head .name { font-size: 17px; }
@@ -548,6 +602,7 @@
   const normArch = (d) => ({
     ...d,
     host: obj(d.host),
+    machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ ...m, name: str(m.name), status: obj(m.status), host: obj(m.host) })),
     nodes: list(d.nodes).filter((n) => n && typeof n === 'object' && n.id).map((n) => ({ ...n, name: str(n.name || n.id), description: str(n.description), networks: list(n.networks), ports: list(n.ports) })),
     edges: list(d.edges).filter((e) => e && typeof e === 'object' && e.from && e.to).map((e) => ({ ...e, what: str(e.what), dir: ['in', 'out', 'inter'].includes(e.dir) ? e.dir : 'inter' })),
     networks: list(d.networks).filter((n) => n && n.name).map((n) => ({ ...n, members: list(n.members) })),
@@ -571,7 +626,7 @@
   const cardId = (r) => `${r.dir}|${cardKey(r)}`;
   const kindLabel = (k) => KIND_LABEL[k] || k;
 
-  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '' };
+  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] } };
   const views = {
     endpoints: { name: 'endpoints', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
     calls: { name: 'calls', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
@@ -688,6 +743,10 @@
     sel.tab = tab;
     sel.cview = ['arch', 'table'].includes(p.get('view')) ? p.get('view') : tab === 'containers' && p.has('q') ? 'table' : 'machines';
     if (tab === 'containers') sel.cq = p.get('q') || '';
+    if (tab === 'containers' && sel.cview === 'arch') {
+      const csv = (k) => [...new Set((p.get(k) || '').split(',').filter(Boolean))];
+      sel.af = { m: csv('am'), t: csv('at').filter((t) => TAG_COLOR[t]), c: csv('ac') };
+    }
     const v = views[tab];
     if (v) {
       v.q = p.get('q') || '';
@@ -712,6 +771,11 @@
     if (sel.range !== '1h') p.set('range', sel.range);
     if (sel.tab === 'containers' && sel.cview !== 'machines') p.set('view', sel.cview);
     if (sel.tab === 'containers' && sel.cview === 'table' && sel.cq) p.set('q', sel.cq);
+    if (sel.tab === 'containers' && sel.cview === 'arch') {
+      if (sel.af.m.length) p.set('am', sel.af.m.join(','));
+      if (sel.af.t.length) p.set('at', sel.af.t.join(','));
+      if (sel.af.c.length) p.set('ac', sel.af.c.join(','));
+    }
     const v = views[sel.tab];
     if (v) {
       if (v.pick.size) p.set('pick', [...v.pick].join(','));
@@ -726,8 +790,8 @@
     }
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
-  const allAllowed = () => sel.tab !== 'host' && !(sel.tab === 'containers' && sel.cview === 'arch');
-  const everyBox = () => sel.tab === 'containers' && sel.cview !== 'arch';
+  const allAllowed = () => sel.tab !== 'host';
+  const everyBox = () => sel.tab === 'containers';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     if (everyBox()) return ALL;
@@ -1300,10 +1364,7 @@
       seg.append(b);
     }
     bar.append(seg);
-    if (sel.cview === 'arch') {
-      const t = state.targets.find((x) => x.name === shown) || state.targets[0];
-      return [bar, guard(`architecture · ${t.name}`, () => archSection(t, now, bar))];
-    }
+    if (sel.cview === 'arch') return [bar, guard('architecture', () => archSection(now, bar))];
     if (sel.cview === 'machines') return [bar, guard('machines', () => machinesView(shown, now))];
     return [bar, guard('containers', () => containerTable(now))];
   }
@@ -1692,8 +1753,187 @@
   const portText = (p) => (p.published ? `${p.loopback ? 'loopback ' : ''}${p.published}→${p.port}/${p.proto}` : `${p.port}/${p.proto}`);
   const edgePort = (e) => (e.port ? `:${e.port}${e.proto && e.proto !== 'tcp' ? '/' + e.proto : ''}` : '');
 
-  function archSection(t, now, bar) {
-    const A = archCache.get(t.name);
+  const TAGS = [
+    ['edge', 'rgb(110 200 220)', 'caddy and the frontend, where the internet comes in'],
+    ['app', 'rgb(130 165 255)', 'api, chat, events, home, pages'],
+    ['data', 'rgb(242 204 96)', 'postgres, redis, s3 and seaweedfs, and their replicas'],
+    ['media', 'rgb(220 120 200)', 'video, voice, relay, dummy'],
+    ['ops', 'rgb(240 140 90)', 'monitor, agent, fleet, node-ctl, the docker socket'],
+    ['other', 'rgb(154 163 178)', 'anything the names and image do not place'],
+  ];
+  const TAG_COLOR = Object.fromEntries(TAGS.map(([t, c]) => [t, c]));
+  const tagOf = (n) => (n.outside ? null : TAG_COLOR[n.tag] ? n.tag : 'other');
+  const noFilter = () => ({ m: [], t: [], c: [] });
+  const filterOn = (f) => f.m.length + f.t.length + f.c.length > 0;
+  const filterHit = (f, n) => {
+    const mt = f.m.length || f.t.length;
+    return (!!mt && !n.outside && (!f.m.length || f.m.includes(n.machine)) && (!f.t.length || f.t.includes(tagOf(n)))) || f.c.includes(n.id);
+  };
+  const statusWord = (m) => (m && m.status && m.status.status) || 'unknown';
+  let archFilter = null;
+
+  function archFilterBar() {
+    if (archFilter) return archFilter;
+    let data = null, optKey = '';
+    const bar = el('div', 'afbar');
+    const legend = el('div', 'tags');
+    legend.setAttribute('role', 'group');
+    legend.setAttribute('aria-label', 'service types, click to filter');
+    const right = el('div', 'afright');
+    const chips = el('div', 'afchips');
+    const clear = button('afclear', 'clear', () => setFilter(noFilter()));
+    clear.title = 'show every container again';
+    const fwrap = el('div', 'fwrap');
+    const fbtn = button('fbtn afbtn', null, () => (menu.hidden ? openMenu() : closeMenu(false)));
+    fbtn.setAttribute('aria-haspopup', 'true');
+    fbtn.setAttribute('aria-expanded', 'false');
+    const icon = sv('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true' });
+    icon.append(sv('path', { d: 'M2 3h12l-4.5 5.5V13l-3 1.5V8.5z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+    const fcount = el('span', 'afn');
+    fbtn.append(icon, el('span', null, 'filter'), fcount);
+    const menu = el('div', 'fmenu afmenu');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'filter the architecture');
+    menu.hidden = true;
+    const mList = el('div', 'afgrp');
+    const tList = el('div', 'afgrp');
+    const cq = el('input', 'afq');
+    cq.type = 'search';
+    cq.placeholder = 'search containers';
+    cq.spellcheck = false;
+    cq.autocomplete = 'off';
+    cq.setAttribute('aria-label', 'search containers by name, machine or service type');
+    const cList = el('div', 'afgrp aflist');
+    menu.append(el('div', 'afh', 'machines'), mList, el('div', 'afh', 'service type'), tList, el('div', 'afh', 'containers'), cq, cList);
+    fwrap.append(fbtn, menu);
+    right.append(chips, clear, fwrap);
+    bar.append(legend, right);
+
+    const toggle = (k, v) => {
+      const f = { ...sel.af, [k]: sel.af[k].includes(v) ? sel.af[k].filter((x) => x !== v) : [...sel.af[k], v] };
+      setFilter(f);
+    };
+    const item = (k, v, label, note, color) => {
+      const b = button('fitem', null, () => toggle(k, v));
+      b.setAttribute('role', 'menuitemcheckbox');
+      b.dataset.k = k;
+      b.dataset.v = v;
+      b.append(el('i', 'fchk'));
+      if (color) {
+        const sw = el('i', 'tsw');
+        sw.style.background = color;
+        b.append(sw);
+      }
+      b.append(el('span', null, label));
+      if (note) b.append(el('span', 'afnote', note));
+      return b;
+    };
+    const containers = () => (data ? data.nodes.filter((n) => !n.outside) : []);
+    const fillContainers = () => {
+      const words = cq.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = (n) => words.every((w) => `${n.name} ${n.machine || ''} ${tagOf(n)}`.toLowerCase().includes(w));
+      const all = containers();
+      const shown = all.filter((n) => sel.af.c.includes(n.id) || hit(n));
+      cList.replaceChildren(...shown.map((n) => item('c', n.id, n.name, n.machine || (n.remote ? 'another box' : ''), TAG_COLOR[tagOf(n)])));
+      if (!shown.length) cList.append(el('div', 'dim afnone', all.length ? 'no container matches' : 'no containers yet'));
+      sync();
+    };
+    const fill = () => {
+      const a = document.activeElement && menu.contains(document.activeElement) ? document.activeElement.dataset : null;
+      const had = a && a.k ? [a.k, a.v] : null;
+      const ms = data ? list(data.machines) : [];
+      mList.replaceChildren(...ms.map((m) => item('m', m.name, m.name, `${m.role || 'box'} · ${statusWord(m)} · ${m.containers || 0}`)));
+      if (!ms.length) mList.append(el('div', 'dim afnone', 'no machines'));
+      const count = (t) => containers().filter((n) => tagOf(n) === t).length;
+      tList.replaceChildren(...TAGS.map(([t, c]) => item('t', t, t, String(count(t)), c)));
+      fillContainers();
+      if (had) {
+        const back = [...menu.querySelectorAll('[data-k]')].find((x) => x.dataset.k === had[0] && x.dataset.v === had[1]);
+        if (back) back.focus();
+      }
+    };
+    const sync = () => {
+      const f = sel.af;
+      for (const b of menu.querySelectorAll('[data-k]')) b.setAttribute('aria-checked', String(f[b.dataset.k].includes(b.dataset.v)));
+      for (const b of legend.querySelectorAll('button')) b.setAttribute('aria-pressed', String(f.t.includes(b.dataset.tag)));
+      const on = filterOn(f);
+      const n = f.m.length + f.t.length + f.c.length;
+      fbtn.classList.toggle('on', on);
+      fcount.textContent = on ? String(n) : '';
+      fbtn.setAttribute('aria-label', on ? `filter, ${n} chosen` : 'filter');
+      clear.hidden = !on;
+      const nm = (id) => {
+        const x = data && data.nodes.find((y) => y.id === id);
+        return x ? `${x.name}${x.machine ? ` on ${x.machine}` : ''}` : id;
+      };
+      chips.replaceChildren(...[...f.m.map((v) => ['m', v, v]), ...f.t.map((v) => ['t', v, v]), ...f.c.map((v) => ['c', v, nm(v)])].map(([k, v, label]) => {
+        const b = button('afchip', null, () => toggle(k, v));
+        if (k === 't') {
+          const sw = el('i', 'tsw');
+          sw.style.background = TAG_COLOR[v] || COLORS.t3;
+          b.append(sw);
+        }
+        b.append(el('span', null, `${k === 'm' ? 'machine ' : ''}${label}`), el('span', 'x', '×'));
+        b.setAttribute('aria-label', `remove ${k === 'm' ? 'machine' : k === 't' ? 'service type' : 'container'} ${label} from the filter`);
+        return b;
+      }));
+    };
+    const openMenu = () => {
+      menu.hidden = false;
+      fbtn.setAttribute('aria-expanded', 'true');
+      const first = menu.querySelector('[data-k]');
+      if (first) first.focus();
+    };
+    const closeMenu = (refocus) => {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      fbtn.setAttribute('aria-expanded', 'false');
+      if (refocus) fbtn.focus();
+    };
+    cq.addEventListener('input', fillContainers);
+    menu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+    });
+    document.addEventListener('pointerdown', (e) => { if (!fwrap.contains(e.target)) closeMenu(false); });
+    fwrap.addEventListener('focusout', (e) => { if (e.relatedTarget && !fwrap.contains(e.relatedTarget)) closeMenu(false); });
+    archFilter = {
+      bar,
+      sync,
+      update(d) {
+        data = d;
+        const cs = containers();
+        const key = JSON.stringify([list(d.machines).map((m) => [m.name, m.role, statusWord(m), m.containers]), cs.map((n) => [n.id, tagOf(n)])]);
+        legend.replaceChildren(...TAGS.filter(([t]) => cs.some((n) => tagOf(n) === t)).map(([t, c, about]) => {
+          const b = button(null, null, () => toggle('t', t));
+          b.dataset.tag = t;
+          const sw = el('i', 'tsw');
+          sw.style.background = c;
+          b.append(sw, document.createTextNode(`${t} ${cs.filter((n) => tagOf(n) === t).length}`));
+          b.title = `${t}: ${about}. click to filter`;
+          return b;
+        }));
+        if (key !== optKey) { optKey = key; fill(); } else sync();
+      },
+    };
+    return archFilter;
+  }
+  function setFilter(f) {
+    sel.af = f;
+    writeHash();
+    if (archFilter) archFilter.sync();
+    const b = archBuilt.get(ALL);
+    if (b) b.refilter();
+  }
+  const pinnedMachine = () => {
+    const d = archCache.get(ALL) && archCache.get(ALL).data;
+    const id = pinned.get(ALL);
+    const n = d && id && d.nodes.find((x) => x.id === id);
+    return n ? n.machine || null : null;
+  };
+
+  function archSection(now, bar) {
+    const K = ALL;
+    const A = archCache.get(K);
     const data = A && A.data;
     const shell = el('div', 'archv grow');
     if (!data) {
@@ -1703,32 +1943,40 @@
       shell.append(left);
       return shell;
     }
-    const key = `${t.name}|${data.at}|${data.edges.length}`;
-    const built = archBuilt.get(t.name);
+    const fbar = archFilterBar();
+    fbar.update(data);
+    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}`;
+    const built = archBuilt.get(K);
     if (built && built.key === key) {
       built.error.textContent = (A && A.error) || '';
+      built.now = now;
       built.panel(now);
       bar.append(...built.barParts);
       return built.shell;
     }
+    const machines = list(data.machines);
     const containers = data.nodes.filter((n) => !n.outside && !n.remote).length;
-    const caption = el('h2', null, `Architecture (${containers} containers, ${data.edges.length} connections)`);
+    const caption = el('h2');
     const left = el('div', 'archl');
     const error = el('p', 'note');
     error.textContent = (A && A.error) || '';
     left.append(error);
     if (data.status) left.append(el('p', 'note', data.status));
-    if (!data.nodes.length) {
-      left.append(el('p', 'empty', 'no containers from this box yet'));
+    if (!data.nodes.length && !machines.length) {
+      left.append(el('p', 'empty', 'no containers from any machine yet'));
       shell.append(left);
       return shell;
     }
-    if (!data.nodes.some((n) => n.networks && n.networks.length)) left.append(el('p', 'note', 'this box\u2019s agent sends no networks or ports yet, so only the known connections are drawn and none is checked. ./scripts/deploy.sh stats (or api) on that box brings the agent up to date'));
+    if (data.nodes.some((n) => !n.outside && !n.remote) && !data.nodes.some((n) => n.networks && n.networks.length)) left.append(el('p', 'note', 'the agents send no networks or ports yet, so only the known connections are drawn and none is checked. ./scripts/deploy.sh stats (or api) on each box brings its agent up to date'));
 
     const netColor = new Map((data.networks || []).map((n, i) => [n.name, NET_COLORS[i % NET_COLORS.length]]));
     const side = el('aside', 'side');
-    side.dataset.scroll = `arch-side-${t.name}`;
-    const graph = archGraph(t, data, netColor, now, () => panel(now));
+    side.dataset.scroll = 'arch-side';
+    const graph = archGraph(data, netColor, now, () => {
+      panel(built2.now);
+      const m = pinnedMachine();
+      if (m) loadSpark(m, false).then((c) => { if (c) render(); });
+    });
 
     const nets = el('div', 'nets');
     for (const n of data.networks || []) {
@@ -1743,7 +1991,7 @@
       b.addEventListener('blur', () => graph.light(null));
       nets.append(b);
     }
-    left.append(graph.wrap);
+    left.append(fbar.bar, graph.wrap);
 
     const key2 = el('div', 'keyline');
     const sample = (cls, text) => {
@@ -1756,29 +2004,37 @@
       return s;
     };
     key2.append(
-      sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'),
+      sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'), sample('d-inter x-box', 'across machines'),
       sample('cut', 'no shared network'), ...(data.nodes.some((n) => n.remote) ? [el('span', 'ht-bad', '┅ another box, not answering')] : []), el('span', 'ht-ok', '■ healthy'), el('span', 'ht-warn', '■ starting, failing or stale'), el('span', 'ht-bad', '■ unhealthy or stopped'), el('span', 'ht-none', '■ no healthcheck'), el('span', 'dim', '▫ exit 0')
     );
     left.append(key2);
     shell.append(left, side);
 
-    const nameOf = (id) => (data.nodes.find((n) => n.id === id) || { name: id }).name;
-    const S = () => sparkCache.get(t.name) && sparkCache.get(t.name).data;
+    const seenNames = new Map();
+    for (const n of data.nodes) seenNames.set(n.name, (seenNames.get(n.name) || 0) + 1);
+    const nameOf = (id) => {
+      const n = data.nodes.find((x) => x.id === id);
+      if (!n) return id;
+      return seenNames.get(n.name) > 1 && n.machine ? `${n.name} (${n.machine})` : n.name;
+    };
+    const hostOf = (n) => (machines.find((m) => m.name === n.machine) || {}).host || data.host || {};
+    const atOf = (n) => Date.parse(n.at || data.at);
+    const S = (n) => (n.machine && sparkCache.get(n.machine) && sparkCache.get(n.machine).data) || null;
     const linkButton = (e, other, arrow) => {
       const b = button(null, null, null);
       const sw = el('i');
       sw.style.background = e.shared === false ? COLORS.red : DIR_COLORS[e.dir];
-      b.append(sw, el('span', null, `${arrow} ${other}${edgePort(e) ? ' ' + edgePort(e) : ''}`), el('span', 'what', e.what));
-      b.title = `${nameOf(e.from)} → ${nameOf(e.to)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.shared === false ? ' · no shared docker network' : ''}`;
-      b.setAttribute('aria-pressed', String(litEdge.get(t.name) === e));
+      b.append(sw, el('span', null, `${arrow} ${other}${edgePort(e) ? ' ' + edgePort(e) : ''}`), el('span', 'what', `${e.cross ? 'across machines · ' : ''}${e.what}`));
+      b.title = `${nameOf(e.from)} → ${nameOf(e.to)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`;
+      b.setAttribute('aria-pressed', String(litEdge.get(K) === e));
       b.addEventListener('mouseenter', () => graph.edge(e));
       b.addEventListener('mouseleave', () => graph.edge(null));
       b.addEventListener('focus', () => graph.edge(e));
       b.addEventListener('blur', () => graph.edge(null));
       b.addEventListener('click', () => {
-        litEdge.set(t.name, litEdge.get(t.name) === e ? null : e);
+        litEdge.set(K, litEdge.get(K) === e ? null : e);
         graph.edge(null);
-        panel(now);
+        panel(built2.now);
       });
       return b;
     };
@@ -1798,7 +2054,7 @@
       return box;
     };
     const spark = (n, field, color, max) => {
-      const s = S();
+      const s = S(n);
       const series = s && s.containers && s.containers[n.name];
       if (!s || !series || !list(series[field]).length) return null;
       const canvas = el('canvas');
@@ -1808,46 +2064,63 @@
       charts.push({ canvas, t: s.t, lines: [{ v: series[field], color }], t0: t1 - 3600, t1, gap: s.bucket_secs || 15, max, hover: null, thin: true });
       return canvas;
     };
+    const tagChip = (n) => {
+      const t = tagOf(n);
+      if (!t) return null;
+      const c = el('span', 'tchip', t);
+      c.style.color = TAG_COLOR[t];
+      c.style.borderColor = TAG_COLOR[t];
+      c.title = TAGS.find((x) => x[0] === t)[2];
+      return c;
+    };
     function panel(when) {
-      const p = pinned.get(t.name);
+      const p = pinned.get(K);
       const n = p && data.nodes.find((x) => x.id === p);
       side.replaceChildren();
-      const lit = litEdge.get(t.name);
-      if (lit && !data.edges.includes(lit)) litEdge.set(t.name, null);
+      const lit = litEdge.get(K);
+      if (lit && !data.edges.includes(lit)) litEdge.set(K, null);
       if (!n) {
-        side.append(el('h3', null, 'connections'));
+        const f = sel.af;
+        const on = filterOn(f);
+        const hit = new Set(data.nodes.filter((x) => filterHit(f, x)).map((x) => x.id));
+        const shownEdges = on ? data.edges.filter((e) => hit.has(e.from) || hit.has(e.to)) : data.edges;
+        side.append(el('h3', null, on ? `connections of the ${hit.size} chosen` : 'connections'));
         for (const [dir, label] of DIRS) {
-          const es = data.edges.filter((e) => e.dir === dir);
+          const es = shownEdges.filter((e) => e.dir === dir);
           if (!es.length) continue;
           side.append(el('h3', null, `${label} (${es.length})`));
           const box = el('div', 'links');
           for (const e of es) box.append(linkButton(e, `${nameOf(e.from)} → ${nameOf(e.to)}`, ''));
           side.append(box);
         }
+        if (!shownEdges.length) side.append(el('div', 'dim', 'none'));
         graph.rest();
         drawSparks();
         return;
       }
       const head = el('div', 'np-head');
-      const st = nodeState(n, Date.parse(data.at));
+      const st = nodeState(n, atOf(n));
       head.append(el('span', 'name', n.name));
       head.append(el('span', `pill ${st}`, n.outside ? 'outside' : n.remote ? (n.state === 'running' ? 'up' : 'down') : n.state === 'running' ? (n.health || 'running') : n.state));
+      const chip = tagChip(n);
+      if (chip) head.append(chip);
       if (n.up_since && n.state === 'running') head.append(el('span', 'muted', `up ${human(secsSince(n.up_since, when))}`));
       if (n.remote && n.state !== 'running') head.append(el('span', 'muted', `last seen ${agoWord(agoSecs(when, n.probe && n.probe.last_ok))}`));
-      const close = button('dim', '✕', () => { pinned.set(t.name, null); graph.pin(null); panel(when); });
+      const close = button('dim', '✕', () => { pinned.set(K, null); graph.pin(null); panel(when); });
       close.style.cssText = 'margin-left: auto; background: none; border: 0;';
       close.setAttribute('aria-label', 'close');
       head.append(close);
       side.append(head);
+      if (n.machine) side.append(el('p', 'desc', `on ${n.machine}${(machines.find((m) => m.name === n.machine) || {}).role ? `, the ${(machines.find((m) => m.name === n.machine) || {}).role}` : ''}`));
       if (n.description) side.append(el('p', 'desc', n.description));
       if (n.remote) {
-        side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}: its containers, numbers and timings are under that box` : `on another box (${n.lane.replace(/^another box, /, '')}), seen only from outside: no docker numbers or timings until an agent runs there and its box is in STATS_TARGETS`));
+        side.append(el('p', 'note', n.box ? `on its own box, ${n.box.name}: its containers, numbers and timings are under that box` : `on another box (${String(n.lane || '').replace(/^another box, /, '')}), seen only from outside: no docker numbers or timings until an agent runs there and its box is in STATS_TARGETS`));
         side.append(el('h3', null, 'health'), healthBlock([['probe', probeHealth(n.probe, when)], ['box', boxHealth(n.box, when)]]));
       } else if (!n.outside) {
-        side.append(el('h3', null, 'health'), healthBlock([['docker', dockerHealth(n, Date.parse(data.at), when)], ['http', apiHealth(n, Date.parse(data.at), when, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, when) : null]]));
+        side.append(el('h3', null, 'health'), healthBlock([['docker', dockerHealth(n, atOf(n), when)], ['http', apiHealth(n, atOf(n), when, Date.parse(data.now))], ['probe', n.probe ? probeHealth(n.probe, when) : null]]));
         side.append(el('h3', null, 'usage'));
         if (n.state === 'running') {
-          const cpus = data.host.cpus, total = data.host.mem_total;
+          const cpus = hostOf(n).cpus, total = hostOf(n).mem_total;
           const cpuText = `${pct1(n.cpu_pct)} of a core${cpus ? ` · ${pct1((n.cpu_pct || 0) / cpus)} of ${cpus} cpus` : ''}`;
           side.append(usage('cpu', n.cpu_pct, (cpus || 1) * 100, cpuText, [spark(n, 'cpu_pct', COLORS.blue)].filter(Boolean)));
           const cap = n.mem_limit || total;
@@ -1858,13 +2131,14 @@
           net.lastChild.style.gridColumn = '2';
           for (const s of [spark(n, 'rx_bps', COLORS.green), spark(n, 'tx_bps', COLORS.blue)]) if (s) net.append(s);
           side.append(net);
-          if (!S()) side.append(el('div', 'dim', 'the last hour is loading'));
+          if (!S(n)) side.append(el('div', 'dim', 'the last hour is loading'));
         } else {
           side.append(el('div', 'dim', n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state));
         }
         side.append(el('h3', null, 'details'));
         const kv = el('div', 'kv');
         const row = (k, v, cls) => { kv.append(el('b', null, k), v instanceof Node ? v : el('span', cls, v || '—')); };
+        row('machine', n.machine);
         row('project', n.project);
         row('service', n.service);
         row('image', n.image, 'mono');
@@ -1896,27 +2170,38 @@
       drawSparks();
     }
     const drawSparks = () => requestAnimationFrame(() => { for (const c of charts) if (side.contains(c.canvas)) draw(c); });
+    const captionText = () => {
+      const hits = filterOn(sel.af) ? data.nodes.filter((n) => filterHit(sel.af, n)).length : null;
+      caption.textContent = `Architecture (${containers} containers on ${machines.length} machine${machines.length === 1 ? '' : 's'}, ${data.edges.length} connections${hits === null ? '' : `, ${hits} chosen`})`;
+    };
+    captionText();
+    const built2 = { key, shell, panel, error, barParts: [caption, nets], unwatch: graph.unwatch, now, refilter: () => { captionText(); graph.refilter(); panel(built2.now); } };
     panel(now);
-    const barParts = [caption, nets];
-    bar.append(...barParts);
+    bar.append(...built2.barParts);
     if (built) built.unwatch();
-    archBuilt.set(t.name, { key, shell, panel, error, barParts, unwatch: graph.unwatch });
+    archBuilt.set(K, built2);
     return shell;
   }
 
-  function archGraph(t, data, netColor, now, onPin) {
-    const GAPY = 10, PADX = 14, LANEHEAD = 22, LANEPAD = 10;
-    const SIZES = { compact: { COLW: 196, NODEW: 148, NODEH: 40 }, rich: { COLW: 292, NODEW: 256, NODEH: 78 } };
+  function archGraph(data, netColor, now, onPin) {
+    const K = ALL;
+    const GAPY = 10, PADX = 14, LANEHEAD = 24, LANEPAD = 10, EMPTYH = 24;
+    const SIZES = { compact: { COLW: 204, NODEW: 160, NODEH: 40 }, rich: { COLW: 292, NODEW: 256, NODEH: 78 } };
     const ARCH_MIN = 0.75, ARCH_MAX = 1.8, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
-    const at = Date.parse(data.at);
+    const atOf = (n) => Date.parse(n.at || data.at);
+    const machines = list(data.machines);
+    const machineOf = new Map(machines.map((m) => [m.name, m]));
     const tiers = [...new Set(data.nodes.map((n) => n.tier))].sort((a, b) => a - b);
+    if (!tiers.length) tiers.push(0);
     const col = new Map(tiers.map((tier, i) => [tier, i]));
-    const laneOf = (n) => (n.outside ? '' : n.remote ? n.lane : n.project || '(no compose project)');
-    const remoteLane = (l) => data.nodes.some((n) => n.remote && n.lane === l);
-    const laneNames = [...new Set(data.nodes.map(laneOf))];
-    const laneSize = (l) => data.nodes.filter((n) => laneOf(n) === l).length;
-    laneNames.sort((a, b) => (a === '' ? -1 : b === '' ? 1 : laneSize(b) - laneSize(a) || a.localeCompare(b)));
-    const rank = (n) => (nodeState(n, at) === 'done' ? 1 : 0);
+    const laneOf = (n) => (n.outside ? '' : n.remote ? `r:${n.lane}` : `m:${n.machine || ''}`);
+    const laneNames = [];
+    const addLane = (l) => { if (!laneNames.includes(l)) laneNames.push(l); };
+    if (data.nodes.some((n) => n.outside)) addLane('');
+    for (const m of machines) addLane(`m:${m.name}`);
+    for (const n of data.nodes) if (!n.remote) addLane(laneOf(n));
+    for (const n of data.nodes) addLane(laneOf(n));
+    const rank = (n) => (nodeState(n, atOf(n)) === 'done' ? 1 : 0);
     const layout = (m) => {
       const { COLW, NODEH } = SIZES[m];
       const nodes = data.nodes.map((n) => ({ ...n }));
@@ -1924,7 +2209,8 @@
       const lanes = [];
       for (const l of laneNames) {
         const cols = new Map();
-        for (const n of nodes.filter((x) => laneOf(x) === l)) {
+        const mine = nodes.filter((x) => laneOf(x) === l);
+        for (const n of mine) {
           const c = col.get(n.tier);
           if (!cols.has(c)) cols.set(c, []);
           cols.get(c).push(n);
@@ -1935,25 +2221,27 @@
           ns.forEach((n, i) => { n.x = PADX + col.get(n.tier) * COLW; n.y = y + LANEHEAD + i * (NODEH + GAPY); });
           rows = Math.max(rows, ns.length);
         }
-        const h = LANEHEAD + rows * (NODEH + GAPY) - GAPY + LANEPAD;
-        lanes.push({ name: l, y, h });
+        const h = rows ? LANEHEAD + rows * (NODEH + GAPY) - GAPY + LANEPAD : LANEHEAD + EMPTYH;
+        lanes.push({ key: l, y, h, machine: l.startsWith('m:') ? machineOf.get(l.slice(2)) || null : null, empty: !rows });
         y += h + 10;
       }
       return { m, nodes, byId: new Map(nodes.map((n) => [n.id, n])), lanes, W: PADX * 2 + tiers.length * COLW + 30, H: y, ...SIZES[m] };
     };
     const layouts = { compact: layout('compact'), rich: layout('rich') };
-    const cpus = (data.host && data.host.cpus) || null, memTotal = (data.host && data.host.mem_total) || null;
+    const hostOf = (n) => (machineOf.get(n.machine) || {}).host || data.host || {};
     const busiest = Math.max(1e6, ...data.nodes.filter((n) => !n.outside && n.state === 'running').map((n) => (n.rx_bps || 0) + (n.tx_bps || 0)));
-    const mid = `m-${t.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const mid = 'm-all';
     const wrap = el('div', 'arch-wrap');
-    wrap.dataset.scroll = `arch-graph-${t.name}`;
+    wrap.dataset.scroll = 'arch-graph';
     const tipBox = el('div', 'tip');
     tipBox.hidden = true;
-    let L = null, svg = null, nodeEls = new Map(), edgeEls = [];
+    let L = null, svg = null, nodeEls = new Map(), edgeEls = [], laneEls = [];
 
     const SEGS = 10;
     const shortAge = (x) => (x === null ? 'never' : x < 60 ? `${x}s` : x < 3600 ? `${Math.floor(x / 60)}m` : x < 86400 ? `${Math.floor(x / 3600)}h` : `${Math.floor(x / 86400)}d`);
     const stack = (n) => {
+      const { cpus, mem_total: memTotal } = hostOf(n);
+      const at = atOf(n);
       const memCap = n.mem_limit || memTotal;
       const cpuF = has(n.cpu_pct) && cpus ? n.cpu_pct / (cpus * 100) : null;
       const memF = has(n.mem_bytes) && memCap ? n.mem_bytes / memCap : null;
@@ -1982,11 +2270,28 @@
       const rest = name.slice(i);
       return [name.slice(0, i), rest.length > room ? `${rest.slice(0, room - 1)}…` : rest];
     };
+    const chip = (t, x, y) => {
+      const w = t.length * 6 + 8;
+      const g = sv('g', { class: 'tchip' });
+      g.append(sv('rect', { x: x - w, y, width: w, height: 12, stroke: TAG_COLOR[t] }), sv('text', { x: x - w / 2, y: y + 9, 'text-anchor': 'middle', style: `fill: ${TAG_COLOR[t]}` }, t));
+      return g;
+    };
+    const laneLabel = (l) => {
+      const t = sv('text', { class: 'lane-label', x: 12, y: l.y + 16 });
+      if (l.key === '') t.textContent = 'outside docker';
+      else if (l.key.startsWith('r:')) t.textContent = l.key.slice(2);
+      else if (!l.machine) t.textContent = 'containers';
+      else {
+        const m = l.machine, st = statusWord(m);
+        t.append(sv('tspan', { class: 'ln' }, m.name), sv('tspan', null, ` · ${m.role || 'box'} · `), sv('tspan', { class: st === 'up' ? 'ht-ok' : st === 'down' ? 'ht-bad' : 'ht-none' }, st), sv('tspan', null, ` · ${m.containers || 0} container${m.containers === 1 ? '' : 's'}`));
+      }
+      return t;
+    };
 
     const build = (m) => {
       L = layouts[m];
       const { W, H, NODEW, NODEH, byId } = L;
-      svg = sv('svg', { class: `arch arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `containers of ${t.name} and how they connect` });
+      svg = sv('svg', { class: `arch arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `containers of every machine and how they connect` });
       const defs = sv('defs');
       for (const [id, color] of [['a-inter', COLORS.t3], ['a-in', COLORS.blue], ['a-out', COLORS.violet], ['a-hot', COLORS.white], ['a-cut', COLORS.red]]) {
         const mk = sv('marker', { id: `${mid}-${id}`, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
@@ -1994,9 +2299,17 @@
         defs.append(mk);
       }
       svg.append(defs);
+      laneEls = [];
       for (const l of L.lanes) {
-        svg.append(sv('rect', { class: 'lane-box', x: 4.5, y: l.y + 0.5, width: W - 9, height: l.h }));
-        svg.append(sv('text', { class: 'lane-label', x: 12, y: l.y + 15 }, l.name === '' ? 'outside docker' : remoteLane(l.name) ? l.name : `compose project ${l.name}`));
+        const g = sv('g', { class: `lane${l.machine ? ' lane-m' : ''}${l.machine && statusWord(l.machine) === 'down' ? ' lane-down' : ''}` });
+        if (l.machine) g.dataset.machine = l.machine.name;
+        g.append(sv('rect', { class: 'lane-box', x: 4.5, y: l.y + 0.5, width: W - 9, height: l.h }), laneLabel(l));
+        if (l.empty && l.machine) {
+          const st = l.machine.status || {};
+          g.append(sv('text', { class: 'lane-empty', x: 12, y: l.y + LANEHEAD + 12 }, statusWord(l.machine) === 'down' ? `down${st.reason ? `: ${st.reason}` : ''}, no sample to draw` : l.machine.at ? 'no containers in the last sample' : 'no sample yet'));
+        }
+        svg.append(g);
+        laneEls.push({ l, g });
       }
       const edgeLayer = sv('g');
       const nodeLayer = sv('g');
@@ -2028,10 +2341,11 @@
         }
         const d = `M${p0[0]} ${p0[1]} C${p1[0]} ${p1[1]} ${p2[0]} ${p2[1]} ${p3[0]} ${p3[1]}`;
         const off = (!a.outside && a.state !== 'running') || (!b.outside && b.state !== 'running');
-        const g = sv('g', { class: `edge d-${e.dir} v-${e.via}${e.shared === false ? ' cut' : ''}${off ? ' off' : ''}` });
+        const g = sv('g', { class: `edge d-${e.dir} v-${e.via}${e.cross ? ' x-box' : ''}${e.shared === false ? ' cut' : ''}${off ? ' off' : ''}` });
         const arrow = e.shared === false ? 'a-cut' : `a-${e.dir}`;
         const path = sv('path', { d, 'marker-end': `url(#${mid}-${arrow})` });
-        const tip = sv('title', null, `${a.name} → ${b.name}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.shared === false ? ' · no shared docker network' : ''}`);
+        const where = (x) => (x.machine ? ` (${x.machine})` : '');
+        const tip = sv('title', null, `${a.name}${where(a)} → ${b.name}${where(b)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`);
         g.append(path, tip);
         const text = edgePort(e) || (e.via === 'depends_on' ? 'after' : '');
         if (text) {
@@ -2045,20 +2359,29 @@
         edgeEls.push({ e, g, path, arrow });
       }
       for (const n of L.nodes) {
+        const at = atOf(n);
         const s = nodeState(n, at);
-        const g = sv('g', { class: `node s-${s}${n.remote ? ' remote' : ''}${pinned.get(t.name) === n.id ? ' pinned' : ''}`, transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.name}, ${n.outside ? 'outside docker' : n.remote ? `on another box, ${n.state === 'running' ? 'up' : 'down'}` : n.state}` });
+        const t = tagOf(n);
+        const g = sv('g', { class: `node s-${s}${n.remote ? ' remote' : ''}${pinned.get(K) === n.id ? ' pinned' : ''}`, transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.name}${n.machine ? ` on ${n.machine}` : ''}${t ? `, ${t}` : ''}, ${n.outside ? 'outside docker' : n.remote ? `on another box, ${n.state === 'running' ? 'up' : 'down'}` : n.state}` });
+        g.dataset.id = n.id;
+        g.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: NODEW + 8, height: NODEH + 8 }));
         g.append(sv('rect', { class: 'box', x: 0.5, y: 0.5, width: NODEW, height: NODEH }));
+        if (t) g.append(sv('rect', { class: 'tg', x: 1, y: 1, width: 3, height: NODEH - 1, fill: TAG_COLOR[t] }));
         const wide = m === 'rich' && !n.outside && !n.remote;
         if (n.remote) {
-          g.append(sv('rect', { class: `hd h-${probeHealth(n.probe, now).g}`, x: 8, y: 10, width: 6, height: 6 }));
-          if (n.box) g.append(sv('rect', { class: `hd h-${boxHealth(n.box, now).g}`, x: 16, y: 10, width: 6, height: 6 }));
+          g.append(sv('rect', { class: `hd h-${probeHealth(n.probe, now).g}`, x: 10, y: 10, width: 6, height: 6 }));
+          if (n.box) g.append(sv('rect', { class: `hd h-${boxHealth(n.box, now).g}`, x: 18, y: 10, width: 6, height: 6 }));
         } else if (n.outside) {
-          g.append(sv('rect', { class: 'st', x: 8, y: 10, width: 7, height: 7 }));
+          g.append(sv('rect', { class: 'st', x: 10, y: 10, width: 7, height: 7 }));
         } else if (!wide) {
-          g.append(sv('rect', { class: `hd h-${dockerHealth(n, at, now).g}`, x: 8, y: 10, width: 6, height: 6 }));
-          g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 16, y: 10, width: 6, height: 6 }));
+          g.append(sv('rect', { class: `hd h-${dockerHealth(n, at, now).g}`, x: 10, y: 10, width: 6, height: 6 }));
+          g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 18, y: 10, width: 6, height: 6 }));
         }
-        if (!wide) g.append(sv('text', { x: 28, y: 17 }, n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name));
+        const netCount = (n.networks || []).length;
+        if (!wide) {
+          const room = Math.max(8, 17 - Math.max(0, netCount - 1));
+          g.append(sv('text', { x: 30, y: 17 }, n.name.length > room ? `${n.name.slice(0, room - 1)}…` : n.name));
+        }
         const sub = n.remote ? remoteSub(n) : n.outside ? (n.id === '(internet)' ? 'published ports' : 'socket') : n.state === 'running' ? `${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state;
         if (wide) {
           const LEFT = 102, LAB = 30, SEG_W = 4, SEG_GAP = 1;
@@ -2087,20 +2410,25 @@
           const lines = nameLines(n.name, 13);
           lines.forEach((line, i) => g.append(sv('text', { class: 'nm', x: 10, y: 19 + i * 15 }, line)));
           if (n.state !== 'running') g.append(sv('text', { class: 'sub', x: 10, y: 19 + lines.length * 15 }, n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state));
+          (n.networks || []).forEach((name, i) => {
+            g.append(sv('rect', { x: 10 + i * 9, y: NODEH - 13, width: 6, height: 6, fill: netColor.get(name) || COLORS.t3 }));
+          });
+          if (t) g.append(chip(t, LEFT - 9, NODEH - 16));
         } else {
-          g.append(sv('text', { class: 'sub', x: 28, y: m === 'rich' ? 36 : 32 }, sub));
+          g.append(sv('text', { class: 'sub', x: 30, y: m === 'rich' ? 36 : 32 }, sub));
+          (n.networks || []).forEach((name, i) => {
+            g.append(sv('rect', { x: NODEW - 9 - i * 8, y: 6, width: 5, height: 5, fill: netColor.get(name) || COLORS.t3 }));
+          });
+          if (t) g.append(chip(t, NODEW - 5, NODEH - 16));
         }
-        (n.networks || []).forEach((name, i) => {
-          g.append(sv('rect', { x: wide ? 10 + i * 9 : NODEW - 10 - i * 9, y: NODEH - (wide ? 13 : 10), width: 6, height: 6, fill: netColor.get(name) || COLORS.t3 }));
-        });
         g.addEventListener('mouseenter', () => { around(n.id); showTip(n, g); });
         g.addEventListener('mouseleave', () => { tipBox.hidden = true; rest(); });
         g.addEventListener('focus', () => { around(n.id); showTip(n, g); });
         g.addEventListener('blur', () => { tipBox.hidden = true; rest(); });
         const toggle = () => {
-          const next = pinned.get(t.name) === n.id ? null : n.id;
-          pinned.set(t.name, next);
-          litEdge.set(t.name, null);
+          const next = pinned.get(K) === n.id ? null : n.id;
+          pinned.set(K, next);
+          litEdge.set(K, null);
           pin(next);
           onPin();
         };
@@ -2111,18 +2439,39 @@
       }
       tipBox.hidden = true;
       wrap.replaceChildren(svg, tipBox);
+      refilter();
       rest();
     };
 
     const showTip = (n, g) => {
+      const at = atOf(n);
       tipBox.replaceChildren(el('b', null, n.name));
+      const where = [n.machine, tagOf(n)].filter(Boolean).join(' · ');
       const line = n.remote ? `${probeHealth(n.probe, now).tip}${n.box ? ` · box ${boxHealth(n.box, now).tip}` : ''}` : n.outside ? (n.id === '(internet)' ? 'published ports' : 'docker socket') : n.probe ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · probe ${probeHealth(n.probe, now).word}` : n.state === 'running' ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · cpu ${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state;
-      tipBox.append(el('span', 'muted', line));
+      tipBox.append(el('span', 'muted', where ? `${where} · ${line}` : line));
       tipBox.hidden = false;
       const wr = wrap.getBoundingClientRect(), gr = g.getBoundingClientRect();
       const x = gr.left - wr.left + wrap.scrollLeft, yb = gr.bottom - wr.top + wrap.scrollTop;
       tipBox.style.left = `${Math.max(0, Math.min(wrap.scrollWidth - tipBox.offsetWidth, x))}px`;
       tipBox.style.top = `${yb + 4 + tipBox.offsetHeight < wrap.scrollHeight ? yb + 4 : gr.top - wr.top + wrap.scrollTop - tipBox.offsetHeight - 4}px`;
+    };
+    const refilter = () => {
+      if (!svg) return;
+      const f = sel.af;
+      const on = filterOn(f);
+      svg.classList.toggle('filtered', on);
+      const hit = new Set(on ? data.nodes.filter((n) => filterHit(f, n)).map((n) => n.id) : []);
+      const near = new Set();
+      for (const x of edgeEls) {
+        const lit = on && (hit.has(x.e.from) || hit.has(x.e.to));
+        x.g.classList.toggle('fe', lit);
+        if (lit) { near.add(x.e.from); near.add(x.e.to); }
+      }
+      for (const [id, g] of nodeEls) {
+        g.classList.toggle('fm', hit.has(id));
+        g.classList.toggle('fn', !hit.has(id) && near.has(id));
+      }
+      for (const { l, g } of laneEls) g.classList.toggle('lm', on && !!l.machine && (f.m.includes(l.machine.name) || data.nodes.some((n) => hit.has(n.id) && n.machine === l.machine.name)));
     };
     const paint = (ids, hotEdge) => {
       const on = ids && ids.length;
@@ -2139,9 +2488,9 @@
     const around = (id) => paint(neighbours(id), (e) => e.from === id || e.to === id);
     const just = (e) => paint([e.from, e.to], (x) => x === e);
     const rest = () => {
-      const lit = litEdge.get(t.name);
+      const lit = litEdge.get(K);
       if (lit) return just(lit);
-      const p = pinned.get(t.name);
+      const p = pinned.get(K);
       if (p && L.byId.has(p)) around(p); else paint(null);
     };
     const pin = (id) => {
@@ -2165,6 +2514,7 @@
       wrap,
       rest,
       pin,
+      refilter,
       mode: () => L.m,
       unwatch: () => watch.disconnect(),
       light: (ids) => (ids ? paint(ids, (e) => ids.includes(e.from) && ids.includes(e.to)) : rest()),
@@ -3367,17 +3717,17 @@
     return true;
   }
 
-  async function loadArch(box, force) {
-    const c = archCache.get(box) || {};
+  async function loadArch(force) {
+    const c = archCache.get(ALL) || {};
     if (!force && Date.now() - (c.at || 0) < ARCH_EVERY) return false;
-    archCache.set(box, { ...c, at: Date.now() });
+    archCache.set(ALL, { ...c, at: Date.now() });
     try {
-      const d = await getJson(`/api/monitor/architecture?target=${encodeURIComponent(box)}`);
-      Object.assign(archCache.get(box), { data: normArch(d), error: null });
-      problems.delete(`arch ${box}`);
+      const d = await getJson('/api/monitor/architecture');
+      Object.assign(archCache.get(ALL), { data: normArch(d), error: null });
+      problems.delete('arch');
     } catch (e) {
-      Object.assign(archCache.get(box), { at: 0, error: `could not load the architecture: ${e.message}` });
-      problems.set(`arch ${box}`, `${box}: could not load the architecture: ${e.message}`);
+      Object.assign(archCache.get(ALL), { at: 0, error: `could not load the architecture: ${e.message}` });
+      problems.set('arch', `could not load the architecture: ${e.message}`);
     }
     return true;
   }
@@ -3439,7 +3789,11 @@
     const jobs = [];
     if (sel.tab === 'host' && shown !== ALL) jobs.push(loadSeries(shown, force));
     if (sel.tab === 'containers') {
-      if (sel.cview === 'arch') jobs.push(loadArch(shown, force), loadSpark(shown, false));
+      if (sel.cview === 'arch') {
+        jobs.push(loadArch(force));
+        const m = pinnedMachine();
+        if (m) jobs.push(loadSpark(m, false));
+      }
       else if (sel.cview === 'machines') jobs.push(loadMachines(force));
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }

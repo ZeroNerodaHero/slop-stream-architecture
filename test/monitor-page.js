@@ -48,7 +48,7 @@ async function loginGate(browser, MON) {
     expect(!(await page.$('#app')), 'the dashboard is in the page before signing in');
     const html = await page.content();
     expect(!/\/api\/monitor\/metrics|uptime_24h/.test(html), 'the login page carries the dashboard');
-    for (const path of ['/api/monitor', '/api/monitor/metrics?target=x&range=1h', '/api/monitor/timings?range=1h', '/api/monitor/timings/series?target=x&range=1h&key=k', '/api/monitor/timings/errors?target=x&key=k', '/api/monitor/architecture?target=x']) {
+    for (const path of ['/api/monitor', '/api/monitor/metrics?target=x&range=1h', '/api/monitor/timings?range=1h', '/api/monitor/timings/series?target=x&range=1h&key=k', '/api/monitor/timings/errors?target=x&key=k', '/api/monitor/architecture?target=x', '/api/monitor/architecture']) {
       const st = (await context.request.get(`${MON}${path}`)).status();
       expect(st === 401, `${path} answered ${st} without a session`);
     }
@@ -114,7 +114,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     ];
     j.totals = [...(j.totals || []), { kind: 'http' }, null];
   }));
-  await page.route(/\/api\/monitor\/architecture\?/, (route) => route.fulfill({ json: { at: new Date().toISOString(), nodes: [{ id: 'a' }, { name: 'no id' }], edges: [{ from: 'a' }, { from: 'a', to: 'gone', what: 'x' }], networks: [{ name: 'n' }] } }));
+  await page.route(/\/api\/monitor\/architecture(\?|$)/, (route) => route.fulfill({ json: { at: new Date().toISOString(), machines: [{ name: 'm1' }, null, { role: 'hub' }, { name: 'm2', status: 'up', containers: 'x' }], nodes: [{ id: 'a', tag: 'nonsense' }, { id: 'm1/b', machine: 'm1', tag: 'data' }, { name: 'no id' }], edges: [{ from: 'a' }, { from: 'a', to: 'gone', what: 'x' }, { from: 'a', to: 'm1/b', cross: true }], networks: [{ name: 'n' }] } }));
   try {
     await page.goto(`${MON}/#tab=endpoints&q=no-spark`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('table.eps tr.ep', { timeout: 20000 });
@@ -265,7 +265,101 @@ async function machineRowAndSidebar(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, signIn, signedIn };
+async function architectureEveryMachine(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1400, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const hashOf = (k) => new URLSearchParams(new URL(page.url()).hash.slice(1)).get(k);
+  const drawn = () => page.evaluate(() => {
+    const svg = document.querySelector('svg.arch');
+    const op = (g) => Number(getComputedStyle(g).opacity);
+    return {
+      filtered: svg.classList.contains('filtered'),
+      lanes: [...svg.querySelectorAll('g.lane-m')].map((g) => g.dataset.machine),
+      ids: [...svg.querySelectorAll('g.node')].map((g) => g.dataset.id),
+      tagged: svg.querySelectorAll('g.node rect.tg').length,
+      cross: svg.querySelectorAll('g.edge.x-box').length,
+      hit: [...svg.querySelectorAll('g.node.fm')].map((g) => g.dataset.id),
+      dimmed: [...svg.querySelectorAll('g.node:not(.fm)')].filter((g) => op(g) < 0.9).length,
+      litEdges: [...svg.querySelectorAll('g.edge.fe')].filter((g) => op(g) > 0.9).length,
+    };
+  });
+  try {
+    const state = await (await context.request.get(`${MON}/api/monitor`)).json();
+    const g = await (await context.request.get(`${MON}/api/monitor/architecture`)).json();
+    const names = state.targets.map((t) => t.name);
+    expect(g.machines.map((m) => m.name).sort().join(',') === [...names].sort().join(','), `the graph has machines ${g.machines.map((m) => m.name).join(',')} for boxes ${names.join(',')}`);
+    const containers = g.nodes.filter((n) => !n.outside && !n.remote);
+    expect(containers.every((n) => n.machine && n.id === `${n.machine}/${n.name}` && n.tag), 'a container without its machine, a machine-prefixed id or a tag');
+
+    await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('svg.arch g.node', { timeout: 20000 });
+    await page.waitForTimeout(500);
+    expect(!(await page.isVisible('#box')), 'the architecture shows a box picker');
+    let d = await drawn();
+    expect(d.lanes.join(',') === g.machines.map((m) => m.name).join(','), `lanes ${d.lanes.join(',')} for machines ${g.machines.map((m) => m.name).join(',')}`);
+    expect(d.ids.length === g.nodes.length, `${d.ids.length} nodes drawn of ${g.nodes.length}`);
+    expect(!d.filtered && d.dimmed === 0, `with no filter ${d.dimmed} nodes are dimmed`);
+    expect(d.tagged === g.nodes.filter((n) => !n.outside).length, `${d.tagged} nodes carry a tag stripe`);
+    const crossing = g.edges.filter((e) => e.cross).length;
+    expect(d.cross === crossing, `${d.cross} dashed edges drawn for ${crossing} across machines`);
+
+    const tag = containers[0] ? containers[0].tag : null;
+    let filtered = 'no containers to filter';
+    if (tag) {
+      await page.click(`.afbar .tags button[data-tag="${tag}"]`);
+      d = await drawn();
+      const want = g.nodes.filter((n) => !n.outside && (['edge', 'app', 'data', 'media', 'ops'].includes(n.tag) ? n.tag : 'other') === tag).map((n) => n.id).sort();
+      expect(d.filtered && d.hit.sort().join(',') === want.join(','), `tag ${tag} lit ${d.hit.join(',')}, want ${want.join(',')}`);
+      expect(d.ids.length === g.nodes.length, 'the filter removed nodes instead of dimming them');
+      expect(d.dimmed === g.nodes.length - want.length || d.dimmed > 0, `tag ${tag} dimmed ${d.dimmed}`);
+      expect(hashOf('at') === tag, `the hash has at=${hashOf('at')}`);
+
+      const machine = containers[containers.length - 1].machine;
+      await page.click('.afbtn');
+      await page.click(`.afmenu [data-k="m"][data-v="${machine}"]`);
+      d = await drawn();
+      const both = g.nodes.filter((n) => want.includes(n.id) && n.machine === machine).map((n) => n.id).sort();
+      expect(d.hit.sort().join(',') === both.join(','), `tag ${tag} on ${machine} lit ${d.hit.join(',')}, want ${both.join(',')}`);
+      expect(hashOf('am') === machine, `the hash has am=${hashOf('am')}`);
+
+      const other = containers.find((n) => !both.includes(n.id));
+      if (other) {
+        await page.fill('.afq', other.name);
+        await page.click(`.afmenu [data-k="c"][data-v="${other.id}"]`);
+        d = await drawn();
+        expect(d.hit.includes(other.id) && d.hit.length === both.length + 1, `adding ${other.id} lit ${d.hit.join(',')}`);
+        expect(hashOf('ac') === other.id, `the hash has ac=${hashOf('ac')}`);
+      }
+      await page.keyboard.press('Escape');
+      expect(await page.isHidden('.afmenu'), 'Escape left the filter menu open');
+      const lit = d.hit.slice().sort().join(',');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('svg.arch.filtered g.node.fm', { timeout: 20000 });
+      d = await drawn();
+      expect(d.hit.sort().join(',') === lit, `after a reload the filter lit ${d.hit.join(',')}, was ${lit}`);
+      const chips = await page.$$eval('.afchip', (cs) => cs.length);
+      expect(chips === (other ? 3 : 2), `${chips} chips for the filter`);
+      await page.click('.afclear');
+      d = await drawn();
+      expect(!d.filtered && !d.hit.length && d.dimmed === 0, 'clear left the graph filtered');
+      expect(!hashOf('at') && !hashOf('am') && !hashOf('ac'), `clear left the hash ${page.url()}`);
+      filtered = `tag ${tag}, then ${machine}${other ? `, plus ${other.id}` : ''}: lit and dimmed, kept in the hash and over a reload, clear resets`;
+    }
+
+    await page.setViewportSize({ width: 600, height: 900 });
+    await page.waitForTimeout(300);
+    const h = await page.evaluate(() => document.querySelector('.arch-wrap').getBoundingClientRect().height);
+    expect(h > 300, `the graph is ${h}px high on a narrow screen`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${g.machines.length} machine lanes, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}; ${Math.round(h)}px of graph at 600px wide`;
+  } finally {
+    await context.close();
+  }
+}
+
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {

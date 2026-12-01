@@ -1,7 +1,7 @@
 const { chromium, request } = require('playwright');
 const { execSync } = require('child_process');
 const path = require('path');
-const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, signIn, signedIn } = require('./monitor-page');
+const { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, signIn, signedIn } = require('./monitor-page');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const OPS_TOKEN = process.env.OPS_TOKEN || '';
 const REPO = path.join(__dirname, '..');
@@ -211,10 +211,11 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       const page = await signedPage(browser);
-      await page.goto(`${MON}/#box=local&tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('svg g.node', { timeout: 20000 });
       const nodes = await page.locator('svg g.node').count();
       expect(nodes >= g.nodes.length, `${nodes} nodes drawn of ${g.nodes.length}`);
+      expect(await page.locator('svg g.node[data-id="local/api"]').count() === 1, 'the local api is not drawn as local/api');
     } finally {
       await browser.close();
     }
@@ -264,6 +265,15 @@ async function stateWhen(api, ready, what, ms = 40000) {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await machineRowAndSidebar(browser, MON);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  await step('the architecture draws every machine in one graph, tags its containers, and filters by machine, tag and container without removing any', async () => {
+    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
+    try {
+      return await architectureEveryMachine(browser, MON);
     } finally {
       await browser.close();
     }

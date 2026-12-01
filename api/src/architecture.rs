@@ -127,7 +127,7 @@ pub(crate) fn graph(s: &Sample) -> Value {
                 "state": c.state, "health": c.health, "exit_code": c.exit_code,
                 "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
                 "networks": c.networks, "ports": c.ports, "cpu_pct": c.cpu_pct, "mem_bytes": c.mem_bytes, "mem_limit": c.mem_limit,
-                "rx_bps": c.rx_bps, "tx_bps": c.tx_bps, "restarts": c.restarts, "up_since": c.up_since, "outside": false, "check": c.check, "api": c.api,
+                "rx_bps": c.rx_bps, "tx_bps": c.tx_bps, "restarts": c.restarts, "up_since": c.up_since, "outside": false, "check": c.check, "api": c.api, "tag": tag(c),
             })
         })
         .collect();
@@ -151,6 +151,137 @@ pub(crate) fn graph(s: &Sample) -> Value {
     })
 }
 
+const TAGS: &[(&str, &str)] = &[
+    ("caddy", "edge"),
+    ("frontend", "edge"),
+    ("certs", "edge"),
+    ("database", "data"),
+    ("postgres", "data"),
+    ("redis", "data"),
+    ("s3", "data"),
+    ("seaweedfs", "data"),
+    ("minio", "data"),
+    ("api", "app"),
+    ("chat", "app"),
+    ("events", "app"),
+    ("home", "app"),
+    ("pages", "app"),
+    ("video", "media"),
+    ("voice", "media"),
+    ("relay", "media"),
+    ("dummy", "media"),
+    ("mediamtx", "media"),
+    ("monitor", "ops"),
+    ("agent", "ops"),
+    ("fleet", "ops"),
+    ("ctl", "ops"),
+    ("docker", "ops"),
+];
+
+fn tag_of(words: &[&str]) -> &'static str {
+    for w in words {
+        let tokens: Vec<&str> = w.split(|ch: char| !ch.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
+        if let Some((_, tag)) = TAGS.iter().find(|(k, _)| tokens.contains(k)) {
+            return tag;
+        }
+    }
+    "other"
+}
+
+pub(crate) fn tag(c: &Container) -> &'static str {
+    let image = c.image.rsplit('/').next().unwrap_or(&c.image);
+    let words: Vec<&str> = [c.role.as_deref(), c.service.as_deref(), Some(c.name.as_str()), Some(image)].into_iter().flatten().collect();
+    tag_of(&words)
+}
+
+pub(crate) struct Machine {
+    pub(crate) name: String,
+    pub(crate) role: &'static str,
+    pub(crate) status: Value,
+    pub(crate) sample: Option<Sample>,
+}
+
+pub(crate) fn merged(machines: &[Machine], probes: &[Probed]) -> Value {
+    let map: &Map = &STATIC;
+    let id = |m: &str, n: &str| if n == INTERNET { n.to_owned() } else { format!("{m}/{n}") };
+    let mut nodes: Vec<Value> = vec![];
+    let mut edges: Vec<Value> = vec![];
+    let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut internet = false;
+    let mut networks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut at = None;
+    for m in machines {
+        let Some(s) = &m.sample else { continue };
+        at = at.max(Some(s.at));
+        let g = graph(s);
+        for mut n in g["nodes"].as_array().cloned().unwrap_or_default() {
+            let raw = n["id"].as_str().unwrap_or_default().to_owned();
+            if raw == INTERNET {
+                internet = true;
+                continue;
+            }
+            if raw == DOCKER {
+                n["tag"] = json!("ops");
+            }
+            n["id"] = json!(id(&m.name, &raw));
+            n["machine"] = json!(m.name);
+            n["at"] = json!(s.at);
+            nodes.push(n);
+        }
+        for mut e in g["edges"].as_array().cloned().unwrap_or_default() {
+            let (from, to) = (id(&m.name, e["from"].as_str().unwrap_or_default()), id(&m.name, e["to"].as_str().unwrap_or_default()));
+            if !seen.insert((from.clone(), to.clone(), e["what"].as_str().unwrap_or_default().to_owned())) {
+                continue;
+            }
+            e["from"] = json!(from);
+            e["to"] = json!(to);
+            e["cross"] = json!(false);
+            edges.push(e);
+        }
+        for c in &s.containers {
+            for n in &c.networks {
+                networks.entry(n.clone()).or_default().push(id(&m.name, &c.name));
+            }
+        }
+    }
+    let has = |m: &Machine, want: &str| m.sample.as_ref().and_then(|s| find(&s.containers, want)).map(|c| c.name.clone());
+    let hub = machines.iter().find(|m| m.role == "hub");
+    let elsewhere = |here: &str, want: &str| match hub {
+        Some(h) if h.name != here => has(h, want).map(|c| id(&h.name, &c)),
+        Some(_) => None,
+        None => machines.iter().filter(|o| o.name != here).find_map(|o| has(o, want).map(|c| id(&o.name, &c))),
+    };
+    for e in map.edges.iter().filter(|e| !outside(&e.from) && !outside(&e.to)) {
+        for m in machines {
+            let (Some(a), None) = (has(m, &e.from), has(m, &e.to)) else { continue };
+            let Some(to) = elsewhere(&m.name, &e.to) else { continue };
+            let from = id(&m.name, &a);
+            if !seen.insert((from.clone(), to.clone(), e.what.clone())) {
+                continue;
+            }
+            edges.push(json!({ "from": from, "to": to, "port": e.port, "proto": e.proto, "what": e.what, "via": "map", "dir": e.dir, "shared": null, "over": [], "cross": true }));
+        }
+    }
+    if internet {
+        let known = map.services.get(INTERNET);
+        nodes.push(json!({ "id": INTERNET, "name": "internet", "tier": known.map(|k| k.tier).unwrap_or(0), "description": known.map(|k| k.description.as_str()), "outside": true }));
+    }
+    let mut out = json!({
+        "at": at,
+        "machines": machines.iter().map(|m| json!({
+            "name": m.name, "role": m.role, "status": m.status,
+            "at": m.sample.as_ref().map(|s| s.at),
+            "host": m.sample.as_ref().map(|s| json!({ "cpus": s.host.cpus, "mem_total": s.host.mem_total })),
+            "containers": m.sample.as_ref().map(|s| s.containers.len()).unwrap_or(0),
+        })).collect::<Vec<_>>(),
+        "nodes": nodes,
+        "edges": edges,
+        "networks": networks.into_iter().map(|(name, members)| json!({ "name": name, "members": members })).collect::<Vec<_>>(),
+    });
+    add_probes(&mut out, probes);
+    out
+}
+
 pub(crate) struct Probed {
     pub(crate) name: String,
     pub(crate) url: String,
@@ -166,12 +297,12 @@ pub(crate) fn add_probes(g: &mut Value, probes: &[Probed]) {
     let map: &Map = &STATIC;
     for p in probes {
         let Some(nodes) = g["nodes"].as_array_mut() else { return };
-        let here = nodes.iter_mut().find(|n| n["outside"] != true && n["remote"] != true && (n["id"] == p.name.as_str() || n["service"] == p.name.as_str()));
+        let here = nodes.iter_mut().find(|n| n["outside"] != true && n["remote"] != true && (n["id"] == p.name.as_str() || n["name"] == p.name.as_str() || n["service"] == p.name.as_str()));
         if let Some(n) = here {
             n["probe"] = p.view.clone();
             continue;
         }
-        let Some(api) = nodes.iter().find(|n| n["outside"] != true && (n["service"] == "api" || n["id"] == "api")).and_then(|n| n["id"].as_str()).map(str::to_owned) else { continue };
+        let Some(api) = nodes.iter().find(|n| n["outside"] != true && n["remote"] != true && (n["service"] == "api" || n["name"] == "api" || n["id"] == "api")).and_then(|n| n["id"].as_str()).map(str::to_owned) else { continue };
         if nodes.iter().any(|n| n["id"] == p.name.as_str()) {
             continue;
         }
@@ -186,7 +317,7 @@ pub(crate) fn add_probes(g: &mut Value, probes: &[Probed]) {
             "id": p.name, "name": p.name, "remote": true, "lane": lane, "url": p.url,
             "state": if probe_up && !host_down { "running" } else { "down" },
             "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
-            "networks": [], "ports": [], "outside": false, "probe": p.view, "box": p.host,
+            "networks": [], "ports": [], "outside": false, "probe": p.view, "box": p.host, "tag": tag_of(&[&p.name]),
         }));
         let mut add: Vec<Edge> = vec![Edge {
             from: api,
@@ -347,6 +478,76 @@ mod tests {
         let mut g = graph(&Sample { containers: vec![c("database", "database", &["x"], &[])], ..Default::default() });
         add_probes(&mut g, &[probed("up", None)]);
         assert!(!ids(&g).contains(&"relay".to_owned()), "no api on the box, nothing to hang the relay off");
+    }
+
+    #[test]
+    fn tags_come_from_the_role_service_name_or_image() {
+        let mut x = c("stream-database-1", "database", &[], &[]);
+        assert_eq!(tag(&x), "data");
+        x.service = Some("database-replica".into());
+        assert_eq!(tag(&x), "data");
+        for (service, want) in [("frontend", "edge"), ("monitor-caddy", "edge"), ("api", "app"), ("chat", "app"), ("pages", "app"), ("video", "media"), ("dummy", "media"), ("relay", "media"), ("agent", "ops"), ("node-ctl", "ops"), ("agent-docker", "ops"), ("fleet", "ops"), ("monitor", "ops"), ("s3", "data"), ("redis-replica", "data")] {
+            assert_eq!(tag(&c(service, service, &[], &[])), want, "{service}");
+        }
+        let mut blob = c("blob", "blob", &[], &[]);
+        assert_eq!(tag(&blob), "other");
+        blob.image = "chrislusf/seaweedfs:3.80".into();
+        assert_eq!(tag(&blob), "data", "the image when the names say nothing");
+        let mut second = c("api-2", "api-2", &[], &[]);
+        second.role = Some("api".into());
+        assert_eq!(tag(&second), "app");
+    }
+
+    #[test]
+    fn every_machine_in_one_graph_with_edges_across_machines() {
+        let hub = vec![
+            c("frontend", "frontend", &["stream_default"], &[]),
+            c("api", "api", &["stream_default"], &[]),
+            c("database", "database", &["stream_default"], &[]),
+            c("redis", "redis", &["stream_default"], &[]),
+            c("video", "video", &["stream_default"], &[]),
+            c("agent", "agent", &["stream_default"], &[]),
+        ];
+        let node = vec![
+            c("api", "api", &["stream_default"], &[]),
+            c("chat", "chat", &["stream_default"], &[]),
+            c("dummy", "dummy", &["stream_default"], &[]),
+            c("database-replica", "database-replica", &["stream_default"], &[]),
+            c("agent", "agent", &["stream_default"], &[]),
+        ];
+        let m = |name: &str, role: &'static str, cs: Option<Vec<Container>>| Machine { name: name.into(), role, status: json!({ "status": "up" }), sample: cs.map(|containers| Sample { containers, ..Default::default() }) };
+        let g = merged(&[m("test-machine", "hub", Some(hub)), m("eve-thinkpad-t490", "node", Some(node)), m("dead", "box", None)], &[]);
+        let node_of = |id: &str| g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).cloned();
+        let api = node_of("eve-thinkpad-t490/api").expect("the node's api, by machine");
+        assert_eq!((api["machine"].as_str(), api["name"].as_str(), api["tag"].as_str()), (Some("eve-thinkpad-t490"), Some("api"), Some("app")));
+        assert_eq!(node_of("eve-thinkpad-t490/database-replica").unwrap()["tag"], "data");
+        assert_eq!(node_of("test-machine/(docker)").unwrap()["tag"], "ops");
+        assert_eq!(g["nodes"].as_array().unwrap().iter().filter(|n| n["name"] == "internet").count(), 1);
+        assert!(node_of("(internet)").is_some(), "one internet, not one per machine");
+        let edges: Vec<(String, String, bool)> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().into(), e["to"].as_str().unwrap().into(), e["cross"].as_bool().unwrap())).collect();
+        let has = |f: &str, t: &str, cross: bool| edges.contains(&(f.into(), t.into(), cross));
+        assert!(has("test-machine/frontend", "test-machine/api", false));
+        assert!(has("eve-thinkpad-t490/api", "test-machine/database", true), "a node's api reaches the hub's postgres");
+        assert!(has("eve-thinkpad-t490/chat", "test-machine/redis", true));
+        assert!(has("eve-thinkpad-t490/dummy", "test-machine/video", true));
+        assert!(!edges.iter().any(|(f, _, cross)| *cross && f.starts_with("test-machine/")), "the hub keeps to itself: it runs its own api and the map says nothing more");
+        let flat = merged(&[m("a", "box", Some(vec![c("database", "database", &[], &[])])), m("b", "box", Some(vec![c("api", "api", &[], &[])]))], &[]);
+        assert!(flat["edges"].as_array().unwrap().iter().any(|e| e["from"] == "b/api" && e["to"] == "a/database" && e["cross"] == true), "no hub: the first other box that has it");
+        assert!(has("eve-thinkpad-t490/agent", "eve-thinkpad-t490/api", false));
+        assert!(!has("test-machine/api", "eve-thinkpad-t490/database-replica", true));
+        let mut keys: Vec<_> = g["edges"].as_array().unwrap().iter().map(|e| (e["from"].to_string(), e["to"].to_string(), e["what"].to_string())).collect();
+        let n = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), n, "no edge twice");
+        let ms = g["machines"].as_array().unwrap();
+        assert_eq!(ms.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["test-machine", "eve-thinkpad-t490", "dead"]);
+        assert_eq!((ms[2]["containers"].as_u64(), ms[2]["role"].as_str()), (Some(0), Some("box")));
+
+        let mut with = merged(&[m("test-machine", "hub", Some(vec![c("api", "api", &["x"], &[])]))], &[probed("up", None)]);
+        let relay = with["nodes"].as_array_mut().unwrap().iter().find(|n| n["id"] == "relay").cloned().unwrap();
+        assert_eq!((relay["remote"].as_bool(), relay["tag"].as_str()), (Some(true), Some("media")));
+        assert!(with["edges"].as_array().unwrap().iter().any(|e| e["from"] == "test-machine/api" && e["to"] == "relay"));
     }
 
     #[test]
