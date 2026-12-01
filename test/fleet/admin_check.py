@@ -18,7 +18,10 @@ ORIGIN = f"http://{HOST}"
 PASSWORD = os.environ["ADMIN_PASSWORD"]
 SECRET = os.environ["TOTP_SECRET"]
 OPS = os.environ["OPS_TOKEN"]
+TARGETS = os.environ["TARGETS_TOKEN"]
+REGISTRY = os.environ["REGISTRY"]
 STREAM = os.environ["CTL_STREAM"]
+PROXY = os.environ["CTL_PROXY"]
 PSQL = os.environ["PSQL"].split()
 PASS = 0
 FAIL = 0
@@ -102,6 +105,21 @@ async def shell(cookie, csrf):
             await asyncio.wait_for(ws.recv(), timeout=5)
         except Exception:
             pass
+    s, t, _ = call("POST", "/fleet/api/exec-ticket", {"machine": "pc1", "container": PROXY}, cookie=cookie, csrf=csrf)
+    proxy_url = f"ws://{HOST}/fleet/api/exec?ticket={t['ticket']}"
+    seen = b""
+    async with websockets.connect(proxy_url, additional_headers={"cookie": cookie}, origin=ORIGIN) as ws:
+        await ws.send(b"echo pwned-$((40+2))\n")
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                m = await asyncio.wait_for(ws.recv(), timeout=2)
+            except asyncio.TimeoutError:
+                continue
+            except websockets.exceptions.ConnectionClosed:
+                break
+            seen += m if isinstance(m, bytes) else m.encode()
+    is_("a shell into the docker socket proxy is refused by node-ctl", (b"pwned-42" in seen, b"refused" in seen), (False, True))
     try:
         async with websockets.connect(url, additional_headers={"cookie": cookie}, origin=ORIGIN):
             is_("a ticket works once", "opened", "refused")
@@ -137,7 +155,9 @@ def main():
     is_("machines are listed", (s, [x["name"] for x in m.get("machines", [])] if isinstance(m, dict) else m), (200, ["pc1"]))
     s, c, _ = call("GET", "/fleet/api/machines/pc1/containers", cookie=cookie)
     names = [x["name"] for x in c.get("containers", [])] if isinstance(c, dict) else c
-    is_("containers come from node-ctl", (s, names), (200, [STREAM]))
+    is_("containers come from node-ctl", (s, sorted(names)), (200, sorted([STREAM, PROXY])))
+    shells = {x["name"]: x.get("shell") for x in c.get("containers", [])} if isinstance(c, dict) else {}
+    is_("only the app container offers a shell, not the socket proxy", (shells.get(STREAM), shells.get(PROXY)), (True, False))
     is_("restart without the csrf header is refused", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie)[0], 403)
     is_("restart from another origin is refused", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie, csrf=csrf, origin="http://evil.example")[0], 403)
     is_("restart with session, origin and csrf works", call("POST", f"/fleet/api/machines/pc1/containers/{STREAM}/restart", cookie=cookie, csrf=csrf)[0], 200)
@@ -148,13 +168,22 @@ def main():
 
     is_("stats-targets needs the token", call("GET", "/stats-targets")[0], 401)
     is_("stats-targets refuses a wrong token", call("GET", "/stats-targets", headers={"authorization": "Bearer nope"})[0], 401)
-    s, t, _ = call("GET", "/stats-targets", headers={"authorization": f"Bearer {OPS}"})
+    is_("stats-targets refuses the hub's OPS_TOKEN: it has its own", call("GET", "/stats-targets", headers={"authorization": f"Bearer {OPS}"})[0], 401)
+    s, t, _ = call("GET", "/stats-targets", headers={"authorization": f"Bearer {TARGETS}"})
     is_("stats-targets lists each node's agent", (s, [(x["name"], x["url"]) for x in t] if isinstance(t, list) else t), (200, [("pc1", "http://127.0.0.1:4300")]))
+    os.rename(REGISTRY, REGISTRY + ".hidden")
+    try:
+        is_("an unreadable registry is a 503, not an empty list", call("GET", "/stats-targets", headers={"authorization": f"Bearer {TARGETS}"})[0], 503)
+        is_("machines say 503 too", call("GET", "/fleet/api/machines", cookie=cookie)[0], 503)
+    finally:
+        os.rename(REGISTRY + ".hidden", REGISTRY)
+    is_("the list is back once the registry reads again", call("GET", "/stats-targets", headers={"authorization": f"Bearer {TARGETS}"})[0], 200)
 
     time.sleep(1)
     kinds = sql("SELECT string_agg(DISTINCT kind, ',' ORDER BY kind) FROM fleet_audit").stdout.strip()
     is_("the audit log has logins, the action and the shell", all(k in kinds.split(",") for k in ["login", "login-failed", "action", "shell-start", "input", "shell-end"]), True)
     is_("the audit log recorded the keys typed", "admin-" in sql("SELECT string_agg(convert_from(data, 'UTF8'), '') FROM fleet_audit WHERE kind = 'input'").stdout, True)
+    is_("the refused proxy shell is in the audit log", sql(f"SELECT count(*) FROM fleet_audit WHERE kind = 'shell-end' AND container = '{PROXY}' AND detail = 'node-ctl refused'").stdout.strip(), "1")
     is_("audit rows can't be changed", sql("UPDATE fleet_audit SET who = 'x'").returncode != 0, True)
     is_("audit rows can't be deleted", sql("DELETE FROM fleet_audit").returncode != 0, True)
     is_("the audit table can't be emptied", sql("TRUNCATE fleet_audit").returncode != 0, True)

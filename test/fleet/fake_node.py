@@ -5,6 +5,9 @@ import threading
 
 FLAG = sys.argv[1]
 TOKEN = sys.argv[2]
+BIND = sys.argv[3] if len(sys.argv) > 3 else "127.0.0.1"
+BODY = (sys.argv[4] if len(sys.argv) > 4 else "node-api").encode()
+PORTS = (4000,) if len(sys.argv) > 4 else (4000, 4300)
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -17,13 +20,18 @@ class H(http.server.BaseHTTPRequestHandler):
         down = os.path.exists(FLAG)
         self.send_response(500 if down else 200)
         self.end_headers()
-        self.wfile.write(b"node-api" if port == 4000 else b"ok")
+        self.wfile.write(BODY if port == 4000 else b"ok")
 
     def log_message(self, *a):
         pass
 
 
-for p in (4000, 4300):
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", p), H)
+class Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass
+
+
+for p in PORTS:
+    s = Server((BIND, p), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()
 threading.Event().wait()

@@ -459,7 +459,7 @@ pub(crate) struct FaultQuery {
 fn faults_of(q: &FaultQuery) -> Value {
     let key = line_key(&q.kind, &q.method, &q.name, &q.dir);
     let found = REG.map.read().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
-    json!({ "started": REG.started, "kept": KEEP_FAULTS, "rows": found.map(|e| e.faults()).unwrap_or_default() })
+    json!({ "started": REG.started, "machine": crate::machine::name(), "kept": KEEP_FAULTS, "rows": found.map(|e| e.faults()).unwrap_or_default() })
 }
 
 pub(crate) fn snapshot() -> Value {
@@ -624,7 +624,15 @@ impl log::Log for Logger {
 }
 
 pub(crate) fn init_logging() {
-    let inner = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).build();
+    let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    if std::env::var("MACHINE_NAME").is_ok_and(|m| !m.trim().is_empty()) {
+        let machine = crate::machine::name();
+        builder.format(move |buf, r| {
+            use std::io::Write;
+            writeln!(buf, "[{} {:<5} {machine} {}] {}", buf.timestamp(), r.level(), r.target(), r.args())
+        });
+    }
+    let inner = builder.build();
     let max = inner.filter().max(log::LevelFilter::Info);
     if log::set_boxed_logger(Box::new(Logger { inner })).is_ok() {
         log::set_max_level(max);

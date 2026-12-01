@@ -86,6 +86,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     environment:
+      MACHINE_NAME: ${MACHINE_NAME:-hub}
       RATE_LIMITS: ${RATE_LIMITS:-}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/debug
@@ -146,6 +147,7 @@ services:
     logging: *default-logging
     command: ["chat"]
     environment:
+      MACHINE_NAME: ${MACHINE_NAME:-hub}
       RATE_LIMITS: ${RATE_LIMITS:-}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       REDIS_URL: redis://redis:6379/0
@@ -177,6 +179,7 @@ services:
     logging: *default-logging
     command: ["events"]
     environment:
+      MACHINE_NAME: ${MACHINE_NAME:-hub}
       RATE_LIMITS: ${RATE_LIMITS:-}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
       REDIS_URL: redis://redis:6379/0
@@ -206,6 +209,7 @@ services:
     logging: *default-logging
     command: ["home"]
     environment:
+      MACHINE_NAME: ${MACHINE_NAME:-hub}
       RATE_LIMITS: ${RATE_LIMITS:-}
       HIDE_TEST_STREAMERS: ${HIDE_TEST_STREAMERS:-}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
@@ -237,6 +241,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     environment:
+      MACHINE_NAME: ${MACHINE_NAME:-hub}
       RATE_LIMITS: ${RATE_LIMITS:-}
       OPS_TOKEN: ${OPS_TOKEN:-}
       PORT: "4300"

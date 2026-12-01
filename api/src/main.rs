@@ -26,6 +26,7 @@ mod group_mod;
 mod groups;
 mod history;
 mod home;
+mod machine;
 mod janny;
 mod media;
 mod mentions;
@@ -901,6 +902,7 @@ fn router(state: AppState) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), replica::remember_writes))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route") })
         .layer(axum::middleware::map_response(media::no_store_by_default))
+        .layer(axum::middleware::map_response(machine::served_by))
         .layer(axum::middleware::from_fn(timings::http))
         .with_state(state)
 }

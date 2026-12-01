@@ -25,7 +25,8 @@ services:
     environment:
       TARGETS: ${STATS_TARGETS:-${TARGETS:-}}
       TARGETS_URL: ${STATS_TARGETS_URL:-}
-      STATS_TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
+      TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
+      STATS_FLEET_NET: ${STATS_FLEET_NET:-}
       PROBES: ${STATS_PROBES-relay=https://relay.nodentity.xyz}
       OPS_TOKENS: ${STATS_TOKENS:-${OPS_TOKENS:-}}
       OPS_TOKEN: ${OPS_TOKEN:-}

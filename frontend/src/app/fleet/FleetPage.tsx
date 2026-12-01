@@ -207,9 +207,11 @@ function Containers({ machine, onShell }: { machine: string; onShell: (c: FleetC
                   <span className="flex justify-end gap-2">
                     {running ? (
                       <>
-                        <Button size="sm" variant="outline" onClick={() => onShell(c)}>
-                          shell
-                        </Button>
+                        {c.shell && (
+                          <Button size="sm" variant="outline" onClick={() => onShell(c)}>
+                            shell
+                          </Button>
+                        )}
                         <Button size="sm" onClick={() => setPending({ c, what: 'restart' })}>
                           restart
                         </Button>

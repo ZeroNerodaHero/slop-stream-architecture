@@ -318,6 +318,7 @@ pub(crate) async fn run(db: PgPool, redis_url: &str, port: u16) -> anyhow::Resul
         .route("/health", get(|| async { "ok" }))
         .merge(routes(gateway))
         .route_layer(axum::middleware::from_fn_with_state(limits, crate::ratelimit::by_ip))
+        .layer(axum::middleware::map_response(crate::machine::served_by))
         .layer(axum::middleware::from_fn(crate::timings::http));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

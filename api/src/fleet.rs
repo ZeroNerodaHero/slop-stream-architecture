@@ -54,13 +54,23 @@ pub(crate) struct Node {
     pub(crate) name: String,
     pub(crate) ip: String,
     pub(crate) trusted: bool,
+    pub(crate) priority: u16,
+}
+
+pub(crate) const NODE_PRIORITY: u16 = 10;
+pub(crate) const HUB_PRIORITY: u16 = 100;
+pub(crate) const MAX_PRIORITY: u16 = 999;
+pub(crate) const HUB_UPSTREAM: &str = "@hub";
+
+fn priority(field: Option<&&str>) -> u16 {
+    field.and_then(|p| p.trim().parse().ok()).filter(|p| (1..=MAX_PRIORITY).contains(p) && *p != HUB_PRIORITY).unwrap_or(NODE_PRIORITY)
 }
 
 pub(crate) fn parse_registry(text: &str) -> Vec<Node> {
     text.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            (f.len() >= 4 && !f[0].is_empty()).then(|| Node { name: f[0].to_owned(), ip: f[1].to_owned(), trusted: f[3] == "yes" })
+            (f.len() >= 4 && !f[0].is_empty()).then(|| Node { name: f[0].to_owned(), ip: f[1].to_owned(), trusted: f[3] == "yes", priority: priority(f.get(6)) })
         })
         .collect()
 }
@@ -149,15 +159,22 @@ impl Fleet {
             if s.realtime && !scale_realtime {
                 continue;
             }
+            let mut ups: Vec<(u16, String)> = Vec::new();
             for node in registry {
                 let Some(info) = self.nodes.get(&node.name) else { continue };
                 if info.off || !info.services.contains(s.name) || (s.trusted && !node.trusted) {
                     continue;
                 }
                 if info.checks.get(s.name).is_some_and(|c| c.healthy) {
-                    out.entry(s.name).or_default().push(format!("{}:{}", node.ip, s.port));
+                    ups.push((node.priority, format!("{}:{}", node.ip, s.port)));
                 }
             }
+            if ups.is_empty() {
+                continue;
+            }
+            ups.push((HUB_PRIORITY, HUB_UPSTREAM.to_owned()));
+            ups.sort_by_key(|(p, _)| *p);
+            out.insert(s.name, ups.into_iter().map(|(_, d)| d).collect());
         }
         out
     }
@@ -183,6 +200,7 @@ pub(crate) struct Config {
     scale_realtime: bool,
     check_source: bool,
     ops_token: Option<String>,
+    pub(crate) targets_token: Option<String>,
     pub(crate) pages: PathBuf,
     pub(crate) ctl_port: u16,
 }
@@ -205,8 +223,24 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-pub(crate) fn registry(dir: &Path) -> Vec<Node> {
-    std::fs::read_to_string(dir.join("registry.tsv")).map(|t| parse_registry(&t)).unwrap_or_default()
+static REGISTRY_FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn registry(dir: &Path) -> Result<Vec<Node>, Response> {
+    let path = dir.join("registry.tsv");
+    match std::fs::read_to_string(&path) {
+        Ok(t) => {
+            if REGISTRY_FAILING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                log::info!("fleet: {} reads again", path.display());
+            }
+            Ok(parse_registry(&t))
+        }
+        Err(e) => {
+            if !REGISTRY_FAILING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::error!("fleet: can't read {}: {e}. answering 503 and keeping routes as they are", path.display());
+            }
+            Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "the registry can't be read right now"))
+        }
+    }
 }
 
 pub(crate) fn node_file(dir: &Path, name: &str, file: &str) -> Option<String> {
@@ -242,7 +276,7 @@ async fn signed_node(app: &App, method: &Method, uri: &Uri, headers: &HeaderMap,
     let Some((name, ts, nonce, sig)) = fleet_sign::from_headers(headers) else {
         return Err(refuse(StatusCode::UNAUTHORIZED, "unsigned"));
     };
-    let reg = registry(&app.cfg.dir);
+    let reg = registry(&app.cfg.dir)?;
     let node = reg.into_iter().find(|n| n.name == name).ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "unknown node"))?;
     if app.cfg.check_source && peer.ip().to_string() != node.ip {
         return Err(refuse(StatusCode::FORBIDDEN, "wrong source address for that node"));
@@ -350,7 +384,18 @@ pub(crate) fn pick_relay(fleet: &Fleet, now: i64) -> Option<String> {
 }
 
 pub(crate) fn hub_authorized(app: &App, headers: &HeaderMap) -> bool {
-    let Some(want) = app.cfg.ops_token.as_deref() else { return false };
+    bearer_is(app.cfg.ops_token.as_deref(), headers)
+}
+
+pub(crate) fn targets_authorized(app: &App, headers: &HeaderMap) -> bool {
+    match (app.cfg.targets_token.as_deref(), app.cfg.ops_token.as_deref()) {
+        (Some(t), Some(o)) if t == o => false,
+        (t, _) => bearer_is(t, headers),
+    }
+}
+
+fn bearer_is(want: Option<&str>, headers: &HeaderMap) -> bool {
+    let Some(want) = want else { return false };
     let got = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
     crate::fleet_sign::hex(&sha2_digest(got)) == crate::fleet_sign::hex(&sha2_digest(want))
 }
@@ -393,7 +438,10 @@ async fn routes_view(State(app): State<App>, headers: HeaderMap) -> Response {
     if !hub_authorized(&app, &headers) {
         return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
     }
-    let reg = registry(&app.cfg.dir);
+    let reg = match registry(&app.cfg.dir) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     let f = app.fleet.lock().await;
     let nodes: Vec<Value> = reg
         .iter()
@@ -414,7 +462,7 @@ async fn probe(http: &reqwest::Client, url: &str, token: Option<&str>) -> bool {
 }
 
 async fn check_once(app: &App) {
-    let reg = registry(&app.cfg.dir);
+    let Ok(reg) = registry(&app.cfg.dir) else { return };
     let names: BTreeSet<String> = reg.iter().map(|n| n.name.clone()).collect();
     let jobs: Vec<(String, String, String, Option<String>)> = {
         let mut f = app.fleet.lock().await;
@@ -473,6 +521,10 @@ pub(crate) fn health_checks(svc: &Svc) -> Value {
     })
 }
 
+pub(crate) fn load_balancing() -> Value {
+    json!({ "selection_policy": { "policy": "first" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
+}
+
 pub(crate) fn plan_caddy(servers: &Value, want: &BTreeMap<&'static str, Vec<String>>) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     walk(servers, String::new(), want, &mut out);
@@ -485,15 +537,22 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out
             if map.get("handler").and_then(Value::as_str) == Some("reverse_proxy") {
                 if let Some(ups) = map.get("upstreams").and_then(Value::as_array) {
                     let dials: Vec<&str> = ups.iter().filter_map(|u| u.get("dial").and_then(Value::as_str)).collect();
-                    if let Some(s) = SERVICES.iter().find(|s| s.local.iter().any(|l| dials.first() == Some(l))) {
-                        let mut next = vec![json!({ "dial": dials[0] })];
-                        next.extend(want.get(s.name).into_iter().flatten().map(|d| json!({ "dial": d })));
+                    let local = SERVICES.iter().find_map(|s| dials.iter().find(|d| s.local.contains(d)).map(|d| (s, *d)));
+                    if let Some((s, hub)) = local {
+                        let next: Vec<Value> = match want.get(s.name) {
+                            Some(list) if !list.is_empty() => list.iter().map(|d| json!({ "dial": if d == HUB_UPSTREAM { hub } else { d.as_str() } })).collect(),
+                            _ => vec![json!({ "dial": hub })],
+                        };
                         if ups != &next {
                             out.push((format!("{path}/upstreams"), Value::Array(next.clone())));
                         }
                         let checks = health_checks(s);
                         if next.len() > 1 && map.get("health_checks") != Some(&checks) {
                             out.push((format!("{path}/health_checks"), checks));
+                        }
+                        let lb = load_balancing();
+                        if next.len() > 1 && map.get("load_balancing") != Some(&lb) {
+                            out.push((format!("{path}/load_balancing"), lb));
                         }
                     }
                 }
@@ -513,9 +572,10 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, out
 
 async fn sync_caddy(app: &App) {
     let Some(sock) = app.cfg.caddy.as_deref() else { return };
+    let Ok(reg) = registry(&app.cfg.dir) else { return };
     let want = {
         let f = app.fleet.lock().await;
-        f.upstreams(&registry(&app.cfg.dir), app.cfg.scale_realtime)
+        f.upstreams(&reg, app.cfg.scale_realtime)
     };
     let servers = match crate::unix_http::request(sock, "GET", "/config/apps/http/servers", None, CADDY_TIMEOUT).await {
         Ok((200, body)) => serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
@@ -525,7 +585,7 @@ async fn sync_caddy(app: &App) {
     for (path, value) in plan_caddy(&servers, &want) {
         let body = serde_json::to_vec(&value).unwrap_or_default();
         let full = format!("/config/apps/http/servers{path}");
-        let method = if path.ends_with("/health_checks") { "PUT" } else { "PATCH" };
+        let method = if path.ends_with("/health_checks") || path.ends_with("/load_balancing") { "PUT" } else { "PATCH" };
         match crate::unix_http::request(sock, method, &full, Some(&body), CADDY_TIMEOUT).await {
             Ok((200, _)) => log::info!("caddy {full} = {value}"),
             Ok((409, _)) if method == "PUT" => {
@@ -561,6 +621,7 @@ fn config() -> Config {
         scale_realtime: get("FLEET_SCALE_REALTIME").as_deref() == Some("1"),
         check_source: get("FLEET_CHECK_SOURCE").as_deref() != Some("0"),
         ops_token: get("OPS_TOKEN"),
+        targets_token: get("TARGETS_TOKEN"),
         pages: PathBuf::from(get("PAGES_DIR").unwrap_or_else(|| "/pages".into())),
         ctl_port: get("CTL_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::fleet_ui::CTL_PORT),
     }
@@ -640,7 +701,14 @@ pub async fn run() -> anyhow::Result<()> {
         admins,
         cfg: cfg.clone(),
     };
-    log::info!("fleet: {} paired node(s) in {}", registry(&cfg.dir).len(), cfg.dir.display());
+    if let Ok(reg) = registry(&cfg.dir) {
+        log::info!("fleet: {} paired node(s) in {}", reg.len(), cfg.dir.display());
+    }
+    match (cfg.targets_token.as_deref(), cfg.ops_token.as_deref()) {
+        (None, _) => log::warn!("no TARGETS_TOKEN: /stats-targets is off, so the monitor won't see paired machines"),
+        (Some(t), Some(o)) if t == o => log::error!("TARGETS_TOKEN is the same as OPS_TOKEN: /stats-targets is off until it has its own token"),
+        _ => {}
+    }
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(sync_loop(app.clone()));
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
@@ -655,7 +723,19 @@ mod tests {
     use super::*;
 
     fn node(name: &str, ip: &str, trusted: bool) -> Node {
-        Node { name: name.into(), ip: ip.into(), trusted }
+        Node { name: name.into(), ip: ip.into(), trusted, priority: NODE_PRIORITY }
+    }
+
+    #[test]
+    fn an_unreadable_registry_is_an_error_not_an_empty_fleet() {
+        let dir = std::env::temp_dir().join(format!("fleet-reg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(registry(&dir).unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+        std::fs::write(dir.join("registry.tsv"), "").unwrap();
+        assert_eq!(registry(&dir).unwrap(), vec![]);
+        std::fs::write(dir.join("registry.tsv"), "pc1\t10.66.0.2\tKEY=\tyes\t1\n").unwrap();
+        assert_eq!(registry(&dir).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -709,9 +789,9 @@ mod tests {
         f.nodes.insert("b".into(), b);
         f.nodes.insert("c".into(), c);
         let up = f.upstreams(&reg, false);
-        assert_eq!(up.get("api"), Some(&vec!["10.66.0.2:4000".to_owned()]));
+        assert_eq!(up.get("api"), Some(&vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]));
         assert_eq!(up.get("chat"), None);
-        assert_eq!(f.upstreams(&reg, true).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned()]));
+        assert_eq!(f.upstreams(&reg, true).get("chat"), Some(&vec!["10.66.0.2:4100".to_owned(), HUB_UPSTREAM.to_owned()]));
         f.nodes.get_mut("a").unwrap().off = true;
         assert!(f.upstreams(&reg, true).is_empty());
         assert_eq!(f.state("a"), NodeState::OfflineExpected);
@@ -727,17 +807,50 @@ mod tests {
             ] } ] }
         ] } });
         let mut want = BTreeMap::new();
-        want.insert("api", vec!["10.66.0.2:4000".to_owned()]);
+        want.insert("api", vec!["10.66.0.2:4000".to_owned(), HUB_UPSTREAM.to_owned()]);
         let plan = plan_caddy(&servers, &want);
         let paths: Vec<&str> = plan.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(paths, vec![
             "/srv0/routes/0/handle/0/routes/0/handle/0/upstreams",
             "/srv0/routes/0/handle/0/routes/0/handle/0/health_checks",
+            "/srv0/routes/0/handle/0/routes/0/handle/0/load_balancing",
             "/srv0/routes/0/handle/0/routes/2/handle/0/upstreams",
         ]);
-        assert_eq!(plan[0].1, json!([{ "dial": "api:4000" }, { "dial": "10.66.0.2:4000" }]));
-        assert_eq!(plan[2].1, json!([{ "dial": "home:4100" }]));
+        assert_eq!(plan[0].1, json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
+        assert_eq!(plan[3].1, json!([{ "dial": "home:4100" }]));
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
+        assert_eq!(plan[2].1["selection_policy"]["policy"], "first");
+    }
+
+    #[test]
+    fn healthy_nodes_go_before_the_hub_by_priority() {
+        let mut reg = vec![node("slow", "10.66.0.2", true), node("beefy", "10.66.0.3", true), node("spare", "10.66.0.4", true)];
+        reg[0].priority = 20;
+        reg[1].priority = 5;
+        reg[2].priority = 200;
+        let mut f = Fleet::default();
+        for n in ["slow", "beefy", "spare"] {
+            let mut i = NodeInfo { services: ["api"].map(String::from).into(), ..Default::default() };
+            i.checks.insert("api".into(), healthy());
+            f.nodes.insert(n.into(), i);
+        }
+        let order = |f: &Fleet| f.upstreams(&reg, false).get("api").cloned().unwrap_or_default();
+        assert_eq!(order(&f), ["10.66.0.3:4000", "10.66.0.2:4000", HUB_UPSTREAM, "10.66.0.4:4000"]);
+        f.nodes.get_mut("beefy").unwrap().checks.insert("api".into(), Check::default());
+        assert_eq!(order(&f), ["10.66.0.2:4000", HUB_UPSTREAM, "10.66.0.4:4000"]);
+        for n in ["slow", "spare"] {
+            f.nodes.get_mut(n).unwrap().checks.insert("api".into(), Check::default());
+        }
+        assert!(order(&f).is_empty(), "no healthy node: the hub alone, which is caddy's own config");
+        let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "10.66.0.3:4000" }, { "dial": "api:4000" } ] } ] } ] } });
+        let plan = plan_caddy(&servers, &BTreeMap::new());
+        assert_eq!(plan, vec![("/s/routes/0/handle/0/upstreams".to_owned(), json!([{ "dial": "api:4000" }]))], "the hub is found even when it isn't first");
+    }
+
+    #[test]
+    fn registry_priority_defaults_to_before_the_hub() {
+        let r = parse_registry("a\t10.66.0.2\tK=\tyes\t1\nb\t10.66.0.3\tK=\tyes\t1\tno\t3\nc\t10.66.0.4\tK=\tyes\t1\tno\t100\nd\t10.66.0.5\tK=\tyes\t1\tno\tx\ne\t10.66.0.6\tK=\tyes\t1\tno\t150\n");
+        assert_eq!(r.iter().map(|n| n.priority).collect::<Vec<_>>(), [NODE_PRIORITY, 3, NODE_PRIORITY, NODE_PRIORITY, 150]);
     }
 
     #[test]

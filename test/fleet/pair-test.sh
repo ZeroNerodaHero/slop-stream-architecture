@@ -16,6 +16,7 @@ x() { local c="$1"; shift; e exec "$c" "$@"; }
 ok() { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
+is_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 refuse() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$what"; else ok "$what"; fi; }
 
 cleanup() {
@@ -97,6 +98,20 @@ refuse "node1 can't reach a hub host port over the tunnel (ssh)" x node1 sh -c "
 x hub sh -c 'iptables -N DOCKER-USER 2>/dev/null; true'
 check "hub drops wg0->wg0 forwarding" x hub sh -c 'iptables -S FORWARD | grep -q -- "-i wg0 -o wg0 -j DROP"'
 
+echo "== node priority"
+reg7() { x hub awk -F'\t' '$1 == "node1" { print $7 }' /etc/slop-fleet/registry.tsv; }
+is_eq "a new node is ahead of the hub by default" "$(x hub slop-fleet-hub priority node1 | grep '^priority=')" priority=10
+check "priority first is saved" x hub slop-fleet-hub priority node1 first
+is_eq "and lands in the registry" "$(reg7)" 1
+check "priority backup is saved" x hub slop-fleet-hub priority node1 backup
+is_eq "as 200, behind the hub" "$(reg7)" 200
+refuse "the hub's own priority" x hub slop-fleet-hub priority node1 100
+refuse "a priority that isn't a number" x hub slop-fleet-hub priority node1 '1;rm'
+refuse "a priority of zero" x hub slop-fleet-hub priority node1 0
+refuse "a priority for a node that isn't paired" x hub slop-fleet-hub priority ghost first
+check "priority default puts it back" x hub slop-fleet-hub priority node1 default
+is_eq "as 10" "$(reg7)" 10
+
 echo "== published ports stay on the tunnel"
 check "every hub port in fleet/hub.yml binds the tunnel address only" python3 - "$ROOT/fleet/hub.yml" "\${HUB_WG_IP:-10.66.0.1}:" <<'PY'
 import sys, yaml
@@ -115,6 +130,43 @@ ports = [p for s in svcs.values() for p in (s or {}).get("ports") or []]
 sys.exit(1 if not ports or any(not str(p).startswith(sys.argv[2]) for p in ports) else 0)
 PY
 
+check "every base port a node could start is replaced with one on the node's tunnel address (F18)" python3 - "$ROOT/docker-compose.yml" "$ROOT/fleet/node.yml" "\${NODE_IP:?}:" <<'PY'
+import sys, yaml
+class Over(list):
+    pass
+class Loader(yaml.SafeLoader):
+    pass
+Loader.add_constructor("!override", lambda loader, node: Over(loader.construct_sequence(node)))
+Loader.add_constructor("!reset", lambda loader, node: None)
+base = yaml.load(open(sys.argv[1]), Loader)["services"]
+node = yaml.load(open(sys.argv[2]), Loader)["services"]
+published = [n for n, s in base.items() if (s or {}).get("ports")]
+bad = [n for n in published if not isinstance((node.get(n) or {}).get("ports"), Over) or any(not str(p).startswith(sys.argv[3]) for p in node[n]["ports"])]
+print(published, bad)
+sys.exit(1 if bad or not published else 0)
+PY
+check "node.py refuses services that aren't node services (F18)" python3 - "$ROOT/scripts/fleet" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import node
+n = node.Node.__new__(node.Node)
+n.trusted = n.replica = True
+everything = {"frontend", "video", "voice", "relay", "dummy", "api", "chat"}
+refused = [s for s in ["frontend", "video", "voice", "relay", "dummy"] if not n.blocked(s, True, everything)]
+sys.exit(1 if refused or n.blocked("api", True, everything) or n.blocked("chat", True, everything) else 0)
+PY
+check "node containers are named <service>-<node name> and know their machine" python3 - "$ROOT/fleet/node.yml" <<'PY'
+import sys, yaml
+for tag in ("!override", "!reset"):
+    yaml.SafeLoader.add_constructor(tag, lambda loader, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else None)
+svcs = yaml.safe_load(open(sys.argv[1]))["services"]
+names = {n: (s or {}).get("container_name") for n, s in svcs.items() if (s or {}).get("container_name")}
+named = all(v == f"{n}-${{NODE_NAME:?}}" for n, v in names.items()) and {"api", "chat", "events", "home", "agent", "node-ctl"} <= set(names)
+tagged = all((svcs[n].get("environment") or {}).get("MACHINE_NAME") == "${NODE_NAME:?}" for n in ["api", "chat", "events", "home", "agent", "node-ctl"])
+sys.exit(0 if named and tagged else 1)
+PY
+
 echo "== hub refuses bad input"
 refuse "a key with a newline (config injection)" x hub slop-fleet-hub add evil "$(printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAllowedIPs = 0.0.0.0/0')"
 refuse "a key with the wrong length" x hub slop-fleet-hub add evil abc=
@@ -123,6 +175,7 @@ refuse "node1's name with another key" x hub slop-fleet-hub add node1 "$(x hub w
 refuse "node1's key under another name" x hub slop-fleet-hub add other "$key1"
 refuse "a redis grant for an untrusted node" x hub slop-fleet-hub grant node1 6379
 refuse "a postgres grant by hand (F13: it skipped the pg_hba reject)" x hub slop-fleet-hub grant node1 5432
+
 refuse "so postgres is not open to node1" x hub sh -c "iptables -S SLOP-FLEET-IN | grep -q -- '-s $ip1/32 -p tcp -m tcp --dport 5432'"
 refuse "an untrusted node can't get a database replica (F15)" x node1 /repo/scripts/pair.sh --fetch-secrets database-replica
 refuse "nor can a trusted node that was not allowed one (F15)" x hub slop-fleet-hub replica add node2

@@ -17,6 +17,8 @@ INVITES="$FLEET_DIR/invites.tsv"
 BANNED="$FLEET_DIR/banned-keys"
 ENDPOINT_FILE="$FLEET_DIR/endpoint"
 LOCK="$FLEET_DIR/registry.lock"
+NODE_PRIORITY=10
+HUB_PRIORITY=100
 NODES="$FLEET_DIR/nodes"
 HUB_KEY="$FLEET_DIR/hub.key"
 CONF="$WG_DIR/$IFACE.conf"
@@ -68,6 +70,9 @@ slop-fleet-hub: the WireGuard hub side of scripts/pair.sh (docs/fleet.md)
   secrets <name> <service>     print only the variables that service needs
   replica add|remove|allow|deny|gc|list [name]
                                postgres replicas, only on trusted nodes allowed one
+  priority <name> [n|first|default|backup]
+                               who gets traffic first: lower first, nodes 10 by default,
+                               the hub is 100, above 100 only when the hub is down too
   info                         hub public key, port, address
   firewall                     re-apply the hub firewall (wg-quick runs this)
 
@@ -390,7 +395,7 @@ add_node() {
     fi
     local ip
     ip="$(next_ip)"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" "$replica" >> "$REGISTRY"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$ip" "$pub" "$trusted" "$(date +%s)" "$replica" "$NODE_PRIORITY" >> "$REGISTRY"
     write_secrets "$name"
   fi
   chmod 600 "$REGISTRY"
@@ -887,6 +892,39 @@ cmd_replica() {
   esac
 }
 
+node_priority() {
+  local p
+  p="$(field "$1" 7)"
+  case "$p" in ''|*[!0-9]*) echo "$NODE_PRIORITY" ;; *) echo "$((10#$p))" ;; esac
+}
+
+cmd_priority() {
+  need_root
+  local name="${1:-}" value="${2:-}"
+  [ -n "$name" ] || die "usage: priority <name> [1-999|first|default|backup]"
+  valid_known "$name"
+  ensure_dirs
+  exists "$name" || die "$name is not paired"
+  if [ -z "$value" ]; then
+    printf 'name=%s\npriority=%s\nhub=%s\n' "$name" "$(node_priority "$name")" "$HUB_PRIORITY"
+    return 0
+  fi
+  case "$value" in
+    first) value=1 ;;
+    default) value="$NODE_PRIORITY" ;;
+    backup) value=200 ;;
+  esac
+  case "$value" in ''|*[!0-9]*|0*) die "priority is a number from 1 to 999, or first, default or backup" ;; esac
+  if [ "${#value}" -gt 3 ] || [ "$value" -eq "$HUB_PRIORITY" ]; then
+    die "priority is 1 to 999 and not $HUB_PRIORITY, which is the hub's: lower gets traffic first, $NODE_PRIORITY is the default, above $HUB_PRIORITY only when the hub is down too"
+  fi
+  lock
+  awk -F'\t' -v OFS='\t' -v n="$name" -v v="$value" '$1 == n { if (NF < 6) $6 = "no"; $7 = v } { print }' "$REGISTRY" > "$REGISTRY.tmp"
+  mv "$REGISTRY.tmp" "$REGISTRY"
+  chmod 600 "$REGISTRY"
+  printf 'name=%s\npriority=%s\nhub=%s\n' "$name" "$value" "$HUB_PRIORITY"
+}
+
 cmd_info() {
   require_hub
   printf 'hub_ip=%s\nport=%s\nhub_pubkey=%s\n' "$HUB_IP" "$PORT" "$(hub_pub)"
@@ -913,6 +951,7 @@ main() {
     primary) cmd_primary "$@" ;;
     secrets) cmd_secrets "$@" ;;
     replica) cmd_replica "$@" ;;
+    priority) cmd_priority "$@" ;;
     firewall) need_root; ensure_dirs; firewall ;;
     firewall-down) need_root; firewall_down ;;
     -h|--help|help|"") usage ;;

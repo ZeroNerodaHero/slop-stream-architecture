@@ -77,6 +77,40 @@ pub(crate) fn in_project(c: &Value, project: &str) -> bool {
     c.pointer("/Labels/com.docker.compose.project").or_else(|| c.pointer("/Config/Labels/com.docker.compose.project")).and_then(Value::as_str) == Some(project)
 }
 
+pub(crate) const EXEC_SERVICES: [&str; 4] = ["api", "chat", "events", "home"];
+
+fn service(c: &Value) -> &str {
+    c.pointer("/Labels/com.docker.compose.service").or_else(|| c.pointer("/Config/Labels/com.docker.compose.service")).and_then(Value::as_str).unwrap_or("")
+}
+
+pub(crate) fn mounts_engine_socket(c: &Value) -> bool {
+    let sock = |p: &str| {
+        let p = p.trim_end_matches('/');
+        p.ends_with("docker.sock") || p.ends_with("podman.sock") || p.ends_with("containerd.sock")
+    };
+    let host_dir = |p: &str| matches!(p.trim_end_matches('/'), "" | "/var/run" | "/run" | "/var/run/docker" | "/var/lib/docker" | "/proc");
+    for m in c.get("Mounts").and_then(Value::as_array).into_iter().flatten() {
+        let src = m.get("Source").and_then(Value::as_str).unwrap_or("");
+        let dst = m.get("Destination").and_then(Value::as_str).unwrap_or("");
+        let bind = m.get("Type").and_then(Value::as_str).is_none_or(|t| t == "bind");
+        if sock(src) || sock(dst) || (bind && host_dir(src)) {
+            return true;
+        }
+    }
+    for b in c.pointer("/HostConfig/Binds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        let mut parts = b.split(':');
+        let (src, dst) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if sock(src) || sock(dst) || host_dir(src) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn shell_ok(c: &Value) -> bool {
+    EXEC_SERVICES.contains(&service(c)) && !mounts_engine_socket(c) && c.pointer("/HostConfig/Privileged").and_then(Value::as_bool) != Some(true)
+}
+
 pub(crate) fn summary(c: &Value) -> Value {
     let label = |k: &str| c.get("Labels").and_then(|l| l.get(k)).and_then(Value::as_str).unwrap_or("");
     let name = c.get("Names").and_then(Value::as_array).and_then(|n| n.first()).and_then(Value::as_str).unwrap_or("").trim_start_matches('/');
@@ -87,6 +121,7 @@ pub(crate) fn summary(c: &Value) -> Value {
         "image": c.get("Image").and_then(Value::as_str).unwrap_or(""),
         "state": c.get("State").and_then(Value::as_str).unwrap_or(""),
         "status": c.get("Status").and_then(Value::as_str).unwrap_or(""),
+        "shell": shell_ok(c),
     })
 }
 
@@ -95,7 +130,8 @@ async fn allowed(app: &App, id: &str) -> Result<Value, Response> {
         return Err(refuse(StatusCode::BAD_REQUEST, "bad container id"));
     }
     match docker(app, "GET", &format!("/containers/{id}/json"), None).await? {
-        (200, c) if in_project(&c, &app.cfg.project) => Ok(c),
+        (200, c) if in_project(&c, &app.cfg.project) && !mounts_engine_socket(&c) => Ok(c),
+        (200, c) if in_project(&c, &app.cfg.project) => Err(refuse(StatusCode::FORBIDDEN, "that container holds the docker socket: hands off")),
         (200, _) | (404, _) => Err(refuse(StatusCode::FORBIDDEN, "not a container of this stack")),
         (code, _) => Err(refuse(StatusCode::BAD_GATEWAY, &format!("docker answered {code}"))),
     }
@@ -157,8 +193,10 @@ async fn exec(
     if let Err(r) = check(&app, &method, &uri, &headers, peer, b"") {
         return r;
     }
-    if let Err(r) = allowed(&app, &id).await {
-        return r;
+    match allowed(&app, &id).await {
+        Ok(c) if shell_ok(&c) => {}
+        Ok(_) => return refuse(StatusCode::FORBIDDEN, "a shell only opens in api, chat, events or home"),
+        Err(r) => return r,
     }
     let create = json!({ "AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "Cmd": SHELL, "Env": ["TERM=xterm-256color"] });
     let body = serde_json::to_vec(&create).unwrap_or_default();
@@ -287,6 +325,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shell_only_opens_in_app_services_without_the_docker_socket() {
+        let app = |svc: &str| json!({ "Labels": { "com.docker.compose.project": "stream", "com.docker.compose.service": svc }, "Mounts": [] });
+        for svc in EXEC_SERVICES {
+            assert!(shell_ok(&app(svc)), "{svc}");
+        }
+        for svc in ["ctl-docker", "agent-docker", "node-ctl", "agent", "database-replica", "redis-replica", "frontend", ""] {
+            assert!(!shell_ok(&app(svc)), "{svc}");
+        }
+        let proxy = json!({ "Config": { "Labels": { "com.docker.compose.service": "api" } }, "Mounts": [{ "Type": "bind", "Source": "/var/run/docker.sock", "Destination": "/var/run/docker.sock" }] });
+        assert!(mounts_engine_socket(&proxy) && !shell_ok(&proxy), "a socket mount wins over the service name");
+        let podman = json!({ "Mounts": [{ "Type": "bind", "Source": "/run/user/1000/podman/podman.sock", "Destination": "/sock" }] });
+        assert!(mounts_engine_socket(&podman));
+        let run_dir = json!({ "Mounts": [{ "Type": "bind", "Source": "/var/run", "Destination": "/host-run" }] });
+        assert!(mounts_engine_socket(&run_dir));
+        let binds = json!({ "HostConfig": { "Binds": ["/:/host:ro"] } });
+        assert!(mounts_engine_socket(&binds));
+        let tmpfs = json!({ "Mounts": [{ "Type": "tmpfs", "Source": "", "Destination": "/run" }, { "Type": "volume", "Source": "/var/lib/docker/volumes/x/_data", "Destination": "/data" }] });
+        assert!(!mounts_engine_socket(&tmpfs));
+        let mut privileged = app("api");
+        privileged["HostConfig"] = json!({ "Privileged": true });
+        assert!(!shell_ok(&privileged));
+    }
+
+    #[test]
     fn only_plain_ids() {
         assert!(valid_id("stream-api-1"));
         assert!(valid_id("0123abcdef"));
@@ -306,7 +368,7 @@ mod tests {
         assert!(!in_project(&other, "stream"));
         assert!(!in_project(&json!({}), "stream"));
         assert!(in_project(&inspect, "stream"));
-        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "stream-api", "state": "running", "status": "Up 2 hours" }));
+        assert_eq!(summary(&mine), json!({ "id": "abc", "name": "api", "service": "api", "image": "stream-api", "state": "running", "status": "Up 2 hours", "shell": true }));
     }
 
     #[test]

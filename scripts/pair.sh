@@ -302,6 +302,17 @@ wg_conf_path() {
   fi
 }
 
+in_fleet_net() {
+  local a b c d rest
+  case "$1" in *[!0-9.]*|'') return 1 ;; esac
+  IFS=. read -r a b c d rest <<<"$1"
+  [ -z "$rest" ] && [ -n "$d" ] || return 1
+  [ "$a" = 10 ] && [ "$b" = 66 ] || return 1
+  case "$c" in ''|0?*) [ "$c" = 0 ] || return 1 ;; esac
+  case "$d" in ''|0?*) return 1 ;; esac
+  [ "$c" -le 255 ] && [ "$d" -ge 1 ] && [ "$d" -le 254 ]
+}
+
 write_node_conf() {
   local ip="$1" hub_ip="$2" hub_pub="$3" port="$4" conf
   conf="$(wg_conf_path)"
@@ -459,6 +470,10 @@ do_join() {
   local ip hub_ip hub_pub port
   ip="$(kv ip "$out")"; hub_ip="$(kv hub_ip "$out")"; hub_pub="$(kv hub_pubkey "$out")"; port="$(kv port "$out")"
   if [ -z "$ip" ] || [ -z "$hub_pub" ]; then die "the hub did not hand out an address"; fi
+  in_fleet_net "$ip" || die "the hub handed out $ip, which is not a single address in 10.66.0.0/16. not bringing the tunnel up"
+  in_fleet_net "$hub_ip" || die "the hub says it is at $hub_ip, which is not in 10.66.0.0/16. not bringing the tunnel up"
+  [ "$ip" != "$hub_ip" ] || die "the hub handed out its own address. not bringing the tunnel up"
+  case "$port" in ''|*[!0-9]*) die "the hub's wireguard port '$port' is not a number" ;; esac
   say "this machine is $ip on the tunnel"
   write_node_conf "$ip" "$hub_ip" "$hub_pub" "$port"
   save_node "$out"

@@ -16,6 +16,33 @@ bad() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 sign() { python3 "$ROOT/test/fleet/sign.py" "$PORT" "$@"; }
 upstreams() { sudo curl -s --unix-socket "$D/caddy/admin.sock" http://localhost/config/apps/http/servers | python3 -c 'import sys,re; print(" ".join(sorted(set(re.findall(r"\"dial\":\"([^\"]+)\"", sys.stdin.read())))))'; }
+order() { sudo curl -s --unix-socket "$D/caddy/admin.sock" http://localhost/config/apps/http/servers | python3 -c '
+import sys, json
+def walk(v):
+    if isinstance(v, dict):
+        if v.get("handler") == "reverse_proxy":
+            yield v
+        for x in v.values():
+            yield from walk(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from walk(x)
+for h in walk(json.load(sys.stdin)):
+    print(" ".join(u["dial"] for u in h.get("upstreams", [])), (h.get("load_balancing") or {}).get("selection_policy", {}).get("policy", "-"))
+'; }
+lands() {
+  local got=""
+  for _ in $(seq 1 30); do got="$(curl -s "http://127.0.0.1:$CADDY_PORT/api/health" || true)"; [ "$got" = "$2" ] && break; sleep 0.5; done
+  is "$1" "$got" "$2"
+}
+wait_order() {
+  local what="$1" want="$2"
+  for _ in $(seq 1 30); do
+    if [ "$(order)" = "$want" ]; then ok "$what"; return; fi
+    sleep 0.5
+  done
+  bad "$what (got '$(order)', want '$want')"
+}
 wait_for() {
   local what="$1" want="$2"
   for _ in $(seq 1 30); do
@@ -43,8 +70,11 @@ printf 'tok1' > "$D/fleet/nodes/pc1/ops_token"
 printf '{\n\tauto_https off\n}\n:%s {\n\thandle /api/* {\n\t\treverse_proxy api:4000\n\t}\n}\n' "$CADDY_PORT" > "$D/Caddyfile"
 
 python3 "$ROOT/test/fleet/fake_node.py" "$D/down" tok1 &
+NODE_PID=$!
+PIDS+=("$NODE_PID")
+python3 "$ROOT/test/fleet/fake_node.py" "$D/hub-down" - 127.0.0.5 hub-api &
 PIDS+=($!)
-"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
+"${ENGINE[@]}" run -d --name slop-fleet-caddy --network host --add-host api:127.0.0.5 -e CADDY_ADMIN=unix//run/caddy-admin/admin.sock \
   -v "$D/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$D/caddy:/run/caddy-admin" caddy:2-alpine >/dev/null
 for _ in $(seq 1 20); do sudo test -S "$D/caddy/admin.sock" && break; sleep 0.5; done
 sudo env RUST_LOG=warn FLEET_DIR="$D/fleet" DATA_DIR="$D/data" PORT="$PORT" CADDY_ADMIN_SOCKET="$D/caddy/admin.sock" OPS_TOKEN=hubtok "$BIN" fleet &
@@ -80,6 +110,26 @@ wait_for "registered again" "127.0.0.1:4000 api:4000"
 is "off is accepted" "$(sign /node/off pc1 "$S1" '{}')" 200
 is "off drops it too" "$(upstreams)" "api:4000"
 is "and the state says offline-expected" "$(curl -s -H 'authorization: Bearer hubtok' "http://127.0.0.1:$PORT/routes" | python3 -c 'import sys,json; print(json.load(sys.stdin)["nodes"][0]["state"])')" offline-expected
+
+echo "== the node goes first, the hub is the fallback"
+sign /node/register pc1 "$S1" '{"services":["api"]}' >/dev/null
+wait_order "pc1 is ahead of the hub, picked first" "127.0.0.1:4000 api:4000 first"
+lands "a healthy node takes the traffic, not the hub" node-api
+touch "$D/down"
+lands "while pc1 fails its checks the hub answers" hub-api
+wait_order "and fleet takes pc1 out, leaving the hub" "api:4000 first"
+rm -f "$D/down"
+wait_order "pc1 healthy again goes back in front" "127.0.0.1:4000 api:4000 first"
+lands "and takes the traffic back" node-api
+awk -F'\t' -v OFS='\t' '$1 == "pc1" { while (NF < 7) $(NF + 1) = ""; $7 = 200 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
+wait_order "a backup priority puts pc1 behind the hub" "api:4000 127.0.0.1:4000 first"
+lands "so the hub takes the traffic" hub-api
+awk -F'\t' -v OFS='\t' '$1 == "pc1" { $7 = 1 } { print }' "$D/fleet/registry.tsv" > "$D/reg.tmp" && sudo mv "$D/reg.tmp" "$D/fleet/registry.tsv"
+wait_order "priority 1 puts it back in front" "127.0.0.1:4000 api:4000 first"
+lands "and the node answers" node-api
+sudo kill "$NODE_PID"
+is "a node that dies between checks fails over to the hub on the next request" "$(curl -s -m 5 "http://127.0.0.1:$CADDY_PORT/api/health" || true)" hub-api
+wait_order "and fleet takes the dead node out" "api:4000 first"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

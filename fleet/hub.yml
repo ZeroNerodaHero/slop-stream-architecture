@@ -39,9 +39,11 @@ services:
     environment:
       PORT: "4400"
       FLEET_DIR: /fleet
+      MACHINE_NAME: hub
       DATA_DIR: /data
       REDIS_URL: redis://redis:6379/0
       OPS_TOKEN: ${OPS_TOKEN:-}
+      TARGETS_TOKEN: ${STATS_TARGETS_TOKEN:-}
       CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
       FLEET_SCALE_REALTIME: ${FLEET_SCALE_REALTIME:-}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream

@@ -13,6 +13,8 @@ PORT = int(os.environ["CTL_PORT"])
 SECRET = os.environ["CTL_SECRET"].encode()
 STREAM = os.environ["CTL_STREAM"]
 OTHER = os.environ["CTL_OTHER"]
+NO_SHELL = os.environ["CTL_NO_SHELL"].split(",")
+SOCKET = os.environ["CTL_SOCKET"].split(",")
 PASS = 0
 FAIL = 0
 
@@ -76,6 +78,12 @@ async def shell():
             is_("no shell into a container outside the stack", "opened", "refused")
     except websockets.exceptions.InvalidStatus as e:
         is_("no shell into a container outside the stack", e.response.status_code, 403)
+    for name in NO_SHELL:
+        try:
+            async with websockets.connect(f"ws://127.0.0.1:{PORT}/exec/{name}", additional_headers=headers("GET", f"/exec/{name}")):
+                is_(f"no shell into {name} (a proxy, the agent or a socket holder)", "opened", "refused")
+        except websockets.exceptions.InvalidStatus as e:
+            is_(f"no shell into {name} (a proxy, the agent or a socket holder)", e.response.status_code, 403)
     try:
         async with websockets.connect(url):
             is_("no unsigned shell", "opened", "refused")
@@ -97,7 +105,11 @@ def main():
 
     status, out = call("GET", "/containers")
     names = sorted(c["name"] for c in out["containers"]) if status == 200 else []
-    is_("the list only has stack containers", names, [STREAM])
+    is_("the list only has stack containers", names, sorted([STREAM] + NO_SHELL))
+    shells = {c["name"]: c.get("shell") for c in out.get("containers", [])} if status == 200 else {}
+    is_("only the app container offers a shell", sorted(n for n, ok in shells.items() if ok), [STREAM])
+    for name in SOCKET:
+        is_(f"stop on {name}, which holds the docker socket, is refused", call("POST", f"/containers/{name}/stop")[0], 403)
 
     is_("stop outside the stack is refused", call("POST", f"/containers/{OTHER}/stop")[0], 403)
     is_("kill is not a thing", call("POST", f"/containers/{STREAM}/kill")[0], 404)

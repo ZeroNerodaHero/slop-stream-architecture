@@ -91,7 +91,7 @@ pub(crate) fn signed(secret: &str, method: &str, path: &str, body: &[u8]) -> [(&
 }
 
 fn node(app: &App, name: &str) -> Result<(Node, String), Response> {
-    let n = fleet::registry(&app.cfg.dir).into_iter().find(|n| n.name == name).ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such machine"))?;
+    let n = fleet::registry(&app.cfg.dir)?.into_iter().find(|n| n.name == name).ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such machine"))?;
     let secret = fleet::node_file(&app.cfg.dir, &n.name, "secret").ok_or_else(|| refuse(StatusCode::SERVICE_UNAVAILABLE, "no secret for that machine"))?;
     Ok((n, secret))
 }
@@ -215,7 +215,10 @@ async fn machines(State(app): State<App>, method: Method, headers: HeaderMap) ->
     if let Err(r) = checked(&app, &method, &headers) {
         return r;
     }
-    let reg = fleet::registry(&app.cfg.dir);
+    let reg = match fleet::registry(&app.cfg.dir) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     let rows: Vec<(Node, Value)> = {
         let f = app.fleet.lock().await;
         reg.iter()
@@ -429,10 +432,13 @@ async fn bridge(app: App, ws: WebSocket, s: Session, n: Node, secret: String, co
 }
 
 async fn stats_targets(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !fleet::hub_authorized(&app, &headers) {
-        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's OPS_TOKEN");
+    if !fleet::targets_authorized(&app, &headers) {
+        return refuse(StatusCode::UNAUTHORIZED, "needs the hub's TARGETS_TOKEN");
     }
-    let reg = fleet::registry(&app.cfg.dir);
+    let reg = match fleet::registry(&app.cfg.dir) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     let f = app.fleet.lock().await;
     let out: Vec<Value> = reg
         .iter()

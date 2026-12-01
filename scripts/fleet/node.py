@@ -23,6 +23,7 @@ GROUPS = [
     ("replicas", ["database-replica", "redis-replica"]),
     ("primary data", ["database", "redis", "s3"]),
 ]
+NODE_SERVICES = {s for _, group in GROUPS for s in group}
 ALWAYS = {"agent", "agent-docker", "node-ctl", "ctl-docker"}
 TRUSTED_ONLY = {"api", "chat", "events", "home", "redis-replica", "database-replica"}
 PRIMARY = {"database", "redis", "s3"}
@@ -147,6 +148,8 @@ class Node:
         return set(r.stdout.split()) if r.returncode == 0 else set()
 
     def blocked(self, svc, allow_primary, defined):
+        if svc not in NODE_SERVICES:
+            return "not a node service: frontend, video, voice, relay and the rest stay on the hub"
         if svc not in defined:
             return "not in this version"
         if svc in TRUSTED_ONLY and not self.trusted:

@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS client_errors (
     extra jsonb
 );
 CREATE INDEX IF NOT EXISTS client_errors_at_idx ON client_errors (at DESC);
+ALTER TABLE client_errors ADD COLUMN IF NOT EXISTS machine text NOT NULL DEFAULT '';
 ";
 
 pub(crate) async fn connect(main: &PgPool, url: &str) -> Option<PgPool> {
@@ -286,8 +287,8 @@ async fn post_error(State(s): State<AppState>, headers: HeaderMap, body: String)
         return Ok(StatusCode::NO_CONTENT);
     };
     let written = sqlx::query(
-        "INSERT INTO client_errors (env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        "INSERT INTO client_errors (env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(&s.env_name)
     .bind(clip_opt(&r.build, 64))
@@ -301,6 +302,7 @@ async fn post_error(State(s): State<AppState>, headers: HeaderMap, body: String)
     .bind(&message)
     .bind(clip_stack(&r.stack))
     .bind(clip_extra(r.extra))
+    .bind(crate::machine::name())
     .execute(db)
     .await;
     if let Err(e) = written {
@@ -322,6 +324,7 @@ struct ErrorRow {
     id: i64,
     at: DateTime<Utc>,
     env: String,
+    machine: String,
     build: Option<String>,
     kind: String,
     page: String,
@@ -350,11 +353,12 @@ type ErrorTuple = (
     String,
     Option<String>,
     Option<Value>,
+    String,
 );
 
 impl From<ErrorTuple> for ErrorRow {
-    fn from((id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra): ErrorTuple) -> Self {
-        Self { id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra }
+    fn from((id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine): ErrorTuple) -> Self {
+        Self { id, at, env, machine, build, kind, page, stream, phase, me, ip, ua, message, stack, extra }
     }
 }
 
@@ -400,7 +404,7 @@ async fn list_errors(State(s): State<AppState>, headers: HeaderMap, q: Result<Qu
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
     let rows: Vec<ErrorTuple> = sqlx::query_as(
-        "SELECT id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra
+        "SELECT id, at, env, build, kind, page, stream, phase, me, ip, ua, message, stack, extra, machine
          FROM client_errors
          WHERE ($1::timestamptz IS NULL OR at > $1)
            AND ($2::text IS NULL OR kind = $2)

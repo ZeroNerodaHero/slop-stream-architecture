@@ -32,6 +32,7 @@ export interface FleetContainer {
   image: string;
   state: string;
   status: string;
+  shell?: boolean;
   cpu_pct?: number | null;
   mem_bytes?: number | null;
   rx_bps?: number | null;

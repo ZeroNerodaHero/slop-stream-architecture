@@ -1,6 +1,6 @@
 # fleet: pairing home machines to the hub
 
-built. this is v2 of the fleet spec (2026-11-30), with the stats, security and red team reviews folded in, plus red team's sandbox findings F13 to F16 on the built code. where reviews overlapped or disagreed, the safer option won.
+built. this is v2 of the fleet spec (2026-11-30), with the stats, security and red team reviews folded in, plus red team's sandbox findings F13 to F18 and stats keeper's review on the built code. where reviews overlapped or disagreed, the safer option won.
 
 ## what is built
 
@@ -16,11 +16,11 @@ every part has a container test under `test/fleet/` that never touches a real VM
 
 | test | checks |
 | --- | --- |
-| `pair-test.sh` | invite and join, isolation, bad input, reserved names, parallel joins, the one-primary lock, unpair, revoke and bans, that a node has no login on the hub |
-| `fleet-test.sh` | routing: signing, health, Caddy upstreams |
+| `pair-test.sh` | invite and join, isolation, bad input, reserved names, parallel joins, the one-primary lock, unpair, revoke and bans, that a node has no login on the hub, node priority, node ports and services, node container names |
+| `fleet-test.sh` | routing: signing, health, Caddy upstreams, nodes before the hub and failover to it |
 | `replica-test.sh` | replicas: role, slot, TLS, read-your-writes, trusted-only, no superuser login |
-| `ctl-test.sh` | node-ctl and both socket proxies (`DOCKER_SOCK=` a podman or docker socket) |
-| `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets`, the audit log |
+| `ctl-test.sh` | node-ctl and both socket proxies, no shell in a socket holder (`DOCKER_SOCK=` a podman or docker socket) |
+| `admin-test.sh` | the fleet login, CSRF, origin checks, shell tickets, `/stats-targets` and the monitor reading it, the audit log, no shell into a socket proxy |
 | `dbpass-test.sh` | `deploy.sh` making and migrating the database password |
 
 ## try it
@@ -41,7 +41,7 @@ on the new machine, after cloning:
 ./scripts/pair.sh --unpair                  # leave
 ```
 
-the token works once, for 60 minutes (`--ttl`). on the hub, `sudo slop-fleet-hub --help` lists the rest.
+the token works once, for 60 minutes (`--ttl`). on the hub, `sudo slop-fleet-hub --help` lists the rest. paired machines get traffic before the hub; `sudo slop-fleet-hub priority pc1 backup` puts one behind it (see 3).
 
 ## the idea in one paragraph
 
@@ -73,7 +73,7 @@ The GCP VM stays the public front door and the only primary for data. Physical m
 7. **Nodes get no login on the hub.** gcloud and admin ssh stay on Billy's own computer (`pair.sh --invite`). A node only ever has an ssh key for the `slop-fleet` user on the hub, and that key is forced to one command (see 1). Nothing on the hub calls gcloud.
 8. **Never copy `.env`.** A node gets only the secrets for the services it runs (see "secrets").
 9. **Installs come from distro packages** (`apt-get install wireguard-tools docker.io docker-compose-v2`, or Homebrew on macOS). No `curl | sh`.
-10. **Unpair is immediate.** `pair.sh --unpair` (from the node) and `slop-fleet-hub revoke <name>` (from the hub, for a dead or stolen machine) both: remove the peer live (`wg set wg0 peer <pub> remove`) and from `wg0.conf`, delete the registry line, delete the node secret and ops token, delete its ssh key and any unused invite for that name, drop its firewall grants, drop its replication slot and pg_hba lines, and drop its fleet registrations. Both also ban the node's WireGuard and ssh keys, so those keys can't come back even with a fresh invite; a re-join makes new ones. The freed address goes to a `revoked` list and is never handed out again until `slop-fleet-hub reclaim <ip>` is run on purpose.
+10. **Unpair is immediate.** `pair.sh --unpair` (from the node) and `slop-fleet-hub revoke <name>` (from the hub, for a dead or stolen machine) both: remove the peer live (`wg set wg0 peer <pub> remove`) and from `wg0.conf`, delete the registry line, delete the node secret and ops token, delete its ssh key and any unused invite for that name, drop its firewall grants, drop its replication slot and pg_hba lines, and drop its fleet registrations. Both also ban the node's WireGuard and ssh keys, so those keys can't come back even with a fresh invite; a re-join makes new ones. The freed address goes to a `revoked` list and is never handed out again until `slop-fleet-hub reclaim <ip>` is run on purpose. Neither can take back trust given outside the fleet: if the machine's ssh key was ever added to the hub's GCP project or instance metadata, or given OS Login, remove it there by hand.
 11. **Rotation.** `pair.sh --rotate` on the node (or `slop-fleet-hub rotate <name>` on the hub) makes a new node secret and ops token; `node.sh --refresh-secrets` then restarts the node's services with them. Nodes should re-pair (new WireGuard key) every 180 days; `pair.sh --list` flags nodes older than that.
 
 ## 1. `scripts/pair.sh` (PR a)
@@ -107,7 +107,7 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 `scripts/node.sh` (runs `scripts/fleet/node.py`, Python curses; plain flags when there is no terminal). Re-runnable anytime. `pair.sh` opens it after pairing.
 
 - Groups: stateless (`api`, `chat`, `events`, `home`), stats (`agent`, always on), replicas (`database-replica`, `redis-replica`, added in PR d), primary data (`database`, `redis`, `s3`) hidden unless `--allow-primary`.
-- `frontend` stays on the hub: the hub's Caddy is the only front door. Video (`video`, `voice`, `dummy`, the restream `relay`) stays on the hub too for now (see 3, video).
+- `frontend` stays on the hub: the hub's Caddy is the only front door. Video (`video`, `voice`, `dummy`, the restream `relay`) stays on the hub too for now (see 3, video). `node.py` refuses any service outside the four groups (`--services frontend` fails with "not a node service"), and `fleet/node.yml` also rebinds the ports of `frontend` (80, 443), `video` (7882/udp), `voice` (7883/udp) and `relay` (8189/udp) to the node's WireGuard address with `!override`, so even a hand-run `docker compose up frontend` can't publish on `0.0.0.0` (Red Team F18).
 - The stateless services hold the database write password, so they are greyed out on untrusted nodes, and so is `redis-replica`.
 - `--allow-primary` asks the hub to hand over the lock (`slop-fleet-hub primary claim <kind> <node>`). The hub holds all three at first, so a node only gets one after `sudo slop-fleet-hub primary release <kind> hub` on the hub. Two holders are impossible: the lock lives on the hub under the registry lock, not in the menu. It is keyed on the holder's WireGuard public key (`@hub` for the hub), not its name, so a node can't take or release the hub's lock by being called `hub`, and a re-paired machine with an old name doesn't inherit a lock.
 - Choices are saved in `/etc/slop-node/node.env` (`NODE_SERVICES`). Secrets live next to it in `/etc/slop-node/secrets/<service>.env`, never in it.
@@ -124,7 +124,9 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 - **Signed requests.** Nodes call `POST /node/register {"services": [...]}`, `POST /node/deregister`, `POST /node/off` and `POST /node/relay`. Every call carries `x-fleet-node`, `x-fleet-ts`, `x-fleet-nonce` and `x-fleet-sig = hex(HMAC-SHA256(node secret, method \n path \n ts \n nonce \n sha256(body)))` (`api/src/fleet_sign.rs`; `scripts/fleet/node.py` signs the same way). Older than 30 s, a nonce seen in the last 60 s, a wrong signature, or a source address that isn't that node's WireGuard address: refused.
 - **What a node may claim.** `api`, `chat`, `events`, `home` need a trusted node; `agent` any node. Anything else is refused.
 - **Health.** Every 2 s fleet asks each registered service's own health route (`/api/health` for api, `/health` for the rest) on the node's WireGuard address, and the node's agent (`:4300/health` with that node's ops token). Down after 3 failures in a row, up after 2 passes.
-- **Routing.** fleet talks to the hub's Caddy over its admin API on a unix socket (`CADDY_ADMIN=unix//run/caddy-admin/admin.sock`, a volume only `frontend` and `fleet` mount; nothing on the network can reach it). Every 5 s, and right after any change, it reads Caddy's config, finds each `reverse_proxy` whose first upstream is a hub service (`api:4000`, `chat:4100`, `events:4100`, `home:4100`), and sets its upstreams to that hub service plus every healthy node running it. It also sets Caddy's own active (`health_uri`, every 5 s) and passive (`fail_duration 30s`, 3 fails) checks there, so Caddy keeps routing around a dead node while fleet is down. The hub's own service always stays first, so routing never depends on a node.
+- **Routing.** fleet talks to the hub's Caddy over its admin API on a unix socket (`CADDY_ADMIN=unix//run/caddy-admin/admin.sock`, a volume only `frontend` and `fleet` mount; nothing on the network can reach it). Every 5 s, and right after any change, it reads Caddy's config, finds each `reverse_proxy` whose first upstream is a hub service (`api:4000`, `chat:4100`, `events:4100`, `home:4100`), and sets its upstreams to every healthy node running it plus that hub service. It also sets Caddy's own active (`health_uri`, every 5 s) and passive (`fail_duration 30s`, 3 fails) checks there, so Caddy keeps routing around a dead node while fleet is down.
+- **Nodes first, the hub as fallback.** The home machines are a lot beefier than the VM, so a healthy node gets the traffic and the hub only answers when no node can. fleet orders the upstreams by priority (lower first; a node is `10` by default, the hub is always `100`) and sets Caddy's `load_balancing` to `first` with `try_duration 2s`, `try_interval 250ms`. Caddy sends every request to the first upstream that is up: a node failing Caddy's active check is skipped right away, a node that refuses the connection is retried on the next upstream inside the same request, and fleet takes a node out after 3 failed checks. When no node is healthy the route goes back to the hub alone.
+- **Priority** is column 7 of the registry and only `slop-fleet-hub` writes it: `sudo slop-fleet-hub priority <name>` shows it, `sudo slop-fleet-hub priority <name> <1-999|first|default|backup>` sets it (`first` = 1, `default` = 10, `backup` = 200). `100` is the hub's and is refused. Equal priorities keep registry order. Anything above 100 sits behind the hub and only gets traffic when the hub is down too. fleet picks a change up on its next check (2 s).
 - **No `--resume`.** Caddy keeps what fleet pushed while it runs. When Caddy restarts or `deploy.sh` reloads the Caddyfile, Caddy goes back to hub-only upstreams, and fleet puts the nodes back within 5 s. Resuming a saved config instead would let an old config override a deploy.
 - **Graceful drain.** `node.sh` deregisters first (fleet drops the node from Caddy right away), waits 30 s for requests in flight, then stops the containers. `node.sh --stop-all` sends `/node/off`, which makes the node `offline-expected` instead of `unreachable`.
 - **chat and events.** fleet only routes them to nodes with `FLEET_SCALE_REALTIME=1`. Their fanout looks like it goes through redis, but that hasn't been proven with two instances, so it's off until someone tests it.
@@ -133,7 +135,14 @@ Monitor reachability: the monitor container's traffic to `10.66.0.N` leaves the 
 
 On the hub, add `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml` to `.env` so `deploy.sh` and every `docker compose` keep `fleet` and the Caddy socket. `deploy.sh` keeps lines it doesn't own.
 
-`test/fleet/fleet-test.sh` runs `api fleet` against a real Caddy (a container on the host network) and a fake node, and checks the signing rules, the 3-down/2-up checks, that traffic really lands on the node, and that deregister and off drop it at once: `cargo build -p api && ENGINE="sudo podman" ./test/fleet/fleet-test.sh`.
+`test/fleet/fleet-test.sh` runs `api fleet` against a real Caddy (a container on the host network) and a fake node, and checks the signing rules, the 3-down/2-up checks, that traffic really lands on the node, that deregister and off drop it at once, and the routing order: a healthy node takes the traffic ahead of a fake hub, the hub answers while the node fails its checks or after it is killed, a `backup` priority puts the node behind the hub and priority 1 puts it back: `cargo build -p api && ENGINE="sudo podman" ./test/fleet/fleet-test.sh`.
+
+### which machine
+
+- Every node container is named `<service>-<node name>` (`api-pc1`, `agent-pc1`, `node-ctl-pc1`, ...), so two machines never show the same name in stats or the fleet page.
+- The hub keeps its current names (`api`, `chat`, `frontend`, ...). `deploy.sh` checks containers by those names (`container_state frontend`), the monitor's `HEALTH_FROM`/`TIMINGS_FROM` and the Restarter point at them, so renaming the hub's containers would break deploys and the monitor. The machine column says `hub` for them instead.
+- `MACHINE_NAME` is the node name on a node (from `fleet/node.yml`) and `hub` on the hub (the default). api, chat, events and home answer every request with `X-Served-By: <machine>`, and their log lines carry it (`[<time> INFO  pc1 api::...]`).
+- Client errors the api stores carry the machine that took them (`client_errors.machine`), fault rows carry it too, and the monitor tags each event, fault and error with the machine it was read from. The stats page shows a machine column in the fault groups, the all-faults list, the errors table and the events list.
 
 ## 4. read replicas (PR d)
 
@@ -171,6 +180,7 @@ Redis:
 - `agent`: the existing stats agent (same image, `command: ["agent"]`, port 4300, `/health` and `/api/metrics`, bearer token = that node's ops token). Read only, `GET` only. Published on the node's WireGuard address only. It talks to Docker through `agent-docker`, a small haproxy (`fleet/agent-docker.cfg`) that passes only `GET` on `/_ping`, `/version`, `/containers/json` and `/containers/<id>/json|stats`, not the raw socket: a `:ro` mount does not make the socket read-only. If the host's disk or network numbers can't be read, the agent falls back to `/` and its own network view and says why in `problems`.
 - `node-ctl`: web shell and start/stop/restart. Port 4301 on the node's WireGuard address only, plus the node firewall rule so it accepts only `10.66.0.1`. Every request must carry `x-fleet-ts`, `x-fleet-nonce` and `x-fleet-sig = hex(HMAC-SHA256(node secret, method \n path \n ts \n nonce \n sha256(body)))`. Requests older than 30 s, or with a nonce seen in the last 60 s, are refused. The source IP is a second check, never the only one.
 - node-ctl talks to Docker through its own haproxy, `ctl-docker` (`fleet/ctl-docker.cfg`), that allows only container list and inspect, start/stop/restart, and exec create/start/resize/inspect. node-ctl itself further allows only: list, start, stop, restart, exec create/start/resize, and only on containers whose `com.docker.compose.project` label is `stream`. No create, run, image pull, privileged, or bind mounts. Exec runs `/bin/sh` as the container's own user.
+- A shell only opens in the app services (`api`, `chat`, `events`, `home`, by their compose service label), and never in a container that mounts the docker socket. `agent-docker` and `ctl-docker` mount it, so a shell there would be root on the node; node-ctl refuses any action on a socket holder, whatever its labels say, and the fleet page only shows the shell button where node-ctl says one is allowed (Red Team F17).
 - Both containers and both proxies: `read_only`, `cap_drop: ALL`, `no-new-privileges`, non-root where the image allows (the proxies run as root to open the socket).
 - What is left: exec runs a shell in a `stream` container, so whoever gets node-ctl's secret and the WireGuard address can run commands in that node's app containers. The proxies stop it from reaching the host (no create, no new mounts; node-ctl builds the exec request itself, never privileged). On macOS (Docker Desktop) the source address check doesn't work, so set `CTL_CHECK_SOURCE=0` there and rely on the signature.
 
@@ -189,11 +199,15 @@ Redis:
 
 - Pull, not push: the monitor polls each node's `agent` every 15 s, same as today.
 - `machine` label = the node's registry name (stable, picked at pair time). Never the WireGuard address. `service` = the container's `com.docker.compose.service` label.
-- Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s, with `STATS_TARGETS_TOKEN` (empty: the monitor's `OPS_TOKEN`). It returns `[{name, url, token, state}]`. Static `STATS_TARGETS` stays and keeps working (`test-machine`, `relay`); a fleet name that clashes with a static one is skipped. If fleet doesn't answer, the monitor keeps the last list. `/stats-targets` needs the hub's `OPS_TOKEN` and is only on the WireGuard address.
-- A node that is `offline-expected` is drawn grey instead of red. Unpair removes the target. A removed target's history is dropped after 7 days. At most 20 machines.
+- Target discovery: new `STATS_TARGETS_URL=http://10.66.0.1:4400/stats-targets`, re-read every 30 s. It returns `[{name, url, token, state}]`. Static `STATS_TARGETS` stays and keeps working (`test-machine`, `relay`).
+- The token: `STATS_TARGETS_TOKEN` in `.env` (the containers see it as `TARGETS_TOKEN`, next to `TARGETS_URL`). fleet's `/stats-targets` and the monitor both need it, and both refuse it when it is empty or the same as `OPS_TOKEN`, because the list hands out every node's ops token. Make one with `openssl rand -hex 24`. `/stats-targets` is only on the WireGuard address.
+- What the monitor accepts from the list: names `[a-z0-9-]`, and urls that are exactly `http://<ipv4 in STATS_FLEET_NET>:4300` (default `10.66.0.0/16`; no https, login, path or query). It polls them without following redirects, so a bad list can't point it at the metadata server or another internal service. Each dropped row (bad url, a name already in `STATS_TARGETS`, past the cap of 20) is logged once per name.
+- A list that can't be read is an error, not an empty fleet: fleet answers 503 when the registry can't be read, and the monitor keeps its last list. A machine only leaves after it is missing from 3 lists in a row (about 90 s), so one empty or short answer drops nobody. When it does leave, its uptime, events, metrics and fault history go with it.
+- The last list, tokens included, is kept in `fleet-targets.json` in the monitor's data volume, `0600`, replaced whole on each change.
+- A node that is `offline-expected` is drawn grey instead of red. So is a newly paired one fleet still calls `unknown`, until fleet has seen it online once, so pairing doesn't page anyone.
 - Back up the monitor data volume (`monitor-data`) before any monitor change is deployed.
 - Fix: on the relay VM, host disk and network come back null. The agent now falls back to `/` for disk and to the container's own `/proc/net/dev` view when the host's isn't readable, and says why in `problems`.
-- macOS nodes have no `/proc`: they report container stats only.
+- macOS nodes: Docker Desktop runs containers in a Linux VM, so the agent's `/proc` is that VM's. Its host numbers (CPU, RAM, disk, network) are the docker vm's, not the Mac's; read them as "docker vm".
 - The stats page stays behind the existing stats login. Its password never grants the shell. A plain link from stats to fleet is fine.
 
 ## secrets
@@ -244,7 +258,7 @@ There is no cap or alarm in the code. `pair.sh --list` shows each node's WireGua
 | home IP changes | WireGuard follows it, keepalive keeps NAT open |
 | two machines pair at once | the registry lock hands out different addresses |
 | someone tries a second primary | fleet refuses it |
-| stolen node | `pair.sh --revoke <name>` (or `slop-fleet-hub revoke <name>` on the hub) cuts it off without the node and bans its keys |
+| stolen node | `pair.sh --revoke <name>` (or `slop-fleet-hub revoke <name>` on the hub) cuts it off without the node and bans its keys. It can't undo trust added outside the fleet: if that machine's ssh key was ever put in the hub's GCP project or instance metadata or given OS Login, remove it there by hand (Red Team F14) |
 | join token leaked | it works once and for 60 minutes; `slop-fleet-hub uninvite <name>` kills it sooner |
 
 ## PRs
@@ -272,3 +286,6 @@ Red Team's acceptance tests and where they run:
 | F14: nodes get no login on the hub, tokens work once, revoked nodes stay out | `pair-test.sh` |
 | F15: replicas only on trusted, allowed nodes | `pair-test.sh`, `replica-test.sh` |
 | F16: reserved names, the lock follows the key | `pair-test.sh` |
+| F17: no shell in the docker socket proxies or any container holding the socket | `ctl-test.sh`, `admin-test.sh` |
+| F18: no `frontend`/`video`/`voice`/`relay` on a node, no node port on `0.0.0.0` | `pair-test.sh` published ports |
+| nodes take traffic before the hub, the hub takes over when they fail | `fleet-test.sh` |

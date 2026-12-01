@@ -1,8 +1,10 @@
 services:
   api:
+    container_name: api-${NODE_NAME:?}
     ports: !override
       - "${NODE_IP:?}:4000:4000"
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/debug
       REDIS_URL: redis://${HUB_IP:?}:6379/0
@@ -13,31 +15,38 @@ services:
     depends_on: !reset {}
 
   chat:
+    container_name: chat-${NODE_NAME:?}
     ports: !override
       - "${NODE_IP:?}:4100:4100"
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
     depends_on: !reset {}
 
   events:
+    container_name: events-${NODE_NAME:?}
     ports: !override
       - "${NODE_IP:?}:4101:4100"
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
     depends_on: !reset {}
 
   home:
+    container_name: home-${NODE_NAME:?}
     ports: !override
       - "${NODE_IP:?}:4102:4100"
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/stream
       REDIS_URL: redis://${HUB_IP:?}:6379/0
       VIDEO_URL: http://${HUB_IP:?}:7880
     depends_on: !reset {}
 
   agent:
+    container_name: agent-${NODE_NAME:?}
     ports: !override
       - "${NODE_IP:?}:4300:4300"
     networks: [default, agent-dock]
@@ -45,6 +54,7 @@ services:
       - /proc:/host/proc:ro
       - agent-disk:/disk:ro
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       DOCKER_SOCKET: tcp://agent-docker:2375
       OPS_TOKEN: ${NODE_OPS_TOKEN:?}
       TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300
@@ -53,7 +63,7 @@ services:
 
   database-replica:
     image: postgres:17-alpine
-    container_name: database-replica
+    container_name: database-replica-${NODE_NAME:?}
     restart: unless-stopped
     environment:
       PGDATA: /var/lib/postgresql/data/pgdata
@@ -90,7 +100,7 @@ services:
 
   redis-replica:
     image: redis:7-alpine
-    container_name: redis-replica
+    container_name: redis-replica-${NODE_NAME:?}
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no", "--replicaof", "${HUB_IP:?}", "6379", "--replica-read-only", "yes"]
     logging:
@@ -101,7 +111,7 @@ services:
 
   agent-docker:
     image: haproxy:2.9-alpine
-    container_name: agent-docker
+    container_name: agent-docker-${NODE_NAME:?}
     restart: unless-stopped
     user: "0:0"
     read_only: true
@@ -121,7 +131,7 @@ services:
 
   ctl-docker:
     image: haproxy:2.9-alpine
-    container_name: ctl-docker
+    container_name: ctl-docker-${NODE_NAME:?}
     restart: unless-stopped
     user: "0:0"
     read_only: true
@@ -141,7 +151,7 @@ services:
 
   node-ctl:
     image: ${IMAGES:-}stream-api:${TAG:-latest}
-    container_name: node-ctl
+    container_name: node-ctl-${NODE_NAME:?}
     restart: unless-stopped
     command: ["node-ctl"]
     user: "0:0"
@@ -153,6 +163,7 @@ services:
     ports:
       - "${NODE_IP:?}:4301:4301"
     environment:
+      MACHINE_NAME: ${NODE_NAME:?}
       PORT: "4301"
       DOCKER_HOST: tcp://ctl-docker:2375
       NODE_SECRET_FILE: /run/node_secret
@@ -167,6 +178,23 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+  frontend:
+    ports: !override
+      - "${NODE_IP:?}:80:80"
+      - "${NODE_IP:?}:443:443"
+
+  video:
+    ports: !override
+      - "${NODE_IP:?}:7882:7882/udp"
+
+  voice:
+    ports: !override
+      - "${NODE_IP:?}:7883:7883/udp"
+
+  relay:
+    ports: !override
+      - "${NODE_IP:?}:8189:8189/udp"
 
 networks:
   agent-dock:
