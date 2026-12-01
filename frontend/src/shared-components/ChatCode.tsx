@@ -24,7 +24,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   return (
     <span data-code-block="" data-lang={lang} className={`group/code relative my-1 block max-w-full whitespace-normal rounded-card border border-primaryStroke ${TINT}`}>
       {lang && <span className="block px-2 pt-1 font-code text-[10px] leading-tight text-textTertiary">{lang}</span>}
-      <code className="block max-h-[240px] overflow-auto whitespace-pre px-2 py-1.5 font-code text-[12.5px] leading-[1.45]">{code}</code>
+      <code className="block overflow-x-auto overflow-y-hidden whitespace-pre px-2 py-1.5 font-code text-[12.5px] leading-[1.45]">{code}</code>
       <span className={COPY_SPOT}>
         <Tooltip content={copied ? 'copied' : 'copy'}>
           <button
