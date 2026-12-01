@@ -1,0 +1,16 @@
+services:
+  database:
+    ports:
+      - "${HUB_WG_IP:-10.66.0.1}:5432:5432"
+
+  redis:
+    ports:
+      - "${HUB_WG_IP:-10.66.0.1}:6379:6379"
+
+  video:
+    ports:
+      - "${HUB_WG_IP:-10.66.0.1}:7880:7880"
+
+  s3:
+    ports:
+      - "${HUB_WG_IP:-10.66.0.1}:8333:8333"

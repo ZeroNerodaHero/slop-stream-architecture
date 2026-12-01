@@ -1,0 +1,46 @@
+services:
+  api:
+    ports: !override
+      - "${NODE_IP:?}:4000:4000"
+    environment:
+      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      DEBUG_DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/debug
+      REDIS_URL: redis://${HUB_IP:?}:6379/0
+      VIDEO_URL: http://${HUB_IP:?}:7880
+      ENV_NAME: ${NODE_NAME:?}
+      OPS_TOKEN: ${NODE_OPS_TOKEN:-}
+    depends_on: !reset {}
+
+  chat:
+    ports: !override
+      - "${NODE_IP:?}:4100:4100"
+    environment:
+      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      REDIS_URL: redis://${HUB_IP:?}:6379/0
+    depends_on: !reset {}
+
+  events:
+    ports: !override
+      - "${NODE_IP:?}:4101:4100"
+    environment:
+      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      REDIS_URL: redis://${HUB_IP:?}:6379/0
+    depends_on: !reset {}
+
+  home:
+    ports: !override
+      - "${NODE_IP:?}:4102:4100"
+    environment:
+      DATABASE_URL: postgres://stream:stream@${HUB_IP:?}:5432/stream
+      REDIS_URL: redis://${HUB_IP:?}:6379/0
+      VIDEO_URL: http://${HUB_IP:?}:7880
+    depends_on: !reset {}
+
+  agent:
+    ports: !override
+      - "${NODE_IP:?}:4300:4300"
+    environment:
+      OPS_TOKEN: ${NODE_OPS_TOKEN:?}
+      TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300
+      HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health
+      COUNTS_FROM: events=http://events:4100/online
