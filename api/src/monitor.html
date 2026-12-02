@@ -300,19 +300,24 @@
   .arch-wrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--stroke); }
   .arch { display: block; flex: none; margin: auto; }
   .arch text { font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--t1); }
-  .arch .lane-box { fill: none; stroke: var(--stroke); }
-  .arch .lane-label { fill: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
-  .arch .lane-m .lane-label { text-transform: none; letter-spacing: .02em; font-size: 11.5px; }
-  .arch .lane-label .ln { fill: var(--t1); font-weight: 600; font-size: 12.5px; }
-  .arch .lane-m .lane-box { stroke: var(--t3); }
-  .arch .lane-down .lane-box { stroke: var(--down); stroke-dasharray: 5 4; }
   .arch text.lane-empty { fill: var(--t3); font-size: 11.5px; }
+  .arch .ctl path { fill: none; stroke: rgb(150 160 180 / .6); stroke-width: 1.25; }
+  .arch .ctl.watch path { stroke-dasharray: 2 3; }
+  .arch .ctl.hot path, .arch .ctl.fe path { stroke: var(--t1); stroke-width: 1.6; }
+  .arch .ghead rect.box { fill: var(--bg2); stroke: var(--t3); }
+  .arch .ghead:hover rect.box, .arch .ghead:focus-visible rect.box { fill: var(--bg3); }
+  .arch .ghead.g-down rect.box { stroke: var(--down); stroke-dasharray: 5 4; }
+  .arch .ghead.folded rect.box { stroke-width: 2; }
+  .arch .ghead.g-out rect.box { stroke: var(--blue); stroke-dasharray: 2 3; }
+  .arch .root rect.box { fill: rgb(30 38 56); stroke: var(--blue); stroke-width: 1.5; }
+  .arch text.gt { font-weight: 600; font-size: 12.5px; }
+  .arch text.fold { fill: var(--t3); font-size: 11px; }
+  .arch.tree .edge { opacity: .5; }
   .arch .node rect.hl { display: none; fill: none; stroke: var(--blue); stroke-width: 1.5; }
   .arch .tchip rect { fill: var(--bg); stroke-width: 1; }
   .arch .tchip text { font-size: 9px; letter-spacing: .04em; }
-  .arch.filtered .lane { opacity: .55; }
-  .arch.filtered .lane.lm { opacity: 1; }
-  .arch.filtered .lane.lm .lane-box { stroke: var(--blue); }
+  .arch.filtered .ctl { opacity: .2; }
+  .arch.filtered .ctl.fe { opacity: 1; }
   .arch.filtered .node { opacity: .2; }
   .arch.filtered .node.fn { opacity: .55; }
   .arch.filtered .node.fm { opacity: 1; }
@@ -371,6 +376,7 @@
   .arch .edge.hot .elabel { display: inline; }
   .arch.focus .edge:not(.hot) { opacity: .1; }
   .arch.focus .node:not(.hot) { opacity: .35; }
+  .arch.focus .ctl:not(.hot) { opacity: .3; }
   .arch.focus .node.hot, .arch.focus .edge.hot { opacity: 1; }
   .arch .edge.hot path { stroke-width: 2.25; }
   .arch .edge.hot.d-inter path { stroke: var(--t1); }
@@ -395,6 +401,9 @@
   .afchip:hover .x { color: var(--t1); }
   .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
   .afclear:hover { color: var(--t1); border-color: var(--t3); }
+  .agrp { display: inline-flex; align-items: center; }
+  .agrp > span { margin-right: 6px; font-size: 12px; color: var(--t3); }
+  .agrp button { font-size: 12px; }
   .afbtn { width: auto; gap: 5px; padding: 0 8px; font-size: 12px; }
   .afn:empty { display: none; }
   .afn { min-width: 16px; padding: 0 4px; background: var(--blue); color: var(--bg); font-size: 11px; line-height: 15px; text-align: center; }
@@ -602,6 +611,7 @@
   const normArch = (d) => ({
     ...d,
     host: obj(d.host),
+    fleet: obj(d.fleet),
     machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ ...m, name: str(m.name), status: obj(m.status), host: obj(m.host) })),
     nodes: list(d.nodes).filter((n) => n && typeof n === 'object' && n.id).map((n) => ({ ...n, name: str(n.name || n.id), description: str(n.description), networks: list(n.networks), ports: list(n.ports) })),
     edges: list(d.edges).filter((e) => e && typeof e === 'object' && e.from && e.to).map((e) => ({ ...e, what: str(e.what), dir: ['in', 'out', 'inter'].includes(e.dir) ? e.dir : 'inter' })),
@@ -626,7 +636,7 @@
   const cardId = (r) => `${r.dir}|${cardKey(r)}`;
   const kindLabel = (k) => KIND_LABEL[k] || k;
 
-  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] } };
+  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] }, ag: 'machine', fold: [] };
   const views = {
     endpoints: { name: 'endpoints', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
     calls: { name: 'calls', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
@@ -746,6 +756,8 @@
     if (tab === 'containers' && sel.cview === 'arch') {
       const csv = (k) => [...new Set((p.get(k) || '').split(',').filter(Boolean))];
       sel.af = { m: csv('am'), t: csv('at').filter((t) => TAG_COLOR[t]), c: csv('ac') };
+      sel.ag = p.get('group') === 'feature' ? 'feature' : 'machine';
+      sel.fold = csv('fold');
     }
     const v = views[tab];
     if (v) {
@@ -775,6 +787,8 @@
       if (sel.af.m.length) p.set('am', sel.af.m.join(','));
       if (sel.af.t.length) p.set('at', sel.af.t.join(','));
       if (sel.af.c.length) p.set('ac', sel.af.c.join(','));
+      if (sel.ag !== 'machine') p.set('group', sel.ag);
+      if (sel.fold.length) p.set('fold', sel.fold.join(','));
     }
     const v = views[sel.tab];
     if (v) {
@@ -1763,6 +1777,8 @@
   ];
   const TAG_COLOR = Object.fromEntries(TAGS.map(([t, c]) => [t, c]));
   const tagOf = (n) => (n.outside ? null : TAG_COLOR[n.tag] ? n.tag : 'other');
+  const featureOf = (n) => (TAG_COLOR[n.tag] ? n.tag : 'other');
+  const GROUP_TITLE = { edge: 'edge', app: 'app', data: 'storage', media: 'streaming', ops: 'ops', other: 'other' };
   const noFilter = () => ({ m: [], t: [], c: [] });
   const filterOn = (f) => f.m.length + f.t.length + f.c.length > 0;
   const filterHit = (f, n) => {
@@ -1806,7 +1822,17 @@
     const cList = el('div', 'afgrp aflist');
     menu.append(el('div', 'afh', 'machines'), mList, el('div', 'afh', 'service type'), tList, el('div', 'afh', 'containers'), cq, cList);
     fwrap.append(fbtn, menu);
-    right.append(chips, clear, fwrap);
+    const agrp = el('div', 'seg agrp');
+    agrp.setAttribute('role', 'group');
+    agrp.setAttribute('aria-label', 'group the architecture by');
+    agrp.append(el('span', null, 'group by'));
+    for (const [id, label, about] of [['machine', 'machine', 'fleet, then each machine, then its containers'], ['feature', 'feature', 'fleet, then each feature (edge, app, storage, streaming, ops), then its containers on every machine']]) {
+      const b = button(null, label, () => setGroup(id));
+      b.dataset.group = id;
+      b.title = about;
+      agrp.append(b);
+    }
+    right.append(chips, clear, agrp, fwrap);
     bar.append(legend, right);
 
     const toggle = (k, v) => {
@@ -1856,6 +1882,7 @@
       const f = sel.af;
       for (const b of menu.querySelectorAll('[data-k]')) b.setAttribute('aria-checked', String(f[b.dataset.k].includes(b.dataset.v)));
       for (const b of legend.querySelectorAll('button')) b.setAttribute('aria-pressed', String(f.t.includes(b.dataset.tag)));
+      for (const b of agrp.querySelectorAll('button')) b.setAttribute('aria-pressed', String(sel.ag === b.dataset.group));
       const on = filterOn(f);
       const n = f.m.length + f.t.length + f.c.length;
       fbtn.classList.toggle('on', on);
@@ -1924,6 +1951,18 @@
     const b = archBuilt.get(ALL);
     if (b) b.refilter();
   }
+  function setGroup(g) {
+    if (sel.ag === g) return;
+    sel.ag = g;
+    writeHash();
+    if (archFilter) archFilter.sync();
+    render();
+  }
+  function setFold(key, on) {
+    sel.fold = on ? [...new Set([...sel.fold, key])] : sel.fold.filter((k) => k !== key);
+    writeHash();
+    render();
+  }
   const pinnedMachine = () => {
     const d = archCache.get(ALL) && archCache.get(ALL).data;
     const id = pinned.get(ALL);
@@ -1945,7 +1984,7 @@
     }
     const fbar = archFilterBar();
     fbar.update(data);
-    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}`;
+    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}|${sel.ag}|${sel.fold.join(',')}`;
     const built = archBuilt.get(K);
     if (built && built.key === key) {
       built.error.textContent = (A && A.error) || '';
@@ -1997,14 +2036,14 @@
     const sample = (cls, text) => {
       const s = el('span');
       const svg = sv('svg', { width: 24, height: 8, class: 'arch', style: 'display: inline-block; vertical-align: 1px', 'aria-hidden': 'true' });
-      const g = sv('g', { class: `edge ${cls}` });
+      const g = sv('g', { class: cls.startsWith('ctl') ? cls : `edge ${cls}` });
       g.append(sv('path', { d: 'M0 4 L24 4' }));
       svg.append(g);
       s.append(svg, document.createTextNode(` ${text}`));
       return s;
     };
     key2.append(
-      sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'), sample('d-inter x-box', 'across machines'),
+      sample('d-in', DIR_NAME.in), sample('d-out', DIR_NAME.out), sample('d-inter', DIR_NAME.inter), sample('d-inter v-depends_on', 'depends_on'), sample('d-inter x-box', 'across machines'), sample('ctl', 'fleet → machine → container'), sample('ctl watch', 'watched, not in fleet'),
       sample('cut', 'no shared network'), ...(data.nodes.some((n) => n.remote) ? [el('span', 'ht-bad', '┅ another box, not answering')] : []), el('span', 'ht-ok', '■ healthy'), el('span', 'ht-warn', '■ starting, failing or stale'), el('span', 'ht-bad', '■ unhealthy or stopped'), el('span', 'ht-none', '■ no healthcheck'), el('span', 'dim', '▫ exit 0')
     );
     left.append(key2);
@@ -2183,62 +2222,120 @@
     return shell;
   }
 
+  function archGroups(data, mode) {
+    const machines = list(data.machines);
+    const groups = [];
+    const add = (key, g) => {
+      let x = groups.find((y) => y.key === key);
+      if (!x) { x = { key, members: [], ...g }; groups.push(x); }
+      return x;
+    };
+    const outsideOf = (n) => n.remote || (n.outside && !n.machine);
+    const machineOf = (name) => machines.find((m) => m.name === name) || { name: name || 'containers', role: null, status: {}, containers: null };
+    if (mode === 'feature') {
+      for (const [t] of TAGS) if (data.nodes.some((n) => !outsideOf(n) && featureOf(n) === t)) add(`f:${t}`, { kind: 'feature', tag: t });
+    } else {
+      for (const m of machines) add(`m:${m.name}`, { kind: 'machine', machine: m });
+    }
+    for (const n of data.nodes) {
+      const g = outsideOf(n) ? add('o:', { kind: 'outside' })
+        : mode === 'feature' ? add(`f:${featureOf(n)}`, { kind: 'feature', tag: featureOf(n) })
+        : add(`m:${n.machine || ''}`, { kind: 'machine', machine: machineOf(n.machine) });
+      g.members.push(n.id);
+    }
+    groups.sort((a, b) => (b.kind === 'outside') - (a.kind === 'outside'));
+    return groups;
+  }
+
   function archGraph(data, netColor, now, onPin) {
     const K = ALL;
-    const GAPY = 10, PADX = 14, LANEHEAD = 24, LANEPAD = 10, EMPTYH = 24;
-    const SIZES = { compact: { COLW: 204, NODEW: 160, NODEH: 40 }, rich: { COLW: 292, NODEW: 256, NODEH: 78 } };
-    const ARCH_MIN = 0.75, ARCH_MAX = 1.8, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
+    const mode = sel.ag;
+    const PADX = 14, PADY = 8, GAPY = 10, SPINE = 16, COLGAP = 14, GROUPGAP = 28, GAP1 = 34, GAP2 = 26;
+    const ROOTW = 260, ROOTH = 52, HEADW = 210, HEADH = 42, TRUNK = 6;
+    const SIZES = { compact: { NODEW: 172, NODEH: 40 }, rich: { NODEW: 256, NODEH: 78 } };
+    const ARCH_MIN = 0.75, ARCH_MAX = 1.6, RICH_MIN_W = 1000, RICH_MIN_K = 0.95;
     const atOf = (n) => Date.parse(n.at || data.at);
     const machines = list(data.machines);
     const machineOf = new Map(machines.map((m) => [m.name, m]));
-    const tiers = [...new Set(data.nodes.map((n) => n.tier))].sort((a, b) => a - b);
-    if (!tiers.length) tiers.push(0);
-    const col = new Map(tiers.map((tier, i) => [tier, i]));
-    const laneOf = (n) => (n.outside ? '' : n.remote ? `r:${n.lane}` : `m:${n.machine || ''}`);
-    const laneNames = [];
-    const addLane = (l) => { if (!laneNames.includes(l)) laneNames.push(l); };
-    if (data.nodes.some((n) => n.outside)) addLane('');
-    for (const m of machines) addLane(`m:${m.name}`);
-    for (const n of data.nodes) if (!n.remote) addLane(laneOf(n));
-    for (const n of data.nodes) addLane(laneOf(n));
+    const fleet = obj(data.fleet);
+    const groups = archGroups(data, mode);
+    const folded = (g) => sel.fold.includes(g.key);
+    const groupOf = new Map();
+    for (const g of groups) for (const id of g.members) groupOf.set(id, g);
+    const dataById = new Map(data.nodes.map((n) => [n.id, n]));
+    const tagRank = (n) => { const i = TAGS.findIndex((x) => x[0] === featureOf(n)); return i < 0 ? TAGS.length : i; };
+    const machineRank = (n) => { const i = machines.findIndex((m) => m.name === n.machine); return i < 0 ? machines.length : i; };
     const rank = (n) => (nodeState(n, atOf(n)) === 'done' ? 1 : 0);
-    const layout = (m) => {
-      const { COLW, NODEH } = SIZES[m];
-      const nodes = data.nodes.map((n) => ({ ...n }));
-      let y = 6;
-      const lanes = [];
-      for (const l of laneNames) {
-        const cols = new Map();
-        const mine = nodes.filter((x) => laneOf(x) === l);
-        for (const n of mine) {
-          const c = col.get(n.tier);
-          if (!cols.has(c)) cols.set(c, []);
-          cols.get(c).push(n);
+    const order = (a, b) => rank(a) - rank(b) || (mode === 'feature' ? machineRank(a) - machineRank(b) : tagRank(a) - tagRank(b)) || (a.tier || 0) - (b.tier || 0) || a.name.localeCompare(b.name);
+    const sorted = new Map(groups.map((g) => [g.key, g.members.map((id) => dataById.get(id)).sort(order)]));
+    const biggest = Math.max(1, ...groups.map((g) => (folded(g) ? 0 : g.members.length)));
+    const fleetGroups = groups.filter((g) => g.kind !== 'outside');
+
+    const layout = (m, R, B) => {
+      const { NODEW, NODEH } = SIZES[m];
+      const COLW = NODEW + SPINE + COLGAP;
+      const ROWH = NODEH + GAPY;
+      const nodes = [];
+      const heads = [];
+      let y = PADY + ROOTH + GAP1, right = 0;
+      for (let b = 0; b * B < groups.length; b++) {
+        const headY = y, gridY = headY + HEADH + GAP2;
+        let x = PADX, rows = 1;
+        for (const g of groups.slice(b * B, (b + 1) * B)) {
+          const ms = folded(g) ? [] : sorted.get(g.key);
+          const cols = Math.ceil(ms.length / R);
+          const gridW = cols ? cols * COLW - COLGAP : 0;
+          const gw = Math.max(HEADW, gridW);
+          const gridX = x + (gw - gridW) / 2;
+          ms.forEach((n, i) => nodes.push({ ...n, x: gridX + Math.floor(i / R) * COLW + SPINE, y: gridY + (i % R) * ROWH, w: NODEW, h: NODEH }));
+          heads.push({ id: g.key, group: g, header: true, x: x + (gw - HEADW) / 2, y: headY, w: HEADW, h: HEADH, gx: x, gw, gridY, band: b, empty: !g.members.length });
+          rows = Math.max(rows, Math.min(R, ms.length));
+          x += gw + GROUPGAP;
         }
-        let rows = 0;
-        for (const ns of cols.values()) {
-          ns.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-          ns.forEach((n, i) => { n.x = PADX + col.get(n.tier) * COLW; n.y = y + LANEHEAD + i * (NODEH + GAPY); });
-          rows = Math.max(rows, ns.length);
-        }
-        const h = rows ? LANEHEAD + rows * (NODEH + GAPY) - GAPY + LANEPAD : LANEHEAD + EMPTYH;
-        lanes.push({ key: l, y, h, machine: l.startsWith('m:') ? machineOf.get(l.slice(2)) || null : null, empty: !rows });
-        y += h + 10;
+        right = Math.max(right, x - GROUPGAP);
+        y = gridY + rows * ROWH - GAPY + GAP1;
       }
-      return { m, nodes, byId: new Map(nodes.map((n) => [n.id, n])), lanes, W: PADX * 2 + tiers.length * COLW + 30, H: y, ...SIZES[m] };
+      const W = Math.max(right + PADX, ROOTW + 2 * PADX);
+      const H = y - GAP1 + PADY + 4;
+      const fh = heads.filter((h) => h.group.kind !== 'outside');
+      const span = fh.length ? [Math.min(...fh.map((h) => h.gx)), Math.max(...fh.map((h) => h.gx + h.gw))] : [PADX, W - PADX];
+      const root = { id: '(fleet)', root: true, x: Math.max(PADX, (span[0] + span[1]) / 2 - ROOTW / 2), y: PADY, w: ROOTW, h: ROOTH };
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+      for (const h of heads) byId.set(h.id, h);
+      return { m, R, B, nodes, heads, root, byId, W, H, NODEW, NODEH };
     };
-    const layouts = { compact: layout('compact'), rich: layout('rich') };
+    const layouts = new Map();
+    const layoutOf = (m, R, B) => {
+      const k = `${m}|${R}|${B}`;
+      if (!layouts.has(k)) layouts.set(k, layout(m, R, B));
+      return layouts.get(k);
+    };
+    const best = (m, cw, ch) => {
+      let pick = null, score = -1, tall = null;
+      for (let B = groups.length; B >= 1; B--) {
+        for (let R = 1; R <= biggest; R++) {
+          const L2 = layoutOf(m, R, B);
+          const k = Math.min(cw / L2.W, ch / L2.H);
+          if (k > score + 1e-6) { score = k; pick = L2; }
+          if (cw / L2.W >= ARCH_MIN && (!tall || L2.H < tall.H - 1e-6)) tall = L2;
+        }
+      }
+      if (score >= ARCH_MIN || !tall) return { L: pick, k: score, scroll: false };
+      return { L: tall, k: Math.min(cw / tall.W, ch / tall.H), scroll: true };
+    };
+
     const hostOf = (n) => (machineOf.get(n.machine) || {}).host || data.host || {};
     const busiest = Math.max(1e6, ...data.nodes.filter((n) => !n.outside && n.state === 'running').map((n) => (n.rx_bps || 0) + (n.tx_bps || 0)));
     const mid = 'm-all';
     const wrap = el('div', 'arch-wrap');
-    wrap.dataset.scroll = 'arch-graph';
+    wrap.dataset.scroll = `arch-graph-${mode}`;
     const tipBox = el('div', 'tip');
     tipBox.hidden = true;
-    let L = null, svg = null, nodeEls = new Map(), edgeEls = [], laneEls = [];
+    let L = null, svg = null, nodeEls = new Map(), edgeEls = [], ctlEls = [], headEls = new Map(), rootEl = null;
 
     const SEGS = 10;
     const shortAge = (x) => (x === null ? 'never' : x < 60 ? `${x}s` : x < 3600 ? `${Math.floor(x / 60)}m` : x < 86400 ? `${Math.floor(x / 3600)}h` : `${Math.floor(x / 86400)}d`);
+    const cut = (v, room) => { const s = v === undefined || v === null ? '' : String(v); return s.length > room ? `${s.slice(0, room - 1)}…` : s; };
     const stack = (n) => {
       const { cpus, mem_total: memTotal } = hostOf(n);
       const at = atOf(n);
@@ -2265,8 +2362,8 @@
     };
     const nameLines = (name, room) => {
       if (name.length <= room) return [name];
-      const cut = Math.max(name.lastIndexOf('-', room), name.lastIndexOf('_', room));
-      const i = cut > 3 ? cut + 1 : room;
+      const at = Math.max(name.lastIndexOf('-', room), name.lastIndexOf('_', room));
+      const i = at > 3 ? at + 1 : room;
       const rest = name.slice(i);
       return [name.slice(0, i), rest.length > room ? `${rest.slice(0, room - 1)}…` : rest];
     };
@@ -2276,22 +2373,29 @@
       g.append(sv('rect', { x: x - w, y, width: w, height: 12, stroke: TAG_COLOR[t] }), sv('text', { x: x - w / 2, y: y + 9, 'text-anchor': 'middle', style: `fill: ${TAG_COLOR[t]}` }, t));
       return g;
     };
-    const laneLabel = (l) => {
-      const t = sv('text', { class: 'lane-label', x: 12, y: l.y + 16 });
-      if (l.key === '') t.textContent = 'outside docker';
-      else if (l.key.startsWith('r:')) t.textContent = l.key.slice(2);
-      else if (!l.machine) t.textContent = 'containers';
-      else {
-        const m = l.machine, st = statusWord(m);
-        t.append(sv('tspan', { class: 'ln' }, m.name), sv('tspan', null, ` · ${m.role || 'box'} · `), sv('tspan', { class: st === 'up' ? 'ht-ok' : st === 'down' ? 'ht-bad' : 'ht-none' }, st), sv('tspan', null, ` · ${m.containers || 0} container${m.containers === 1 ? '' : 's'}`));
+    const groupTitle = (g) => (g.kind === 'outside' ? 'outside the fleet' : g.kind === 'feature' ? GROUP_TITLE[g.tag] || g.tag : g.machine.name);
+    const groupSub = (g) => {
+      const n = g.members.length;
+      if (g.kind === 'outside') return `${n} seen from outside`;
+      if (g.kind === 'feature') {
+        const on = new Set(g.members.map((id) => dataById.get(id).machine).filter(Boolean));
+        return `${g.tag} · ${n} on ${on.size} machine${on.size === 1 ? '' : 's'}`;
       }
-      return t;
+      return null;
     };
+    const ctlWatch = (g) => g.kind === 'machine' && g.machine.role === 'box';
+    const rootLines = () => {
+      const managed = list(fleet.managed).length, watched = list(fleet.watched).length;
+      const tally = `${managed} machine${managed === 1 ? '' : 's'} in fleet${watched ? `, ${watched} only watched` : ''}`;
+      return [fleet.controller ? `controller on ${fleet.machine}` : 'no fleet container seen', tally];
+    };
+    const rootSub = () => rootLines().join(' · ');
+    const elbow = (x0, y0, x1, y1, ym) => `M${x0} ${y0} V${ym} H${x1} V${y1}`;
 
-    const build = (m) => {
-      L = layouts[m];
-      const { W, H, NODEW, NODEH, byId } = L;
-      svg = sv('svg', { class: `arch arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `containers of every machine and how they connect` });
+    const build = (L2) => {
+      L = L2;
+      const { W, H, NODEW, NODEH, byId, m } = L;
+      svg = sv('svg', { class: `arch tree arch-${m}`, width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `fleet, then every ${mode === 'feature' ? 'feature' : 'machine'}, then its containers, and how they connect` });
       const defs = sv('defs');
       for (const [id, color] of [['a-inter', COLORS.t3], ['a-in', COLORS.blue], ['a-out', COLORS.violet], ['a-hot', COLORS.white], ['a-cut', COLORS.red]]) {
         const mk = sv('marker', { id: `${mid}-${id}`, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
@@ -2299,55 +2403,76 @@
         defs.append(mk);
       }
       svg.append(defs);
-      laneEls = [];
-      for (const l of L.lanes) {
-        const g = sv('g', { class: `lane${l.machine ? ' lane-m' : ''}${l.machine && statusWord(l.machine) === 'down' ? ' lane-down' : ''}` });
-        if (l.machine) g.dataset.machine = l.machine.name;
-        g.append(sv('rect', { class: 'lane-box', x: 4.5, y: l.y + 0.5, width: W - 9, height: l.h }), laneLabel(l));
-        if (l.empty && l.machine) {
-          const st = l.machine.status || {};
-          g.append(sv('text', { class: 'lane-empty', x: 12, y: l.y + LANEHEAD + 12 }, statusWord(l.machine) === 'down' ? `down${st.reason ? `: ${st.reason}` : ''}, no sample to draw` : l.machine.at ? 'no containers in the last sample' : 'no sample yet'));
-        }
-        svg.append(g);
-        laneEls.push({ l, g });
-      }
+      const ctlLayer = sv('g', { class: 'ctls' });
       const edgeLayer = sv('g');
       const nodeLayer = sv('g');
-      svg.append(edgeLayer, nodeLayer);
+      svg.append(ctlLayer, edgeLayer, nodeLayer);
+      ctlEls = [];
       edgeEls = [];
       nodeEls = new Map();
+      headEls = new Map();
+
+      const R0 = L.root;
+      const rcx = R0.x + R0.w / 2, rb = R0.y + R0.h;
+      for (const h of L.heads) {
+        const g = h.group;
+        const hcx = h.x + h.w / 2, hb = h.y + h.h;
+        if (g.kind !== 'outside') {
+          const watch = ctlWatch(g);
+          const e = sv('g', { class: `ctl${watch ? ' watch' : ''}` });
+          const d = h.band ? `M${rcx} ${rb} V${rb + GAP1 / 2} H${TRUNK} V${h.y - GAP1 / 2} H${hcx} V${h.y}` : elbow(rcx, rb, hcx, h.y, rb + GAP1 / 2);
+          e.append(sv('path', { d }), sv('title', null, watch ? `${g.machine.name} is watched by the monitor, not a fleet machine` : g.kind === 'machine' ? `fleet manages ${g.machine.name}${g.machine.role ? `, the ${g.machine.role}` : ''}` : `fleet runs the ${groupTitle(g)} containers`));
+          ctlLayer.append(e);
+          ctlEls.push({ from: '(fleet)', to: h.id, g: e });
+        }
+        for (const id of folded(g) ? [] : g.members) {
+          const n = byId.get(id);
+          const sx = n.x - SPINE / 2;
+          const e = sv('g', { class: `ctl${g.kind === 'outside' ? ' watch' : ''}` });
+          e.append(sv('path', { d: `M${hcx} ${hb} V${hb + GAP2 / 2} H${sx} V${n.y + n.h / 2} H${n.x}` }));
+          ctlLayer.append(e);
+          ctlEls.push({ from: h.id, to: id, g: e });
+        }
+      }
+
       const pairs = new Map();
+      const seen = new Set();
+      const end = (id) => (byId.has(id) && !byId.get(id).header ? id : groupOf.has(id) && folded(groupOf.get(id)) ? groupOf.get(id).key : null);
       for (const e of data.edges) {
-        const a = byId.get(e.from), b = byId.get(e.to);
-        if (!a || !b) continue;
-        const k = [e.from, e.to].sort().join('\u0000');
+        const fa = end(e.from), fb = end(e.to);
+        if (!fa || !fb || fa === fb) continue;
+        const folds = fa !== e.from || fb !== e.to;
+        const dk = `${fa}\u0000${fb}\u0000${folds ? '' : e.what}`;
+        if (seen.has(dk)) continue;
+        seen.add(dk);
+        const a = byId.get(fa), b = byId.get(fb);
+        const k = [fa, fb].sort().join('\u0000');
         const nth = pairs.get(k) || 0;
         pairs.set(k, nth + 1);
-        const ca = col.get(a.tier), cb = col.get(b.tier);
-        const ay = a.y + NODEH / 2 + (nth ? 6 : 0), by = b.y + NODEH / 2 + (nth ? 6 : 0);
+        const off = nth ? 6 : 0;
+        const ay = a.y + a.h / 2 + off, by = b.y + b.h / 2 + off;
         let p0, p1, p2, p3;
-        if (cb > ca) {
-          p0 = [a.x + NODEW, ay]; p3 = [b.x, by];
-          const dx = (p3[0] - p0[0]) / 2;
+        if (b.x >= a.x + a.w + 6) {
+          p0 = [a.x + a.w, ay]; p3 = [b.x, by];
+          const dx = Math.max(20, (p3[0] - p0[0]) / 2);
           p1 = [p0[0] + dx, p0[1]]; p2 = [p3[0] - dx, p3[1]];
-        } else if (cb < ca) {
-          p0 = [a.x, ay]; p3 = [b.x + NODEW, by];
-          const dx = Math.max(40, (p0[0] - p3[0]) / 2);
-          p1 = [p0[0] - dx, p0[1] + 18]; p2 = [p3[0] + dx, p3[1] + 18];
+        } else if (a.x >= b.x + b.w + 6) {
+          p0 = [a.x, ay]; p3 = [b.x + b.w, by];
+          const dx = Math.max(20, (p0[0] - p3[0]) / 2);
+          p1 = [p0[0] - dx, p0[1]]; p2 = [p3[0] + dx, p3[1]];
         } else {
-          p0 = [a.x + NODEW, ay]; p3 = [b.x + NODEW, by];
-          const bulge = 26 + Math.min(70, Math.abs(by - ay) / 4);
+          p0 = [a.x + a.w, ay]; p3 = [b.x + b.w, by];
+          const bulge = 12 + Math.min(40, Math.abs(by - ay) / 5);
           p1 = [p0[0] + bulge, p0[1]]; p2 = [p3[0] + bulge, p3[1]];
         }
         const d = `M${p0[0]} ${p0[1]} C${p1[0]} ${p1[1]} ${p2[0]} ${p2[1]} ${p3[0]} ${p3[1]}`;
-        const off = (!a.outside && a.state !== 'running') || (!b.outside && b.state !== 'running');
-        const g = sv('g', { class: `edge d-${e.dir} v-${e.via}${e.cross ? ' x-box' : ''}${e.shared === false ? ' cut' : ''}${off ? ' off' : ''}` });
+        const dead = (x) => !x.header && !x.outside && x.state !== 'running';
+        const g = sv('g', { class: `edge d-${e.dir} v-${e.via}${e.cross ? ' x-box' : ''}${e.shared === false ? ' cut' : ''}${dead(a) || dead(b) ? ' off' : ''}` });
         const arrow = e.shared === false ? 'a-cut' : `a-${e.dir}`;
         const path = sv('path', { d, 'marker-end': `url(#${mid}-${arrow})` });
-        const where = (x) => (x.machine ? ` (${x.machine})` : '');
-        const tip = sv('title', null, `${a.name}${where(a)} → ${b.name}${where(b)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`);
-        g.append(path, tip);
-        const text = edgePort(e) || (e.via === 'depends_on' ? 'after' : '');
+        const label = (x) => (x.header ? `${groupTitle(x.group)} (folded)` : `${x.name}${x.machine ? ` (${x.machine})` : ''}`);
+        g.append(path, sv('title', null, `${label(a)} → ${label(b)}${edgePort(e) ? ' ' + edgePort(e) : ''} · ${folds ? 'into a folded group' : e.what} · ${DIR_NAME[e.dir]}${e.cross ? ' · across machines' : ''}${e.shared === false ? ' · no shared docker network' : ''}`));
+        const text = folds ? '' : edgePort(e) || (e.via === 'depends_on' ? 'after' : '');
         if (text) {
           const mx = (p0[0] + 3 * p1[0] + 3 * p2[0] + p3[0]) / 8, my = (p0[1] + 3 * p1[1] + 3 * p2[1] + p3[1]) / 8;
           const lab = sv('g', { class: 'elabel' });
@@ -2356,12 +2481,63 @@
           g.append(lab);
         }
         edgeLayer.append(g);
-        edgeEls.push({ e, g, path, arrow });
+        edgeEls.push({ e, g, path, arrow, from: fa, to: fb });
       }
+
+      rootEl = sv('g', { class: `node root${fleet.controller ? '' : ' s-none'}`, transform: `translate(${R0.x} ${R0.y})`, tabindex: 0, role: 'button', 'aria-label': `fleet, ${rootSub()}${fleet.controller ? ', click to open the controller' : ''}` });
+      rootEl.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: R0.w + 8, height: R0.h + 8 }), sv('rect', { class: 'box', x: 0.5, y: 0.5, width: R0.w, height: R0.h }));
+      rootEl.append(sv('text', { class: 'gt', x: 12, y: 18 }, 'fleet'), sv('text', { class: 'sub', x: 12, y: 33 }, cut(rootLines()[0], 40)), sv('text', { class: 'sub', x: 12, y: 46 }, cut(rootLines()[1], 40)));
+      rootEl.append(sv('title', null, `fleet: ${rootSub()}. managed: ${list(fleet.managed).join(', ') || 'none'}${list(fleet.watched).length ? `. watched, not in fleet: ${list(fleet.watched).join(', ')}` : ''}`));
+      const openController = () => {
+        if (!fleet.controller || !dataById.has(fleet.controller)) return;
+        pinned.set(K, pinned.get(K) === fleet.controller ? null : fleet.controller);
+        litEdge.set(K, null);
+        pin(pinned.get(K));
+        onPin();
+      };
+      rootEl.addEventListener('click', openController);
+      rootEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openController(); } });
+      nodeLayer.append(rootEl);
+
+      for (const h of L.heads) {
+        const g = h.group;
+        const fold = folded(g);
+        const st = g.kind === 'machine' ? statusWord(g.machine) : null;
+        const cls = `node ghead${g.kind === 'machine' && st === 'down' ? ' g-down' : ''}${fold ? ' folded' : ''}${g.kind === 'outside' ? ' g-out' : ''}`;
+        const e = sv('g', { class: cls, transform: `translate(${h.x} ${h.y})`, tabindex: 0, role: 'button', 'aria-expanded': String(!fold), 'aria-label': `${groupTitle(g)}, ${g.members.length} containers, ${fold ? 'folded, click to unfold' : 'click to fold'}` });
+        e.dataset.group = g.key;
+        e.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: h.w + 8, height: h.h + 8 }), sv('rect', { class: 'box', x: 0.5, y: 0.5, width: h.w, height: h.h }));
+        const stripe = g.kind === 'feature' ? TAG_COLOR[g.tag] : null;
+        if (stripe) e.append(sv('rect', { class: 'tg', x: 1, y: 1, width: 3, height: h.h - 1, fill: stripe }));
+        e.append(sv('text', { class: 'fold', x: 10, y: 18 }, fold ? '▸' : '▾'));
+        e.append(sv('text', { class: 'gt', x: 24, y: 18 }, cut(groupTitle(g), 24)));
+        const sub = sv('text', { class: 'sub', x: 24, y: 34 });
+        if (g.kind === 'machine') {
+          sub.append(sv('tspan', null, `${g.machine.role || 'box'} · `), sv('tspan', { class: st === 'up' ? 'ht-ok' : st === 'down' ? 'ht-bad' : 'ht-none' }, st), sv('tspan', null, ` · ${g.members.length} container${g.members.length === 1 ? '' : 's'}${fold ? ' · folded' : ''}`));
+        } else {
+          sub.textContent = `${groupSub(g)}${fold ? ' · folded' : ''}`;
+        }
+        e.append(sub);
+        const about = g.kind === 'machine' ? `${g.machine.name}: ${g.machine.role || 'box'}, ${st}${g.machine.status && g.machine.status.reason ? ` (${g.machine.status.reason})` : ''}` : g.kind === 'feature' ? `${groupTitle(g)}: ${(TAGS.find((x) => x[0] === g.tag) || [])[2] || ''}` : 'outside the fleet: the internet, each box\u2019s docker socket and the boxes the monitor only probes';
+        e.append(sv('title', null, `${about}. click to ${fold ? 'unfold' : 'fold'}`));
+        if (h.empty && !fold && g.kind === 'machine') {
+          const why = st === 'down' ? `down${g.machine.status && g.machine.status.reason ? `: ${g.machine.status.reason}` : ''}` : g.machine.at ? 'no containers in the last sample' : 'no sample yet';
+          nodeLayer.append(sv('text', { class: 'lane-empty', x: h.x + 4, y: h.gridY + 12 }, cut(why, Math.floor(h.gw / 6.2))));
+        }
+        const toggle = () => setFold(g.key, !fold);
+        e.addEventListener('click', toggle);
+        e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
+        e.addEventListener('mouseenter', () => around(h.id));
+        e.addEventListener('mouseleave', () => rest());
+        nodeLayer.append(e);
+        headEls.set(h.id, e);
+      }
+
       for (const n of L.nodes) {
         const at = atOf(n);
         const s = nodeState(n, at);
         const t = tagOf(n);
+        const showChip = t && !(mode === 'feature' && groupOf.get(n.id) && groupOf.get(n.id).kind === 'feature');
         const g = sv('g', { class: `node s-${s}${n.remote ? ' remote' : ''}${pinned.get(K) === n.id ? ' pinned' : ''}`, transform: `translate(${n.x} ${n.y})`, tabindex: 0, role: 'button', 'aria-label': `${n.name}${n.machine ? ` on ${n.machine}` : ''}${t ? `, ${t}` : ''}, ${n.outside ? 'outside docker' : n.remote ? `on another box, ${n.state === 'running' ? 'up' : 'down'}` : n.state}` });
         g.dataset.id = n.id;
         g.append(sv('rect', { class: 'hl', x: -3.5, y: -3.5, width: NODEW + 8, height: NODEH + 8 }));
@@ -2378,11 +2554,12 @@
           g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 18, y: 10, width: 6, height: 6 }));
         }
         const netCount = (n.networks || []).length;
+        const onMachine = mode === 'feature' && n.machine;
         if (!wide) {
           const room = Math.max(8, 17 - Math.max(0, netCount - 1));
-          g.append(sv('text', { x: 30, y: 17 }, n.name.length > room ? `${n.name.slice(0, room - 1)}…` : n.name));
+          g.append(sv('text', { x: 30, y: 17 }, cut(n.name, room)));
         }
-        const sub = n.remote ? remoteSub(n) : n.outside ? (n.id === '(internet)' ? 'published ports' : 'socket') : n.state === 'running' ? `${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state;
+        const sub = n.remote ? remoteSub(n) : n.outside ? (n.id === '(internet)' ? 'published ports' : `socket${n.machine ? ` · ${n.machine}` : ''}`) : onMachine ? n.machine : n.state === 'running' ? `${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state;
         if (wide) {
           const LEFT = 102, LAB = 30, SEG_W = 4, SEG_GAP = 1;
           g.append(sv('line', { class: 'divide', x1: LEFT - 4.5, y1: 6, x2: LEFT - 4.5, y2: NODEH - 6 }));
@@ -2409,17 +2586,19 @@
           });
           const lines = nameLines(n.name, 13);
           lines.forEach((line, i) => g.append(sv('text', { class: 'nm', x: 10, y: 19 + i * 15 }, line)));
-          if (n.state !== 'running') g.append(sv('text', { class: 'sub', x: 10, y: 19 + lines.length * 15 }, n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state));
+          const under = onMachine ? cut(n.machine, 15) : n.state !== 'running' ? (n.state === 'exited' && has(n.exit_code) ? `exited (${n.exit_code})` : n.state) : null;
+          if (under && lines.length < 3) g.append(sv('text', { class: 'sub', x: 10, y: 19 + lines.length * 14 }, under));
           (n.networks || []).forEach((name, i) => {
             g.append(sv('rect', { x: 10 + i * 9, y: NODEH - 13, width: 6, height: 6, fill: netColor.get(name) || COLORS.t3 }));
           });
-          if (t) g.append(chip(t, LEFT - 9, NODEH - 16));
+          if (showChip) g.append(chip(t, LEFT - 9, NODEH - 16));
         } else {
-          g.append(sv('text', { class: 'sub', x: 30, y: m === 'rich' ? 36 : 32 }, sub));
+          const room = Math.floor((NODEW - 36 - (showChip ? t.length * 6 + 14 : 0)) / 6.2);
+          g.append(sv('text', { class: 'sub', x: 30, y: 32 }, cut(sub, room)));
           (n.networks || []).forEach((name, i) => {
             g.append(sv('rect', { x: NODEW - 9 - i * 8, y: 6, width: 5, height: 5, fill: netColor.get(name) || COLORS.t3 }));
           });
-          if (t) g.append(chip(t, NODEW - 5, NODEH - 16));
+          if (showChip) g.append(chip(t, NODEW - 5, NODEH - 16));
         }
         g.addEventListener('mouseenter', () => { around(n.id); showTip(n, g); });
         g.addEventListener('mouseleave', () => { tipBox.hidden = true; rest(); });
@@ -2455,43 +2634,61 @@
       tipBox.style.left = `${Math.max(0, Math.min(wrap.scrollWidth - tipBox.offsetWidth, x))}px`;
       tipBox.style.top = `${yb + 4 + tipBox.offsetHeight < wrap.scrollHeight ? yb + 4 : gr.top - wr.top + wrap.scrollTop - tipBox.offsetHeight - 4}px`;
     };
+    const holder = (id) => (nodeEls.has(id) ? id : groupOf.has(id) && headEls.has(groupOf.get(id).key) && folded(groupOf.get(id)) ? groupOf.get(id).key : null);
     const refilter = () => {
       if (!svg) return;
       const f = sel.af;
       const on = filterOn(f);
       svg.classList.toggle('filtered', on);
       const hit = new Set(on ? data.nodes.filter((n) => filterHit(f, n)).map((n) => n.id) : []);
+      const shown = new Set([...hit].map(holder).filter(Boolean));
       const near = new Set();
       for (const x of edgeEls) {
         const lit = on && (hit.has(x.e.from) || hit.has(x.e.to));
         x.g.classList.toggle('fe', lit);
-        if (lit) { near.add(x.e.from); near.add(x.e.to); }
+        if (lit) { near.add(x.from); near.add(x.to); }
       }
+      const heads = new Set([...hit].map((id) => groupOf.get(id)).filter(Boolean).map((g) => g.key));
       for (const [id, g] of nodeEls) {
-        g.classList.toggle('fm', hit.has(id));
-        g.classList.toggle('fn', !hit.has(id) && near.has(id));
+        g.classList.toggle('fm', shown.has(id));
+        g.classList.toggle('fn', !shown.has(id) && near.has(id));
       }
-      for (const { l, g } of laneEls) g.classList.toggle('lm', on && !!l.machine && (f.m.includes(l.machine.name) || data.nodes.some((n) => hit.has(n.id) && n.machine === l.machine.name)));
+      for (const [id, g] of headEls) {
+        g.classList.toggle('fm', heads.has(id));
+        g.classList.toggle('fn', !heads.has(id) && near.has(id));
+      }
+      if (rootEl) rootEl.classList.toggle('fm', on && heads.size > 0);
+      for (const x of ctlEls) x.g.classList.toggle('fe', on && (shown.has(x.to) || heads.has(x.to)));
     };
     const paint = (ids, hotEdge) => {
       const on = ids && ids.length;
       svg.classList.toggle('focus', !!on);
       const set = new Set(ids || []);
       for (const [id, g] of nodeEls) g.classList.toggle('hot', set.has(id));
+      const heads = new Set([...set].map((id) => (headEls.has(id) ? id : groupOf.has(id) ? groupOf.get(id).key : null)).filter(Boolean));
+      for (const [id, g] of headEls) g.classList.toggle('hot', heads.has(id));
+      if (rootEl) rootEl.classList.toggle('hot', !!on);
+      for (const x of ctlEls) x.g.classList.toggle('hot', !!on && (set.has(x.to) || heads.has(x.to)));
       for (const x of edgeEls) {
-        const hot = !!on && hotEdge(x.e);
+        const hot = !!on && hotEdge(x);
         x.g.classList.toggle('hot', hot);
         x.path.setAttribute('marker-end', `url(#${mid}-${hot && x.arrow === 'a-inter' ? 'a-hot' : x.arrow})`);
       }
     };
-    const neighbours = (id) => [id, ...data.edges.filter((e) => e.from === id || e.to === id).map((e) => (e.from === id ? e.to : e.from))];
-    const around = (id) => paint(neighbours(id), (e) => e.from === id || e.to === id);
-    const just = (e) => paint([e.from, e.to], (x) => x === e);
+    const around = (id) => {
+      const ends = edgeEls.filter((x) => x.from === id || x.to === id);
+      paint([id, ...ends.map((x) => (x.from === id ? x.to : x.from))], (x) => x.from === id || x.to === id);
+    };
+    const just = (e) => {
+      const a = holder(e.from), b = holder(e.to);
+      paint([a, b].filter(Boolean), (x) => x.e === e);
+    };
     const rest = () => {
       const lit = litEdge.get(K);
       if (lit) return just(lit);
       const p = pinned.get(K);
-      if (p && L.byId.has(p)) around(p); else paint(null);
+      const h = p && holder(p);
+      if (h) around(h); else paint(null);
     };
     const pin = (id) => {
       for (const [nid, g] of nodeEls) g.classList.toggle('pinned', id === nid);
@@ -2499,15 +2696,15 @@
     const fit = () => {
       const cw = wrap.clientWidth - 2, ch = wrap.clientHeight - 2;
       if (cw <= 0 || ch <= 0) return;
-      const R = layouts.rich;
-      const want = cw >= RICH_MIN_W && Math.min(cw / R.W, ch / R.H) >= RICH_MIN_K ? 'rich' : 'compact';
-      if (!L || L.m !== want) build(want);
-      const k = Math.min(ARCH_MAX, Math.max(ARCH_MIN, Math.min(cw / L.W, ch / L.H)));
+      const rich = best('rich', cw, ch);
+      const pick = cw >= RICH_MIN_W && rich.k >= RICH_MIN_K ? rich : best('compact', cw, ch);
+      if (L !== pick.L) build(pick.L);
+      const k = Math.min(ARCH_MAX, Math.max(ARCH_MIN, pick.scroll ? cw / L.W : Math.min(cw / L.W, ch / L.H)));
       svg.style.width = `${Math.floor(L.W * k)}px`;
       svg.style.height = `${Math.floor(L.H * k)}px`;
       tipBox.hidden = true;
     };
-    build('compact');
+    build(layoutOf('compact', Math.min(biggest, 5), groups.length));
     const watch = new ResizeObserver(fit);
     watch.observe(wrap);
     return {
@@ -2517,7 +2714,7 @@
       refilter,
       mode: () => L.m,
       unwatch: () => watch.disconnect(),
-      light: (ids) => (ids ? paint(ids, (e) => ids.includes(e.from) && ids.includes(e.to)) : rest()),
+      light: (ids) => (ids ? paint(ids.map(holder).filter(Boolean), (x) => ids.includes(x.e.from) && ids.includes(x.e.to)) : rest()),
       edge: (e) => (e ? just(e) : rest()),
     };
   }

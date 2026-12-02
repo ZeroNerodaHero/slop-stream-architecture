@@ -266,8 +266,15 @@ pub(crate) fn merged(machines: &[Machine], probes: &[Probed]) -> Value {
         let known = map.services.get(INTERNET);
         nodes.push(json!({ "id": INTERNET, "name": "internet", "tier": known.map(|k| k.tier).unwrap_or(0), "description": known.map(|k| k.description.as_str()), "outside": true }));
     }
+    let controller = machines.iter().find_map(|m| m.sample.as_ref().and_then(|s| find(&s.containers, "fleet")).map(|c| (m.name.clone(), id(&m.name, &c.name))));
     let mut out = json!({
         "at": at,
+        "fleet": {
+            "controller": controller.as_ref().map(|c| &c.1),
+            "machine": controller.as_ref().map(|c| &c.0),
+            "managed": machines.iter().filter(|m| m.role != "box").map(|m| &m.name).collect::<Vec<_>>(),
+            "watched": machines.iter().filter(|m| m.role == "box").map(|m| &m.name).collect::<Vec<_>>(),
+        },
         "machines": machines.iter().map(|m| json!({
             "name": m.name, "role": m.role, "status": m.status,
             "at": m.sample.as_ref().map(|s| s.at),
@@ -531,6 +538,8 @@ mod tests {
         assert!(has("eve-thinkpad-t490/chat", "test-machine/redis", true));
         assert!(has("eve-thinkpad-t490/dummy", "test-machine/video", true));
         assert!(!edges.iter().any(|(f, _, cross)| *cross && f.starts_with("test-machine/")), "the hub keeps to itself: it runs its own api and the map says nothing more");
+        let run = merged(&[m("test-machine", "hub", Some(vec![c("stream-fleet-1", "fleet", &[], &[])])), m("eve-thinkpad-t490", "node", Some(vec![]))], &[]);
+        assert_eq!((run["fleet"]["controller"].as_str(), run["fleet"]["machine"].as_str()), (Some("test-machine/stream-fleet-1"), Some("test-machine")), "the controller by its compose service");
         let flat = merged(&[m("a", "box", Some(vec![c("database", "database", &[], &[])])), m("b", "box", Some(vec![c("api", "api", &[], &[])]))], &[]);
         assert!(flat["edges"].as_array().unwrap().iter().any(|e| e["from"] == "b/api" && e["to"] == "a/database" && e["cross"] == true), "no hub: the first other box that has it");
         assert!(has("eve-thinkpad-t490/agent", "eve-thinkpad-t490/api", false));
@@ -540,6 +549,9 @@ mod tests {
         keys.sort();
         keys.dedup();
         assert_eq!(keys.len(), n, "no edge twice");
+        assert_eq!(g["fleet"]["controller"], Value::Null, "no fleet container, no controller");
+        assert_eq!(g["fleet"]["managed"], json!(["test-machine", "eve-thinkpad-t490"]));
+        assert_eq!(g["fleet"]["watched"], json!(["dead"]));
         let ms = g["machines"].as_array().unwrap();
         assert_eq!(ms.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["test-machine", "eve-thinkpad-t490", "dead"]);
         assert_eq!((ms[2]["containers"].as_u64(), ms[2]["role"].as_str()), (Some(0), Some("box")));

@@ -270,7 +270,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     }
   });
 
-  await step('the architecture draws every machine in one graph, tags its containers, and filters by machine, tag and container without removing any', async () => {
+  await step('the architecture is a tree from fleet down every machine or feature to its containers, tags them, folds a group, and filters by machine, tag and container without removing any', async () => {
     const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
     try {
       return await architectureEveryMachine(browser, MON);

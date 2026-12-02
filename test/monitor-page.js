@@ -276,14 +276,25 @@ async function architectureEveryMachine(browser, MON) {
     const op = (g) => Number(getComputedStyle(g).opacity);
     return {
       filtered: svg.classList.contains('filtered'),
-      lanes: [...svg.querySelectorAll('g.lane-m')].map((g) => g.dataset.machine),
-      ids: [...svg.querySelectorAll('g.node')].map((g) => g.dataset.id),
-      tagged: svg.querySelectorAll('g.node rect.tg').length,
+      heads: [...svg.querySelectorAll('g.ghead')].map((g) => g.dataset.group),
+      roots: svg.querySelectorAll('g.node.root').length,
+      ctl: svg.querySelectorAll('g.ctl').length,
+      ids: [...svg.querySelectorAll('g.node[data-id]')].map((g) => g.dataset.id),
+      tagged: svg.querySelectorAll('g.node[data-id] rect.tg').length,
       cross: svg.querySelectorAll('g.edge.x-box').length,
-      hit: [...svg.querySelectorAll('g.node.fm')].map((g) => g.dataset.id),
-      dimmed: [...svg.querySelectorAll('g.node:not(.fm)')].filter((g) => op(g) < 0.9).length,
+      hit: [...svg.querySelectorAll('g.node[data-id].fm')].map((g) => g.dataset.id),
+      dimmed: [...svg.querySelectorAll('g.node[data-id]:not(.fm)')].filter((g) => op(g) < 0.9).length,
       litEdges: [...svg.querySelectorAll('g.edge.fe')].filter((g) => op(g) > 0.9).length,
     };
+  });
+  const overlaps = () => page.evaluate(() => {
+    const bs = [...document.querySelectorAll('svg.arch g.node')].map((g) => ({ id: g.dataset.id || g.dataset.group || 'fleet', r: g.querySelector('rect.box').getBoundingClientRect() }));
+    const out = [];
+    for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
+      const a = bs[i].r, b = bs[j].r;
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`${bs[i].id} and ${bs[j].id}`);
+    }
+    return out;
   });
   try {
     const state = await (await context.request.get(`${MON}/api/monitor`)).json();
@@ -298,8 +309,15 @@ async function architectureEveryMachine(browser, MON) {
     await page.waitForTimeout(500);
     expect(!(await page.isVisible('#box')), 'the architecture shows a box picker');
     let d = await drawn();
-    expect(d.lanes.join(',') === g.machines.map((m) => m.name).join(','), `lanes ${d.lanes.join(',')} for machines ${g.machines.map((m) => m.name).join(',')}`);
+    const machineHeads = d.heads.filter((k) => k.startsWith('m:')).map((k) => k.slice(2));
+    expect(machineHeads.join(',') === g.machines.map((m) => m.name).join(','), `machine groups ${machineHeads.join(',')} for machines ${g.machines.map((m) => m.name).join(',')}`);
+    expect(d.roots === 1, `${d.roots} fleet roots`);
+    const outsideHeads = d.heads.filter((k) => k === 'o:').length;
+    expect(outsideHeads === (g.nodes.some((n) => n.remote || (n.outside && !n.machine)) ? 1 : 0), `${outsideHeads} outside groups`);
+    expect(d.ctl === d.heads.length - outsideHeads + d.ids.length, `${d.ctl} control edges for ${d.heads.length - outsideHeads} groups under fleet and ${d.ids.length} nodes`);
     expect(d.ids.length === g.nodes.length, `${d.ids.length} nodes drawn of ${g.nodes.length}`);
+    const clash = await overlaps();
+    expect(!clash.length, `boxes overlap grouped by machine: ${clash.join('; ')}`);
     expect(!d.filtered && d.dimmed === 0, `with no filter ${d.dimmed} nodes are dimmed`);
     expect(d.tagged === g.nodes.filter((n) => !n.outside).length, `${d.tagged} nodes carry a tag stripe`);
     const crossing = g.edges.filter((e) => e.cross).length;
@@ -341,6 +359,15 @@ async function architectureEveryMachine(browser, MON) {
       expect(d.hit.sort().join(',') === lit, `after a reload the filter lit ${d.hit.join(',')}, was ${lit}`);
       const chips = await page.$$eval('.afchip', (cs) => cs.length);
       expect(chips === (other ? 3 : 2), `${chips} chips for the filter`);
+      await page.click('.agrp button[data-group="feature"]');
+      await page.waitForSelector('svg.arch g.ghead[data-group^="f:"]', { timeout: 10000 });
+      d = await drawn();
+      expect(d.hit.sort().join(',') === lit, `grouped by feature the filter lit ${d.hit.join(',')}, was ${lit}`);
+      expect(d.ids.length === g.nodes.length, `grouped by feature ${d.ids.length} nodes drawn of ${g.nodes.length}`);
+      expect(hashOf('group') === 'feature' && hashOf('at') === tag, `the hash after grouping by feature: ${page.url()}`);
+      await page.click('.agrp button[data-group="machine"]');
+      await page.waitForSelector('svg.arch g.ghead[data-group^="m:"]', { timeout: 10000 });
+      expect(!hashOf('group') && hashOf('at') === tag, `the hash after grouping by machine again: ${page.url()}`);
       await page.click('.afclear');
       d = await drawn();
       expect(!d.filtered && !d.hit.length && d.dimmed === 0, 'clear left the graph filtered');
@@ -348,12 +375,39 @@ async function architectureEveryMachine(browser, MON) {
       filtered = `tag ${tag}, then ${machine}${other ? `, plus ${other.id}` : ''}: lit and dimmed, kept in the hash and over a reload, clear resets`;
     }
 
+    let tree = 'no containers to group';
+    const host = containers[0] && g.machines.find((m) => m.name === containers[0].machine);
+    if (host) {
+      const members = g.nodes.filter((n) => n.machine === host.name).length;
+      await page.click(`svg.arch g.ghead[data-group="m:${host.name}"]`);
+      await page.waitForSelector(`svg.arch g.ghead.folded[data-group="m:${host.name}"]`, { timeout: 10000 });
+      d = await drawn();
+      expect(d.ids.length === g.nodes.length - members, `folding ${host.name} left ${d.ids.length} nodes of ${g.nodes.length}, ${members} on it`);
+      expect(hashOf('fold') === `m:${host.name}`, `the hash after folding: ${page.url()}`);
+      await page.click(`svg.arch g.ghead[data-group="m:${host.name}"]`);
+      await page.waitForSelector(`svg.arch g.ghead:not(.folded)[data-group="m:${host.name}"]`, { timeout: 10000 });
+      expect((await drawn()).ids.length === g.nodes.length && !hashOf('fold'), 'unfolding did not bring the containers back');
+
+      await page.goto(`${MON}/#tab=containers&view=arch&group=feature`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('svg.arch g.ghead[data-group^="f:"]', { timeout: 20000 });
+      d = await drawn();
+      const tags = [...new Set(g.nodes.filter((n) => !n.remote && !(n.outside && !n.machine)).map((n) => (['edge', 'app', 'data', 'media', 'ops'].includes(n.tag) ? n.tag : 'other')))];
+      const fheads = d.heads.filter((k) => k.startsWith('f:')).map((k) => k.slice(2));
+      expect(fheads.sort().join(',') === tags.sort().join(','), `feature groups ${fheads.join(',')} for tags ${tags.join(',')}`);
+      expect(d.ids.length === g.nodes.length && d.roots === 1, `grouped by feature from the url: ${d.ids.length} nodes, ${d.roots} roots`);
+      const labels = await page.evaluate((cs) => cs.filter((c) => { const e = document.querySelector(`svg.arch g.node[data-id="${CSS.escape(c.id)}"]`); return !e || !e.textContent.includes(c.machine.slice(0, 10)); }).map((c) => c.id), containers.map((c) => ({ id: c.id, machine: c.machine })));
+      expect(!labels.length, `grouped by feature, no machine on ${labels.join(', ')}`);
+      const clash2 = await overlaps();
+      expect(!clash2.length, `boxes overlap grouped by feature: ${clash2.join('; ')}`);
+      expect(await page.getAttribute('.agrp button[data-group="feature"]', 'aria-pressed') === 'true', 'the feature button is not pressed');
+      tree = `fleet over ${machineHeads.length} machines, ${host.name} folds and unfolds, by feature ${fheads.length} groups from the url with each container's machine`;
+    }
+
     await page.setViewportSize({ width: 600, height: 900 });
-    await page.waitForTimeout(300);
     const h = await page.evaluate(() => document.querySelector('.arch-wrap').getBoundingClientRect().height);
     expect(h > 300, `the graph is ${h}px high on a narrow screen`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${g.machines.length} machine lanes, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}; ${Math.round(h)}px of graph at 600px wide`;
+    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${Math.round(h)}px of graph at 600px wide`;
   } finally {
     await context.close();
   }
