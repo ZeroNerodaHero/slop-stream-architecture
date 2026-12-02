@@ -105,7 +105,7 @@ import {
   type TileId,
   typingInto
 } from '@/infra/live-dock';
-import { CHAT_MOBILE, keyboardStrip, useIsMobile } from '@/infra/mobile';
+import { CHAT_MOBILE, keyboardStrip, PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { store } from '@/infra/store';
 import { inTauri } from '@/infra/update-check';
@@ -635,7 +635,8 @@ export function LivePage() {
   useHudBeside(!mobile);
   const keyboard = useKeyboard().keyboard;
   const typing = useTypingIn('chat-text') && mobile;
-  const strip = keyboardStrip(typing);
+  const docked = typing && keyboard;
+  const strip = keyboardStrip(docked);
   const [tab, setTab] = useState<PhoneTab>(keptTab);
   const [picking, setPicking] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -831,8 +832,8 @@ export function LivePage() {
     return (
       <div
         id="live-mobile"
-        data-keyboard={typing || keyboard}
-        className="group/phone fixed inset-x-0 [--sticky-top:0px] top-[calc(var(--vvt,0px)+var(--banner-h,0px))] flex h-[calc(var(--vvh,100dvh)-var(--banner-h,0px))] flex-col overflow-hidden bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+        data-keyboard={keyboard}
+        className={PHONE_SHELL}
       >
         <PageFrame
           title="go live"
@@ -857,7 +858,7 @@ export function LivePage() {
             role="tablist"
             aria-label="go live"
             onKeyDown={roveTabs}
-            className={cn('flex shrink-0 overflow-x-auto border-b border-primaryStroke', typing && 'hidden')}
+            className={cn('flex shrink-0 overflow-x-auto border-b border-primaryStroke', docked && 'hidden')}
           >
             {phoneTabs.map((t) => {
               const on = t === shownTab;
@@ -889,7 +890,7 @@ export function LivePage() {
             id="live-start-bar"
             className={cn(
               'sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-primaryStroke bg-background px-3 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pt-2.5',
-              typing && 'hidden'
+              docked && 'hidden'
             )}
           >
             <StartStop className="flex min-w-0 flex-1 flex-col items-stretch gap-1 [&>button:first-child]:h-12 [&>button:first-child]:py-0" />

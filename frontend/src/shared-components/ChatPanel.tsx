@@ -975,6 +975,7 @@ function ChatLog({
       unhook.current = null;
       if (!el) return;
       resizer.current = new ResizeObserver(() => {
+        if (following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
         repin();
         settle();
       });
@@ -1391,7 +1392,7 @@ export function ChatPanel({
         )}
       </div>
 
-      <footer className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
+      <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
         {blocked && !held && (
           <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
             {blocked}

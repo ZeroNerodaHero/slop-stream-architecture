@@ -107,25 +107,32 @@ export function installMobileKeyboard() {
   const pin = () => hold('focus');
   const unpin = () => release('focus');
 
-  const measure = () => {
+  let frame = 0;
+  const apply = () => {
+    frame = 0;
     if (!on) return;
     if (!focused || window.innerWidth !== fullWidth) {
       full = window.innerHeight;
       fullWidth = window.innerWidth;
     }
     const height = Math.round(vv ? vv.height : window.innerHeight);
-    const top = Math.round(vv ? vv.offsetTop : 0);
-    const bottom = Math.max(0, Math.round(full - height - top));
     const up = full - height > KEYBOARD_GAP;
-    root.style.setProperty('--vvh', `${height}px`);
+    const rest = !up && !(focused && typedIn(document.activeElement));
+    const top = rest ? 0 : Math.min(Math.max(0, Math.round(vv ? vv.offsetTop : 0)), Math.max(0, full - height));
+    const shown = rest ? window.innerHeight : height;
+    const bottom = Math.max(0, Math.round(full - height - top));
+    root.style.setProperty('--vvh', `${shown}px`);
     root.style.setProperty('--vvt', `${top}px`);
-    root.style.setProperty('--kbh', `${bottom}px`);
+    root.style.setProperty('--kbh', `${up ? full - height : 0}px`);
+    root.toggleAttribute('data-keyboard', up);
+    if (rest && pinned && (window.scrollY || (vv && vv.offsetTop))) window.scrollTo(0, 0);
     if (hadKeyboard && !up && focused && document.activeElement === focused) focused.blur();
     hadKeyboard = up;
-    const keyboard = up || focused !== null;
-    root.toggleAttribute('data-keyboard', keyboard);
-    publish({ height, top, bottom, keyboard, focused });
-    if (up && focused) reveal(focused, top, height);
+    publish({ height: shown, top, bottom, keyboard: up, focused });
+    if (up && focused && !docked(focused)) reveal(focused, top, shown);
+  };
+  const measure = () => {
+    if (on && !frame) frame = requestAnimationFrame(apply);
   };
 
   const focusin = (e: FocusEvent) => {
@@ -135,11 +142,12 @@ export function installMobileKeyboard() {
     pin();
     measure();
     requestAnimationFrame(() => {
-      if (focused && hadKeyboard) reveal(focused, state.top, state.height);
+      if (focused && hadKeyboard && !docked(focused)) reveal(focused, state.top, state.height);
     });
   };
   const focusout = () => {
     window.clearTimeout(grace);
+    measure();
     grace = window.setTimeout(() => {
       const now = document.activeElement;
       if (typedIn(now)) {
@@ -170,9 +178,10 @@ export function installMobileKeyboard() {
     const box = e.target;
     const t = e.changedTouches[0];
     if (!was || !t || was.on !== box || !e.cancelable || Math.hypot(t.clientX - was.x, t.clientY - was.y) > TAP_SLOP) return;
-    if (!(box instanceof HTMLInputElement || box instanceof HTMLTextAreaElement) || !typedIn(box) || document.activeElement === box) return;
+    const field = tapField(box);
+    if (!field || document.activeElement === field) return;
     e.preventDefault();
-    box.focus({ preventScroll: true });
+    field.focus({ preventScroll: true });
   };
 
   const start = () => {
@@ -208,6 +217,8 @@ export function installMobileKeyboard() {
     document.removeEventListener('focusin', focusin);
     document.removeEventListener('focusout', focusout);
     window.clearTimeout(grace);
+    cancelAnimationFrame(frame);
+    frame = 0;
     focused = null;
     hadKeyboard = false;
     holders.delete('focus');
@@ -220,6 +231,19 @@ export function installMobileKeyboard() {
 
   phone.addEventListener('change', () => (phone.matches ? start() : stop()));
   if (phone.matches) start();
+}
+
+function docked(el: HTMLElement): boolean {
+  return el.closest('[data-dock]') !== null;
+}
+
+function tapField(at: EventTarget | null): HTMLElement | null {
+  if (!(at instanceof Element)) return null;
+  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) return typedIn(at) ? at : null;
+  if (at.closest('button, a, select, [role="button"], [role="menuitem"], [contenteditable]')) return null;
+  const label = at.closest('label');
+  const field = label?.control ?? label?.querySelector('textarea, input');
+  return (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typedIn(field) ? field : null;
 }
 
 function canScroll(from: EventTarget | null, dy: number): boolean {
