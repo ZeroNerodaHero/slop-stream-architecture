@@ -122,9 +122,10 @@ export function MenuButton({
             aria-label={label}
             {...menuAttrs}
             onKeyDown={walk}
+            onMouseDown={(e) => e.preventDefault()}
             onBlur={(e) => {
               const to = e.relatedTarget;
-              if (to instanceof Node && (menu.current?.contains(to) || button.current === to)) return;
+              if (!(to instanceof Node) || menu.current?.contains(to) || button.current === to) return;
               setOpen(false);
             }}
             className={cn(
