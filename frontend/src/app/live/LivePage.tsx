@@ -854,38 +854,34 @@ export function LivePage() {
           fill
         >
           <div className="shrink-0">{preview}</div>
-          <div className={strip.fold}>
-            <div className="min-h-0 overflow-hidden">
-              <div
-                role="tablist"
-                aria-label="go live"
-                onKeyDown={roveTabs}
-                className="flex shrink-0 overflow-x-auto border-b border-primaryStroke"
-              >
-                {phoneTabs.map((t) => {
-                  const on = t === shownTab;
-                  return (
-                    <button
-                      key={t}
-                      id={`live-tab-${t}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={on}
-                      aria-controls={`live-panel-${t}`}
-                      tabIndex={on ? 0 : -1}
-                      onClick={() => openTab(t)}
-                      className={cn(
-                        '-mb-px flex h-11 flex-auto items-center justify-center gap-1 whitespace-nowrap border-b-2 px-2 text-sm leading-tight transition-colors duration-150 focus-visible:text-primaryBlue focus-visible:outline-none',
-                        on ? 'border-primaryBlue font-semibold text-textPrimary' : 'border-transparent text-textSecondary'
-                      )}
-                    >
-                      {PHONE_WORDS[t]}
-                      {t === 'chat' && <Unread count={unread} />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+          <div
+            role="tablist"
+            aria-label="go live"
+            onKeyDown={roveTabs}
+            className={cn('flex shrink-0 overflow-x-auto border-b border-primaryStroke', docked && 'hidden')}
+          >
+            {phoneTabs.map((t) => {
+              const on = t === shownTab;
+              return (
+                <button
+                  key={t}
+                  id={`live-tab-${t}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  aria-controls={`live-panel-${t}`}
+                  tabIndex={on ? 0 : -1}
+                  onClick={() => openTab(t)}
+                  className={cn(
+                    '-mb-px flex h-11 flex-auto items-center justify-center gap-1 whitespace-nowrap border-b-2 px-2 text-sm leading-tight transition-colors duration-150 focus-visible:text-primaryBlue focus-visible:outline-none',
+                    on ? 'border-primaryBlue font-semibold text-textPrimary' : 'border-transparent text-textSecondary'
+                  )}
+                >
+                  {PHONE_WORDS[t]}
+                  {t === 'chat' && <Unread count={unread} />}
+                </button>
+              );
+            })}
           </div>
           <div className="relative min-h-0 flex-1">
             {PHONE_TABS.map((t) => (t === 'chat' ? panel('chat', body('chat', 'phone'), 'flex flex-col') : panel(t, body(t, 'phone'))))}

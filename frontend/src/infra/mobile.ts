@@ -33,8 +33,6 @@ export function useTouchChat(): boolean {
   );
 }
 
-const STRIP_EASE = 'duration-200 ease-out motion-reduce:transition-none';
-
 const PAGE_WIDTH = '(100vw - env(safe-area-inset-left) - env(safe-area-inset-right))';
 
 const STRIP_SCALE = 0.4;
@@ -42,10 +40,9 @@ const STRIP_SCALE = 0.4;
 export function keyboardStrip(strip: boolean) {
   return {
     style: { height: `calc(${PAGE_WIDTH} * 9 / 16 * ${strip ? STRIP_SCALE : 1})` },
-    box: `overflow-hidden bg-black transition-[height] ${STRIP_EASE}`,
-    frame: cn(`origin-top transition-transform ${STRIP_EASE}`, strip && 'scale-[0.4]'),
-    overlay: cn('transition-[opacity,transform,visibility] delay-0 duration-200 motion-reduce:transition-none', strip && 'pointer-events-none invisible opacity-0'),
-    fold: cn(`grid shrink-0 transition-[grid-template-rows,visibility] ${STRIP_EASE}`, strip ? 'invisible grid-rows-[0fr]' : 'grid-rows-[1fr]')
+    box: 'overflow-hidden bg-black',
+    frame: cn('origin-top', strip && 'scale-[0.4]'),
+    overlay: cn('transition-[opacity,transform,visibility] delay-0 duration-200 motion-reduce:transition-none', strip && 'pointer-events-none invisible opacity-0')
   };
 }
 
