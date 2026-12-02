@@ -101,6 +101,7 @@ import {
   timeoutsTickAtom
 } from '@/infra/atoms/room-atoms';
 import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
+import { usePinnedPage } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -156,8 +157,10 @@ const pinsWidth = (membersOpen: boolean) =>
 const ROOM_HEIGHT =
   'h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] max-md:h-[calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px))] min-h-[420px] max-md:min-h-[min(320px,calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px)))]';
 const ROOM_CHAT_MOBILE =
-  'max-md:min-h-0 max-md:border-0 max-md:bg-background max-md:[--chat-fade:var(--background)] max-md:[&>header]:px-3 max-md:[&_#chat-lines]:px-3 max-md:[&>footer]:px-3 max-md:[&>footer]:pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:[html[data-keyboard]_&>footer]:pb-2 max-md:[&>footer]:pt-2';
+  'max-md:min-h-0 max-md:border-0 max-md:bg-background max-md:[--chat-fade:var(--background)] max-md:[&>header]:px-3 max-md:[&_#chat-lines]:px-3 max-md:[&>footer]:px-3 max-md:[&>footer]:pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:[html[data-keyboard]_&>footer]:pb-2 max-md:[&>footer]:pt-2 max-md:[&>footer]:touch-none';
 const STACKED_SNAP = 'md:max-lg:snap-start md:max-lg:snap-always md:max-lg:scroll-mt-[7px]';
+const PHONE_SHELL =
+  'group/phone fixed inset-x-0 [--sticky-top:0px] top-[calc(var(--vvt,0px)+var(--banner-h,0px))] flex h-[calc(var(--vvh,100dvh)-var(--banner-h,0px))] flex-col overflow-hidden bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]';
 const ROSTER_HEIGHT = 'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
 
 const TOP_VIEW = 'snap-start scroll-mt-6';
@@ -945,6 +948,7 @@ export function ServerPage() {
   const [addingVoice, setAddingVoice] = useState(false);
   const [editingVoice, setEditingVoice] = useState<Channel | null>(null);
   const mobile = useIsMobile();
+  usePinnedPage(mobile);
   const [drawer, setDrawer] = useState(false);
   const voiceView = useVoiceView(room);
   const openVoice = (name: string) => {
@@ -1002,7 +1006,7 @@ export function ServerPage() {
 
   useLayoutEffect(() => {
     const grid = roomRef.current;
-    if (landed.current || !grid) return;
+    if (landed.current || !grid || mobile) return;
     if (room !== null && room.name === server) landed.current = true;
     grid.scrollIntoView({ block: 'start', behavior: 'instant' });
   });
@@ -1271,10 +1275,11 @@ export function ServerPage() {
     </Tooltip>
   );
 
-  return (
+  const page = (
     <PageFrame
       wide
       fluid
+      fill={mobile}
       titleId={titleId}
       mobileTitle={noChannel ? undefined : mobileTitle}
       mobileEnd={
@@ -1317,7 +1322,7 @@ export function ServerPage() {
       ) : (
         <>
           {!mobile && groupHead}
-          <div id="group-room" ref={roomRef} className={cn(ROOM_GRID, roomColumns(membersOpen))}>
+          <div id="group-room" ref={roomRef} className={cn(ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
             {!mobile && (
               <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
                 {channelList}
@@ -1325,9 +1330,9 @@ export function ServerPage() {
                 {liveList}
               </div>
             )}
-            <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, ROOM_HEIGHT, STACKED_SNAP)}>
+            <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
               {voiceView.view ? (
-                <VoiceRoom room={room} channel={voiceView.view} className="h-full" />
+                <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
               ) : (
                 <ChatPanel
                   name={server}
@@ -1338,7 +1343,7 @@ export function ServerPage() {
                   lineActions={room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined}
                   lineMenu={(line) => lineModItems(room, me, line.channel ?? channel, line)}
                   embedMod={(line) => lineModItems(room, me, line.channel ?? channel, line).some((item) => item.key === 'delete')}
-                  className={cn('h-full', ROOM_CHAT_MOBILE)}
+                  className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
                 />
               )}
             </div>
@@ -1383,6 +1388,7 @@ export function ServerPage() {
       )}
     </PageFrame>
   );
+  return mobile ? <div className={PHONE_SHELL}>{page}</div> : page;
 }
 
 function ChannelList({

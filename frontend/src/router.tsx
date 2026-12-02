@@ -15,6 +15,7 @@ import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { connectLanding } from '@/infra/destination-connect';
+import { useIsMobile } from '@/infra/mobile';
 import { loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -201,13 +202,15 @@ const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ defa
 
 function ServerRoute() {
   const { server } = useParams<{ server: string }>();
+  const mobile = useIsMobile();
   useEffect(() => {
+    if (mobile) return;
     const root = document.documentElement;
     root.style.scrollSnapType = 'y mandatory';
     return () => {
       root.style.scrollSnapType = '';
     };
-  }, []);
+  }, [mobile]);
   return <ServerPage key={server} />;
 }
 
