@@ -53,9 +53,9 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { keepFocus, stuckAfterScroll, useBottomPin, useKeyboard, userScrolling } from '@/infra/keyboard';
+import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
-import { COMPOSER_BOTTOM, useIsMobile, useTouchChat } from '@/infra/mobile';
+import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
@@ -385,16 +385,12 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
 }
 
 const SHEET = 0.8;
-const SHEET_GAP = 24;
-const SHEET_MIN = 200;
 const SHEET_SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 const SHEET_DIM = 0.6;
 
 type SheetGrip = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel'>;
 
 function useSheet(active: boolean, onDismiss: () => void) {
-  const kb = useKeyboard();
-  const view = active && kb.height ? kb : null;
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
@@ -465,25 +461,17 @@ function useSheet(active: boolean, onDismiss: () => void) {
     }
   };
 
-  return { view, drag, up: entered && !leaving, leave: () => setLeaving(true), grip, raised: (view?.bottom ?? 0) > 0 };
+  return { drag, up: entered && !leaving, leave: () => setLeaving(true), grip };
 }
 
 type Sheet = ReturnType<typeof useSheet>;
 
 function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; label: string; with?: string; children: ReactNode }) {
-  const { view, drag, up, grip } = sheet;
-  const full = window.innerHeight * SHEET;
-  let height = full;
-  let bottom: number | undefined;
-  if (view) {
-    const foot = view.top + view.height;
-    const top = Math.min(window.innerHeight - full, Math.max(view.top + SHEET_GAP, foot - SHEET_MIN));
-    height = Math.max(0, foot - top);
-    bottom = Math.max(0, window.innerHeight - foot);
-  }
+  const { drag, up, grip } = sheet;
+  const height = window.innerHeight * SHEET;
   const shown = up ? 1 - Math.min(1, (drag ?? 0) / Math.max(1, height)) : 0;
   return createPortal(
-    <div data-sheet-open="" className="fixed inset-0 z-[55] overflow-hidden">
+    <div data-sheet-open="" className={cn(PHONE_LAYER, 'z-[55]')}>
       <div
         aria-hidden
         onClick={sheet.leave}
@@ -497,10 +485,10 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
         aria-label={label}
         data-with={name}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex h-[80dvh] flex-col overflow-x-hidden rounded-t-panel border-t border-primaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
+          'absolute inset-x-0 bottom-0 flex h-[min(80dvh,calc(var(--vvh,100dvh)-24px))] flex-col overflow-x-hidden rounded-t-panel border-t border-primaryStroke bg-backgroundSecondary pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-base text-textPrimary',
           drag === null && cn('transition-transform', SHEET_SLIDE)
         )}
-        style={{ ...(view ? { bottom, height } : {}), transform: up ? `translateY(${drag ?? 0}px)` : 'translateY(100%)' }}
+        style={{ transform: up ? `translateY(${drag ?? 0}px)` : 'translateY(100%)' }}
       >
         <div aria-hidden {...grip} className={cn('flex shrink-0 justify-center pb-1 pt-2', GRIP)}>
           <span className="h-1 w-10 rounded-control bg-primaryStroke" />
@@ -1206,7 +1194,8 @@ export function FriendChat() {
               onDragOver={dragFiles}
               onDrop={(e) => dropFiles(e, pickFiles)}
               onPaste={(e) => pasteFiles(e, pickFiles)}
-              className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && 'shrink-0', mobile && !sheet.raised && COMPOSER_BOTTOM)}
+              className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
+              data-dock={mobile || undefined}
             >
               {replyTo && (
                 <div id="friend-chat-replying" data-reply-to={replyTo.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">

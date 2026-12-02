@@ -54,7 +54,7 @@ import { publishPipAtom } from '@/infra/atoms/publish-state';
 import { chatModalOpenAtom } from '@/infra/atoms/settings-atoms';
 import { ChatOpenButton, ChatSlot, chatLayoutClass, useChatSide } from '@/shared-components/ChatSlot';
 import { usePinnedPage, useKeyboard, useTypingIn } from '@/infra/keyboard';
-import { CHAT_MOBILE, keyboardStrip, useIsMobile } from '@/infra/mobile';
+import { CHAT_MOBILE, keyboardStrip, PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { KbdDebug } from '@/shared-components/KbdDebug';
 import { api } from '@/infra/api';
 import { cleanName } from '@/infra/names';
@@ -178,7 +178,8 @@ export function WatchPage() {
   usePinnedPage(mobile);
   const keyboard = useKeyboard().keyboard;
   const typing = useTypingIn('chat-text') && mobile;
-  const strip = keyboardStrip(typing);
+  const docked = typing && keyboard;
+  const strip = keyboardStrip(docked);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>('chat');
   const [opened, setOpened] = useState<ReadonlySet<PhoneTab>>(() => new Set<PhoneTab>(['chat', 'about']));
   const params = useParams<{ name: string }>();
@@ -558,10 +559,7 @@ export function WatchPage() {
         <SocialsTab name={name} doc={socials} joined={joined} mine={mine} />
       );
     return (
-      <div
-        data-keyboard={typing || keyboard}
-        className="group/phone fixed inset-x-0 [--sticky-top:0px] top-[calc(var(--vvt,0px)+var(--banner-h,0px))] flex h-[calc(var(--vvh,100dvh)-var(--banner-h,0px))] flex-col overflow-hidden bg-background pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-      >
+      <div data-keyboard={keyboard} className={PHONE_SHELL}>
         <PageFrame
           title={title}
           titleId="who"
@@ -575,29 +573,33 @@ export function WatchPage() {
           <div className="shrink-0">{player}</div>
           {tabs.length > 0 && (
             <div id="watch-tabs" className="flex min-h-0 flex-1 flex-col">
-              <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className={cn('flex shrink-0 border-b border-primaryStroke px-1 bubble:gap-1 bubble:border-transparent bubble:px-2 bubble:py-1', typing && 'hidden')}>
-                {tabs.map((t) => {
-                  const on = t === shown;
-                  return (
-                    <button
-                      key={t}
-                      id={`tab-${t}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={on}
-                      aria-controls={`panel-${t}`}
-                      tabIndex={on ? 0 : -1}
-                      onClick={() => openTab(t)}
-                      className={cn(
-                        '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight transition-colors duration-150 bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-                        t === 'chat' && 'ml-auto',
-                        on ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
-                      )}
-                    >
-                      {t}
-                    </button>
-                  );
-                })}
+              <div className={strip.fold}>
+                <div className="min-h-0 overflow-hidden">
+                  <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className="flex shrink-0 border-b border-primaryStroke px-1 bubble:gap-1 bubble:border-transparent bubble:px-2 bubble:py-1">
+                    {tabs.map((t) => {
+                      const on = t === shown;
+                      return (
+                        <button
+                          key={t}
+                          id={`tab-${t}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={on}
+                          aria-controls={`panel-${t}`}
+                          tabIndex={on ? 0 : -1}
+                          onClick={() => openTab(t)}
+                          className={cn(
+                            '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight transition-colors duration-150 bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                            t === 'chat' && 'ml-auto',
+                            on ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
+                          )}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
               <div className="relative min-h-0 flex-1">
                 {tabs.map((t) => (
