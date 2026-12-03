@@ -38,8 +38,8 @@ export interface MetricGroupRows {
 }
 
 const LABEL_CHARS = 20;
-const GRID = 'grid grid-cols-[11rem_minmax(0,1fr)_2.875rem_2.875rem_1.75rem] items-center gap-x-2';
-const GRID_API = 'grid grid-cols-[11rem_minmax(0,1fr)_2.875rem_2.875rem_1.75rem_1.75rem] items-center gap-x-2';
+const GRID = 'grid grid-cols-[minmax(6rem,11rem)_minmax(0,1fr)_2.875rem_2.875rem_1.75rem] items-center gap-x-2';
+const GRID_API = 'grid grid-cols-[minmax(6rem,11rem)_minmax(0,1fr)_2.875rem_2.875rem_1.75rem_1.75rem] items-center gap-x-2';
 const NUM = 'text-right font-mono tabular-nums';
 const TIP_FIELDS: [string, keyof Summary][] = [
   ['n', 'n'],

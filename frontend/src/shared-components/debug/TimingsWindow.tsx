@@ -1,5 +1,6 @@
 import { RiRestartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
+import { useEffect } from 'react';
 
 import { closeTimings, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
 import { timings } from '@/infra/debug/collect';
@@ -42,6 +43,9 @@ export function TimingsWindow() {
 
 function TimingsPanel() {
   const c = useCollected(timings);
+  useEffect(() => {
+    document.getElementById('timings-close')?.focus();
+  }, []);
   return (
     <DebugPanel
       id="timings"
