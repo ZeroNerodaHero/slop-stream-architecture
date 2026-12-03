@@ -1,4 +1,6 @@
+import { RiRestartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
+import { useEffect } from 'react';
 
 import { closeTimings, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
 import { timings } from '@/infra/debug/collect';
@@ -8,6 +10,7 @@ import { summarize } from '@/infra/debug/stats';
 import { DebugPanel } from '@/shared-components/debug/DebugPanel';
 import { Legend, type MetricGroupRows, TimingsView } from '@/shared-components/debug/TimingsView';
 import { useCollected } from '@/shared-components/debug/useCollected';
+import { Tooltip } from '@/shared-components/Tooltip';
 
 function timingGroups(c: TimingsCollector): MetricGroupRows[] {
   const t = c.timings;
@@ -40,15 +43,33 @@ export function TimingsWindow() {
 
 function TimingsPanel() {
   const c = useCollected(timings);
+  useEffect(() => {
+    document.getElementById('timings-close')?.focus();
+  }, []);
   return (
     <DebugPanel
       id="timings"
       label="timings"
-      actions={<Legend />}
+      actions={
+        <>
+          <Legend />
+          <Tooltip content="reset all">
+            <button
+              id="timings-reset"
+              type="button"
+              aria-label="reset all"
+              onClick={() => timings.reset()}
+              className="flex h-7 w-7 items-center justify-center rounded-control border border-transparent hover:border-primaryBlue hover:text-primaryBlue"
+            >
+              <RiRestartLine aria-hidden size={16} />
+            </button>
+          </Tooltip>
+        </>
+      }
       place="left-auto right-16 top-16 h-[min(440px,calc(100dvh-8rem))] w-[min(600px,calc(100vw-8rem))]"
       onClose={closeTimings}
     >
-      <TimingsView groups={timingGroups(c)} />
+      <TimingsView groups={timingGroups(c)} onDrop={(key) => timings.drop(key)} />
     </DebugPanel>
   );
 }
