@@ -619,6 +619,8 @@ struct ServerView {
     can_channels: bool,
     live: Vec<String>,
     channels: Vec<ChannelView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    muted: Vec<String>,
 }
 
 async fn live_names(s: &AppState) -> Result<Vec<String>, ApiError> {
@@ -741,11 +743,13 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         sees_sql("$1", "$2")
     );
     let rows: Vec<ExploreRow> = sqlx::query_as(&sql).bind(user).bind(admin).bind(BOT_GROUP).fetch_all(&s.db).await?;
+    let mut mutes = mutes_of(&s.db, user).await?;
     let mut servers: Vec<ServerView> = Vec::new();
     for row in rows {
         if servers.last().is_none_or(|server| server.name != row.name) {
             let live = living.remove(&row.name).unwrap_or_default();
             let owner = owned.contains(&row.name);
+            let muted = if row.mine { mutes.remove(&row.name).unwrap_or_default() } else { Vec::new() };
             servers.push(ServerView {
                 name: row.name,
                 badge: row.badge,
@@ -761,7 +765,8 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 banner: row.banner,
                 can_channels: row.can_channels,
                 live,
-                channels: Vec::new()
+                channels: Vec::new(),
+                muted
             });
         }
         if let Some(name) = row.channel {
@@ -1100,6 +1105,20 @@ pub(crate) async fn muted_in(db: &PgPool, user: Option<Uuid>, server: &str) -> R
         .await
 }
 
+pub(crate) async fn mutes_of(db: &PgPool, user: Option<Uuid>) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
+    let Some(user) = user else { return Ok(HashMap::new()) };
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT server, channel FROM channel_mutes WHERE user_id = $1 ORDER BY server, channel").bind(user).fetch_all(db).await?;
+    Ok(mutes_by_server(rows))
+}
+
+fn mutes_by_server(rows: Vec<(String, String)>) -> HashMap<String, Vec<String>> {
+    let mut by_server: HashMap<String, Vec<String>> = HashMap::new();
+    for (server, channel) in rows {
+        by_server.entry(server).or_default().push(channel);
+    }
+    by_server
+}
+
 async fn mute_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
@@ -1220,6 +1239,42 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutes_group_by_server() {
+        let rows = vec![("a".to_string(), "general".to_string()), ("a".to_string(), "memes".to_string()), ("b".to_string(), "clips".to_string())];
+        let by = mutes_by_server(rows);
+        assert_eq!(by.len(), 2);
+        assert_eq!(by["a"], vec!["general".to_string(), "memes".to_string()]);
+        assert_eq!(by["b"], vec!["clips".to_string()]);
+        assert!(mutes_by_server(Vec::new()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn nobody_has_no_mutes() {
+        let pool = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+        assert!(mutes_of(&pool, None).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn mutes_are_only_the_callers() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("mut{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'MUT', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'loud'), ($1, 'quiet')").bind(&group).execute(&pool).await.unwrap();
+        let me = row(&pool, &format!("mu{run}-me"), Some("h")).await;
+        let other = row(&pool, &format!("mu{run}-o"), Some("h")).await;
+        sqlx::query("INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $3, 'quiet'), ($2, $3, 'loud')").bind(me).bind(other).bind(&group).execute(&pool).await.unwrap();
+        let mine = mutes_of(&pool, Some(me)).await.unwrap();
+        assert_eq!(mine.get(&group), Some(&vec!["quiet".to_string()]));
+        let theirs = mutes_of(&pool, Some(other)).await.unwrap();
+        assert_eq!(theirs.get(&group), Some(&vec!["loud".to_string()]));
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, other]).execute(&pool).await.unwrap();
+    }
 
     #[test]
     fn badges() {

@@ -9,6 +9,7 @@ import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followNoteAtom, followingAtom, loadFollowing, searchQueryAtom, searchResultsAtom, setSearchQuery, unfollow } from '@/infra/atoms/follow-atoms';
 import { loadMyServers, loadServers, myServersAtom, publicServersAtom, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms';
 import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
+import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
 import {
   type PanelSide,
   setSidebarFolded,
@@ -35,8 +36,10 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { StreamStill } from '@/shared-components/StreamStill';
 import { FIELD_TAP, INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UnreadBadge } from '@/shared-components/UnreadBadge';
 import { cn } from '@/utils/cn';
 import { HERE } from '@/infra/here';
+import { unreadLabel } from '@/infra/unread';
 
 const PEEK_MS = 200;
 const ICON_BUTTON = 'shrink-0 rounded-control border border-transparent p-0.5 bubble:p-px text-textTertiary hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
@@ -138,13 +141,22 @@ interface Person {
   presence: Presence;
 }
 
-export function RailFace({ name, avatar, presence }: { name: string; avatar: number | null; presence: Presence }) {
+interface RailFaceProps {
+  name: string;
+  avatar: number | null;
+  presence: Presence;
+  unread?: number;
+  unreadId?: string;
+}
+
+export function RailFace({ name, avatar, presence, unread = 0, unreadId }: RailFaceProps) {
   return (
     <span className="relative block shrink-0">
       <Face name={name} version={avatar} className={RAIL_FACE} />
       <Tooltip content={PRESENCE_WORD[presence]}>
         <PresenceSquare status={presence} className="border-background" />
       </Tooltip>
+      <UnreadBadge count={unread} id={unreadId} />
     </span>
   );
 }
@@ -162,6 +174,7 @@ interface RowProps {
 function Row({ id, person, side, open, folded = false, onPick, children }: RowProps) {
   const mirrored = side === 'right';
   const peek = usePeek(PEEK_MS);
+  const unread = useAtomValue(dmUnreadAtom).get(person.name) ?? 0;
   return (
     <li
       className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])}
@@ -178,7 +191,7 @@ function Row({ id, person, side, open, folded = false, onPick, children }: RowPr
         state={person.presence === 'streaming' ? { live: true } : undefined}
         onClick={onPick}
         draggable={false}
-        aria-label={`${person.name} · ${PRESENCE_WORD[person.presence]}`}
+        aria-label={`${person.name} · ${PRESENCE_WORD[person.presence]}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
           ROW_TAP,
@@ -186,7 +199,7 @@ function Row({ id, person, side, open, folded = false, onPick, children }: RowPr
           mirrored && 'flex-row-reverse'
         )}
       >
-        <RailFace name={person.name} avatar={person.avatar} presence={person.presence} />
+        <RailFace name={person.name} avatar={person.avatar} presence={person.presence} unread={unread} unreadId={`${id}-unread`} />
         <span className="sr-only">{PRESENCE_WORD[person.presence]}</span>
         {open && (
           <span className={cn('flex min-w-0 flex-1 leading-tight', mirrored && 'justify-end')}>
@@ -406,6 +419,7 @@ function GroupRow({ id, server, side, open, onPick }: { id: string; server: Serv
   const words = groupWords(server);
   const live = server.live?.length ?? 0;
   const count = live > 0 ? `${live} live` : `${server.members} ${server.members === 1 ? 'member' : 'members'}`;
+  const unread = useAtomValue(groupUnreadAtom).get(server.name) ?? 0;
   return (
     <li className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])} data-live={live}>
       <Link
@@ -413,7 +427,7 @@ function GroupRow({ id, server, side, open, onPick }: { id: string; server: Serv
         to={`/groups/${encodeURIComponent(server.name)}`}
         onClick={onPick}
         draggable={false}
-        aria-label={`${words.title}${words.tag ? ` #${words.tag}` : ''} · ${count}`}
+        aria-label={`${words.title}${words.tag ? ` #${words.tag}` : ''} · ${count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
           ROW_TAP,
@@ -436,6 +450,7 @@ function GroupRow({ id, server, side, open, onPick }: { id: string; server: Serv
               {live}
             </span>
           )}
+          <UnreadBadge count={unread} id={`${id}-unread`} />
         </span>
         <span className="sr-only">{count}</span>
         {open && (

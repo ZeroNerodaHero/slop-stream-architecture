@@ -287,6 +287,7 @@ export interface Server {
   can_channels?: boolean;
   live?: string[];
   channels: Channel[];
+  muted?: string[];
 }
 
 export interface RolePerms {
