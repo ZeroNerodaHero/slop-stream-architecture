@@ -1,30 +1,54 @@
+import { RiAddLine, RiHashtag, RiVolumeUpLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 
-import { api, groupMatches, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
+import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, liveOf, sortGroups } from '@/app/home/arrange';
+import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
+import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { Button } from '@/shared-components/Button';
+import { joinGroup } from '@/infra/atoms/groups-atoms';
+import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
+import { Button, buttonClassName } from '@/shared-components/Button';
+import { Carousel } from '@/shared-components/Carousel';
+import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
 import { INPUT, INPUT_BUTTON } from '@/shared-components/input';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
 import { SECTION_COUNT } from '@/shared-components/section';
-import { Skeleton } from '@/shared-components/Skeleton';
+import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
+import { compactCount } from '@/utils/count';
 
-const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3';
-const SECTION_TITLE = 'mb-4 text-sm font-semibold uppercase tracking-wider text-textTertiary';
+const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
+const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
+const SUB_COUNT = 'font-normal text-textTertiary';
+const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
+const LIVE_ROW = '[&>li]:w-[300px] max-md:[&>li]:w-[260px]';
 const SQUARES_GUESS = 6;
+const FEATURED_STREAMS = 3;
+const FEATURED_CHANNELS = 5;
 
 export function ExplorePage() {
   const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
   const me = useAtomValue(meAtom);
+  const streams = useAtomValue(homeStreamsAtom);
+  const streamsError = useAtomValue(homeErrorAtom);
+  const live = useRanked(streamsError ? undefined : (streams ?? undefined)) ?? [];
+  const cardHover = useCardHover();
   const [text, setText] = useState('');
   const [making, setMaking] = useState(false);
   const [q, setQ] = useState('');
+  const [sort, setSort] = useState<GroupSort>('all');
   const [people, setPeople] = useState<SearchHit[] | null>([]);
+
+  useEffect(() => {
+    enterHome();
+    return leaveHome;
+  }, []);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(text.trim().toLowerCase()), 200);
@@ -50,13 +74,25 @@ export function ExplorePage() {
       gone = true;
     };
   }, [q]);
-  const yours = (query.data?.yours ?? []).filter((server) => groupMatches(server, q));
-  const listed = (query.data?.discover ?? []).filter((server) => server.public !== false && groupMatches(server, q));
+  const shownGroups = query.data ? [...query.data.yours, ...query.data.discover].filter((server) => server.mine || server.public !== false) : [];
+  const featured = featuredGroup(shownGroups);
+  const yours = sortGroups(
+    (query.data?.yours ?? []).filter((server) => groupMatches(server, q)),
+    sort
+  );
+  const listed = sortGroups(
+    (query.data?.discover ?? []).filter((server) => server.public !== false && groupMatches(server, q)),
+    sort
+  );
+  const inGroups = liveInGroups(shownGroups, live).filter(({ group }) => groupMatches(group, q));
   const canMake = !!me && !!query.data && mayMakeGroup(query.data);
-  const shown = query.data ? [...query.data.yours, ...query.data.discover].filter((server) => server.mine || server.public !== false).length : 0;
+  const owned = query.data ? query.data.yours.filter((server) => server.owner === true).length : 0;
+  const cap = query.data?.groups_per_owner ?? 1;
+  const namesKey = live.map((stream) => stream.name).join(',');
 
   return (
     <PageFrame
+      wide
       section="offline"
       titleId="groups-title"
       title={
@@ -64,15 +100,18 @@ export function ExplorePage() {
           groups
           {query.data && (
             <span id="groups-page-count" className={SECTION_COUNT}>
-              {shown}
+              {shownGroups.length}
             </span>
           )}
         </>
       }
     >
-      <div className="mb-8 flex items-center gap-3">
+      <HoverPreviews names={namesKey} playing="" />
+      {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
+      {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
+      <div className="mb-8 flex flex-wrap items-center gap-2">
         <label htmlFor="groups-search" className="sr-only">
-          search groups
+          search groups and people
         </label>
         <input
           id="groups-search"
@@ -81,18 +120,21 @@ export function ExplorePage() {
           placeholder="search"
           maxLength={100}
           autoComplete="off"
-          className={cn(INPUT, 'min-w-0 flex-1')}
+          className={cn(INPUT, 'min-w-0 flex-1 basis-60')}
         />
-        {canMake && (
-          <Button id="groups-create" variant="primary" className={cn('shrink-0', INPUT_BUTTON)} onClick={() => setMaking(true)}>
-            create
-          </Button>
-        )}
-        {me === null && (
-          <Button id="groups-create" variant="primary" className={cn('shrink-0', INPUT_BUTTON)} onClick={() => openAuthDialog('login')}>
-            log in to create
-          </Button>
-        )}
+        <div role="group" aria-label="sort groups" className="flex shrink-0 gap-1.5 max-md:w-full max-md:overflow-x-auto">
+          {GROUP_SORTS.map((option) => (
+            <Button
+              key={option.id}
+              id={`groups-sort-${option.id}`}
+              aria-pressed={sort === option.id}
+              className={cn(INPUT_BUTTON, 'shrink-0', sort === option.id && 'border-primaryBlue text-primaryBlue')}
+              onClick={() => setSort(option.id)}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
       </div>
       {making && <MakeGroupDialog onClose={() => setMaking(false)} />}
       {query.error && (
@@ -102,9 +144,9 @@ export function ExplorePage() {
       )}
       {!query.data && !query.error && (
         <Skeleton id="groups-loading" className="flex flex-col gap-10">
-          {['yours', 'public'].map((title) => (
+          {['your groups', 'discover'].map((title) => (
             <section key={title}>
-              <h2 className={SECTION_TITLE}>{title}</h2>
+              <h2 className={cn(SUB_TITLE, 'mb-2.5')}>{title}</h2>
               <SquaresRow pulse />
             </section>
           ))}
@@ -112,7 +154,7 @@ export function ExplorePage() {
       )}
       {q && (
         <section id="people" aria-label="people" className="mb-10">
-          <h2 className={SECTION_TITLE}>people</h2>
+          <h2 className={cn(SUB_TITLE, 'mb-2.5')}>people</h2>
           {people === null ? (
             <p className="text-textSecondary">looking</p>
           ) : people.length === 0 ? (
@@ -121,7 +163,15 @@ export function ExplorePage() {
             <ul className="flex flex-col gap-2">
               {people.map((hit) => (
                 <li key={hit.name}>
-                  <PersonRow id={`person-${hit.name}`} name={hit.name} verified={hit.verified} oauthVerified={hit.oauth_verified} avatar={hit.avatar} bio={hit.bio} presence={hit.presence} />
+                  <PersonRow
+                    id={`person-${hit.name}`}
+                    name={hit.name}
+                    verified={hit.verified}
+                    oauthVerified={hit.oauth_verified}
+                    avatar={hit.avatar}
+                    bio={hit.bio}
+                    presence={hit.presence}
+                  />
                 </li>
               ))}
             </ul>
@@ -129,30 +179,197 @@ export function ExplorePage() {
         </section>
       )}
       {query.data && (
-        <div id="groups" className="flex flex-col gap-10">
-          <Section
-            id="yours"
-            title="yours"
-            empty={
-              q ? (
-                'nothing in yours matches'
-              ) : canMake ? (
+        <div id="groups" className="flex flex-col gap-8">
+          <section id="yours" aria-label="your groups">
+            <Carousel
+              id="yours-row"
+              label="your groups"
+              title={
                 <>
-                  you are not in a group yet,{' '}
-                  <button id="groups-empty-make" type="button" className="font-semibold text-primaryBlue hover:underline" onClick={() => setMaking(true)}>
-                    make one
-                  </button>
+                  your groups<span className={SUB_COUNT}>{yours.length}</span>
                 </>
-              ) : (
-                'you are not in a group yet'
-              )
-            }
-            servers={yours}
-          />
-          <Section id="public" title="public" empty={q ? 'nothing public matches' : 'no public groups to find'} servers={listed} />
+              }
+              trackClassName={GROUP_ROW}
+            >
+              {!q && me !== undefined && (
+                <li>
+                  <MakeTile signedIn={me !== null} canMake={canMake} owned={owned} cap={cap} onMake={() => setMaking(true)} />
+                </li>
+              )}
+              {yours.map((server) => (
+                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} />
+              ))}
+            </Carousel>
+            {yours.length === 0 && <p className="mt-2 text-sm text-textSecondary">{q ? 'nothing in yours matches' : 'you are not in a group yet'}</p>}
+          </section>
+          {inGroups.length > 0 && (
+            <section id="live-groups" aria-label="live now in groups">
+              <Carousel
+                id="live-groups-row"
+                label="live now in groups"
+                title={
+                  <>
+                    live now in groups<span className={SUB_COUNT}>{inGroups.length}</span>
+                  </>
+                }
+                trackClassName={LIVE_ROW}
+              >
+                {inGroups.map(({ stream, group }) => (
+                  <li key={stream.name} data-group={group.name}>
+                    <Card stream={stream} featured={false} idPrefix="group-live-" corner={<GroupChip group={group} />} {...hoverOf(cardHover, stream.name)} />
+                  </li>
+                ))}
+              </Carousel>
+            </section>
+          )}
+          <Section id="public" title="discover" empty={q ? 'nothing public matches' : 'no public groups to find'} servers={listed} />
         </div>
       )}
     </PageFrame>
+  );
+}
+
+function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[] }) {
+  const me = useAtomValue(meAtom);
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const words = groupWords(group);
+  const banner = groupBanner(group.name, group.banner, 'wide');
+  const live = liveCount(group);
+  const shown = streams.slice(0, FEATURED_STREAMS);
+  const channels = group.channels.slice(0, FEATURED_CHANNELS);
+
+  async function join() {
+    if (me === null) {
+      openAuthDialog('login');
+      return;
+    }
+    if (!me || busy) return;
+    setBusy(true);
+    const ok = await joinGroup(group.name);
+    setBusy(false);
+    if (ok) navigate(`/groups/${group.name}`);
+  }
+
+  return (
+    <article
+      id="featured-group"
+      data-group={group.name}
+      aria-labelledby="featured-group-title"
+      className="relative mb-4 grid overflow-hidden rounded-card border border-primaryStroke bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]"
+      style={{ backgroundColor: group.color }}
+    >
+      <span aria-hidden className="absolute inset-0">
+        {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="100vw" alt="" decoding="async" className="h-full w-full object-cover opacity-40" />}
+        <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60" />
+      </span>
+      <div className="relative flex min-w-0 flex-col justify-end px-7 pb-6 pt-16 text-white max-md:min-h-[280px] max-md:px-5 max-md:pb-5">
+        {live > 0 && (
+          <LiveBadge className="absolute left-5 top-5">
+            <span id="featured-group-live">{live} live now</span>
+          </LiveBadge>
+        )}
+        <GroupMark
+          name={group.name}
+          color={group.color}
+          icon={group.icon}
+          className="mb-3.5 h-24 w-24 rounded-avatar border-[3px] border-black/40 text-3xl max-md:h-20 max-md:w-20"
+        />
+        <h2 id="featured-group-title" className="flex min-w-0 items-baseline gap-2 text-[32px] font-bold leading-tight max-md:text-[26px]">
+          <span className="truncate">{words.title}</span>
+          {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
+        </h2>
+        {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <span className={cn(PILL, 'tabular-nums')}>
+            {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
+          </span>
+          <span className={cn(PILL, 'tabular-nums')}>
+            {group.channels.length} {group.channels.length === 1 ? 'channel' : 'channels'}
+          </span>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {!group.mine && (
+            <Button id="featured-join" variant="primary" disabled={busy} aria-busy={busy} className="h-10 px-6 py-0" onClick={() => void join()}>
+              join
+            </Button>
+          )}
+          <Link id="featured-open" to={`/groups/${group.name}`} className={buttonClassName(group.mine ? 'primary' : 'secondary', 'h-10 px-5 py-0')}>
+            open
+          </Link>
+        </div>
+      </div>
+      {(shown.length > 0 || channels.length > 0) && (
+        <div className="relative grid grid-cols-2 content-center gap-2 p-4 max-md:hidden">
+          {shown.map((stream) => (
+            <Link
+              key={stream.name}
+              id={`featured-live-${stream.name}`}
+              to={watchPath(stream.name)}
+              state={{ live: true }}
+              aria-label={`watch ${stream.name}`}
+              className="relative aspect-video overflow-hidden rounded-card border border-transparent bg-black outline-none transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue"
+            >
+              <StreamPicture stream={stream} playing={false} />
+              <span className={cn(PILL, 'absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] px-1.5 text-xs')}>
+                <span className="truncate">{stream.name}</span>
+                {stream.viewers !== null && <span className="shrink-0 tabular-nums text-white/75">· {compactCount(stream.viewers)}</span>}
+              </span>
+            </Link>
+          ))}
+          {channels.length > 0 && (
+            <div
+              id="featured-channels"
+              className="flex aspect-video flex-col justify-center gap-1 overflow-hidden rounded-card bg-black/55 px-4 py-3 text-sm text-white/90"
+            >
+              {channels.map((channel) => (
+                <span key={channel.name} className="flex min-w-0 items-center gap-1.5">
+                  {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
+                  <span className="truncate">{channel.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function GroupChip({ group }: { group: Server }) {
+  const words = groupWords(group);
+  return (
+    <span className="absolute bottom-3 left-3 z-10 flex max-w-[55%] items-center gap-1.5 rounded-control border border-white/10 bg-black/70 py-0.5 pl-0.5 pr-2 text-xs font-semibold text-white backdrop-blur-sm">
+      <GroupMark name={group.name} color={group.color} icon={group.icon} className="h-5 w-5 rounded-avatar text-[10px]" />
+      <span className="truncate">{words.title}</span>
+    </span>
+  );
+}
+
+function MakeTile({ signedIn, canMake, owned, cap, onMake }: { signedIn: boolean; canMake: boolean; owned: number; cap: number; onMake: () => void }) {
+  return (
+    <button
+      type="button"
+      id="groups-create"
+      disabled={signedIn && !canMake}
+      onClick={signedIn ? onMake : () => openAuthDialog('login')}
+      className={cn(
+        GROUP_SQUARE_BOX,
+        'flex w-full flex-col items-center justify-center gap-1.5 border-dashed border-secondaryStroke bg-transparent p-3 text-center text-sm font-semibold text-textSecondary',
+        'transition-[border-color,color,transform] duration-100 hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100',
+        'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-secondaryStroke disabled:hover:text-textSecondary disabled:active:scale-100'
+      )}
+    >
+      <span className="mb-1 flex h-10 w-10 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary">
+        <RiAddLine aria-hidden size={20} />
+      </span>
+      {signedIn ? 'create group' : 'log in to create'}
+      {signedIn && (
+        <span id="groups-made" className="text-xs font-normal text-textTertiary">
+          {owned} of {cap} made
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -169,7 +386,10 @@ function SquaresRow({ pulse = false }: { pulse?: boolean }) {
 function Section({ id, title, empty, servers }: { id: string; title: string; empty: ReactNode; servers: Server[] }) {
   return (
     <section id={id} aria-label={title}>
-      <h2 className={SECTION_TITLE}>{title}</h2>
+      <h2 className={cn(SUB_TITLE, 'mb-2.5 min-h-8')}>
+        {title}
+        <span className={SUB_COUNT}>{servers.length}</span>
+      </h2>
       {servers.length === 0 ? (
         <div className="relative">
           <SquaresRow />

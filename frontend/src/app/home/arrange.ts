@@ -1,0 +1,120 @@
+export const UP_NEXT = 4;
+export const JUST_STARTED = 8;
+export const FRESH_MINUTES = 15;
+
+type Named = { name: string };
+type Viewers = (name: string) => number | null;
+
+export function byViewers<T extends Named>(list: readonly T[], viewersOf: Viewers): T[] {
+  return list
+    .map((item, at) => ({ item, at, viewers: viewersOf(item.name) ?? 0 }))
+    .sort((a, b) => b.viewers - a.viewers || a.at - b.at)
+    .map(({ item }) => item);
+}
+
+export function splitHero<T>(ranked: readonly T[], upNext = UP_NEXT): { hero: T | null; next: T[]; rest: T[] } {
+  return { hero: ranked[0] ?? null, next: ranked.slice(1, 1 + upNext), rest: ranked.slice(1 + upNext) };
+}
+
+export type TileSize = 'solo' | 'lead' | 'tall' | 'large' | 'medium' | 'small';
+
+export function tileSize(rank: number, total: number): TileSize {
+  if (rank === 1) return total === 1 ? 'solo' : 'lead';
+  if (rank <= 3) return total === 2 ? 'tall' : 'large';
+  if (rank <= 6) return 'medium';
+  return 'small';
+}
+
+export interface Tile<T> {
+  stream: T;
+  rank: number;
+  viewers: number;
+  share: number;
+  size: TileSize;
+}
+
+export function mosaic<T extends Named>(list: readonly T[], viewersOf: Viewers): Tile<T>[] {
+  const ranked = byViewers(list, viewersOf);
+  const total = ranked.reduce((sum, stream) => sum + (viewersOf(stream.name) ?? 0), 0);
+  return ranked.map((stream, at) => {
+    const viewers = viewersOf(stream.name) ?? 0;
+    return { stream, rank: at + 1, viewers, share: total > 0 ? viewers / total : 0, size: tileSize(at + 1, ranked.length) };
+  });
+}
+
+function startedAt(stream: { since: string | null }): number {
+  return stream.since ? Date.parse(stream.since) : Number.NaN;
+}
+
+export function justStarted<T extends { since: string | null }>(list: readonly T[], limit = JUST_STARTED): T[] {
+  return list
+    .filter((stream) => Number.isFinite(startedAt(stream)))
+    .sort((a, b) => startedAt(b) - startedAt(a))
+    .slice(0, limit);
+}
+
+export function freshCount(list: readonly { since: string | null }[], now: number, minutes = FRESH_MINUTES): number {
+  return list.filter((stream) => {
+    const at = startedAt(stream);
+    return Number.isFinite(at) && now - at <= minutes * 60_000;
+  }).length;
+}
+
+export function uptime(iso: string | null, now: number): string {
+  if (!iso) return '';
+  const mins = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ${String(mins % 60).padStart(2, '0')}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+type Grouped = { name: string; members: number; live?: string[] };
+
+export function liveCount(group: { live?: string[] }): number {
+  return group.live?.length ?? 0;
+}
+
+export function featuredGroup<G extends Grouped>(groups: readonly G[]): G | null {
+  let best: G | null = null;
+  for (const group of groups) {
+    if (!best) {
+      best = group;
+      continue;
+    }
+    const more = liveCount(group) - liveCount(best);
+    if (more > 0 || (more === 0 && group.members > best.members)) best = group;
+  }
+  return best;
+}
+
+export function liveInGroups<S extends Named, G extends Grouped>(groups: readonly G[], streams: readonly S[]): { stream: S; group: G }[] {
+  const groupOf = new Map<string, G>();
+  for (const group of groups) for (const name of group.live ?? []) if (!groupOf.has(name)) groupOf.set(name, group);
+  const found: { stream: S; group: G }[] = [];
+  for (const stream of streams) {
+    const group = groupOf.get(stream.name);
+    if (group) found.push({ stream, group });
+  }
+  return found;
+}
+
+export function liveOf<S extends Named>(group: { live?: string[] }, streams: readonly S[]): S[] {
+  const names = new Set(group.live ?? []);
+  return streams.filter((stream) => names.has(stream.name));
+}
+
+export type GroupSort = 'all' | 'live' | 'members';
+
+export const GROUP_SORTS: readonly { id: GroupSort; label: string }[] = [
+  { id: 'all', label: 'all' },
+  { id: 'live', label: 'live now' },
+  { id: 'members', label: 'most members' }
+];
+
+export function sortGroups<G extends Grouped>(groups: readonly G[], sort: GroupSort): G[] {
+  if (sort === 'live') return groups.filter((group) => liveCount(group) > 0).sort((a, b) => liveCount(b) - liveCount(a) || b.members - a.members);
+  if (sort === 'members') return [...groups].sort((a, b) => b.members - a.members);
+  return [...groups];
+}
