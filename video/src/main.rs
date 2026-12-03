@@ -74,6 +74,7 @@ const MAX_WATCHERS_PER_IP_ROOM: usize = 4;
 const MAX_WATCHERS_PER_IP: usize = 16;
 const MAX_PREVIEWS_PER_IP: usize = 12;
 const VIEWERS_TICK: Duration = Duration::from_secs(1);
+const PING_EVERY: Duration = Duration::from_secs(30);
 const COPY_HOLD: Duration = Duration::from_secs(10);
 const FOLLOW_TICK: Duration = Duration::from_millis(250);
 const SWITCH_REASK: Duration = Duration::from_millis(500);
@@ -910,8 +911,15 @@ async fn publish(app: App, mut socket: WebSocket, name: String, sdp: String, slo
         let mut copy = CopyDemand::default();
         let mut tick = tokio::time::interval(VIEWERS_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
         loop {
             tokio::select! {
+                _ = ping.tick() => {
+                    if socket.send(Message::Ping(Default::default())).await.is_err() {
+                        log::info!("publish {name}: socket closed");
+                        break;
+                    }
+                }
                 _ = tick.tick() => {
                     match tell_viewers(&mut socket, viewers.as_ref(), &mut told).await {
                         Err(_) => {
@@ -1095,6 +1103,7 @@ async fn watch_stream(app: App, mut socket: WebSocket, name: String, sdp: String
         let mut told = None;
         let mut tick = tokio::time::interval(VIEWERS_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
         loop {
             if strikes > MAX_STRIKES {
                 log::info!("watch {name}: closed after {strikes} bad frames");
@@ -1128,6 +1137,12 @@ async fn watch_stream(app: App, mut socket: WebSocket, name: String, sdp: String
                             let _ = socket.send(Message::Close(None)).await;
                             break;
                         }
+                    }
+                }
+                _ = ping.tick() => {
+                    if socket.send(Message::Ping(Default::default())).await.is_err() {
+                        log::info!("watch {name}: left");
+                        break;
                     }
                 }
                 _ = tick.tick(), if counted.is_some() => {
