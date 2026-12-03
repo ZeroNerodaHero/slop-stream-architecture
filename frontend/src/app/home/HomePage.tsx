@@ -49,16 +49,6 @@ import { ago } from '@/utils/since';
 const PEOPLE_POLL_MS = 10_000;
 const PEEK_MS = 200;
 
-function MoreLink({ id, to, label }: { id: string; to: string; label: string }) {
-  return (
-    <Tooltip content={label}>
-      <Link id={id} to={to} aria-label={label} className={buttonClassName('secondary', 'mb-2 h-10 w-10 p-0 bubble:mb-0')}>
-        <RiArrowRightSLine aria-hidden size={22} />
-      </Link>
-    </Tooltip>
-  );
-}
-
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4';
 const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3';
 const HERO_ROW = 'grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_340px]';
@@ -98,14 +88,47 @@ function TimeAgo({ at }: { at: string }) {
   return <>{ago(at, now)}</>;
 }
 
-function Part({ id, title, line, heading, aside, children }: { id: string; title: string; line: string; heading: ReactNode; aside?: ReactNode; children: ReactNode }) {
+const TITLE_LINK =
+  'group/title outline-none transition-[background-color,border-color,transform] duration-150 hover:border-textPrimary focus-visible:border-textPrimary active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke';
+const TITLE_ARROW =
+  'shrink-0 self-center text-textTertiary transition-[color,transform] duration-150 group-hover/title:translate-x-0.5 group-hover/title:text-textPrimary group-focus-visible/title:translate-x-0.5 group-focus-visible/title:text-textPrimary motion-reduce:transition-none motion-reduce:group-hover/title:translate-x-0 motion-reduce:group-focus-visible/title:translate-x-0';
+
+function Part({
+  id,
+  title,
+  line,
+  heading,
+  to,
+  label,
+  linkId,
+  children
+}: {
+  id: string;
+  title: string;
+  line: string;
+  heading: ReactNode;
+  to?: string;
+  label?: string;
+  linkId?: string;
+  children: ReactNode;
+}) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title}>
-      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-1.5 max-md:static">
-        <span id={`${id}-title`} className={cn(SECTION_TITLE, line)}>
-          {heading}
-        </span>
-        {aside}
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center max-md:static">
+        {to && label ? (
+          <Tooltip content={label}>
+            <Link id={linkId} to={to} className={cn(SECTION_TITLE, line, TITLE_LINK)}>
+              <span id={`${id}-title`} className="flex items-baseline gap-2">
+                {heading}
+              </span>
+              <RiArrowRightSLine aria-hidden size={16} className={TITLE_ARROW} />
+            </Link>
+          </Tooltip>
+        ) : (
+          <span id={`${id}-title`} className={cn(SECTION_TITLE, line)}>
+            {heading}
+          </span>
+        )}
       </h2>
       <div className="pb-6">{children}</div>
     </section>
@@ -302,7 +325,9 @@ function Groups() {
           )}
         </>
       }
-      aside={<MoreLink id="home-groups-more" to="/groups" label="all groups" />}
+      to="/groups"
+      label="all groups"
+      linkId="home-groups-more"
     >
       {loading && (
         <Skeleton id="home-groups-loading" className="flex gap-3 overflow-hidden">
@@ -583,7 +608,9 @@ export function HomePage() {
         id="live"
         title="active streams"
         line={LIVE_LINE}
-        aside={<MoreLink id="home-live-more" to="/active" label="all active streams" />}
+        to="/active"
+        label="all active streams"
+        linkId="home-live-more"
         heading={
           <>
             active streams

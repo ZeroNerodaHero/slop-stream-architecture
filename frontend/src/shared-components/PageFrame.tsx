@@ -56,6 +56,26 @@ function MobileHomeLink({ caret = false }: { caret?: boolean }) {
   );
 }
 
+function SectionCrumb({ section, titleId, title, className }: { section: Section; titleId?: string; title: ReactNode; className?: string }) {
+  return (
+    <nav aria-label="breadcrumb" className={cn(SECTION_TITLE, SECTION_LINE[section], 'min-w-0 max-w-full', className)}>
+      <Link
+        id="home"
+        to="/"
+        className="shrink-0 rounded-control text-textSecondary outline-none transition-colors duration-150 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:underline"
+      >
+        home
+      </Link>
+      <span aria-hidden className="shrink-0 font-normal text-textTertiary">
+        /
+      </span>
+      <h1 id={titleId} aria-current="page" className="flex min-w-0 items-baseline gap-2 truncate text-[length:inherit] font-semibold leading-[inherit]">
+        {title}
+      </h1>
+    </nav>
+  );
+}
+
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
@@ -176,7 +196,8 @@ export function PageFrame({
           ref={(el) => {
             headerRef.current = el;
           }}
-          className={cn('sticky top-[var(--sticky-top,var(--banner-h,0px))] z-30 shrink-0', !bleed && titled && 'mb-4')}>
+          className={cn('sticky top-[var(--sticky-top,var(--banner-h,0px))] z-30 shrink-0', !bleed && titled && 'mb-4')}
+        >
           <header
             className={cn(
               'flex min-h-[calc(4rem+var(--safe-top,0px))] items-center gap-1 border-b border-primaryStroke bg-background pb-2.5 pt-[calc(0.625rem+var(--safe-top,0px))]',
@@ -185,8 +206,10 @@ export function PageFrame({
           >
             <DrawerOpener />
             {mobileStart}
-            {title && !homeByGoLive && !homeByEnd && <MobileHomeLink />}
-            {mobileSub !== undefined ? (
+            {title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink />}
+            {section && title ? (
+              <SectionCrumb section={section} titleId={titleId} title={title} className="ml-1 flex-1 overflow-hidden whitespace-nowrap" />
+            ) : mobileSub !== undefined ? (
               <div className="ml-1 min-w-0 flex-1">
                 <h1 id={titleId} className="truncate text-base font-medium leading-tight">
                   {named}
@@ -209,7 +232,7 @@ export function PageFrame({
                 {mobileEnd}
               </div>
             ) : (
-              <TopActions bell={false} home={homeByGoLive} />
+              <TopActions bell={false} home={homeByGoLive && !section} />
             )}
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
@@ -222,7 +245,10 @@ export function PageFrame({
   if (person) {
     return (
       <main ref={mainRef} className={cn('mx-auto px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,3.5rem)+0.5rem)]', width)}>
-        <header ref={headerRef} className={cn('sticky top-[var(--banner-h,0px)] z-30 mb-2 flex min-h-14 items-center gap-3 border-b border-primaryStroke bg-background py-2', BUBBLE_HEADER)}>
+        <header
+          ref={headerRef}
+          className={cn('sticky top-[var(--banner-h,0px)] z-30 mb-2 flex min-h-14 items-center gap-3 border-b border-primaryStroke bg-background py-2', BUBBLE_HEADER)}
+        >
           <HomeLink square />
           {mobileStart}
           <div className="min-w-0 flex-1">
@@ -244,12 +270,7 @@ export function PageFrame({
     return (
       <main ref={mainRef} className={cn('mx-auto max-w-[1360px] px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3 bubble:pb-2')}>
         <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3">
-          <HomeLink square />
-          {title && (
-            <h1 id={titleId} className={cn(SECTION_TITLE, SECTION_LINE[section], 'min-w-0')}>
-              {title}
-            </h1>
-          )}
+          {title && <SectionCrumb section={section} titleId={titleId} title={title} />}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {aside}
             <TopActions />
