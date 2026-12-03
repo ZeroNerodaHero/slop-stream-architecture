@@ -84,6 +84,13 @@ export class Timings {
     return this.rings.get(key)?.values() ?? [];
   }
 
+  drop(key: string): boolean {
+    const ring = this.rings.get(key);
+    if (!ring) return false;
+    ring.clear();
+    return this.rings.delete(key);
+  }
+
   size(): number {
     let n = 0;
     for (const ring of this.rings.values()) n += ring.count;
@@ -133,6 +140,14 @@ export class RouteTimings {
     let n = 0;
     for (const s of this.routes.get(key)?.status.values() ?? []) if (s === 0 || s >= 400) n++;
     return n;
+  }
+
+  drop(key: string): boolean {
+    const rings = this.routes.get(key);
+    if (!rings) return false;
+    rings.ms.clear();
+    rings.status.clear();
+    return this.routes.delete(key);
   }
 
   size(): number {

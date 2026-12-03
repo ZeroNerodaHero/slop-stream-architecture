@@ -1,4 +1,4 @@
-import { RiArrowDownSLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiCloseLine } from '@remixicon/react';
 import { useState } from 'react';
 
 import type { MetricGroup } from '@/infra/debug/rings';
@@ -129,7 +129,7 @@ function Label({ group, row }: { group: MetricGroup; row: MetricRow }) {
   );
 }
 
-function Row({ group, row, axis }: { group: MetricGroup; row: MetricRow; axis: Axis }) {
+function Row({ group, row, axis, onDrop }: { group: MetricGroup; row: MetricRow; axis: Axis; onDrop: (key: string) => void }) {
   const s = row.summary;
   const tip = (
     <span className="flex gap-2 font-mono font-normal tabular-nums">
@@ -140,21 +140,35 @@ function Row({ group, row, axis }: { group: MetricGroup; row: MetricRow; axis: A
       ))}
     </span>
   );
+  const word = `reset ${group === 'api' ? routeParts(row.key).path : row.label}`;
   return (
-    <Tooltip content={tip}>
-      <div data-metric={row.key} className={cn(group === 'api' ? GRID_API : GRID, 'h-4 hover:bg-backgroundTertiary')}>
-        <Label group={group} row={row} />
-        <Strip s={s} axis={axis} />
-        <span className={cn(NUM, 'text-textPrimary')}>
-          <Ms v={s.median} />
-        </span>
-        <span className={cn(NUM, hotP95(s) ? 'text-caution' : 'text-textSecondary')}>
-          <Ms v={s.p95} />
-        </span>
-        {group === 'api' && <span className={cn(NUM, row.errors ? 'text-decrease' : 'text-textTertiary')}>{row.errors ?? 0}</span>}
-        <span className={cn(NUM, 'text-textSecondary')}>{s.n}</span>
-      </div>
-    </Tooltip>
+    <div data-metric={row.key} className="flex h-4 items-center gap-1 hover:bg-backgroundTertiary">
+      <Tooltip content={tip}>
+        <div className={cn(group === 'api' ? GRID_API : GRID, 'h-4 min-w-0 flex-1')}>
+          <Label group={group} row={row} />
+          <Strip s={s} axis={axis} />
+          <span className={cn(NUM, 'text-textPrimary')}>
+            <Ms v={s.median} />
+          </span>
+          <span className={cn(NUM, hotP95(s) ? 'text-caution' : 'text-textSecondary')}>
+            <Ms v={s.p95} />
+          </span>
+          {group === 'api' && <span className={cn(NUM, row.errors ? 'text-decrease' : 'text-textTertiary')}>{row.errors ?? 0}</span>}
+          <span className={cn(NUM, 'text-textSecondary')}>{s.n}</span>
+        </div>
+      </Tooltip>
+      <Tooltip content={word}>
+        <button
+          type="button"
+          aria-label={word}
+          data-drop={row.key}
+          onClick={() => onDrop(row.key)}
+          className="relative flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-textTertiary outline-none before:absolute before:-inset-1 hover:text-primaryBlue focus-visible:text-primaryBlue"
+        >
+          <RiCloseLine aria-hidden size={12} />
+        </button>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -186,25 +200,42 @@ function SortButton({ group, col, sort, onSort }: { group: MetricGroup; col: Sor
 function Ticks({ group, axis, sort, onSort }: { group: MetricGroup; axis: Axis; sort: SectionSort; onSort: (col: SortCol) => void }) {
   const last = axis.ticks.length - 1;
   return (
-    <div className={cn(group === 'api' ? GRID_API : GRID, 'h-4 font-mono text-[10px] text-textTertiary')}>
-      <span />
-      <div className="relative h-full">
-        {axis.ticks.map((v, i) => (
-          <span key={v} className={cn('absolute top-0', i === 0 ? '' : i === last ? '-translate-x-full' : '-translate-x-1/2')} style={{ left: `${place(v, axis)}%` }}>
-            {v}
-            <Unit />
-          </span>
-        ))}
+    <div className="flex h-4 items-center gap-1">
+      <div className={cn(group === 'api' ? GRID_API : GRID, 'h-4 min-w-0 flex-1 font-mono text-[10px] text-textTertiary')}>
+        <span />
+        <div className="relative h-full">
+          {axis.ticks.map((v, i) => (
+            <span key={v} className={cn('absolute top-0', i === 0 ? '' : i === last ? '-translate-x-full' : '-translate-x-1/2')} style={{ left: `${place(v, axis)}%` }}>
+              {v}
+              <Unit />
+            </span>
+          ))}
+        </div>
+        <SortButton group={group} col="med" sort={sort} onSort={onSort} />
+        <SortButton group={group} col="p95" sort={sort} onSort={onSort} />
+        {group === 'api' && <SortButton group={group} col="err" sort={sort} onSort={onSort} />}
+        <SortButton group={group} col="n" sort={sort} onSort={onSort} />
       </div>
-      <SortButton group={group} col="med" sort={sort} onSort={onSort} />
-      <SortButton group={group} col="p95" sort={sort} onSort={onSort} />
-      {group === 'api' && <SortButton group={group} col="err" sort={sort} onSort={onSort} />}
-      <SortButton group={group} col="n" sort={sort} onSort={onSort} />
+      <span aria-hidden className="w-4 shrink-0" />
     </div>
   );
 }
 
-function Section({ g, open, onToggle, sort, onSort }: { g: MetricGroupRows; open: boolean; onToggle: () => void; sort: SectionSort; onSort: (col: SortCol) => void }) {
+function Section({
+  g,
+  open,
+  onToggle,
+  sort,
+  onSort,
+  onDrop
+}: {
+  g: MetricGroupRows;
+  open: boolean;
+  onToggle: () => void;
+  sort: SectionSort;
+  onSort: (col: SortCol) => void;
+  onDrop: (key: string) => void;
+}) {
   const p = pool(g.rows);
   const word = `${open ? 'collapse' : 'expand'} ${g.group}`;
   const axis = sectionAxis(
@@ -261,7 +292,7 @@ function Section({ g, open, onToggle, sort, onSort }: { g: MetricGroupRows; open
         <div className="pb-2">
           <Ticks group={g.group} axis={axis} sort={sort} onSort={onSort} />
           {sortRows(g.rows, sort).map((r) => (
-            <Row key={r.key} group={g.group} row={r} axis={axis} />
+            <Row key={r.key} group={g.group} row={r} axis={axis} onDrop={onDrop} />
           ))}
         </div>
       )}
@@ -269,7 +300,7 @@ function Section({ g, open, onToggle, sort, onSort }: { g: MetricGroupRows; open
   );
 }
 
-export function TimingsView({ groups }: { groups: readonly MetricGroupRows[] }) {
+export function TimingsView({ groups, onDrop }: { groups: readonly MetricGroupRows[]; onDrop: (key: string) => void }) {
   const [sections, setSections] = useState<SectionState>(() => loadSections(storage()));
   const toggle = (group: MetricGroup) => {
     const next = { ...sections, [group]: !sections[group] };
@@ -287,7 +318,15 @@ export function TimingsView({ groups }: { groups: readonly MetricGroupRows[] }) 
     <div id="profiler-timings" className="min-h-0 flex-1 overflow-y-auto px-3 pb-1 text-xs leading-4">
       {shown.length === 0 && <p className="py-2 text-textTertiary">nothing yet. a chat, a say, a watch or an api call shows up here when it finishes.</p>}
       {shown.map((g) => (
-        <Section key={g.group} g={g} open={sections[g.group]} onToggle={() => toggle(g.group)} sort={sorts[g.group]} onSort={(col) => resort(g.group, col)} />
+        <Section
+          key={g.group}
+          g={g}
+          open={sections[g.group]}
+          onToggle={() => toggle(g.group)}
+          sort={sorts[g.group]}
+          onSort={(col) => resort(g.group, col)}
+          onDrop={onDrop}
+        />
       ))}
     </div>
   );

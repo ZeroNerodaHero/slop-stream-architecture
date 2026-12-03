@@ -113,6 +113,18 @@ export class TimingsCollector extends Feed {
     host.fetch = wrapper;
   }
 
+  drop(key: string): void {
+    const hit = (this.timings?.drop(key) ?? false) || (this.api?.drop(key) ?? false);
+    if (hit) this.bump();
+  }
+
+  reset(): void {
+    if (!this.timings || !this.api) return;
+    this.timings.clear();
+    this.api.clear();
+    this.bump();
+  }
+
   stop(): void {
     if (!this.timings) return;
     const host = this.deps.host;

@@ -81,6 +81,49 @@ test('timings: api calls are timed only while on, and off forgets them', async (
   }
 });
 
+test('timings: drop forgets one row and reset zeroes every row while staying on', async () => {
+  const fake = fakeFetch();
+  const before = globalThis.fetch;
+  globalThis.fetch = fake.fn;
+  try {
+    const { timings, slot } = timingsRig();
+    timings.start();
+    await fetch(`${ORIGIN}/api/me`);
+    await fetch(`${ORIGIN}/api/missing`);
+    await fetch(`${ORIGIN}/api/explore`);
+    slot.sink!('chat', 'room', 0, [
+      ['press', 0],
+      ['subbed', 5],
+      ['history', 9]
+    ]);
+    const version = timings.version;
+    timings.drop('GET /api/missing');
+    assert.deepEqual([...timings.api!.routes.keys()].sort(), ['GET /api/explore', 'GET /api/me']);
+    assert.ok(timings.version > version);
+    timings.drop('chat-subbed');
+    assert.deepEqual(timings.timings!.values('chat-subbed'), []);
+    assert.deepEqual(timings.timings!.values('chat-history'), [9]);
+    const after = timings.version;
+    timings.drop('GET /api/nope');
+    assert.equal(timings.version, after);
+    await fetch(`${ORIGIN}/api/missing`);
+    assert.equal(timings.api!.values('GET /api/missing').length, 1);
+    assert.equal(timings.api!.errors('GET /api/missing'), 1);
+    timings.reset();
+    assert.equal(timings.running, true);
+    assert.equal(timings.api!.routes.size, 0);
+    assert.equal(timings.timings!.size(), 0);
+    await fetch(`${ORIGIN}/api/me`);
+    assert.deepEqual([...timings.api!.routes.keys()], ['GET /api/me']);
+    timings.stop();
+    timings.reset();
+    timings.drop('GET /api/me');
+    assert.equal(timings.api, null);
+  } finally {
+    globalThis.fetch = before;
+  }
+});
+
 test('timings: an answer that lands after off does not leak into the next on', async () => {
   let release: (r: Response) => void = () => undefined;
   const before = globalThis.fetch;
