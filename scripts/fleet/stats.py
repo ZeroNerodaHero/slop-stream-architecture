@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 import urllib.error
 import urllib.request
 
@@ -21,6 +22,8 @@ HTTP_TIMEOUT = float(os.environ.get("SLOP_STATS_TIMEOUT", "2"))
 PUBLIC_URL = os.environ.get("SLOP_STATS_PUBLIC_URL", "https://nodentity.xyz/api/health")
 HUB_IFACE = os.environ.get("SLOP_STATS_HUB_IFACE", "wg0")
 STALE_HANDSHAKE = 180
+HIST = 240
+SERIES = ("cpu", "iowait", "mem", "rx", "tx", "ffmpeg", "viewers", "live", "hub_ms", "net_ms", "api_ms")
 ERROR_RE = re.compile(r"\b(error|panic|panicked|fatal|failed|refused|timed out|warn)\b", re.I)
 MASKS = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"), r"\1 ***"),
@@ -143,14 +146,14 @@ class Box:
         return f"ops token unavailable ({self.unreadable})" if self.unreadable else "no ops token here"
 
 
-def http_get(url, timeout=HTTP_TIMEOUT, token=None):
+def http_get(url, timeout=HTTP_TIMEOUT, token=None, limit=256 * 1024):
     headers = {"user-agent": "slop-stats"}
     if token:
         headers["authorization"] = f"Bearer {token}"
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
-            body = r.read(256 * 1024)
+            body = r.read(limit)
             return {"ok": True, "code": r.status, "ms": (time.monotonic() - t0) * 1000, "body": body}
     except urllib.error.HTTPError as e:
         return {"ok": False, "code": e.code, "ms": (time.monotonic() - t0) * 1000, "why": f"http {e.code}"}
@@ -172,7 +175,7 @@ def cpu_sample():
     line = text.splitlines()[0] if text else ""
     try:
         v = [int(x) for x in line.split()[1:9]]
-        return sum(v), v[3] + v[4]
+        return sum(v), v[3] + v[4], v[4]
     except (ValueError, IndexError):
         return None
 
@@ -188,6 +191,72 @@ def mem():
                 pass
     total = m.get("MemTotal", 0)
     return total - m.get("MemAvailable", 0), total
+
+
+def swap():
+    m = {}
+    for line in (read(os.path.join(PROC, "meminfo")) or "").splitlines():
+        k, _, v = line.partition(":")
+        if k in ("SwapTotal", "SwapFree"):
+            try:
+                m[k] = int(v.split()[0]) * 1024
+            except (ValueError, IndexError):
+                pass
+    total = m.get("SwapTotal", 0)
+    return total - m.get("SwapFree", total), total
+
+
+def default_iface(route_text):
+    best = None
+    for line in (route_text or "").splitlines()[1:]:
+        f = line.split()
+        if len(f) < 8 or f[1] != "00000000" or f[7] != "00000000":
+            continue
+        try:
+            metric = int(f[6])
+        except ValueError:
+            continue
+        if best is None or metric < best[0]:
+            best = (metric, f[0])
+    return best[1] if best else None
+
+
+def net_counters(iface=None):
+    dev = read(os.path.join(PROC, "net", "dev"))
+    if not dev:
+        return None
+    counters = {}
+    for line in dev.splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        f = rest.split()
+        if len(f) >= 9:
+            try:
+                counters[name.strip()] = (int(f[0]), int(f[8]))
+            except ValueError:
+                continue
+    iface = iface or os.environ.get("SLOP_STATS_IFACE") or default_iface(read(os.path.join(PROC, "net", "route")))
+    if not iface or iface not in counters:
+        iface = next((n for n in counters if n != "lo"), None)
+    if not iface:
+        return None
+    rx, tx = counters[iface]
+    return iface, rx, tx
+
+
+def size_bytes(text):
+    m = re.match(r"\s*([0-9.]+)\s*([KMGTP]?)(i?)B", text or "", re.I)
+    if not m:
+        return None
+    unit = m.group(2).upper()
+    base = 1024 if m.group(3) or unit == "" else 1000
+    return float(m.group(1)) * base ** ("KMGTP".index(unit) + 1 if unit else 0)
+
+
+def percent(text):
+    try:
+        return float(str(text).strip().rstrip("%"))
+    except (ValueError, TypeError):
+        return None
 
 
 def loadavg():
@@ -299,6 +368,11 @@ class Collector:
         self.prev_cpu = None
         self.prev_procs = None
         self.prev_at = None
+        self.prev_net = None
+        self.hist = {k: deque(maxlen=HIST) for k in SERIES}
+        self.chist = {}
+        self.last_sample_at = None
+        self.seeded = None
 
     def put(self, key, value):
         with self.lock:
@@ -307,6 +381,83 @@ class Collector:
     def get(self, key):
         with self.lock:
             return self.data.get(key, (None, None))
+
+    def push(self, key, value):
+        if isinstance(value, (int, float)):
+            with self.lock:
+                self.hist[key].append(float(value))
+
+    def push_container(self, name, cpu, mem_used):
+        with self.lock:
+            ch = self.chist.setdefault(name, {"cpu": deque(maxlen=HIST), "mem": deque(maxlen=HIST)})
+            if isinstance(cpu, (int, float)):
+                ch["cpu"].append(float(cpu))
+            if isinstance(mem_used, (int, float)):
+                ch["mem"].append(float(mem_used))
+
+    def series(self, key):
+        with self.lock:
+            return list(self.hist.get(key, ()))
+
+    def container_series(self, name, key):
+        with self.lock:
+            return list(self.chist.get(name, {}).get(key, ()))
+
+    def seed(self, samples):
+        cols = {k: [] for k in SERIES}
+        per = {}
+        for smp in samples if isinstance(samples, list) else []:
+            if not isinstance(smp, dict):
+                continue
+            h = smp.get("host") or {}
+            net = h.get("net") or {}
+            site = smp.get("site") or {}
+            for key, v in (("cpu", h.get("cpu_pct")), ("iowait", h.get("iowait_pct")), ("mem", h.get("mem_used")), ("viewers", site.get("viewers")), ("live", site.get("live"))):
+                if isinstance(v, (int, float)):
+                    cols[key].append(float(v))
+            for key, v in (("rx", net.get("rx_bps")), ("tx", net.get("tx_bps"))):
+                if isinstance(v, (int, float)):
+                    cols[key].append(float(v) / 8)
+            for ct in smp.get("containers") or []:
+                if isinstance(ct, dict) and isinstance(ct.get("name"), str):
+                    d = per.setdefault(ct["name"], {"cpu": [], "mem": []})
+                    if isinstance(ct.get("cpu_pct"), (int, float)):
+                        d["cpu"].append(float(ct["cpu_pct"]))
+                    if isinstance(ct.get("mem_bytes"), (int, float)):
+                        d["mem"].append(float(ct["mem_bytes"]))
+        with self.lock:
+            for k, vals in cols.items():
+                if vals:
+                    self.hist[k] = deque(vals + list(self.hist[k]), maxlen=HIST)
+            for name, d in per.items():
+                ch = self.chist.setdefault(name, {"cpu": deque(maxlen=HIST), "mem": deque(maxlen=HIST)})
+                for k in ("cpu", "mem"):
+                    if d[k]:
+                        ch[k] = deque(d[k] + list(ch[k]), maxlen=HIST)
+            last = samples[-1] if isinstance(samples, list) and samples and isinstance(samples[-1], dict) else {}
+            if last.get("at"):
+                self.last_sample_at = last["at"]
+        return sum(len(v) for v in cols.values())
+
+    def seed_from_agent(self):
+        agent = self.endpoint("agent", 4300, "/health", "SLOP_STATS_AGENT_URL")
+        if not agent.get("ok"):
+            self.seeded = {"ok": False, "why": agent.get("why") or "agent not answering"}
+            return self.seeded
+        token = self.box.ops_token()
+        if not token:
+            self.seeded = {"ok": False, "why": self.box.no_token_why()}
+            return self.seeded
+        base = agent["url"].rsplit("/health", 1)[0]
+        m = http_get(base + "/api/metrics?since=1970-01-01T00:00:00Z", timeout=max(HTTP_TIMEOUT, 4), token=token, limit=8 * 1024 * 1024)
+        token = None
+        if not m["ok"]:
+            self.seeded = {"ok": False, "why": m.get("why")}
+            return self.seeded
+        samples = as_json(m).get("samples") or []
+        self.seed(samples)
+        self.seeded = {"ok": True, "samples": len(samples)}
+        return self.seeded
 
     def host(self):
         now = time.monotonic()
@@ -325,15 +476,36 @@ class Collector:
                     p = 100.0 * (t - old[1]) / ticks / dt
                     if p > 0:
                         top.append((comm, p, pid))
+        iowait = None
+        if self.prev_cpu and cpu and cpu[0] > self.prev_cpu[0]:
+            iowait = 100.0 * (cpu[2] - self.prev_cpu[2]) / (cpu[0] - self.prev_cpu[0])
         top.sort(key=lambda x: -x[1])
+        net = net_counters()
+        rx = tx = None
+        if net and self.prev_net and self.prev_net[1] == net[0] and self.prev_at:
+            dt = max(0.001, now - self.prev_net[0])
+            if net[1] >= self.prev_net[2] and net[2] >= self.prev_net[3]:
+                rx, tx = (net[1] - self.prev_net[2]) / dt, (net[2] - self.prev_net[3]) / dt
+        self.prev_net = (now, net[0], net[1], net[2]) if net else None
         self.prev_cpu, self.prev_procs, self.prev_at = cpu, procs, now
         used, total = mem()
+        ffmpeg = [x for x in top if x[0].startswith("ffmpeg")]
+        ffmpeg_cpu = sum(p for _, p, _ in ffmpeg)
         self.put("host", {
-            "cpu": pct, "cores": os.cpu_count() or 1, "load": loadavg(), "mem": (used, total),
-            "disks": disks(), "uptime": uptime(), "top": top,
-            "ffmpeg": [x for x in top if x[0].startswith("ffmpeg")],
+            "cpu": pct, "iowait": iowait, "cores": os.cpu_count() or 1, "load": loadavg(), "mem": (used, total),
+            "swap": swap(), "disks": disks(), "uptime": uptime(), "top": top,
+            "ffmpeg": ffmpeg, "ffmpeg_cpu": ffmpeg_cpu,
             "ffmpeg_count": sum(1 for comm, _ in procs.values() if comm.startswith("ffmpeg")),
+            "net": {"iface": net[0] if net else None, "rx": rx, "tx": tx},
         })
+        if pct is not None:
+            self.push("cpu", pct)
+            self.push("iowait", iowait)
+            self.push("ffmpeg", ffmpeg_cpu)
+        if total:
+            self.push("mem", used)
+        self.push("rx", rx)
+        self.push("tx", tx)
 
     def tunnel(self):
         self.put("tunnel", handshakes(self.box.iface))
@@ -348,6 +520,9 @@ class Collector:
         for r in rows or []:
             by[container_name(r)] = r
         self.put("stats", {"by": by, "err": err})
+        for name, r in by.items():
+            used = str(r.get("MemUsage") or "").split("/")[0]
+            self.push_container(name, percent(r.get("CPUPerc")), size_bytes(used))
 
     def service_ips(self, service):
         ips = []
@@ -392,14 +567,29 @@ class Collector:
                 metrics = {"ok": m["ok"], "why": m.get("why"), "json": as_json(m) if m["ok"] else {}}
             else:
                 metrics = {"ok": False, "why": self.box.no_token_why(), "json": {}}
+        if api.get("ok"):
+            self.push("api_ms", api.get("ms"))
+        if metrics and metrics["ok"]:
+            samples = metrics["json"].get("samples") or []
+            last = samples[-1] if samples and isinstance(samples[-1], dict) else {}
+            if last.get("at") != self.last_sample_at:
+                self.last_sample_at = last.get("at")
+                site = last.get("site") or {}
+                self.push("viewers", site.get("viewers"))
+                self.push("live", site.get("live"))
         self.put("local", {"api": api, "api_json": as_json(api) if api.get("ok") else {}, "agent": agent, "agent_json": as_json(agent) if agent.get("ok") else {}, "metrics": metrics})
 
     def hub(self):
         res = http_get(self.box.hub_url) if self.box.hub_url else None
+        if res and res.get("ok"):
+            self.push("hub_ms", res.get("ms"))
         self.put("hub", res)
 
     def internet(self):
-        self.put("internet", http_get(PUBLIC_URL) if PUBLIC_URL else None)
+        res = http_get(PUBLIC_URL) if PUBLIC_URL else None
+        if res and res.get("ok"):
+            self.push("net_ms", res.get("ms"))
+        self.put("internet", res)
 
     def errors(self):
         seen, ps = self.get("ps")
@@ -420,6 +610,12 @@ class Collector:
         found.sort(key=lambda x: x[0])
         self.put("errors", [(n, line) for _, n, line in found[-200:]])
 
+    def loop_once(self, fn):
+        try:
+            fn()
+        except Exception as e:
+            self.put(f"crash:{fn.__name__}", mask(f"{type(e).__name__}: {e}"))
+
     def loop(self, fn, every):
         while not self.stop.is_set():
             try:
@@ -429,6 +625,7 @@ class Collector:
             self.stop.wait(every)
 
     def start(self):
+        threading.Thread(target=self.loop_once, args=(self.seed_from_agent,), daemon=True).start()
         jobs = [(self.host, EVERY), (self.tunnel, EVERY), (self.containers, EVERY), (self.stats, EVERY), (self.local, EVERY), (self.hub, max(EVERY, 5)), (self.internet, max(EVERY, 10)), (self.errors, 15)]
         for fn, every in jobs:
             threading.Thread(target=self.loop, args=(fn, every), daemon=True).start()
