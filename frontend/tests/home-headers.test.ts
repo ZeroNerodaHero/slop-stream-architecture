@@ -24,12 +24,20 @@ test('home live and groups headings get a boxed more caret next to the title', (
   const more = block(home, 'function MoreLink', '\n}\n');
   assert.match(more, /<Tooltip content=\{label\}>/);
   assert.match(more, /aria-label=\{label\}/);
-  assert.match(more, /buttonClassName\('secondary', 'h-8 w-8 p-0'\)/);
-  assert.match(more, /<RiArrowRightSLine aria-hidden size=\{18\} \/>/);
+  assert.match(more, /buttonClassName\('secondary', 'mb-2 h-10 w-10 p-0 bubble:mb-0'\)/);
+  assert.match(more, /<RiArrowRightSLine aria-hidden size=\{22\} \/>/);
   assert.doesNotMatch(more, /title=/);
-  assert.match(home, /<Link id="active-home" to="\/active"/);
-  assert.match(home, /<Link id="groups-home" to="\/groups"/);
+  assert.match(block(home, 'function Part(', '\n}\n'), /flex h-16 w-fit items-center gap-1\.5 max-md:static/);
   assert.doesNotMatch(block(home, 'function Followed', '\nfunction '), /MoreLink/);
+});
+
+test('the live and groups heading text is plain, only the carets link out', () => {
+  assert.doesNotMatch(home, /id="active-home"|id="groups-home"/);
+  assert.doesNotMatch(home, /hover:text-primaryBlue">\s*(active streams|groups)\s*</);
+  assert.equal(home.match(/to="\/active"/g)?.length, 1);
+  assert.equal(home.match(/to="\/groups"/g)?.length, 1);
+  assert.match(home, /heading=\{\s*<>\s*active streams\s*\{list &&/);
+  assert.match(home, /heading=\{\s*<>\s*groups\s*\{query\.data &&/);
 });
 
 test('create group is gone from the home groups section', () => {
