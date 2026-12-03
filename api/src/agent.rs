@@ -167,6 +167,7 @@ const MAX_CHECK_OUTPUT: usize = 160;
 const DOCKER_DEFAULT_INTERVAL_SECS: f64 = 30.0;
 const API_TIMEOUT: Duration = Duration::from_secs(3);
 const COUNTS_MAX_BYTES: usize = 1 << 20;
+const PRESENCE_SOCKETS: [&str; 2] = ["/events", "/rt"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -335,7 +336,7 @@ impl Counts {
         let mut online = Vec::new();
         while let Some(res) = set.join_next().await {
             let Ok(Some((kind, body))) = res else { continue };
-            if role_of(&kind) == "events" {
+            if matches!(role_of(&kind), "events" | "chat") {
                 online.push(body);
                 continue;
             }
@@ -354,7 +355,7 @@ impl Site {
             "events" => {
                 let Some(names) = body.as_object() else { return false };
                 let named_sockets: u64 = names.values().filter_map(Value::as_u64).sum();
-                let open: u64 = timings.iter().filter(|t| t.kind == "session" && t.name == "/events" && crate::timings::dir_of(&t.kind, &t.dir) == "in").map(|t| t.open).sum();
+                let open: u64 = timings.iter().filter(|t| t.kind == "session" && PRESENCE_SOCKETS.contains(&t.name.as_str()) && crate::timings::dir_of(&t.kind, &t.dir) == "in").map(|t| t.open).sum();
                 self.named = Some(names.len() as u64);
                 self.browsers = Some(open.max(named_sockets));
             }
@@ -1181,13 +1182,31 @@ mod tests {
         assert!(site.fill("video", &json!({ "ok": true, "live": 3, "viewers": 118 }), &timings));
         assert!(site.fill("voice", &json!({ "ok": true, "rooms": 2, "peers": 7 }), &timings));
         assert!(!site.fill("chat", &json!({}), &timings));
-        assert_eq!(site, Site { browsers: Some(5), named: Some(2), live: Some(3), viewers: Some(118), calls: Some(2), voice: Some(7) });
+        assert_eq!(site, Site { browsers: Some(14), named: Some(2), live: Some(3), viewers: Some(118), calls: Some(2), voice: Some(7) });
         let text = serde_json::to_string(&site).unwrap();
         assert!(!text.contains("\"al\"") && !text.contains("\"bo\""), "{text}");
         let mut few = Site::default();
         assert!(few.fill("events", &json!({ "al": 4 }), &[]));
         assert_eq!((few.browsers, few.named), (Some(4), Some(1)));
         assert!(!Site::default().fill("events", &json!("ok"), &[]));
+    }
+
+    #[tokio::test]
+    async fn presence_over_rt_counts_from_chat_online() {
+        let app = axum::Router::new()
+            .route("/chat/online", axum::routing::get(|| async { axum::Json(json!({ "al": 2, "bo": 1 })) }))
+            .route("/chat-2/online", axum::routing::get(|| async { axum::Json(json!({ "al": 1, "cy": 1 })) }))
+            .route("/events/online", axum::routing::get(|| async { axum::Json(json!({})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let from = ["chat", "chat-2", "events"].map(|k| (k.to_owned(), format!("{base}/{k}/online"))).to_vec();
+        let counts = Counts { client: reqwest::Client::new(), from };
+        let open = |name: &str, n: u64| crate::timings::Timing { kind: "session".into(), method: "ws".into(), name: name.into(), dir: "in".into(), open: n, ..Default::default() };
+        let site = counts.read(&["chat", "chat-2", "events"], &[open("/rt", 3), open("/chat/{name}", 40)]).await.unwrap();
+        assert_eq!((site.named, site.browsers), (Some(3), Some(5)), "al on two chat instances is one name, five sockets beat three timed ones, chat rooms are not presence");
+        let only_rt = counts.read(&["chat"], &[open("/rt", 9)]).await.unwrap();
+        assert_eq!((only_rt.named, only_rt.browsers), (Some(2), Some(9)));
     }
 
     #[test]

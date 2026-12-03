@@ -143,7 +143,7 @@ def agent_entries(counts, present):
             timings.append(f"{name}=http://{name}:9300")
             if service != "api":
                 health.append(f"{name}=http://{name}:{INNER[service]}/health")
-            if service == "events":
+            if service in ("events", "chat"):
                 online.append(f"{name}=http://{name}:{INNER[service]}/online")
     return {"TIMINGS_FROM": timings, "HEALTH_FROM": health, "COUNTS_FROM": online}
 

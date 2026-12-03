@@ -64,7 +64,7 @@ services:
       OPS_TOKEN: ${NODE_OPS_TOKEN:?}
       TIMINGS_FROM: api=http://api:9300,chat=http://chat:9300,events=http://events:9300,home=http://home:9300,relay=http://relay:9300
       HEALTH_FROM: chat=http://chat:4100/health,events=http://events:4100/health,home=http://home:4100/health,relay=http://relay:9300/health
-      COUNTS_FROM: events=http://events:4100/online
+      COUNTS_FROM: events=http://events:4100/online,chat=http://chat:4100/online
 
   dummy:
     container_name: dummy-${NODE_NAME:?}

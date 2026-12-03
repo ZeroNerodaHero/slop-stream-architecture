@@ -76,7 +76,7 @@ cat > "$T/config.fake.json" <<'JSON'
 "chat":{"container_name":"chat-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["chat"],"environment":{"PORT":"4100","REDIS_URL":"redis://${HUB_IP:?}:6379/0"},"ports":["${NODE_IP:?}:4100:4100"],"networks":{"default":null},"depends_on":{"api":{"condition":"service_healthy"}}},
 "events":{"container_name":"events-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["events"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4101:4100"],"networks":{"default":null}},
 "home":{"container_name":"home-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","command":["home"],"environment":{"PORT":"4100"},"ports":["${NODE_IP:?}:4102:4100"],"networks":{"default":null}},
-"agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online"},"networks":{"default":null,"agent-dock":null}},
+"agent":{"container_name":"agent-${NODE_NAME:?}","image":"${IMAGES:-}stream-api:${TAG:-latest}","environment":{"TIMINGS_FROM":"api=http://api:9300,chat=http://chat:9300","HEALTH_FROM":"chat=http://chat:4100/health","COUNTS_FROM":"events=http://events:4100/online,chat=http://chat:4100/online"},"networks":{"default":null,"agent-dock":null}},
 "relay":{"container_name":"relay-${NODE_NAME:?}","image":"${IMAGES:-}stream-relay:${TAG:-latest}","environment":{"API_URL":"http://api:4000"}},
 "dummy":{"container_name":"dummy-${NODE_NAME:?}","image":"${IMAGES:-}stream-dummy:${TAG:-latest}","environment":{"API_URL":"http://api:4000"}}
 }}
@@ -341,7 +341,7 @@ t, h, c = e["TIMINGS_FROM"].split(","), e["HEALTH_FROM"].split(","), e["COUNTS_F
 assert "api-2=http://api-2:9300" in t and "api-3=http://api-3:9300" in t and "chat-2=http://chat-2:9300" in t and "events-2=http://events-2:9300" in t, t
 assert t[0].startswith("api=") and "home-2=http://home-2:9300" not in t, t
 assert "chat-2=http://chat-2:4100/health" in h and "events-2=http://events-2:4100/health" in h and not any(x.startswith("api-2=") for x in h), h
-assert c == ["events=http://events:4100/online", "events-2=http://events-2:4100/online"], c
+assert c == ["events=http://events:4100/online", "chat=http://chat:4100/online", "chat-2=http://chat-2:4100/online", "events-2=http://events-2:4100/online"], c
 PY2
 check "relay asks whichever api instance is up, dummy keeps api:4000" python3 -B - "$T/replicas.json" <<'PY2'
 import json, sys
