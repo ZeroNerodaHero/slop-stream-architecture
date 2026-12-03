@@ -18,22 +18,29 @@ function block(src: string, start: string, end: string): string {
   return src.slice(from, to);
 }
 
-test('home live and groups headings get a boxed more caret next to the title', () => {
-  assert.match(home, /<MoreLink id="home-live-more" to="\/active" label="all active streams" \/>/);
-  assert.match(home, /<MoreLink id="home-groups-more" to="\/groups" label="all groups" \/>/);
-  const more = block(home, 'function MoreLink', '\n}\n');
-  assert.match(more, /<Tooltip content=\{label\}>/);
-  assert.match(more, /aria-label=\{label\}/);
-  assert.match(more, /buttonClassName\('secondary', 'mb-2 h-10 w-10 p-0 bubble:mb-0'\)/);
-  assert.match(more, /<RiArrowRightSLine aria-hidden size=\{22\} \/>/);
-  assert.doesNotMatch(more, /title=/);
-  assert.match(block(home, 'function Part(', '\n}\n'), /flex h-16 w-fit items-center gap-1\.5 max-md:static/);
-  assert.doesNotMatch(block(home, 'function Followed', '\nfunction '), /MoreLink/);
+test('the home live and groups heading pills are the links, with a trailing arrow and a tooltip', () => {
+  assert.doesNotMatch(home, /MoreLink|aside=/);
+  assert.match(home, /to="\/active"\s+label="all active streams"\s+linkId="home-live-more"/);
+  assert.match(home, /to="\/groups"\s+label="all groups"\s+linkId="home-groups-more"/);
+  const part = block(home, 'function Part(', '\n}\n');
+  assert.match(part, /<Tooltip content=\{label\}>\s*<Link id=\{linkId\} to=\{to\} className=\{cn\(SECTION_TITLE, line, TITLE_LINK\)\}>/);
+  assert.match(part, /<RiArrowRightSLine aria-hidden size=\{16\} className=\{TITLE_ARROW\} \/>/);
+  assert.doesNotMatch(part, /\stitle=/);
+  const link = block(home, 'const TITLE_LINK', ';\n');
+  assert.match(link, /active:scale-\[0\.97\]/);
+  assert.match(link, /bubble:hover:bg-secondaryStroke/);
+  assert.match(link, /hover:border-textPrimary/);
+  assert.doesNotMatch(link, /shadow|ring-|translate/);
+  const arrow = block(home, 'const TITLE_ARROW', ';\n');
+  assert.match(arrow, /group-hover\/title:translate-x-0\.5/);
+  assert.match(arrow, /group-focus-visible\/title:translate-x-0\.5/);
+  assert.match(arrow, /motion-reduce:group-hover\/title:translate-x-0/);
+  assert.match(part, /flex h-16 w-fit items-center max-md:static/);
+  assert.doesNotMatch(block(home, 'function Followed', '\nfunction '), /linkId|to="/);
 });
 
-test('the live and groups heading text is plain, only the carets link out', () => {
+test('only the heading pills link out to /active and /groups', () => {
   assert.doesNotMatch(home, /id="active-home"|id="groups-home"/);
-  assert.doesNotMatch(home, /hover:text-primaryBlue">\s*(active streams|groups)\s*</);
   assert.equal(home.match(/to="\/active"/g)?.length, 1);
   assert.equal(home.match(/to="\/groups"/g)?.length, 1);
   assert.match(home, /heading=\{\s*<>\s*active streams\s*\{list &&/);
@@ -64,12 +71,20 @@ test('active streams and groups opt into the section header', () => {
   for (const page of ['app/watch/WatchPage.tsx', 'app/live/LivePage.tsx', 'app/admin/AdminPage.tsx', 'app/people/PeoplePage.tsx']) assert.doesNotMatch(read(page), /<PageFrame\b[^>]*\ssection=/, page);
 });
 
-test('the section header has no panel, a square home link, the section title and actions at the right', () => {
+test('the section header is a breadcrumb in the section pill, no back caret, actions at the right', () => {
   const variant = block(frame, '  if (section) {', '\n  }\n');
-  assert.doesNotMatch(variant, /BUBBLE_HEADER|border-b |border-l-4|text-\[1\.75rem\]|shadow|ring-|z-\[/);
+  assert.doesNotMatch(variant, /HomeLink|BUBBLE_HEADER|border-b |border-l-4|text-\[1\.75rem\]|shadow|ring-|z-\[/);
   assert.match(variant, /sticky top-\[var\(--banner-h,0px\)\] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3/);
-  assert.match(variant, /<HomeLink square \/>/);
-  assert.match(variant, /cn\(SECTION_TITLE, SECTION_LINE\[section\]/);
+  assert.match(variant, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} \/>/);
   assert.match(variant, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{aside\}\s*<TopActions \/>/);
-  assert.ok(frame.indexOf('  if (section) {') > frame.indexOf('  if (mobile) {'), 'mobile header stays as is');
+  const crumb = block(frame, 'function SectionCrumb(', '\n}\n');
+  assert.match(crumb, /<nav aria-label="breadcrumb" className=\{cn\(SECTION_TITLE, SECTION_LINE\[section\]/);
+  assert.match(crumb, /<Link\s+id="home"\s+to="\/"/);
+  assert.match(crumb, /text-textSecondary[^"]*hover:text-textPrimary/);
+  assert.match(crumb, /<h1 id=\{titleId\} aria-current="page"/);
+  assert.doesNotMatch(crumb, /shadow|ring-|title=/);
+  const mobile = block(frame, '  if (mobile) {', '\n  if (person) {');
+  assert.match(mobile, /\{title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink \/>\}/);
+  assert.match(mobile, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} className="[^"]*overflow-hidden whitespace-nowrap"/);
+  assert.match(mobile, /home=\{homeByGoLive && !section\}/);
 });
