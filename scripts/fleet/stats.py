@@ -107,15 +107,17 @@ def roll_line(path=None, now=None):
 class Box:
     def __init__(self):
         self.pair = slopnode.read_env(os.path.join(slopnode.NODE_DIR, "pair.env"))
-        self.is_node = bool(self.pair.get("NODE_IP"))
+        self.unreadable = self.pair.why if isinstance(self.pair, slopnode.Unreadable) else None
+        self.is_node = bool(self.pair.get("NODE_IP")) or bool(self.unreadable)
         if self.is_node:
             self.role = "node"
-            self.name = self.pair.get("NODE_NAME", socket.gethostname())
+            self.name = self.pair.get("NODE_NAME") or socket.gethostname()
             self.ip = self.pair.get("NODE_IP", "")
             self.iface = slopnode.IFACE
-            hub_ip = self.pair.get("HUB_IP", "10.66.0.1")
-            self.hub_url = os.environ.get("SLOP_STATS_HUB_URL", f"http://{hub_ip}:{slopnode.FLEET_PORT}/health")
-            self.hub_label = f"hub {hub_ip}:{slopnode.FLEET_PORT}"
+            hub_ip = self.pair.get("HUB_IP") or ("" if self.unreadable else "10.66.0.1")
+            default_url = f"http://{hub_ip}:{slopnode.FLEET_PORT}/health" if hub_ip else None
+            self.hub_url = os.environ.get("SLOP_STATS_HUB_URL", default_url)
+            self.hub_label = f"hub {hub_ip}:{slopnode.FLEET_PORT}" if hub_ip else "hub"
         else:
             env = slopnode.read_env(os.path.join(slopnode.ROOT, ".env"))
             self.role = "hub"
@@ -125,12 +127,20 @@ class Box:
             self.hub_url = None
             self.hub_label = ""
 
+    def ip_text(self):
+        if self.ip:
+            return self.ip
+        return f"ip unavailable ({self.unreadable})" if self.unreadable else ""
+
     def ops_token(self):
         if self.is_node:
             t = (read(os.path.join(slopnode.NODE_DIR, "ops_token")) or "").strip()
         else:
             t = slopnode.read_env(os.path.join(slopnode.ROOT, ".env")).get("OPS_TOKEN", "").strip()
         return t or None
+
+    def no_token_why(self):
+        return f"ops token unavailable ({self.unreadable})" if self.unreadable else "no ops token here"
 
 
 def http_get(url, timeout=HTTP_TIMEOUT, token=None):
@@ -381,7 +391,7 @@ class Collector:
                 token = None
                 metrics = {"ok": m["ok"], "why": m.get("why"), "json": as_json(m) if m["ok"] else {}}
             else:
-                metrics = {"ok": False, "why": "no ops token here", "json": {}}
+                metrics = {"ok": False, "why": self.box.no_token_why(), "json": {}}
         self.put("local", {"api": api, "api_json": as_json(api) if api.get("ok") else {}, "agent": agent, "agent_json": as_json(agent) if agent.get("ok") else {}, "metrics": metrics})
 
     def hub(self):
@@ -463,7 +473,10 @@ def header_lines(c):
     box = c.box
     out = []
     when = time.strftime("%H:%M:%S %Z")
-    out.append((f"slop stats: {box.name}  {box.ip + '  ' if box.ip else ''}{box.role}  {when}  every {EVERY:.0f}s  read-only", "bold"))
+    ip = box.ip_text()
+    out.append((f"slop stats: {box.name}  {ip + '  ' if ip else ''}{box.role}  {when}  every {EVERY:.0f}s  read-only", "bold"))
+    if box.unreadable:
+        out.append((f"pair   {slopnode.NODE_DIR}/pair.env unavailable ({box.unreadable}): no node ip, hub address or ops token. run without SLOP_STATS_NO_SUDO for them", "bad"))
     _, h = c.get("host")
     if h:
         cpu = f"{h['cpu']:.0f}%" if h["cpu"] is not None else ".."
@@ -481,9 +494,11 @@ def header_lines(c):
         out.append(("host   reading..", "dim"))
     seen, ages = c.get("tunnel")
     parts = [tunnel_text(box, ages, seen)]
-    if box.is_node:
+    if box.is_node and box.hub_url:
         seen_h, hub = c.get("hub")
         parts.append(check_text(hub if seen_h else None, box.hub_label))
+    elif box.is_node:
+        parts.append((f"hub address unavailable ({box.unreadable or 'not paired'})", "dim"))
     seen_i, net = c.get("internet")
     if PUBLIC_URL:
         parts.append(check_text(net if seen_i else None, "internet"))
@@ -518,6 +533,8 @@ def header_lines(c):
             site = s.get("site") or {}
             site_t = "  ".join(f"{k} {v}" for k, v in site.items())
             out.append((f"agent  {len(probs)} problem{'' if len(probs) == 1 else 's'}{': ' + mask('; '.join(probs))[:200] if probs else ''}{'   ' + site_t if site_t else ''}", "bad" if probs else ""))
+        elif m:
+            out.append((f"agent  metrics unavailable: {m.get('why') or 'no answer'}", "dim"))
     else:
         out.append(("local  asking api and agent..", "dim"))
     for key in list(c.data.keys()):
