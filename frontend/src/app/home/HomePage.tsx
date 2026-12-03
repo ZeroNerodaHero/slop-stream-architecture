@@ -41,8 +41,8 @@ const PEEK_MS = 200;
 function MoreLink({ id, to, label }: { id: string; to: string; label: string }) {
   return (
     <Tooltip content={label}>
-      <Link id={id} to={to} aria-label={label} className={buttonClassName('secondary', 'h-8 w-8 p-0')}>
-        <RiArrowRightSLine aria-hidden size={18} />
+      <Link id={id} to={to} aria-label={label} className={buttonClassName('secondary', 'mb-2 h-10 w-10 p-0 bubble:mb-0')}>
+        <RiArrowRightSLine aria-hidden size={22} />
       </Link>
     </Tooltip>
   );
@@ -275,7 +275,7 @@ function Card({
 function Part({ id, title, line, heading, aside, children }: { id: string; title: string; line: string; heading: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} data-title={title}>
-      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-4 max-md:static">
+      <h2 className="sticky top-[var(--banner-h,0px)] z-30 flex h-16 w-fit items-center gap-1.5 max-md:static">
         <span id={`${id}-title`} className={cn(SECTION_TITLE, line)}>
           {heading}
         </span>
@@ -486,9 +486,7 @@ function Groups() {
       line={OFFLINE_LINE}
       heading={
         <>
-          <Link id="groups-home" to="/groups" className="hover:text-primaryBlue">
-            groups
-          </Link>
+          groups
           {query.data && (
             <span id="groups-count" className={SECTION_COUNT}>
               {groups.length}
@@ -621,9 +619,7 @@ export function HomePage() {
         aside={<MoreLink id="home-live-more" to="/active" label="all active streams" />}
         heading={
           <>
-            <Link id="active-home" to="/active" className="hover:text-primaryBlue">
-              active streams
-            </Link>
+            active streams
             {list && (
               <span id="live-count" className={SECTION_COUNT}>
                 {list.length}
