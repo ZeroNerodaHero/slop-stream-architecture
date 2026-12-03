@@ -1,10 +1,15 @@
+import { useEffect } from 'react';
 import { isRouteErrorResponse, useRouteError } from 'react-router-dom';
 
+import { reloadOnChunkError } from '@/infra/chunk-reload';
 import { Button } from '@/shared-components/Button';
 import { HomeLink } from '@/shared-components/PageFrame';
 
 export function CrashPage() {
   const err = useRouteError();
+  useEffect(() => {
+    void reloadOnChunkError(err);
+  }, [err]);
   const message = isRouteErrorResponse(err) ? `${err.status} ${err.statusText}` : err instanceof Error ? err.message : String(err);
   return (
     <main className="mx-auto max-w-[960px] px-5 pb-16 pt-6">
