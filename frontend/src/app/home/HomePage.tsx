@@ -1,4 +1,4 @@
-import { RiTimeLine, RiUserLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiTimeLine, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { hoverPreview } from '@/app/home/hover';
 import { CARD, CARD_LINK } from '@/app/home/cards';
 import { stillPictures } from '@/app/home/stills';
-import { api, mayMakeGroup, messageOf, type LiveStream, type Recent, type Server } from '@/infra/api';
+import { api, messageOf, type LiveStream, type Recent, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { enterHome, homeErrorAtom, homeGroups, homeNowAtom, homeStreamsAtom, leaveHome, viewersOfAtom } from '@/infra/atoms/home-atoms';
@@ -19,14 +19,14 @@ import { Face as PersonFace } from '@/shared-components/Face';
 import { Badge } from '@/shared-components/Badge';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { GroupSquare } from '@/shared-components/GroupSquare';
-import { Button, buttonClassName } from '@/shared-components/Button';
+import { buttonClassName } from '@/shared-components/Button';
 import { FollowButton } from '@/shared-components/FollowButton';
-import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { usePeek } from '@/shared-components/peek';
 import { Who } from '@/shared-components/PersonRow';
 import { ProfileLink, useShowProfile } from '@/shared-components/ProfileLink';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { LIVE_LINE, OFFLINE_LINE, SECTION_COUNT, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ViewerCount } from '@/shared-components/ViewerCount';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -37,6 +37,16 @@ import { ago, since } from '@/utils/since';
 const PEOPLE_POLL_MS = 10_000;
 const FEATURED = 2;
 const PEEK_MS = 200;
+
+function MoreLink({ id, to, label }: { id: string; to: string; label: string }) {
+  return (
+    <Tooltip content={label}>
+      <Link id={id} to={to} aria-label={label} className={buttonClassName('secondary', 'h-8 w-8 p-0')}>
+        <RiArrowRightSLine aria-hidden size={18} />
+      </Link>
+    </Tooltip>
+  );
+}
 
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4';
 const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3';
@@ -82,11 +92,6 @@ function HomePreviews({ namesKey }: { namesKey: string }) {
   }, [namesKey, hover]);
   return null;
 }
-const SECTION_TITLE =
-  "flex items-baseline gap-2 border-b-4 pb-1 text-xl font-semibold leading-tight bubble:items-center bubble:rounded-control bubble:border-b-0 bubble:bg-backgroundTertiary bubble:px-4 bubble:py-1.5 bubble:before:h-2 bubble:before:w-2 bubble:before:shrink-0 bubble:before:rounded-control bubble:before:content-['']";
-const LIVE_LINE = 'border-increase bubble:before:bg-increase';
-const OFFLINE_LINE = 'border-textTertiary bubble:before:bg-textTertiary';
-const SECTION_COUNT = 'text-textSecondary';
 
 const PersonCard = lazy(() => import('@/shared-components/PersonCard').then((m) => ({ default: m.PersonCard })));
 
@@ -471,12 +476,9 @@ function RecentlyOffline({ liveKey }: { liveKey: string | null }) {
 }
 
 function Groups() {
-  const me = useAtomValue(meAtom);
-  const [making, setMaking] = useState(false);
   const query = useQuery({ queryKey: ['explore'], queryFn: homeGroups, refetchInterval: PEOPLE_POLL_MS });
   const groups: Server[] = query.data ? [...query.data.yours, ...query.data.discover].filter((group) => group.mine || group.public !== false) : [];
   const loading = !query.data && !query.error;
-  const canMake = !!me && !!query.data && mayMakeGroup(query.data);
   return (
     <Part
       id="home-groups"
@@ -494,15 +496,8 @@ function Groups() {
           )}
         </>
       }
-      aside={
-        canMake && (
-          <Button id="home-groups-create" variant="primary" className="px-3 py-1.5 text-sm" onClick={() => setMaking(true)}>
-            create group
-          </Button>
-        )
-      }
+      aside={<MoreLink id="home-groups-more" to="/groups" label="all groups" />}
     >
-      {making && <MakeGroupDialog onClose={() => setMaking(false)} />}
       {loading && (
         <Skeleton id="home-groups-loading" className={GROUPS_GRID}>
           {Array.from({ length: GROUPS_GUESS }, (_, i) => (
@@ -623,6 +618,7 @@ export function HomePage() {
         id="live"
         title="active streams"
         line={LIVE_LINE}
+        aside={<MoreLink id="home-live-more" to="/active" label="all active streams" />}
         heading={
           <>
             <Link id="active-home" to="/active" className="hover:text-primaryBlue">
@@ -660,12 +656,13 @@ export function ActivePage() {
   return (
     <PageFrame
       wide
+      section="live"
       titleId="active-title"
       title={
         <>
           active streams
           {list && (
-            <span id="active-count" className={cn(SECTION_COUNT, 'ml-2')}>
+            <span id="active-count" className={SECTION_COUNT}>
               {list.length}
             </span>
           )}
