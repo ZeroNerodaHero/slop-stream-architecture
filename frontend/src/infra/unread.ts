@@ -29,7 +29,10 @@ export function groupUnread(notes: readonly RoomNote[], mutes: Mutes): Map<strin
   return counts;
 }
 
-export function mutesOf(servers: readonly { name: string; muted?: readonly string[] }[], room?: { name: string; muted?: readonly string[] } | null): Map<string, readonly string[]> {
+export function mutesOf(
+  servers: readonly { name: string; muted?: readonly string[] }[],
+  room?: { name: string; muted?: readonly string[] } | null
+): Map<string, readonly string[]> {
   const mutes = new Map<string, readonly string[]>();
   for (const server of servers) if (server.muted?.length) mutes.set(server.name, server.muted);
   if (room?.muted) mutes.set(room.name, room.muted);
