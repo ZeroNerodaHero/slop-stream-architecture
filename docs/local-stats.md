@@ -13,7 +13,24 @@ git pull
 ./scripts/slop-node             # the node manager, then v for the same screen, q back
 ```
 
-it asks for sudo like `slop-node`, because `wg show`, docker and `/etc/slop-node/ops_token` need root. `SLOP_STATS_NO_SUDO=1` skips that when you already have them. python3 stdlib only, nothing to install.
+it asks for sudo like `slop-node`, because `wg show`, docker and `/etc/slop-node/ops_token` need root. `SLOP_STATS_NO_SUDO=1` skips that when you already have them. without root, an unreadable `/etc/slop-node/pair.env` shows as `ip unavailable (needs root)` and `hub address unavailable (needs root)` instead of crashing, and the rest of the screen still fills in. python3 stdlib only, nothing to install.
+
+## the screen
+
+a btop-style dashboard (drawing helpers in `scripts/fleet/tuidraw.py`):
+
+| panel | what |
+| --- | --- |
+| title bar | machine, tunnel ip, role, clock, the api and agent builds, uptime |
+| `cpu` | a braille chart of total cpu over the last 240 points, with total, iowait, ffmpeg count and cpu (plus a sparkline) and the busiest processes beside it |
+| `mem · disk` | ram used with a bar and a small chart, swap, and a bar per disk (`/`, `/var/lib/docker`) |
+| `net <iface>` | tx and rx charts, from `/proc/net/dev` deltas on the default-route interface (`SLOP_STATS_IFACE` picks another) |
+| `site` | a viewers chart and the agent's site counts (viewers, live, browsers, named, calls, voice) |
+| `net checks` | tunnel handshake with a bar to the 180 s stale mark, hub, internet and local api with latency sparklines, the agent and its problems, and any warning (hub unreachable, pair.env unreadable, a crashed reader) |
+| `containers` | every container with state, cpu, a cpu sparkline, memory and a memory/limit bar, stopped and unhealthy first with a `!`, then a roll in progress |
+| `log errors` | the newest error lines beside the table |
+
+history keeps 240 points per metric and per container. on start it is seeded from the agent's `/api/metrics?since=` samples (the agent keeps 240, one every 15 s), so the charts are full straight away; without the agent or the ops token they start empty and fill every 3 s. it reflows on resize: below about 32 rows the net and site charts give way to a two-line status, and at 80x24 the cpu chart, mem and disk, the checks, the containers and the log errors all still fit. colours are used when the terminal has them; with `TERM=dumb` or `NO_COLOR` it draws in plain bold and reverse, and without a utf-8 locale it falls back to ascii boxes and `#` charts.
 
 ## what it shows
 
@@ -44,4 +61,4 @@ every log line is masked before it is drawn: `token=`, `key=`, `password:` and t
 
 ## test
 
-`test/fleet/stats-test.sh` runs it with a fake docker, a fake `wg` and fake agent, api and hub servers: everything up, the hub down, the hub and internet black-holed (it still answers in a few seconds), the tunnel down, docker down, the hub vm, no secret from the logs or the ops token in the output, and docker only read. no engine needed, but it binds `127.0.0.1:4000`, `:4300`, `:4401` and `127.0.0.2:4400`, so run it in a container on a box that uses those.
+`test/fleet/stats_check.py` (plain `python3`, no ports) covers the sparkline, bar and braille drawing, the ascii and no-colour fallbacks, history and seeding from a fake agent, rx/tx deltas from a fake `/proc`, drawing the screen at 80x24 up to 250x60 without writing outside it, `--once`, and an unreadable `pair.env`. `test/fleet/stats-test.sh` runs it at the end, and runs the script with a fake docker, a fake `wg` and fake agent, api and hub servers: everything up, the hub down, the hub and internet black-holed (it still answers in a few seconds), the tunnel down, docker down, the hub vm, no secret from the logs or the ops token in the output, and docker only read. no engine needed, but it binds `127.0.0.1:4000`, `:4300`, `:4401` and `127.0.0.2:4400`, so run it in a container on a box that uses those.

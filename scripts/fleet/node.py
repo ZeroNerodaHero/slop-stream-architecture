@@ -73,6 +73,13 @@ def roll_times():
 TIMES = roll_times()
 
 
+class Unreadable(dict):
+    def __init__(self, path, why):
+        super().__init__()
+        self.path = path
+        self.why = why
+
+
 def read_env(path):
     out = {}
     try:
@@ -84,6 +91,8 @@ def read_env(path):
                     out[k.strip()] = v
     except FileNotFoundError:
         pass
+    except PermissionError:
+        return Unreadable(path, "needs root")
     return out
 
 
