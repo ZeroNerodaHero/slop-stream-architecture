@@ -9,6 +9,8 @@ UNI_BOX = "╭─╮│╰╯"
 ASCII_BOX = "+-+|++"
 NAMES = ("fg", "dim", "faint", "border", "title", "green", "yellow", "red", "blue", "cyan", "magenta", "orange", "teal", "white", "sel", "tab")
 C = {}
+A_BOLD = curses.A_BOLD
+A_UNDERLINE = curses.A_UNDERLINE
 STATE = {"unicode": True, "color": False}
 
 
