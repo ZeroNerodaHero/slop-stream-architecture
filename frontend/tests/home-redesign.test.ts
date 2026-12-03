@@ -59,7 +59,7 @@ test('the home hero has the live badge, viewers, uptime, a gradient caption and 
   assert.match(caption, /bg-gradient-to-t from-black\/90/);
   assert.match(caption, /up <Uptime since=\{stream\.since\} \/>/);
   assert.match(caption, /<FollowButton id=\{`\$\{idPrefix\}follow-/);
-  assert.match(caption, /buttonClassName\('primary', 'h-10 px-5 py-0'\)\}>\s*watch\s*<\/Link>/);
+  assert.match(caption, /buttonClassName\('primary', 'h-10 px-5 py-0 text-sm'\)\}>\s*watch\s*<\/Link>/);
   assert.match(block(home, 'function HomeLive(', '\n}\n'), /<Hero stream=\{hero\} \/>[\s\S]*id="up-next"[\s\S]*<Carousel id="everyone-live"/);
   assert.match(block(home, 'function HomeLive(', '\n}\n'), /splitHero\(ranked \?\? \[\], mobile \? 0 : UP_NEXT\)/);
 });

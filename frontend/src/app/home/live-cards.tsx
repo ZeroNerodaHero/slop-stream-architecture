@@ -326,7 +326,7 @@ export function HeroCaption({ stream, idPrefix, follow = false, compact = false 
       </div>
       <div className="pointer-events-auto flex shrink-0 items-center gap-2">
         {follow && <FollowButton id={`${idPrefix}follow-${stream.name}`} name={stream.name} className="h-10 py-0" />}
-        <Link id={`${idPrefix}watch-${stream.name}`} to={watchPath(stream.name)} state={{ live: true }} className={buttonClassName('primary', 'h-10 px-5 py-0')}>
+        <Link id={`${idPrefix}watch-${stream.name}`} to={watchPath(stream.name)} state={{ live: true }} className={buttonClassName('primary', 'h-10 px-5 py-0 text-sm')}>
           watch
         </Link>
       </div>
