@@ -10,6 +10,7 @@ import { INPUT, INPUT_BUTTON } from '@/shared-components/input';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
+import { SECTION_COUNT } from '@/shared-components/section';
 import { Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
 
@@ -52,9 +53,23 @@ export function ExplorePage() {
   const yours = (query.data?.yours ?? []).filter((server) => groupMatches(server, q));
   const listed = (query.data?.discover ?? []).filter((server) => server.public !== false && groupMatches(server, q));
   const canMake = !!me && !!query.data && mayMakeGroup(query.data);
+  const shown = query.data ? [...query.data.yours, ...query.data.discover].filter((server) => server.mine || server.public !== false).length : 0;
 
   return (
-    <PageFrame title="groups" titleId="groups-title">
+    <PageFrame
+      section="offline"
+      titleId="groups-title"
+      title={
+        <>
+          groups
+          {query.data && (
+            <span id="groups-page-count" className={SECTION_COUNT}>
+              {shown}
+            </span>
+          )}
+        </>
+      }
+    >
       <div className="mb-8 flex items-center gap-3">
         <label htmlFor="groups-search" className="sr-only">
           search groups

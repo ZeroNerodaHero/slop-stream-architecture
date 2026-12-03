@@ -7,6 +7,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
+import { type Section, SECTION_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { DrawerOpener } from '@/shared-components/UserPanel';
 import { cn } from '@/utils/cn';
 
@@ -23,6 +24,7 @@ interface PageFrameProps {
   bleed?: boolean;
   fill?: boolean;
   person?: boolean;
+  section?: Section;
   children: ReactNode;
 }
 
@@ -137,6 +139,7 @@ export function PageFrame({
   bleed = false,
   fill = false,
   person = false,
+  section,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -233,6 +236,26 @@ export function PageFrame({
           <TopActions />
         </header>
         {children}
+      </main>
+    );
+  }
+
+  if (section) {
+    return (
+      <main ref={mainRef} className={cn('mx-auto max-w-[1360px] px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3 bubble:pb-2')}>
+        <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3">
+          <HomeLink square />
+          {title && (
+            <h1 id={titleId} className={cn(SECTION_TITLE, SECTION_LINE[section], 'min-w-0')}>
+              {title}
+            </h1>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {aside}
+            <TopActions />
+          </div>
+        </header>
+        <div className={cn('mx-auto', width)}>{children}</div>
       </main>
     );
   }
