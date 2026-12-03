@@ -174,5 +174,8 @@ if [ -x "$ROOT/scripts/slop-stats" ]; then ok "scripts/slop-stats is executable"
 if grep -q 'fleet/stats.py' "$ROOT/scripts/slop-stats"; then ok "and opens stats.py"; else bad "slop-stats doesn't open stats.py"; fi
 if grep -q 'v: local stats' "$ROOT/scripts/fleet/node.py"; then ok "slop-node opens it with v"; else bad "slop-node has no v"; fi
 
+echo "== drawing, history and no root (stats_check.py)"
+if python3 -B "$ROOT/test/fleet/stats_check.py" >"$T/check.log" 2>&1; then ok "stats_check.py: $(tail -n 3 "$T/check.log" | grep -E '^Ran ')"; else bad "stats_check.py failed"; cat "$T/check.log"; fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
