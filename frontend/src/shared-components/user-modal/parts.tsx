@@ -1,6 +1,7 @@
-import { RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
-import { type ReactNode, useState } from 'react';
+import { RiCheckLine, RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { createFlash, type FlashPhase } from '@/infra/flash';
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -32,12 +33,13 @@ export function Info({ tip }: { tip: string }) {
   );
 }
 
-export function Block({ id, title, tip, children }: { id?: string; title: string; tip?: string; children: ReactNode }) {
+export function Block({ id, title, tip, note, children }: { id?: string; title: string; tip?: string; note?: ReactNode; children: ReactNode }) {
   return (
     <section id={id} className="py-4 first:pt-0 last:pb-0">
-      <div className="mb-2 flex items-center gap-1.5">
+      <div className={cn('mb-2 flex', note ? 'items-baseline gap-2' : 'items-center gap-1.5')}>
         <h3 className={SECTION_TITLE}>{title}</h3>
         {tip && <Info tip={tip} />}
+        {note}
       </div>
       {children}
     </section>
@@ -112,6 +114,33 @@ export function PasswordInput({
         </button>
       </Tooltip>
     </div>
+  );
+}
+
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+export function SavedNote({ id, n, word }: { id: string; n: number; word: string }) {
+  const [phase, setPhase] = useState<FlashPhase>('hidden');
+  const flash = useRef(createFlash(setPhase, still));
+  const seen = useRef(n);
+
+  useEffect(() => () => flash.current.stop(), []);
+
+  useEffect(() => {
+    if (n === seen.current) return;
+    seen.current = n;
+    flash.current.show();
+  }, [n]);
+
+  return (
+    <span id={id} aria-live="polite" className="inline-flex text-[13px] font-medium normal-case leading-[15px] text-increase">
+      {phase !== 'hidden' && (
+        <span className={cn('inline-flex items-baseline gap-1 transition-opacity duration-300 ease-out motion-reduce:transition-none', phase === 'fading' ? 'opacity-0' : 'opacity-100')}>
+          <RiCheckLine aria-hidden size={14} className="self-center" />
+          {word}
+        </span>
+      )}
+    </span>
   );
 }
 
