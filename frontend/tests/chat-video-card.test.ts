@@ -101,13 +101,13 @@ test('white on the own fill passes AA in every preset', () => {
   assert.deepEqual(ownBubbleOf(PRESETS.paper), PRESETS.paper.primaryColor, 'a preset that passes keeps its accent');
 });
 
-test('the viewer plays video with our controls and steps through the whole conversation', () => {
+test('the viewer plays video with our controls and steps through the clicked message', () => {
   assert.ok(!/\bcontrols\b/.test(view.replace(/data-media-controls|VideoControls/g, '')), 'no native controls');
   for (const id of ['chat-video-play', 'chat-video-scrub', 'chat-video-now', 'chat-video-length', 'chat-video-mute', 'chat-media-download', 'chat-media-sender']) {
     assert.ok(view.includes(`"${id}"`), id);
   }
   assert.ok(view.includes('showModal()'));
-  assert.ok(panel.includes('<MediaGallery items={media}>') && friend.includes('<MediaGallery items={media}>'));
+  assert.ok(panel.includes('<MediaGallery line={line}>') && friend.includes('<MediaGallery line={'));
   assert.ok(gallery.includes('stepIn(items, cur.key, by)'));
   assert.ok(!panel.includes('function PictureView'));
 });
