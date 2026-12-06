@@ -1,4 +1,4 @@
-import { RiAddLine, RiHashtag, RiVolumeUpLine } from '@remixicon/react';
+import { RiAddLine, RiArrowRightLine, RiHashtag, RiStarFill, RiVolumeUpLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -10,7 +10,7 @@ import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGro
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { joinGroup } from '@/infra/atoms/groups-atoms';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
-import { Button, buttonClassName } from '@/shared-components/Button';
+import { Button } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
@@ -255,14 +255,38 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       id="featured-group"
       data-group={group.name}
       aria-labelledby="featured-group-title"
-      className="relative mb-4 grid overflow-hidden rounded-card border border-primaryStroke bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]"
+      className="group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue"
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
-        {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="100vw" alt="" decoding="async" className="h-full w-full object-cover opacity-40" />}
-        <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60" />
+        {banner && (
+          <img
+            src={banner.src}
+            srcSet={banner.srcSet}
+            sizes="100vw"
+            alt=""
+            decoding="async"
+            className="h-full w-full object-cover opacity-40 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-50"
+          />
+        )}
+        <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
-      <div className="relative flex min-w-0 flex-col justify-end px-7 pb-6 pt-16 text-white max-md:min-h-[280px] max-md:px-5 max-md:pb-5">
+      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none">
+        <span
+          aria-hidden
+          className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 max-md:bottom-3 max-md:right-3 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
+        >
+          <RiArrowRightLine size={18} />
+        </span>
+      </Link>
+      <span
+        id="featured-chip"
+        className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1 rounded-control border border-black/15 bg-amber-400 px-2 py-0.5 text-[13px] font-semibold text-neutral-900 md:right-4 md:top-4"
+      >
+        <RiStarFill aria-hidden size={14} className="shrink-0" />
+        featured group
+      </span>
+      <div className="pointer-events-none relative flex min-w-0 flex-col justify-end px-7 pb-6 pt-16 text-white max-md:min-h-[280px] max-md:px-5 max-md:pb-5">
         {live > 0 && (
           <LiveBadge className="absolute left-5 top-5">
             <span id="featured-group-live">{live} live now</span>
@@ -275,7 +299,9 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           className="mb-3.5 h-24 w-24 rounded-avatar border-[3px] border-black/40 text-3xl max-md:h-20 max-md:w-20"
         />
         <h2 id="featured-group-title" className="flex min-w-0 items-baseline gap-2 text-[32px] font-bold leading-tight max-md:text-[26px]">
-          <span className="truncate">{words.title}</span>
+          <span className="truncate underline decoration-transparent decoration-2 underline-offset-4 transition-[text-decoration-color] duration-150 group-has-[>a:hover]/featured:decoration-current group-has-[>a:focus-visible]/featured:decoration-current">
+            {words.title}
+          </span>
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
         {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
@@ -287,19 +313,23 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
             {group.channels.length} {group.channels.length === 1 ? 'channel' : 'channels'}
           </span>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {!group.mine && (
-            <Button id="featured-join" variant="primary" disabled={busy} aria-busy={busy} className="h-10 px-6 py-0" onClick={() => void join()}>
+        {!group.mine && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              id="featured-join"
+              variant="primary"
+              disabled={busy}
+              aria-busy={busy}
+              className="pointer-events-auto relative z-10 h-10 px-6 py-0"
+              onClick={() => void join()}
+            >
               join
             </Button>
-          )}
-          <Link id="featured-open" to={`/groups/${group.name}`} className={buttonClassName(group.mine ? 'primary' : 'secondary', 'h-10 px-5 py-0')}>
-            open
-          </Link>
-        </div>
+          </div>
+        )}
       </div>
       {(shown.length > 0 || channels.length > 0) && (
-        <div className="relative grid grid-cols-2 content-center gap-2 p-4 max-md:hidden">
+        <div className="pointer-events-none relative grid grid-cols-2 content-center gap-2 p-4 pt-12 max-md:hidden">
           {shown.map((stream) => (
             <Link
               key={stream.name}
@@ -307,7 +337,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
               to={watchPath(stream.name)}
               state={{ live: true }}
               aria-label={`watch ${stream.name}`}
-              className="relative aspect-video overflow-hidden rounded-card border border-transparent bg-black outline-none transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue"
+              className="pointer-events-auto relative z-10 aspect-video overflow-hidden rounded-card border border-transparent bg-black outline-none transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue"
             >
               <StreamPicture stream={stream} playing={false} />
               <span className={cn(PILL, 'absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] px-1.5 text-xs')}>
