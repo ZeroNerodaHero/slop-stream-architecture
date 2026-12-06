@@ -3,7 +3,22 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { byViewers, featuredGroup, freshCount, HOME_WALL, justStarted, liveInGroups, liveOf, mosaic, oddLast, sortGroups, tileSize, uptime, wall, wallSize } from '../src/app/home/arrange.ts';
+import {
+  byViewers,
+  featuredGroup,
+  freshCount,
+  HOME_WALL,
+  justStarted,
+  liveInGroups,
+  liveOf,
+  mosaic,
+  oddLast,
+  sortGroups,
+  tileSize,
+  uptime,
+  wall,
+  wallSize
+} from '../src/app/home/arrange.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
@@ -44,7 +59,10 @@ test('home is a live wall: the most watched leads, capped near one screen', () =
       ['f', 'medium']
     ]
   );
-  assert.deepEqual(wall([], () => 0), []);
+  assert.deepEqual(
+    wall([], () => 0),
+    []
+  );
 });
 
 const SPAN: Record<string, [number, number]> = { solo: [12, 7], lead: [7, 6], tall: [5, 6], large: [5, 3], stack: [5, 2], wide: [6, 3], medium: [4, 3] };
@@ -213,7 +231,10 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /id="featured-chip"[^>]*bg-amber-400[^>]*text-neutral-900/);
   assert.match(banner, /<RiStarFill aria-hidden size=\{14\}/);
   assert.match(banner, /featured group/);
-  assert.match(banner, /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none">/);
+  assert.match(
+    banner,
+    /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none">/
+  );
   assert.match(banner, /<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/Link>/);
   assert.doesNotMatch(banner, />\s*open\s*</);
   assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
