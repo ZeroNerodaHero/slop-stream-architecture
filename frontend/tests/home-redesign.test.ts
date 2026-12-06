@@ -249,9 +249,9 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /featured group/);
   assert.match(
     banner,
-    /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none">/
+    /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none" \/>/
   );
-  assert.match(banner, /<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/Link>/);
+  assert.match(banner, /<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*\{!group\.mine && \(\s*<Button\s+id="featured-join"/);
   assert.doesNotMatch(banner, />\s*open\s*</);
   assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
   assert.match(banner, /bg-clip-padding/);
@@ -259,10 +259,25 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /has-\[>a:focus-visible\]:outline has-/);
   assert.doesNotMatch(banner, /className=\{cn\('[^']*has-\[>a:focus-visible\]:outline /);
   assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
-  assert.match(banner, /\{!group\.mine && \(\s*<div className="mt-4 flex flex-wrap gap-2">\s*<Button\s+id="featured-join"/);
-  assert.match(banner, /className="pointer-events-auto relative z-10 h-10/);
+  assert.match(banner, /<div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 h-9 px-5 py-0"/);
   assert.match(banner, /className="pointer-events-auto relative z-10 aspect-video/);
   assert.doesNotMatch(banner, /title=|shadow|ring-/);
+});
+
+test('featured banner: channel chips sit in the pill row, the right column is only for live streams', () => {
+  const banner = block(explore, 'function FeaturedGroup(', '\n}\n');
+  assert.match(explore, /const FEATURED_CHANNELS = 3;/);
+  assert.match(explore, /const FEATURED_CHANNELS_PHONE = 2;/);
+  assert.doesNotMatch(banner, /channels' : 'channel'|'channel' : 'channels'|aspect-video flex-col/);
+  assert.match(banner, /<span id="featured-channels" className="contents">/);
+  assert.match(banner, /!group\.mine && 'max-md:pr-\[84px\]', shown\.length === 0 && 'md:pr-36'/);
+  assert.match(banner, /<span className="max-w-\[160px\] truncate">\{channel\.name\}<\/span>/);
+  assert.match(banner, /\+\{more\} more<\/span>/);
+  assert.match(banner, /\+\{morePhone\}<\/span>/);
+  assert.match(banner, /i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden'/);
+  assert.match(banner, /\{shown\.length > 0 && \(\s*<div className="pointer-events-none relative grid grid-cols-2/);
+  assert.match(banner, /\$\{shown\.length > 0 \? 'md:grid-cols-\[minmax\(0,1fr\)_minmax\(0,520px\)\]' : ''\}/);
 });
 
 test('the redesign keeps the repo rules', () => {
