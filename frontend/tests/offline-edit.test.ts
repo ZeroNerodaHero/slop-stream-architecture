@@ -68,7 +68,7 @@ test('the popover stacks through the window stack with a 1px border and no shado
   assert.ok(STACK_IDS.includes('offline-edit'));
   assert.match(edit, /useStackedWindow\(panel, 'offline-edit', open\)/);
   assert.match(edit, /w-80 .*rounded-panel border border-primaryStroke bg-backgroundSecondary/);
-  assert.doesNotMatch(edit, /\bz-\[|\bz-\d|zIndex|shadow|\bring-|title=|<select|\/\/ |\/\*(?!\")/);
+  assert.doesNotMatch(edit, /\bz-\[|\bz-\d|zIndex|shadow|\bring-|title=|<select|\/\/ |\/\*(?!")/);
   assert.match(edit, /placeholder="note"/);
   assert.match(edit, /aria-live="polite"/);
   assert.match(edit, /motion-reduce:transition-none/);
