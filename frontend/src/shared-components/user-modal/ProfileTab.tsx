@@ -52,7 +52,6 @@ import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { PicturePick } from '@/shared-components/PicturePick';
 import { INPUT } from '@/shared-components/input';
-import { WELCOME_TIP, WelcomeEditor } from '@/shared-components/WelcomeEditor';
 import { Block, OptionCard, PasswordInput, SavedNote, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -459,10 +458,6 @@ export function ProfileTab() {
         </div>
         <Status id="profile-offline-status" text={offlineStatus || (canEdit ? '' : whyNot)} quiet />
         <Status id="profile-offline-note-status" text={offlineNoteStatus} quiet />
-      </Block>
-
-      <Block id="profile-welcome-block" title="welcome message" tip={WELCOME_TIP}>
-        <WelcomeEditor id="profile-welcome" />
       </Block>
     </div>
   );
