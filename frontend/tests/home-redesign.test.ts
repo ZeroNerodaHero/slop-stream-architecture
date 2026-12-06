@@ -143,7 +143,7 @@ test('mosaic tiles follow viewer rank and the bar is each share of all viewers',
   assert.equal(tileSize(1, 1), 'solo');
   assert.equal(tileSize(2, 2), 'tall');
   const tile = block(home, 'function MosaicTile(', '\n}\n');
-  assert.match(tile, /id=\{`rank-\$\{stream\.name\}`\}/);
+  assert.doesNotMatch(tile, /rank-|data-rank|\{rank\}/);
   assert.match(tile, /id=\{`share-\$\{stream\.name\}`\}[\s\S]*bg-increase[\s\S]*width: `\$\{\(share \* 100\)\.toFixed\(1\)\}%`/);
   assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="tile-" compact \/>/);
 });
