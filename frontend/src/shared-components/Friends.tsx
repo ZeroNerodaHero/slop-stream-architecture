@@ -148,15 +148,15 @@ interface RailFaceProps {
   presence: Presence;
   unread?: number;
   unreadId?: string;
+  quiet?: boolean;
 }
 
-export function RailFace({ name, avatar, presence, unread = 0, unreadId }: RailFaceProps) {
+export function RailFace({ name, avatar, presence, unread = 0, unreadId, quiet = false }: RailFaceProps) {
+  const square = <PresenceSquare status={presence} className="border-background" />;
   return (
     <span className="relative block shrink-0">
       <Face name={name} version={avatar} className={RAIL_FACE} />
-      <Tooltip content={PRESENCE_WORD[presence]}>
-        <PresenceSquare status={presence} className="border-background" />
-      </Tooltip>
+      {quiet ? square : <Tooltip content={PRESENCE_WORD[presence]}>{square}</Tooltip>}
       <UnreadBadge count={unread} id={unreadId} />
     </span>
   );
