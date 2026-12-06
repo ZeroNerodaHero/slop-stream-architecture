@@ -183,8 +183,11 @@ checked as above. `moderate::is_animated` sniffs the bytes:
   spec says.
 
 Model thumbnails (`api models`) that are animated have their frames sampled and checked the same
-way, while `MODERATION_ENABLED` is set in the CLI's shell. Avatars, offline pictures, thumbnails
-and group pictures still go up as a JPEG cut on the page, so they are stills.
+way, while `MODERATION_ENABLED` is set in the CLI's shell. Offline pictures and thumbnails still
+go up as a JPEG cut on the page, so they are stills. An animated avatar, group icon or group
+banner skips the crop dialog on the page and goes up as picked; the api cuts it instead (centre
+square 96 px for an avatar, centre square 256 px for an icon, centre 4:1 shrunk to fit 1280x320
+for a banner) and keeps every frame. A still still goes through the crop dialog as a JPEG.
 
 **Stored as webp.** Every new picture is kept as a webp (`pictures::to_webp`, encoded with
 libwebp through `libwebp-sys`, built into the api binary, so the image needs no new package).
@@ -203,7 +206,12 @@ their mime on their row, so old rows keep their old key and type. Nothing old is
 
 Limits: a chat picture is still 256 KB for a still; an animated one may be up to 4 MB as sent and
 1 MB once it is a webp (`animation too big. 1 mb at most once it is a webp`). Assets and about
-images stay 2 MB, before and after. Emotes stay 512 KB.
+images stay 2 MB, before and after. Emotes stay 512 KB. An animated avatar, group icon or banner
+may be up to 4 MB as sent (`pictures::MAX_ANIMATED_SOURCE_BYTES`, also the body limit of those
+routes) and, once a webp, 512 KB (avatar), 1 MB (icon) or 2 MB (banner); a still JPEG keeps its
+old 256 KB / 256 KB / 1 MB cap. Decoding stops past 4096 px a side, 1000 frames or 150 M pixels
+summed over the frames. An animated banner has no cut sizes: every `?w=` / `?sq=` asks get the
+animation itself.
 
 **The `moderated` flag.** `chat_images.moderated` is set to true when the check ran on the upload.
 Rows made before this migration, or while moderation was off, stay false. While moderation is
@@ -346,8 +354,9 @@ until a site admin lifts it (`DELETE /api/groups/:group/adult/lock`). To clear t
   for the uploader, and have Billy file the NCMEC report.
 - **A `Report image` button** on pictures, feeding the same admin queue.
 - **Stream chat videos:** frames are sampled now, so `STREAM_CHAT_VIDEO` could be turned on.
-- **Animated emotes, avatars and group pictures on the page:** the api takes them, but the crop
-  dialog draws a still, so the page only sends animations for chat pictures and scene assets.
+- **Animated emotes on the page:** the api takes them, but the emote picker accepts no GIF and
+  its crop dialog draws a still.
+- **Animated offline pictures and thumbnails:** still cut to a JPEG on the page.
 - **Blur polish:** a per-viewer "always show" setting, and blur in the pins list's full view.
 
 ## Pending Mod Guard sign-off

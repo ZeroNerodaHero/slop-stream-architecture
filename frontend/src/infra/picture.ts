@@ -15,6 +15,7 @@ export interface PictureSpec {
   type?: 'image/png';
   max: number;
   stored?: { width: number; height: number; type: string };
+  animates?: true;
 }
 
 export const EMOTE_PICTURE: PictureSpec = {
@@ -32,7 +33,8 @@ export const GROUP_ICON: PictureSpec = {
   where: 'on the group, its card, and the list on home',
   size: { width: 256, height: 256 },
   qualities: [0.85],
-  max: 256 * 1024
+  max: 256 * 1024,
+  animates: true
 };
 
 export const GROUP_BANNER: PictureSpec = {
@@ -40,7 +42,8 @@ export const GROUP_BANNER: PictureSpec = {
   where: 'across the top of the group',
   size: { width: 2560, height: 640 },
   qualities: [0.8, 0.7, 0.6],
-  max: 1024 * 1024
+  max: 1024 * 1024,
+  animates: true
 };
 
 export const AVATAR_PICTURE: PictureSpec = {
@@ -49,7 +52,8 @@ export const AVATAR_PICTURE: PictureSpec = {
   size: { width: 256, height: 256 },
   qualities: [0.85],
   max: 256 * 1024,
-  stored: { width: 96, height: 96, type: 'image/webp' }
+  stored: { width: 96, height: 96, type: 'image/webp' },
+  animates: true
 };
 
 export const THUMB_PICTURE: PictureSpec = {

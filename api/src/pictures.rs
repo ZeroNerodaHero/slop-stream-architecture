@@ -29,6 +29,9 @@ pub(crate) const NOT_A_PICTURE: &str = "not a png, jpeg, gif or webp";
 pub(crate) const TOO_MANY_FRAMES: &str = "that animation is too long or too big";
 pub(crate) const UNREADABLE: &str = "could not read every frame of that picture";
 pub(crate) const NOT_ENCODED: &str = "could not make that picture a webp";
+pub(crate) const MAX_ANIMATED_SOURCE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const ANIMATION_TOO_BIG: &str = "that animation is too big. 4 mb at most";
+pub(crate) const ANIMATION_STORED_TOO_BIG: &str = "that animation is too big once stored. try fewer frames or a smaller one";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -69,6 +72,16 @@ pub(crate) enum Fit {
     Keep,
     Within(u32, u32),
     Square(u32),
+    Cover(u32, u32),
+}
+
+fn cover_rect(w: u32, h: u32, aw: u32, ah: u32) -> (u32, u32, u32, u32) {
+    let (cw, ch) = if u64::from(w) * u64::from(ah) > u64::from(h) * u64::from(aw) {
+        (((u64::from(h) * u64::from(aw)) / u64::from(ah)).max(1) as u32, h)
+    } else {
+        (w, ((u64::from(w) * u64::from(ah)) / u64::from(aw)).max(1) as u32)
+    };
+    ((w - cw) / 2, (h - ch) / 2, cw, ch)
 }
 
 impl Fit {
@@ -80,11 +93,15 @@ impl Fit {
                 (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1))
             }
             Fit::Square(side) => (side, side),
+            Fit::Cover(aw, ah) => {
+                let (_, _, cw, ch) = cover_rect(w, h, aw, ah);
+                Fit::Within(aw, ah).size(cw, ch)
+            }
         }
     }
 
     fn keeps(self, w: u32, h: u32) -> bool {
-        self.size(w, h) == (w, h) && !matches!(self, Fit::Square(_))
+        self.size(w, h) == (w, h) && !matches!(self, Fit::Square(_) | Fit::Cover(..))
     }
 
     fn apply(self, img: &DynamicImage, filter: FilterType) -> DynamicImage {
@@ -93,6 +110,11 @@ impl Fit {
             Fit::Square(side) => {
                 let s = w.min(h);
                 img.crop_imm((w - s) / 2, (h - s) / 2, s, s).resize_exact(side, side, filter)
+            }
+            Fit::Cover(aw, ah) => {
+                let (x, y, cw, ch) = cover_rect(w, h, aw, ah);
+                let (tw, th) = self.size(w, h);
+                img.crop_imm(x, y, cw, ch).resize_exact(tw, th, filter)
             }
             _ => {
                 let (tw, th) = self.size(w, h);
@@ -110,6 +132,22 @@ impl Fit {
 pub(crate) struct Stored {
     pub(crate) bytes: Vec<u8>,
     pub(crate) animated: bool,
+}
+
+pub(crate) async fn store_animation(body: axum::body::Bytes, fit: Fit, max_stored: usize) -> Result<Vec<u8>, crate::ApiError> {
+    use axum::http::StatusCode;
+    if body.len() > MAX_ANIMATED_SOURCE_BYTES {
+        return Err(crate::ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, ANIMATION_TOO_BIG));
+    }
+    let stored = match tokio::task::spawn_blocking(move || to_webp(&body, fit)).await {
+        Ok(Ok(stored)) => stored.bytes,
+        Ok(Err(why)) => return Err(crate::ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(_) => return Err(crate::ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+    };
+    if stored.len() > max_stored {
+        return Err(crate::ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, ANIMATION_STORED_TOO_BIG));
+    }
+    Ok(stored)
 }
 
 pub(crate) fn to_webp(bytes: &[u8], fit: Fit) -> Result<Stored, &'static str> {
@@ -393,6 +431,24 @@ pub(crate) mod tests {
         assert_eq!(frames_in_webp(&stored.bytes), vec![70; 5]);
         let back = WebPDecoder::new(Cursor::new(&stored.bytes)).unwrap().into_frames().count();
         assert_eq!(back, 5);
+    }
+
+    #[test]
+    fn a_cover_crops_to_the_shape_and_never_grows() {
+        let wide = to_webp(&gif(&colours(3), 800, 400), Fit::Cover(1280, 320)).unwrap();
+        assert!(wide.animated);
+        assert_eq!(frames_in_webp(&wide.bytes).len(), 3);
+        assert_eq!({ let i = image::load_from_memory(&wide.bytes).unwrap(); (i.width(), i.height()) }, (800, 200));
+        let tall = to_webp(&gif(&colours(2), 3000, 3000), Fit::Cover(1280, 320)).unwrap();
+        assert_eq!({ let i = image::load_from_memory(&tall.bytes).unwrap(); (i.width(), i.height()) }, (1280, 320));
+    }
+
+    #[tokio::test]
+    async fn a_stored_animation_keeps_to_its_caps() {
+        let small = store_animation(gif(&colours(4), 200, 200).into(), Fit::Square(96), 512 * 1024).await.unwrap();
+        assert_eq!(frames_in_webp(&small).len(), 4);
+        assert_eq!(store_animation(gif(&colours(4), 200, 200).into(), Fit::Square(96), 10).await.unwrap_err().0, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(store_animation(vec![0u8; MAX_ANIMATED_SOURCE_BYTES + 1].into(), Fit::Square(96), usize::MAX).await.unwrap_err().0, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]

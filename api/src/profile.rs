@@ -37,6 +37,7 @@ const MAX_THUMBS: i64 = 6;
 const AVATAR_CACHE: &str = "public, max-age=86400";
 const JPEG_MAGIC: [u8; 3] = [0xFF, 0xD8, 0xFF];
 const AVATAR_SIDE: u32 = 96;
+const MAX_STORED_ANIMATED_AVATAR_BYTES: usize = 512 * 1024;
 const AVATAR_MAX_SOURCE_SIDE: u32 = 8192;
 const NOT_A_JPEG: &str = "not a jpeg";
 const MAX_ASSET_BYTES: usize = 2 * 1024 * 1024;
@@ -290,11 +291,16 @@ async fn put_avatar(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
-    let body = tokio::task::spawn_blocking(move || shrink_avatar(&body))
-        .await
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
-        .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    let body = match body {
+        Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
+        body => {
+            let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
+            tokio::task::spawn_blocking(move || shrink_avatar(&body))
+                .await
+                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
+                .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?
+        }
+    };
     let id = ensure_row(&s.db, &name).await?;
     look(&s, &me, id, &headers, UploadKind::Avatar, pictures::WEBP, Some(&avatar_key(id)), &body).await?;
     if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
@@ -1329,10 +1335,10 @@ async fn watch_nobody() -> Response {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/streamers/{name}/avatar", get(get_avatar).put(put_avatar).delete(delete_avatar))
         .route("/api/streamers/{name}/thumbs", get(list_thumbs).put(put_thumb))
         .route("/api/streamers/{name}/thumbs/{id}", get(get_thumb).delete(delete_thumb))
         .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES))
+        .route("/api/streamers/{name}/avatar", get(get_avatar).put(put_avatar).delete(delete_avatar).layer(DefaultBodyLimit::max(pictures::MAX_ANIMATED_SOURCE_BYTES)))
         .route(
             "/api/streamers/{name}/offline",
             get(get_offline).put(put_offline).delete(delete_offline).layer(DefaultBodyLimit::max(MAX_OFFLINE_BYTES)),
@@ -1375,6 +1381,15 @@ mod tests {
         assert_eq!(offline_key(id), "offline/7f3a1b2c-0000-4000-8000-000000000001.jpg");
         assert_eq!(asset_key(id, 7, "gif"), "assets/7f3a1b2c-0000-4000-8000-000000000001/7.gif");
         assert_eq!(picture_keys(id, &[7, 9], &[(3, "image/png".into()), (4, "image/svg+xml".into())]).len(), 5);
+    }
+
+    #[tokio::test]
+    async fn an_animated_avatar_stays_animated_as_a_small_square() {
+        let gif = pictures::tests::gif(&[[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 9, 9]], 400, 300);
+        let stored = pictures::store_animation(Bytes::from(gif), pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await.unwrap();
+        assert_eq!(pictures::tests::frames_in_webp(&stored).len(), 4);
+        assert_eq!({ let i = image::load_from_memory(&stored).unwrap(); (i.width(), i.height()) }, (AVATAR_SIDE, AVATAR_SIDE));
+        assert!(stored.len() <= MAX_STORED_ANIMATED_AVATAR_BYTES);
     }
 
     #[test]
