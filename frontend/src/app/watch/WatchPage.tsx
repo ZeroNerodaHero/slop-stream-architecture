@@ -85,7 +85,7 @@ import { IconButton, PipIcon, SoundControl, revealClassName } from '@/shared-com
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useFitWidth } from '@/shared-components/useFitWidth';
 import { OfflineEdit } from '@/app/watch/OfflineEdit';
-import { canEditOffline } from '@/infra/offline-edit';
+import { canEditOffline, offlinePictureUrl } from '@/infra/offline-edit';
 import { cn } from '@/utils/cn';
 import { streamNumbers } from '@/utils/count';
 import { ago } from '@/utils/since';
@@ -246,7 +246,7 @@ export function WatchPage() {
   useEffect(() => {
     if (name) void loadPeek(name);
   }, [name]);
-  const offlineThumb = offline !== null ? api.offlineUrl(name, offline) : thumbs?.[0] !== undefined ? api.streamThumbUrl(name, thumbs[0]) : null;
+  const offlineThumb = offlinePictureUrl(api, name, offline, thumbs?.[0]);
   const shownThumb = offlineThumb !== brokenThumb ? offlineThumb : null;
   const streamThumb = thumbs?.[0] !== undefined ? api.streamThumbUrl(name, thumbs[0]) : null;
   const backdrop = name ? <BlurredPicture name={name} version={avatar} src={streamThumb} /> : null;
@@ -414,7 +414,7 @@ export function WatchPage() {
                 </span>
               )}
               {playerChip}
-              {canEditOffline(me, name, phase, expecting) && <OfflineEdit name={name} avatar={avatar} offline={offline} note={offlineNote} className={mobile ? strip.overlay : undefined} />}
+              {canEditOffline(me, name, phase, expecting) && <OfflineEdit name={name} avatar={avatar} offline={offline} thumb={thumbs?.[0]} note={offlineNote} className={mobile ? strip.overlay : undefined} />}
               {!mobile && !chatTab && (
                 <div className="absolute bottom-0 right-0 p-3">
                   <ChatOpenButton />

@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { canEditOffline, MAX_OFFLINE_NOTE_CHARS, type OfflineApi, offlineDirty, pictureAfter, saveOfflineScreen } from '../src/infra/offline-edit.ts';
+import {
+  canEditOffline,
+  MAX_OFFLINE_NOTE_CHARS,
+  type OfflineApi,
+  offlineDirty,
+  offlinePictureUrl,
+  pictureAfter,
+  previewPictureUrl,
+  saveOfflineScreen
+} from '../src/infra/offline-edit.ts';
 import { STACK_IDS } from '../src/infra/window-stack.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
@@ -136,4 +145,35 @@ test('a successful save updates the player in place and flashes saved for 2.5s t
   assert.match(edit, /const SAVED_HOLD_MS = 2500;/);
   assert.match(edit, /const SAVED_FADE_MS = 300;/);
   assert.match(edit, /prefers-reduced-motion: reduce/);
+});
+
+const urls = { offlineUrl: (name: string, v: number) => `offline/${name}/${v}`, streamThumbUrl: (name: string, id: number) => `thumb/${name}/${id}` };
+
+test('the offline picture goes custom picture, then last stream thumbnail, then the generated face', () => {
+  assert.equal(offlinePictureUrl(urls, 'billy', 3, 9), 'offline/billy/3');
+  assert.equal(offlinePictureUrl(urls, 'billy', null, 9), 'thumb/billy/9');
+  assert.equal(offlinePictureUrl(urls, 'billy', null, undefined), null);
+  assert.equal(offlinePictureUrl(urls, 'billy', 3, undefined), 'offline/billy/3');
+});
+
+test('the popover preview shows what the player shows, and what it falls back to once a remove is saved', () => {
+  for (const [offline, thumb] of [
+    [3, 9],
+    [null, 9],
+    [null, undefined],
+    [3, undefined]
+  ] as const) {
+    assert.equal(previewPictureUrl(urls, 'billy', offline, thumb, { kind: 'keep' }, null), offlinePictureUrl(urls, 'billy', offline, thumb));
+  }
+  assert.equal(previewPictureUrl(urls, 'billy', 3, 9, { kind: 'remove' }, null), 'thumb/billy/9');
+  assert.equal(previewPictureUrl(urls, 'billy', 3, undefined, { kind: 'remove' }, null), null);
+  assert.equal(previewPictureUrl(urls, 'billy', 3, 9, { kind: 'set', picture: new Blob(['x']) }, 'blob:staged'), 'blob:staged');
+});
+
+test('the player and the popover both take their picture from the one helper', () => {
+  assert.match(watch, /const offlineThumb = offlinePictureUrl\(api, name, offline, thumbs\?\.\[0\]\);/);
+  assert.match(watch, /<OfflineEdit name=\{name\} avatar=\{avatar\} offline=\{offline\} thumb=\{thumbs\?\.\[0\]\}/);
+  assert.match(edit, /const previewUrl = previewPictureUrl\(api, name, offline, thumb, change, preview\);/);
+  assert.doesNotMatch(edit, /api\.offlineUrl|api\.streamThumbUrl/);
+  assert.match(edit, /<BlurredPicture name=\{name\} version=\{avatar\} strong \/>/);
 });

@@ -6,7 +6,7 @@ import { api, messageOf } from '@/infra/api';
 import { chars } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { offlineAtom, offlineNoteAtom } from '@/infra/atoms/watch-atoms';
-import { MAX_OFFLINE_NOTE_CHARS, offlineDirty, type PictureChange, pictureAfter, saveOfflineScreen } from '@/infra/offline-edit';
+import { MAX_OFFLINE_NOTE_CHARS, offlineDirty, type PictureChange, pictureAfter, previewPictureUrl, saveOfflineScreen } from '@/infra/offline-edit';
 import { OFFLINE_PICTURE } from '@/infra/picture';
 import { store } from '@/infra/store';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
@@ -28,12 +28,14 @@ export function OfflineEdit({
   name,
   avatar,
   offline,
+  thumb,
   note,
   className
 }: {
   name: string;
   avatar: number | null;
   offline: number | null;
+  thumb: number | undefined;
   note: string;
   className?: string;
 }) {
@@ -44,6 +46,7 @@ export function OfflineEdit({
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Saved>('hidden');
   const [preview, setPreview] = useState<string | null>(null);
+  const [broken, setBroken] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const file = useRef<HTMLInputElement | null>(null);
@@ -53,7 +56,8 @@ export function OfflineEdit({
   useStackedWindow(panel, 'offline-edit', open);
 
   const before = { offline, note };
-  const shownPicture = change.kind === 'set' ? preview : change.kind === 'keep' && offline !== null ? api.offlineUrl(name, offline) : null;
+  const previewUrl = previewPictureUrl(api, name, offline, thumb, change, preview);
+  const shownPicture = previewUrl !== broken ? previewUrl : null;
   const hasPicture = pictureAfter(before, change);
   const left = MAX_OFFLINE_NOTE_CHARS - chars(draft.trim());
   const dirty = offlineDirty(before, change, draft);
@@ -208,7 +212,7 @@ export function OfflineEdit({
               <h3 className={SECTION_TITLE}>thumbnail</h3>
               <div id="offline-edit-preview" className="relative aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
                 {shownPicture ? (
-                  <img src={shownPicture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />
+                  <img src={shownPicture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" onError={() => setBroken(shownPicture)} />
                 ) : (
                   <BlurredPicture name={name} version={avatar} strong />
                 )}
