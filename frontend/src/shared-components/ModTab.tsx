@@ -371,7 +371,7 @@ function WelcomeSection() {
   }, []);
 
   return (
-    <Card id="mod-welcome" title="welcome message" tip={WELCOME_TIP}>
+    <Card id="mod-welcome-card" title="welcome message" tip={WELCOME_TIP}>
       <div className="min-w-0">
         <WelcomeEditor id="mod-welcome" previewClassName={INSET} />
       </div>
