@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { SECTION_DOT, SECTION_TITLE } from '../src/shared-components/section.ts';
+import { SECTION_TITLE } from '../src/shared-components/section.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
@@ -59,8 +59,6 @@ test('home and the section header share one section title module', () => {
   assert.doesNotMatch(home, /const (SECTION_TITLE|LIVE_LINE|OFFLINE_LINE|SECTION_COUNT) =/);
   assert.match(home, /from '@\/shared-components\/section'/);
   assert.match(frame, /from '@\/shared-components\/section'/);
-  assert.equal(SECTION_DOT.live, 'bg-increase');
-  assert.equal(SECTION_DOT.offline, 'bg-textTertiary');
   assert.match(SECTION_TITLE, /border-b-4/);
   assert.match(SECTION_TITLE, /bubble:rounded-control/);
 });
@@ -75,7 +73,7 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   const variant = block(frame, '  if (section) {', '\n  }\n');
   assert.doesNotMatch(variant, /HomeLink|BUBBLE_HEADER|border-b |border-l-4|text-\[1\.75rem\]|shadow|ring-|z-\[/);
   assert.match(variant, /sticky top-\[var\(--banner-h,0px\)\] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3/);
-  assert.match(variant, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} \/>/);
+  assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>/);
   assert.match(variant, /<div className="ml-auto flex shrink-0 items-center gap-2">\s*\{aside\}\s*<TopActions \/>/);
   const crumb = block(frame, 'function SectionCrumb(', '\n}\n');
   assert.match(crumb, /<nav aria-label="breadcrumb" className=\{cn\(CRUMB, className\)\}>/);
@@ -85,7 +83,7 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(crumb, /<h1 id=\{titleId\} aria-current="page" className="[^"]*text-xl font-semibold leading-tight"/);
   assert.match(crumb, /<span className="max-md:hidden">home<\/span>/);
   assert.match(crumb, /<span aria-hidden className=\{CRUMB_DIVIDER\} \/>\s*<h1 id=\{titleId\} aria-current="page"/);
-  assert.match(crumb, /SECTION_DOT\[section\]/);
+  assert.doesNotMatch(crumb, /SECTION_DOT|rounded-control', |gap-2/);
   assert.doesNotMatch(crumb, /shadow|ring-|title=|SECTION_TITLE|SECTION_LINE|font-normal text-textTertiary">\s*\//);
   const crumbCss = block(frame, 'const CRUMB =', 'function SectionCrumb(');
   assert.match(crumbCss, /h-\[37px\][^']*rounded-control border border-primaryStroke[^']*bubble:border-transparent bubble:bg-backgroundTertiary/);
@@ -95,8 +93,8 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.doesNotMatch(crumbCss, /shadow|ring-|cursor-pointer|scale-(?!\[0\.97\]|100)/);
   const mobile = block(frame, '  if (mobile) {', '\n  if (person) {');
   assert.match(mobile, /\{title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink \/>\}/);
-  assert.match(mobile, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
+  assert.match(mobile, /<SectionCrumb titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
   assert.match(mobile, /home=\{homeByGoLive && !section\}/);
   assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
-  assert.match(variant, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<div className="ml-auto/);
+  assert.match(variant, /<SectionCrumb titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<div className="ml-auto/);
 });

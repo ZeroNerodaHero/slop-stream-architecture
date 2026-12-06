@@ -5,5 +5,3 @@ export const OFFLINE_LINE = 'border-textTertiary bubble:before:bg-textTertiary';
 export const SECTION_COUNT = 'text-textSecondary';
 
 export type Section = 'live' | 'offline';
-
-export const SECTION_DOT: Record<Section, string> = { live: 'bg-increase', offline: 'bg-textTertiary' };
