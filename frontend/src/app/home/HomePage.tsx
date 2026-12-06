@@ -505,9 +505,9 @@ function MosaicTile({
           )
         ) : (
           <span className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center gap-2 text-white">
-            <Face stream={stream} className="h-7 w-7 border-white/20 text-xs" />
+            <Face stream={stream} className={cn('h-7 w-7 border-white/20 text-xs', wall && 'max-md:hidden')} />
             <span className="min-w-0 flex-1">
-              <span className={cn('block font-semibold leading-tight', wall ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate')}>{stream.name}</span>
+              <span className={cn('block font-semibold leading-tight', wall ? 'line-clamp-2 [overflow-wrap:anywhere] max-md:text-sm' : 'truncate')}>{stream.name}</span>
               {stream.bio && <span className={cn('block truncate text-xs text-white/75', size === 'small' ? 'hidden' : 'max-md:hidden')}>{stream.bio}</span>}
             </span>
           </span>
