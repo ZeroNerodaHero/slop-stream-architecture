@@ -93,14 +93,14 @@ function CardViewers({ name, idPrefix }: { name: string; idPrefix: string }) {
   );
 }
 
-export function ViewersPill({ name, id, short = false, className }: { name: string; id: string; short?: boolean; className?: string }) {
+export function ViewersPill({ name, id, short = false, className }: { name: string; id: string; short?: boolean | 'phone'; className?: string }) {
   const count = useAtomValue(viewersOfAtom(name));
   if (count === null) return null;
   return (
     <span id={id} data-viewers={count} className={cn(PILL, 'tabular-nums', className)}>
       <RiEyeLine aria-hidden size={14} className="shrink-0" />
       {compactCount(count)}
-      {short ? <span className="sr-only"> watching</span> : ' watching'}
+      {short === true ? <span className="sr-only"> watching</span> : short === 'phone' ? <span className="max-md:sr-only"> watching</span> : ' watching'}
     </span>
   );
 }
@@ -308,7 +308,7 @@ export function HeroCaption({ stream, idPrefix, follow = false, compact = false 
       <Face stream={stream} className="h-14 w-14 border-white/20 text-2xl max-md:h-11 max-md:w-11 max-md:text-xl" />
       <div className={cn('min-w-0 flex-1', !compact && 'max-md:basis-full')}>
         <h3 className="flex min-w-0 items-center text-3xl font-bold leading-tight tracking-tight max-md:text-2xl">
-          <span className="truncate">{stream.name}</span>
+          <span className={compact ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'}>{stream.name}</span>
           <Marks stream={stream} />
         </h3>
         {stream.bio && (
@@ -331,22 +331,6 @@ export function HeroCaption({ stream, idPrefix, follow = false, compact = false 
         </Link>
       </div>
     </div>
-  );
-}
-
-export function Hero({ stream }: { stream: LiveStream }) {
-  return (
-    <article id="hero" data-featured={stream.name} className={cn(CARD_LINK, 'relative aspect-[2/1] bg-black max-md:aspect-square')}>
-      <Link to={watchPath(stream.name)} state={{ live: true }} aria-label={`watch ${stream.name}`} className="absolute inset-0 block outline-none">
-        <span className="absolute inset-0 transition-transform duration-300 ease-out group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100">
-          <StreamPicture stream={stream} eager playing />
-        </span>
-        <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-black/45 via-transparent to-transparent" />
-      </Link>
-      <LiveBadge className="absolute left-4 top-4" />
-      <ViewersPill name={stream.name} id={`viewers-${stream.name}`} className="pointer-events-none absolute right-4 top-4 z-10" />
-      <HeroCaption stream={stream} idPrefix="hero-" follow />
-    </article>
   );
 }
 

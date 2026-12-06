@@ -1,4 +1,4 @@
-export const UP_NEXT = 4;
+export const HOME_WALL = 6;
 export const JUST_STARTED = 8;
 export const FRESH_MINUTES = 15;
 
@@ -12,11 +12,7 @@ export function byViewers<T extends Named>(list: readonly T[], viewersOf: Viewer
     .map(({ item }) => item);
 }
 
-export function splitHero<T>(ranked: readonly T[], upNext = UP_NEXT): { hero: T | null; next: T[]; rest: T[] } {
-  return { hero: ranked[0] ?? null, next: ranked.slice(1, 1 + upNext), rest: ranked.slice(1 + upNext) };
-}
-
-export type TileSize = 'solo' | 'lead' | 'tall' | 'large' | 'medium' | 'small';
+export type TileSize = 'solo' | 'lead' | 'tall' | 'large' | 'stack' | 'wide' | 'medium' | 'small';
 
 export function tileSize(rank: number, total: number): TileSize {
   if (rank === 1) return total === 1 ? 'solo' : 'lead';
@@ -40,6 +36,23 @@ export function mosaic<T extends Named>(list: readonly T[], viewersOf: Viewers):
     const viewers = viewersOf(stream.name) ?? 0;
     return { stream, rank: at + 1, viewers, share: total > 0 ? viewers / total : 0, size: tileSize(at + 1, ranked.length) };
   });
+}
+
+export function wallSize(rank: number, total: number): TileSize {
+  if (rank === 1) return total === 1 ? 'solo' : 'lead';
+  if (total === 2) return 'tall';
+  if (total === 4) return 'stack';
+  if (rank <= 3) return 'large';
+  return total === 5 ? 'wide' : 'medium';
+}
+
+export function wall<T extends Named>(list: readonly T[], viewersOf: Viewers, cap = HOME_WALL): Tile<T>[] {
+  const tiles = mosaic(list, viewersOf).slice(0, cap);
+  return tiles.map((tile) => ({ ...tile, size: wallSize(tile.rank, tiles.length) }));
+}
+
+export function oddLast(rank: number, total: number): boolean {
+  return total > 1 && rank === total && (total - 1) % 2 === 1;
 }
 
 function startedAt(stream: { since: string | null }): number {
