@@ -217,7 +217,7 @@ export function OfflineEdit({
                   <BlurredPicture name={name} version={avatar} strong />
                 )}
               </div>
-              <div className="flex gap-1.5">
+              <div className="flex justify-between gap-1.5">
                 <Button id="offline-edit-upload" size="sm" disabled={busy} onClick={() => file.current?.click()}>
                   upload
                 </Button>

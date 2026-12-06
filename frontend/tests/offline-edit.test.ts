@@ -177,3 +177,7 @@ test('the player and the popover both take their picture from the one helper', (
   assert.doesNotMatch(edit, /api\.offlineUrl|api\.streamThumbUrl/);
   assert.match(edit, /<BlurredPicture name=\{name\} version=\{avatar\} strong \/>/);
 });
+
+test('upload sits on the left edge of the preview and remove on the right', () => {
+  assert.match(edit, /<div className="flex justify-between gap-1\.5">\s*<Button id="offline-edit-upload"/);
+});
