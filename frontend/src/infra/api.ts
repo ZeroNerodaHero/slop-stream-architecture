@@ -827,6 +827,8 @@ export const api = {
   unbanGuestFromChat: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/bans/guest/${encodeURIComponent(guest)}`),
   timeoutInChat: (name: string, who: string, seconds: number, guest?: string, reason = '') =>
     request<null>('POST', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds, reason, ...(guest ? { guest } : {}) }),
+  adjustChatTimeout: (name: string, who: string, seconds: number, guest?: string) =>
+    request<{ left: number | null }>('PATCH', `/api/streams/${encodeURIComponent(name)}/timeouts`, { name: who, seconds, ...(guest ? { guest } : {}) }),
   liftChatTimeout: (name: string, who: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/${encodeURIComponent(who)}`),
   liftGuestChatTimeout: (name: string, guest: string) => request<null>('DELETE', `/api/streams/${encodeURIComponent(name)}/timeouts/guest/${encodeURIComponent(guest)}`),
   chatMode: (name: string) => request<{ mode: ChatMode }>('GET', `/api/streams/${encodeURIComponent(name)}/chat-mode`),
