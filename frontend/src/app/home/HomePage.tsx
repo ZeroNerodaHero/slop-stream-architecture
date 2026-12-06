@@ -431,7 +431,7 @@ function MosaicTile({
   const lead = size === 'lead' || size === 'solo';
   const hovered = useHovered(stream.name);
   return (
-    <li className={cn(wall ? WALL[size] : TILE[size], wall && oddLast(rank, total) && ODD_LAST, 'relative min-w-0')} data-rank={rank} data-size={size}>
+    <li className={cn(wall ? WALL[size] : TILE[size], wall && oddLast(rank, total) && ODD_LAST, 'relative min-w-0')} data-size={size}>
       <article
         id={`tile-${stream.name}`}
         data-featured={lead ? stream.name : undefined}
@@ -475,27 +475,15 @@ function MosaicTile({
             />
           </>
         ) : (
-          <>
-            <span className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1.5">
-              {lead && <LiveBadge />}
-              <ViewersPill name={stream.name} id={`tile-viewers-${stream.name}`} short className="px-1.5 text-xs" />
-              {stream.since && (
-                <span className={cn(PILL, 'px-1.5 text-xs tabular-nums', !lead && 'max-md:hidden')}>
-                  <Uptime since={stream.since} />
-                </span>
-              )}
-            </span>
-            <span
-              id={`rank-${stream.name}`}
-              aria-hidden
-              className={cn(
-                'pointer-events-none absolute z-10 font-extrabold tabular-nums leading-none text-white/90',
-                lead ? 'right-5 top-3 text-4xl max-md:text-3xl' : 'right-3 top-2 text-xl'
-              )}
-            >
-              {rank}
-            </span>
-          </>
+          <span className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1.5">
+            {lead && <LiveBadge />}
+            <ViewersPill name={stream.name} id={`tile-viewers-${stream.name}`} short className="px-1.5 text-xs" />
+            {stream.since && (
+              <span className={cn(PILL, 'px-1.5 text-xs tabular-nums', !lead && 'max-md:hidden')}>
+                <Uptime since={stream.since} />
+              </span>
+            )}
+          </span>
         )}
         {lead ? (
           wall ? (
