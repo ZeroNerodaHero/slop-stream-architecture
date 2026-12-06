@@ -14,10 +14,11 @@ import { Button } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
-import { INPUT, INPUT_BUTTON } from '@/shared-components/input';
+import { INPUT_BUTTON } from '@/shared-components/input';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
+import { SearchInput } from '@/shared-components/SearchInput';
 import { SECTION_COUNT } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
@@ -110,17 +111,15 @@ export function ExplorePage() {
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
       <div className="mb-8 flex flex-wrap items-center gap-2">
-        <label htmlFor="groups-search" className="sr-only">
-          search groups and people
-        </label>
-        <input
+        <SearchInput
           id="groups-search"
+          label="search groups and people"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="search"
+          onClear={() => setText('')}
           maxLength={100}
           autoComplete="off"
-          className={cn(INPUT, 'min-w-0 flex-1 basis-60')}
+          className="flex-1 basis-60"
         />
         <div role="group" aria-label="sort groups" className="flex shrink-0 gap-1.5 max-md:w-full max-md:overflow-x-auto">
           {GROUP_SORTS.map((option) => (
