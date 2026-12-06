@@ -1,6 +1,6 @@
 import { RiAddLine, RiArrowRightLine, RiHashtag, RiStarFill, RiVolumeUpLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -8,7 +8,7 @@ import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, li
 import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
 import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { joinGroup } from '@/infra/atoms/groups-atoms';
+import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
 import { Button } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -31,7 +31,8 @@ const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
 const LIVE_ROW = '[&>li]:w-[300px] max-md:[&>li]:w-[260px]';
 const SQUARES_GUESS = 6;
 const FEATURED_STREAMS = 3;
-const FEATURED_CHANNELS = 5;
+const FEATURED_CHANNELS = 3;
+const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
@@ -43,13 +44,17 @@ export function ExplorePage() {
   const [text, setText] = useState('');
   const [making, setMaking] = useState(false);
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<GroupSort>('all');
+  const [sort, setSort] = useState<GroupSort>('members');
   const [people, setPeople] = useState<SearchHit[] | null>([]);
+  const joinError = useAtomValue(joinErrorAtom);
+  const setJoinError = useSetAtom(joinErrorAtom);
 
   useEffect(() => {
     enterHome();
     return leaveHome;
   }, []);
+
+  useEffect(() => () => setJoinError(''), [setJoinError]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(text.trim().toLowerCase()), 200);
@@ -110,6 +115,11 @@ export function ExplorePage() {
       <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
+      {joinError && (
+        <p id="groups-join-error" role="alert" className="mb-4 text-sm text-decrease">
+          {joinError}
+        </p>
+      )}
       <div className="mb-8 flex flex-wrap items-center gap-2">
         <SearchInput
           id="groups-search"
@@ -127,7 +137,7 @@ export function ExplorePage() {
               key={option.id}
               id={`groups-sort-${option.id}`}
               aria-pressed={sort === option.id}
-              className={cn(INPUT_BUTTON, 'shrink-0', sort === option.id && 'border-primaryBlue text-primaryBlue')}
+              className={cn(INPUT_BUTTON, 'shrink-0 whitespace-nowrap max-md:flex-auto max-md:px-2 max-md:text-sm', sort === option.id && 'border-primaryBlue text-primaryBlue')}
               onClick={() => setSort(option.id)}
             >
               {option.label}
@@ -196,7 +206,7 @@ export function ExplorePage() {
                 </li>
               )}
               {yours.map((server) => (
-                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} />
+                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} star={!!me} />
               ))}
             </Carousel>
             {yours.length === 0 && <p className="mt-2 text-sm text-textSecondary">{q ? 'nothing in yours matches' : 'you are not in a group yet'}</p>}
@@ -237,6 +247,8 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
   const live = liveCount(group);
   const shown = streams.slice(0, FEATURED_STREAMS);
   const channels = group.channels.slice(0, FEATURED_CHANNELS);
+  const more = group.channels.length - FEATURED_CHANNELS;
+  const morePhone = group.channels.length - FEATURED_CHANNELS_PHONE;
 
   async function join() {
     if (me === null) {
@@ -255,7 +267,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       id="featured-group"
       data-group={group.name}
       aria-labelledby="featured-group-title"
-      className="group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue"
+      className={`group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue ${shown.length > 0 ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]' : ''}`}
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
@@ -271,14 +283,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         )}
         <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
-      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none">
-        <span
-          aria-hidden
-          className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 max-md:bottom-3 max-md:right-3 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
-        >
-          <RiArrowRightLine size={18} />
-        </span>
-      </Link>
+      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none" />
       <span
         id="featured-chip"
         className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1 rounded-control border border-black/15 bg-amber-400 px-2 py-0.5 text-[13px] font-semibold text-neutral-900 md:right-4 md:top-4"
@@ -305,30 +310,45 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
         {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className={cn('mt-3 flex flex-wrap gap-2', !group.mine && 'max-md:pr-[84px]', shown.length === 0 && 'md:pr-36')}>
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
           </span>
-          <span className={cn(PILL, 'tabular-nums')}>
-            {group.channels.length} {group.channels.length === 1 ? 'channel' : 'channels'}
-          </span>
+          {channels.length > 0 && (
+            <span id="featured-channels" className="contents">
+              {channels.map((channel, i) => (
+                <span key={channel.name} className={cn(PILL, i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden')}>
+                  {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
+                  <span className="max-w-[160px] truncate">{channel.name}</span>
+                </span>
+              ))}
+              {more > 0 && <span className={cn(PILL, 'tabular-nums max-md:hidden')}>+{more} more</span>}
+              {morePhone > 0 && <span className={cn(PILL, 'tabular-nums md:hidden')}>+{morePhone}</span>}
+            </span>
+          )}
         </div>
+      </div>
+      <div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">
+        <span
+          aria-hidden
+          className="flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
+        >
+          <RiArrowRightLine size={18} />
+        </span>
         {!group.mine && (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              id="featured-join"
-              variant="primary"
-              disabled={busy}
-              aria-busy={busy}
-              className="pointer-events-auto relative z-10 h-10 px-6 py-0"
-              onClick={() => void join()}
-            >
-              join
-            </Button>
-          </div>
+          <Button
+            id="featured-join"
+            variant="primary"
+            disabled={busy}
+            aria-busy={busy}
+            className="pointer-events-auto relative z-10 h-9 px-5 py-0"
+            onClick={() => void join()}
+          >
+            join
+          </Button>
         )}
       </div>
-      {(shown.length > 0 || channels.length > 0) && (
+      {shown.length > 0 && (
         <div className="pointer-events-none relative grid grid-cols-2 content-center gap-2 p-4 pt-12 max-md:hidden">
           {shown.map((stream) => (
             <Link
@@ -346,19 +366,6 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
               </span>
             </Link>
           ))}
-          {channels.length > 0 && (
-            <div
-              id="featured-channels"
-              className="flex aspect-video flex-col justify-center gap-1 overflow-hidden rounded-card bg-black/55 px-4 py-3 text-sm text-white/90"
-            >
-              {channels.map((channel) => (
-                <span key={channel.name} className="flex min-w-0 items-center gap-1.5">
-                  {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
-                  <span className="truncate">{channel.name}</span>
-                </span>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </article>

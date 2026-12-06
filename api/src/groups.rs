@@ -20,7 +20,8 @@ use crate::{valid_name, ApiError, ApiResult, AppState};
 pub(crate) const BOT_GROUP: &str = "bot";
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
-const GROUPS_PER_MEMBER: i64 = 8;
+const GROUPS_PER_MEMBER: i64 = 100;
+const MEMBERSHIP_LOCK: i32 = 839_202;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
 const TEXT_CHANNELS_PER_SERVER: i64 = 20;
 const VOICE_CHANNELS_PER_SERVER: i64 = 4;
@@ -159,12 +160,80 @@ pub(crate) fn clean_about(raw: &str) -> String {
     clean_text(raw).chars().take(MAX_ABOUT_CHARS).collect()
 }
 
-async fn member_of(db: &PgPool, user: Uuid) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1").bind(user).fetch_one(db).await
+async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))").bind(MEMBERSHIP_LOCK).bind(user).execute(&mut *tx).await?;
+    sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1").bind(user).fetch_one(&mut *tx).await
 }
 
 fn too_many_groups() -> ApiError {
-    ApiError::new(StatusCode::FORBIDDEN, format!("you are in {GROUPS_PER_MEMBER} groups already. leave one first"))
+    ApiError::new(StatusCode::CONFLICT, format!("you can be in up to {GROUPS_PER_MEMBER} groups")).code("group_limit")
+}
+
+pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str) -> Result<bool, ApiError> {
+    let mut tx = db.begin().await?;
+    let held = held_memberships(&mut tx, user).await?;
+    let already: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND group_name = $2)")
+        .bind(user)
+        .bind(group)
+        .fetch_one(&mut *tx)
+        .await?;
+    if already {
+        return Ok(false);
+    }
+    if held >= GROUPS_PER_MEMBER {
+        return Err(too_many_groups());
+    }
+    let done = sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(name)
+        .bind(group)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub(crate) async fn drop_member(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(db).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(group).fetch_one(db).await?;
+    if !exists {
+        return Err(no_such_group());
+    }
+    if !member(db, user, group).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join it first"));
+    }
+    if on {
+        sqlx::query(
+            "INSERT INTO user_group_favorites (user_id, group_name)
+             SELECT user_id, group_name FROM memberships WHERE user_id = $1 AND group_name = $2
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user)
+        .bind(group)
+        .execute(db)
+        .await?;
+    } else {
+        sqlx::query("DELETE FROM user_group_favorites WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(db).await?;
+    }
+    Ok(())
+}
+
+async fn favorite(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
+    let me = me.ok_or_else(not_logged_in)?;
+    let group = group_name(&group)?;
+    set_favorite(&s.db, me.id, &group, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unfavorite(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
+    let me = me.ok_or_else(not_logged_in)?;
+    let group = group_name(&group)?;
+    set_favorite(&s.db, me.id, &group, false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) fn groups_per_owner_from_env() -> i64 {
@@ -208,9 +277,9 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
-type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool);
+type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool);
 
-fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary): GroupRow) -> Value {
+fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite): GroupRow) -> Value {
     json!({
         "name": name,
         "badge": badge,
@@ -224,6 +293,7 @@ fn group_json((name, badge, color, about, made_by, members, mine, public, title,
         "tag": tag,
         "icon": icon,
         "primary": primary,
+        "favorite": favorite,
         "automatic": name == BOT_GROUP,
     })
 }
@@ -234,7 +304,8 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1),
                 g.public, g.title, g.tag, (EXTRACT(EPOCH FROM g.icon_at))::bigint,
-                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1 AND m.is_primary)
+                EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1 AND m.is_primary),
+                EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1)
          FROM groups g
          LEFT JOIN streamers maker ON maker.id = g.created_by_id
          WHERE (g.public AND NOT g.adult_content) OR g.name = $2
@@ -263,32 +334,34 @@ fn default_public() -> bool {
     true
 }
 
-async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGroup>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let maker = me.ok_or_else(not_logged_in)?;
-    let Json(body) = body?;
-    let title = group_name(&body.name)?;
-    let badge = clean_badge(&body.badge)?;
-    let color = clean_color(&body.color)?;
-    let about = clean_about(&body.about);
-    if title == BOT_GROUP {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
-    }
-    if groups_owned(&s.db, maker.id).await? >= s.groups_per_owner {
-        let one = s.groups_per_owner == 1;
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn make_group(
+    db: &PgPool,
+    maker: Uuid,
+    maker_name: &str,
+    title: &str,
+    badge: &str,
+    color: &str,
+    about: &str,
+    public: bool,
+    per_owner: i64,
+) -> Result<(String, i32), ApiError> {
+    let mut tx = db.begin().await?;
+    let held = held_memberships(&mut tx, maker).await?;
+    let owned: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1 AND owner").bind(maker).fetch_one(&mut *tx).await?;
+    if owned >= per_owner {
+        let one = per_owner == 1;
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            format!("you own {}: delete {}, or name another owner and step down first", owned_cap_words(s.groups_per_owner), if one { "it" } else { "one" }),
+            format!("you own {}: delete {}, or name another owner and step down first", owned_cap_words(per_owner), if one { "it" } else { "one" }),
         ));
     }
-    if member_of(&s.db, maker.id).await? >= GROUPS_PER_MEMBER {
+    if held >= GROUPS_PER_MEMBER {
         return Err(too_many_groups());
     }
-    let mut slug = String::new();
-    let mut tag = 0i32;
-    let mut inserted = false;
     for _ in 0..8 {
-        tag = random_tag();
-        slug = tagged(&title, tag);
+        let tag = random_tag();
+        let slug = tagged(title, tag);
         let made: Option<String> = sqlx::query_scalar(
             "WITH g AS (
                 INSERT INTO groups (name, badge, color, about, created_by, created_by_id, public, title, tag)
@@ -307,28 +380,39 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
              SELECT $5, g.name, $6, true FROM g JOIN c ON c.server = g.name RETURNING group_name",
         )
         .bind(&slug)
-        .bind(&badge)
-        .bind(&color)
-        .bind(&about)
-        .bind(&maker.name)
-        .bind(maker.id)
-        .bind(body.public)
-        .bind(&title)
+        .bind(badge)
+        .bind(color)
+        .bind(about)
+        .bind(maker_name)
+        .bind(maker)
+        .bind(public)
+        .bind(title)
         .bind(tag)
         .bind(VOICE_CHANNEL)
         .bind(GENERAL)
-        .fetch_optional(&s.db)
+        .fetch_optional(&mut *tx)
         .await?;
         if made.is_some() {
-            inserted = true;
-            break;
+            tx.commit().await?;
+            return Ok((slug, tag));
         }
     }
-    if !inserted {
+    Err(ApiError::new(StatusCode::CONFLICT, "name taken"))
+}
+
+async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGroup>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let maker = me.ok_or_else(not_logged_in)?;
+    let Json(body) = body?;
+    let title = group_name(&body.name)?;
+    let badge = clean_badge(&body.badge)?;
+    let color = clean_color(&body.color)?;
+    let about = clean_about(&body.about);
+    if title == BOT_GROUP {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
+    let (slug, tag) = make_group(&s.db, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
     log::info!("{}: made the group {slug} ({badge})", maker.name);
-    Ok((StatusCode::CREATED, Json(group_json((slug, badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false)))))
+    Ok((StatusCode::CREATED, Json(group_json((slug, badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false)))))
 }
 
 async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -352,15 +436,9 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
     if crate::group_mod::banned(&s.db, me.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you are banned"));
     }
-    if member_of(&s.db, me.id).await? >= GROUPS_PER_MEMBER {
-        return Err(too_many_groups());
+    if !add_member(&s.db, me.id, &me.name, &group).await? {
+        return Ok(StatusCode::NO_CONTENT);
     }
-    sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-        .bind(&me.name)
-        .bind(&group)
-        .bind(me.id)
-        .execute(&s.db)
-        .await?;
     log::info!("{}: joined {group}", me.name);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
         "SELECT (EXTRACT(EPOCH FROM st.avatar_at))::bigint, (EXTRACT(EPOCH FROM m.joined_at))::bigint
@@ -392,12 +470,7 @@ async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me)
         }
     }
     crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
-    let done = sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2")
-        .bind(me.id)
-        .bind(&group)
-        .execute(&s.db)
-        .await?;
-    if done.rows_affected() > 0 {
+    if drop_member(&s.db, me.id, &group).await? {
         log::info!("{}: left {group}", me.name);
         crate::voice::drop_from_voice(&s, &group, me.id).await;
         let members = member_count(&s.db, &group).await?;
@@ -617,6 +690,10 @@ struct ServerView {
     icon: Option<i64>,
     banner: Option<i64>,
     can_channels: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joined_at: Option<i64>,
+    created_at: i64,
+    favorite: bool,
     live: Vec<String>,
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -661,6 +738,9 @@ struct ExploreRow {
     icon: Option<i64>,
     banner: Option<i64>,
     can_channels: bool,
+    joined_at: Option<i64>,
+    created_at: i64,
+    favorite: bool,
     channel: Option<String>,
     channel_about: Option<String>,
     can_edit: bool,
@@ -687,6 +767,9 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
             icon: row.try_get("icon")?,
             banner: row.try_get("banner")?,
             can_channels: row.try_get("can_channels")?,
+            joined_at: row.try_get("joined_at")?,
+            created_at: row.try_get("created_at")?,
+            favorite: row.try_get("favorite")?,
             channel: row.try_get("channel")?,
             channel_about: row.try_get("channel_about")?,
             can_edit: row.try_get("can_edit")?,
@@ -701,6 +784,11 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
 
 fn live_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
     servers.sort_by(|a, b| a.live.is_empty().cmp(&b.live.is_empty()));
+    servers
+}
+
+fn favorites_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
+    servers.sort_by(|a, b| b.favorite.cmp(&a.favorite));
     servers
 }
 
@@ -724,6 +812,9 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                         WHERE r.group_name = g.name AND rm.user_id = $1 AND (r.perms & 4) <> 0
                     )
                 ) AS can_channels,
+                (EXTRACT(EPOCH FROM (SELECT jm.joined_at FROM memberships jm WHERE jm.group_name = g.name AND jm.user_id = $1)))::bigint AS joined_at,
+                (EXTRACT(EPOCH FROM g.created_at))::bigint AS created_at,
+                EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1) AS favorite,
                 c.name AS channel, c.about AS channel_about,
                 COALESCE(c.name IS NOT NULL AND (
                     c.created_by_id = $1 OR $2
@@ -764,6 +855,9 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 icon: row.icon,
                 banner: row.banner,
                 can_channels: row.can_channels,
+                joined_at: row.joined_at,
+                created_at: row.created_at,
+                favorite: row.favorite,
                 live,
                 channels: Vec::new(),
                 muted
@@ -786,7 +880,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         }
     }
     let (yours, discover): (Vec<ServerView>, Vec<ServerView>) = servers.into_iter().partition(|server| server.mine);
-    Ok(Json(json!({ "yours": live_first(yours), "discover": live_first(discover), "groups_per_owner": s.groups_per_owner })))
+    Ok(Json(json!({ "yours": favorites_first(live_first(yours)), "discover": live_first(discover), "groups_per_owner": s.groups_per_owner })))
 }
 
 #[derive(Deserialize)]
@@ -1228,6 +1322,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/groups/{group}/join", post(join))
         .route("/api/groups/{group}/leave", post(leave))
         .route("/api/groups/{group}/primary", put(set_primary).delete(clear_primary))
+        .route("/api/groups/{group}/favorite", post(favorite).delete(unfavorite))
         .route("/api/groups/{group}/channels", post(create_channel).put(reorder_channels))
         .route("/api/groups/{group}/channels/{channel}", put(edit_channel).delete(delete_channel))
         .route("/api/groups/{group}/channels/{channel}/cooldown", put(set_channel_cooldown))
@@ -1323,7 +1418,8 @@ mod tests {
 
     #[test]
     fn the_cap_on_owning_stays_within_the_cap_on_being_in() {
-        assert_eq!(groups_per_owner_from(Some("10")), GROUPS_PER_MEMBER);
+        assert_eq!(groups_per_owner_from(Some("1000")), GROUPS_PER_MEMBER);
+        assert_eq!(groups_per_owner_from(Some("10")), 10);
         assert_eq!(groups_per_owner_from(Some("8")), 8);
         assert_eq!(groups_per_owner_from(Some("2")), 2);
         assert_eq!(groups_per_owner_from(Some("1")), 1);
@@ -1429,6 +1525,145 @@ mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![fresh, old, text]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+    }
+
+    async fn bare_groups(pool: &PgPool, prefix: &str, count: usize) -> Vec<String> {
+        let names: Vec<String> = (0..count).map(|i| format!("{prefix}{i}")).collect();
+        sqlx::query("INSERT INTO groups (name, badge, color) SELECT n, 'T', '#ffffff' FROM unnest($1::text[]) AS n").bind(&names).execute(pool).await.unwrap();
+        names
+    }
+
+    async fn memberships_of(pool: &PgPool, user: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1").bind(user).fetch_one(pool).await.unwrap()
+    }
+
+    async fn clean_up(pool: &PgPool, prefix: &str, user: Uuid) {
+        sqlx::query("DELETE FROM groups WHERE name LIKE $1").bind(format!("{prefix}%")).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = $1").bind(user).execute(pool).await.unwrap();
+    }
+
+    fn is_group_limit(err: ApiError) {
+        use axum::response::IntoResponse;
+        assert_eq!(err.message(), "you can be in up to 100 groups");
+        assert_eq!(err.3, Some("group_limit"));
+        assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_hundredth_group_fits_and_the_next_is_refused() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("cap{run}-");
+        let name = format!("cap{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let groups = bare_groups(&pool, &prefix, 101).await;
+        for group in &groups[..99] {
+            assert!(add_member(&pool, who, &name, group).await.unwrap());
+        }
+        assert!(add_member(&pool, who, &name, &groups[99]).await.expect("the 100th"));
+        assert_eq!(memberships_of(&pool, who).await, 100);
+        assert!(!add_member(&pool, who, &name, &groups[0]).await.expect("already in it"));
+        is_group_limit(add_member(&pool, who, &name, &groups[100]).await.expect_err("the 101st"));
+        is_group_limit(make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect_err("making one is joining one"));
+        assert_eq!(memberships_of(&pool, who).await, 100);
+        assert!(drop_member(&pool, who, &groups[0]).await.unwrap());
+        let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect("room again after leaving");
+        assert!(slug.starts_with(&prefix));
+        assert_eq!(memberships_of(&pool, who).await, 100);
+        clean_up(&pool, &prefix, who).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_owner_cap_still_holds_under_the_member_cap() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("own{run}-");
+        let name = format!("own{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        make_group(&pool, who, &name, &format!("{prefix}a"), "T", "#ffffff", "", true, 2).await.expect("first");
+        make_group(&pool, who, &name, &format!("{prefix}b"), "T", "#ffffff", "", true, 2).await.expect("second");
+        let err = make_group(&pool, who, &name, &format!("{prefix}c"), "T", "#ffffff", "", true, 2).await.expect_err("third");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert_eq!(memberships_of(&pool, who).await, 2);
+        clean_up(&pool, &prefix, who).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn concurrent_joins_cannot_pass_the_cap() {
+        let pool = crate::auth::tests::test_db().await;
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let wide = sqlx::postgres::PgPoolOptions::new().max_connections(16).connect(&url).await.unwrap();
+        let run = std::process::id();
+        let prefix = format!("race{run}-");
+        let name = format!("race{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let groups = bare_groups(&pool, &prefix, 120).await;
+        for group in &groups[..95] {
+            add_member(&pool, who, &name, group).await.unwrap();
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for group in groups[95..].iter().cloned() {
+            let db = wide.clone();
+            let name = name.clone();
+            set.spawn(async move { add_member(&db, who, &name, &group).await });
+        }
+        let (mut joined, mut refused) = (0, 0);
+        while let Some(done) = set.join_next().await {
+            match done.unwrap() {
+                Ok(true) => joined += 1,
+                Ok(false) => panic!("not in these yet"),
+                Err(err) => {
+                    is_group_limit(err);
+                    refused += 1;
+                }
+            }
+        }
+        assert_eq!((joined, refused), (5, 20));
+        assert_eq!(memberships_of(&pool, who).await, 100);
+        clean_up(&pool, &prefix, who).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_members_favorite_and_leaving_drops_it() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("fav{run}-");
+        let name = format!("fav{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let groups = bare_groups(&pool, &prefix, 2).await;
+        let favorites = |group: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM user_group_favorites WHERE user_id = $1 AND group_name = $2")
+                    .bind(who)
+                    .bind(group)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let err = set_favorite(&pool, who, &groups[0], true).await.expect_err("not a member");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert_eq!(set_favorite(&pool, who, &format!("{prefix}none"), true).await.expect_err("no group").status(), StatusCode::NOT_FOUND);
+        assert_eq!(favorites(groups[0].clone()).await, 0);
+        add_member(&pool, who, &name, &groups[0]).await.unwrap();
+        add_member(&pool, who, &name, &groups[1]).await.unwrap();
+        set_favorite(&pool, who, &groups[0], true).await.expect("a member");
+        set_favorite(&pool, who, &groups[0], true).await.expect("twice is once");
+        assert_eq!(favorites(groups[0].clone()).await, 1);
+        set_favorite(&pool, who, &groups[1], true).await.unwrap();
+        set_favorite(&pool, who, &groups[1], false).await.expect("unfavorite");
+        assert_eq!(favorites(groups[1].clone()).await, 0);
+        assert!(drop_member(&pool, who, &groups[0]).await.unwrap());
+        assert_eq!(favorites(groups[0].clone()).await, 0, "leaving drops the favorite");
+        assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
+        add_member(&pool, who, &name, &groups[0]).await.unwrap();
+        assert_eq!(favorites(groups[0].clone()).await, 0, "rejoining starts unstarred");
+        clean_up(&pool, &prefix, who).await;
     }
 
     #[test]

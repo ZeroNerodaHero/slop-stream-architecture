@@ -224,6 +224,7 @@ export interface Group extends GroupBadge {
   tag?: number | null;
   automatic: boolean;
   primary?: boolean;
+  favorite?: boolean;
 }
 
 export interface NewGroup {
@@ -285,6 +286,9 @@ export interface Server {
   icon?: number | null;
   banner?: number | null;
   can_channels?: boolean;
+  joined_at?: number | null;
+  created_at?: number;
+  favorite?: boolean;
   live?: string[];
   channels: Channel[];
   muted?: string[];
@@ -323,6 +327,7 @@ export interface GroupRoom {
   about: string;
   members: number;
   mine: boolean;
+  favorite?: boolean;
   owner: boolean;
   owner_role?: string;
   admin?: boolean;
@@ -729,6 +734,8 @@ export const api = {
   leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
   setPrimaryGroup: (name: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(name)}/primary`),
   clearPrimaryGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/primary`),
+  favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
+  unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`),
   group: (name: string, roster?: number) => request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`),
   groupMessages: (name: string, limit?: number) =>

@@ -131,6 +131,7 @@ import { ProfileLink } from '@/shared-components/ProfileLink';
 import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
+import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
@@ -1144,6 +1145,14 @@ export function ServerPage() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {mine && me && (
+            <FavoriteButton
+              id="group-favorite"
+              group={server}
+              favorite={!!room.favorite}
+              className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary')}
+            />
+          )}
           {canManage && (
             <Tooltip content="manage">
               <button

@@ -84,6 +84,7 @@ export function uptime(iso: string | null, now: number): string {
 }
 
 type Grouped = { name: string; members: number; live?: string[] };
+type Joined = Grouped & { favorite?: boolean; joined_at?: number | null; created_at?: number };
 
 export function liveCount(group: { live?: string[] }): number {
   return group.live?.length ?? 0;
@@ -118,16 +119,23 @@ export function liveOf<S extends Named>(group: { live?: string[] }, streams: rea
   return streams.filter((stream) => names.has(stream.name));
 }
 
-export type GroupSort = 'all' | 'live' | 'members';
+export type GroupSort = 'members' | 'recent' | 'oldest';
 
 export const GROUP_SORTS: readonly { id: GroupSort; label: string }[] = [
-  { id: 'all', label: 'all' },
-  { id: 'live', label: 'live now' },
-  { id: 'members', label: 'most members' }
+  { id: 'members', label: 'most members' },
+  { id: 'recent', label: 'recently joined' },
+  { id: 'oldest', label: 'oldest joined' }
 ];
 
-export function sortGroups<G extends Grouped>(groups: readonly G[], sort: GroupSort): G[] {
-  if (sort === 'live') return groups.filter((group) => liveCount(group) > 0).sort((a, b) => liveCount(b) - liveCount(a) || b.members - a.members);
-  if (sort === 'members') return [...groups].sort((a, b) => b.members - a.members);
-  return [...groups];
+export function joinedAt(group: Joined): number {
+  return group.joined_at ?? group.created_at ?? 0;
+}
+
+export function favoritesFirst<G extends { favorite?: boolean }>(groups: readonly G[]): G[] {
+  return [...groups].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
+}
+
+export function sortGroups<G extends Joined>(groups: readonly G[], sort: GroupSort): G[] {
+  const order = (a: G, b: G) => (sort === 'members' ? b.members - a.members : sort === 'recent' ? joinedAt(b) - joinedAt(a) : joinedAt(a) - joinedAt(b));
+  return [...groups].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || order(a, b));
 }

@@ -5,7 +5,6 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader, Limits};
 use serde::Deserialize;
@@ -29,6 +28,10 @@ const ALL: i32 = APPEARANCE | ROLES | CHANNELS | KICK | BAN | VOICE | EMOTES;
 const MAX_ROLES: i64 = 20;
 const MAX_ICON: usize = 256 * 1024;
 const MAX_BANNER: usize = 1024 * 1024;
+const MAX_STORED_ANIMATED_ICON_BYTES: usize = 1024 * 1024;
+const MAX_STORED_ANIMATED_BANNER_BYTES: usize = 2 * 1024 * 1024;
+const ICON_SIDE: u32 = 256;
+const ANIMATED_BANNER: (u32, u32) = (1280, 320);
 const JPEG: [u8; 3] = [0xFF, 0xD8, 0xFF];
 const BANNER_WIDTHS: [u32; 3] = [640, 1280, 1920];
 const BANNER_SQUARES: [u32; 2] = [320, 640];
@@ -348,7 +351,7 @@ pub(crate) fn routes() -> Router<AppState> {
     let pictures = Router::new()
         .route("/api/groups/{group}/icon", get(get_icon).put(put_icon))
         .route("/api/groups/{group}/banner", get(get_banner).put(put_banner))
-        .layer(DefaultBodyLimit::max(MAX_BANNER));
+        .layer(DefaultBodyLimit::max(crate::pictures::MAX_ANIMATED_SOURCE_BYTES));
     Router::new()
         .route("/api/groups/{group}/about", axum::routing::put(put_about))
         .route("/api/groups/{group}/color", axum::routing::put(put_color))
@@ -400,6 +403,14 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
     };
+    let favorite: bool = match user {
+        Some(id) if mine => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_group_favorites WHERE user_id = $1 AND group_name = $2)")
+            .bind(id)
+            .bind(&group)
+            .fetch_one(&s.db)
+            .await?,
+        _ => false,
+    };
     let held = match user {
         Some(id) => held(&s.db, id, &group).await?,
         None => Held { owner: false, perms: 0 },
@@ -429,6 +440,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "about": about,
         "members": members,
         "mine": mine,
+        "favorite": favorite,
         "owner": held.owner,
         "owner_role": owner_role,
         "admin": admin,
@@ -1598,8 +1610,8 @@ fn jpeg_in(body: Result<Bytes, BytesRejection>, max: usize) -> Result<Bytes, Api
     Ok(body)
 }
 
-fn jpeg_out(bytes: Vec<u8>) -> Response {
-    ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, crate::media::PUBLIC_CACHE)], bytes).into_response()
+fn picture_out(bytes: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, crate::pictures::mime_of(&bytes)), (header::CACHE_CONTROL, crate::media::PUBLIC_CACHE)], bytes).into_response()
 }
 
 async fn read_picture(s: &AppState, group: &str, key: &str, column: &str) -> Result<Response, ApiError> {
@@ -1609,7 +1621,7 @@ async fn read_picture(s: &AppState, group: &str, key: &str, column: &str) -> Res
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no picture"));
     }
     match s3::get(&s.s3, key).await {
-        Ok(Some(bytes)) => Ok(jpeg_out(bytes)),
+        Ok(Some(bytes)) => Ok(picture_out(bytes)),
         Ok(None) => Err(ApiError::new(StatusCode::NOT_FOUND, "no picture")),
         Err(e) => {
             log::error!("s3 group picture {group}: {e}");
@@ -1618,11 +1630,31 @@ async fn read_picture(s: &AppState, group: &str, key: &str, column: &str) -> Res
     }
 }
 
+enum Picked {
+    Still(Bytes),
+    Animated(Bytes, crate::pictures::Fit, usize),
+}
+
+fn picked(body: Result<Bytes, BytesRejection>, max: usize, fit: crate::pictures::Fit, max_animated: usize) -> Result<Picked, ApiError> {
+    match body {
+        Ok(body) if crate::moderate::is_animated(&body) => Ok(Picked::Animated(body, fit, max_animated)),
+        body => jpeg_in(body, max).map(Picked::Still),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn write_picture(s: &AppState, who: crate::auth::Account, headers: &HeaderMap, kind: crate::moderate::UploadKind, group: &str, key: &str, column: &str, body: Bytes) -> Result<i64, ApiError> {
+async fn write_picture(s: &AppState, who: crate::auth::Account, headers: &HeaderMap, kind: crate::moderate::UploadKind, group: &str, key: &str, column: &str, body: Picked) -> Result<i64, ApiError> {
     let ip = crate::ratelimit::forwarded_ip(headers);
-    crate::moderate::check(s, crate::moderate::Upload { kind, who: Some(who.id), ip: ip.as_deref(), mime: "image/jpeg", key: Some(key), sha: None }, &body).await?;
-    if let Err(e) = s3::put(&s.s3, key, &body, "image/jpeg").await {
+    let body = match body {
+        Picked::Animated(body, fit, max) => crate::pictures::store_animation(body, fit, max).await?,
+        Picked::Still(body) => match tokio::task::spawn_blocking(move || crate::pictures::to_webp(&body, crate::pictures::Fit::Keep)).await {
+            Ok(Ok(stored)) => stored.bytes,
+            Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+            Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+        },
+    };
+    crate::moderate::check(s, crate::moderate::Upload { kind, who: Some(who.id), ip: ip.as_deref(), mime: crate::pictures::WEBP, key: Some(key), sha: None }, &body).await?;
+    if let Err(e) = s3::put(&s.s3, key, &body, crate::pictures::WEBP).await {
         log::error!("s3 group picture {group}: {e}");
         return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the picture"));
     }
@@ -1643,7 +1675,7 @@ async fn put_icon(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     let who = me.ok_or_else(login)?;
     let group = server(&s.db, &group).await?;
     need_owner(&s, who.id, &group).await?;
-    let body = jpeg_in(body, MAX_ICON)?;
+    let body = picked(body, MAX_ICON, crate::pictures::Fit::Square(ICON_SIDE), MAX_STORED_ANIMATED_ICON_BYTES)?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupIcon, &group, &icon_key(&group), "icon_at", body).await?;
     groups::tell(&s, &group, "icon", json!({ "icon": version })).await;
     Ok(Json(json!({ "icon": version })))
@@ -1686,13 +1718,18 @@ impl BannerCut {
     }
 
     fn draw(self, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
-        let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Jpeg);
+        let format = match crate::pictures::format_of(bytes) {
+            Some(crate::pictures::Format::WebP) => ImageFormat::WebP,
+            Some(crate::pictures::Format::Jpeg) => ImageFormat::Jpeg,
+            _ => return Err("not a picture"),
+        };
+        let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), format);
         let mut limits = Limits::default();
         limits.max_image_width = Some(BANNER_MAX_SOURCE_SIDE);
         limits.max_image_height = Some(BANNER_MAX_SOURCE_SIDE);
         limits.max_alloc = Some(256 * 1024 * 1024);
         reader.limits(limits);
-        let img = reader.decode().map_err(|_| "not a jpeg")?;
+        let img = reader.decode().map_err(|_| "not a picture")?;
         let (w, h) = (img.width(), img.height());
         if w == 0 || h == 0 {
             return Err("empty picture");
@@ -1708,9 +1745,7 @@ impl BannerCut {
                 img.crop_imm((w - side) / 2, (h - side) / 2, side, side).resize_exact(want.min(side), want.min(side), FilterType::Lanczos3)
             }
         };
-        let mut out = Vec::new();
-        JpegEncoder::new_with_quality(&mut out, BANNER_QUALITY).encode_image(&drawn.to_rgb8()).map_err(|_| "could not encode")?;
-        Ok(out)
+        crate::webp::still_rgb(drawn.to_rgb8().as_raw(), drawn.width(), drawn.height(), f32::from(BANNER_QUALITY)).ok_or("could not encode")
     }
 }
 
@@ -1737,7 +1772,7 @@ async fn read_banner_cut(s: &AppState, group: &str, cut: BannerCut) -> Result<Re
     };
     let key = cut.key(group, version);
     match s3::get(&s.s3, &key).await {
-        Ok(Some(bytes)) => return Ok(jpeg_out(bytes)),
+        Ok(Some(bytes)) => return Ok(picture_out(bytes)),
         Ok(None) => {}
         Err(e) => log::warn!("s3 banner cut {key}: {e}"),
     }
@@ -1749,6 +1784,9 @@ async fn read_banner_cut(s: &AppState, group: &str, cut: BannerCut) -> Result<Re
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture"));
         }
     };
+    if crate::moderate::is_animated(&original) {
+        return Ok(picture_out(original));
+    }
     let (original, drawn) = tokio::task::spawn_blocking(move || {
         let drawn = cut.draw(&original);
         (original, drawn)
@@ -1757,14 +1795,14 @@ async fn read_banner_cut(s: &AppState, group: &str, cut: BannerCut) -> Result<Re
     .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the picture"))?;
     match drawn {
         Ok(bytes) => {
-            if let Err(e) = s3::put(&s.s3, &key, &bytes, "image/jpeg").await {
+            if let Err(e) = s3::put(&s.s3, &key, &bytes, crate::pictures::WEBP).await {
                 log::warn!("s3 banner cut {key}: {e}");
             }
-            Ok(jpeg_out(bytes))
+            Ok(picture_out(bytes))
         }
         Err(why) => {
             log::warn!("banner cut {key}: {why}");
-            Ok(jpeg_out(original))
+            Ok(picture_out(original))
         }
     }
 }
@@ -1782,7 +1820,7 @@ async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me)
     let who = me.ok_or_else(login)?;
     let group = server(&s.db, &group).await?;
     need_owner(&s, who.id, &group).await?;
-    let body = jpeg_in(body, MAX_BANNER)?;
+    let body = picked(body, MAX_BANNER, crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES)?;
     let before = banner_version(&s.db, &group).await?;
     let version = write_picture(&s, who, &headers, crate::moderate::UploadKind::GroupBanner, &group, &banner_key(&group), "banner_at", body).await?;
     for old in before.into_iter().chain([version]) {
@@ -1795,6 +1833,7 @@ async fn put_banner(State(s): State<AppState>, Path(group): Path<String>, Me(me)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::codecs::jpeg::JpegEncoder;
 
     fn banner_jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8]));
@@ -1831,11 +1870,43 @@ mod tests {
             (BannerCut::Square(640), 640, 640),
         ] {
             let drawn = cut.draw(&original).unwrap();
-            assert!(drawn.starts_with(&JPEG));
+            assert_eq!(crate::pictures::mime_of(&drawn), crate::pictures::WEBP);
             assert!(drawn.len() < original.len(), "{cut:?}");
-            let back = image::load_from_memory_with_format(&drawn, ImageFormat::Jpeg).unwrap();
+            let back = image::load_from_memory_with_format(&drawn, ImageFormat::WebP).unwrap();
             assert_eq!((back.width(), back.height()), (w, h), "{cut:?}");
         }
+    }
+
+    #[test]
+    fn an_old_jpeg_banner_and_a_new_webp_one_both_cut_and_serve() {
+        let old = banner_jpeg(1280, 320);
+        let new = crate::pictures::to_webp(&old, crate::pictures::Fit::Keep).unwrap().bytes;
+        for original in [&old, &new] {
+            let back = image::load_from_memory(&BannerCut::Wide(640).draw(original).unwrap()).unwrap();
+            assert_eq!((back.width(), back.height()), (640, 160));
+        }
+        assert_eq!(picture_out(old).headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(picture_out(new).headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(icon_key("vips"), "groups/vips/icon.jpg");
+    }
+
+    #[test]
+    fn an_animated_picture_skips_the_jpeg_rule_and_a_still_keeps_it() {
+        let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 64, 64);
+        let fit = crate::pictures::Fit::Square(ICON_SIDE);
+        assert!(matches!(picked(Ok(Bytes::from(gif)), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES), Ok(Picked::Animated(_, _, MAX_STORED_ANIMATED_ICON_BYTES))));
+        let still = crate::pictures::tests::gif(&[[255, 0, 0]], 64, 64);
+        assert_eq!(picked(Ok(Bytes::from(still)), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::BAD_REQUEST);
+        assert_eq!(picked(Ok(Bytes::from(vec![0xff; MAX_ICON + 1])), MAX_ICON, fit, MAX_STORED_ANIMATED_ICON_BYTES).err().unwrap().0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn an_animated_banner_is_cropped_wide_and_keeps_its_frames() {
+        let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0], [0, 0, 255]], 1600, 900);
+        let stored = crate::pictures::store_animation(Bytes::from(gif), crate::pictures::Fit::Cover(ANIMATED_BANNER.0, ANIMATED_BANNER.1), MAX_STORED_ANIMATED_BANNER_BYTES).await.unwrap();
+        assert_eq!(crate::pictures::tests::frames_in_webp(&stored).len(), 3);
+        assert_eq!({ let i = image::load_from_memory(&stored).unwrap(); (i.width(), i.height()) }, ANIMATED_BANNER);
+        assert!(crate::moderate::is_animated(&stored));
     }
 
     #[test]

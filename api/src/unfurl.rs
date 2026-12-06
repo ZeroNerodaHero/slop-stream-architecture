@@ -353,10 +353,10 @@ pub(crate) fn shrink(body: &[u8]) -> Option<Shrunk> {
     }
     for (side, quality) in [(MAX_SIDE, 82), (MAX_SIDE, 68), (SMALL_SIDE, 70), (SMALL_SIDE, 50)] {
         let sized = fit(picture.clone(), side);
-        let Some(bytes) = jpeg(&sized, quality) else { continue };
+        let Some(bytes) = flat_webp(&sized, quality) else { continue };
         if bytes.len() <= STORED_CAP {
             let (width, height) = sized.dimensions();
-            return Some(Shrunk { bytes, mime: "image/jpeg", width, height });
+            return Some(Shrunk { bytes, mime: crate::pictures::WEBP, width, height });
         }
     }
     None
@@ -381,7 +381,7 @@ fn webp(picture: &DynamicImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn jpeg(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
+fn flat_webp(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
     let rgba = picture.to_rgba8();
     let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
     for (x, y, p) in rgba.enumerate_pixels() {
@@ -389,9 +389,7 @@ fn jpeg(picture: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
         let over = |c: u8| ((u16::from(c) * a + 255 * (255 - a)) / 255) as u8;
         rgb.put_pixel(x, y, image::Rgb([over(p.0[0]), over(p.0[1]), over(p.0[2])]));
     }
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&rgb).ok()?;
-    Some(out)
+    crate::webp::still_rgb(rgb.as_raw(), rgb.width(), rgb.height(), f32::from(quality))
 }
 
 async fn keep_line(s: &AppState, room: &str, id: &str, embed: &Embed) -> Result<(), crate::ApiError> {
@@ -538,7 +536,7 @@ mod tests {
     fn a_big_picture_is_shrunk_to_a_small_still() {
         let big = DynamicImage::ImageRgb8(image::RgbImage::from_fn(2000, 1000, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8])));
         let out = shrink(&encoded(&big, ImageFormat::Png)).unwrap();
-        assert_eq!(out.mime, "image/jpeg");
+        assert_eq!(out.mime, "image/webp");
         assert!(out.bytes.len() <= STORED_CAP);
         assert_eq!((out.width, out.height), (MAX_SIDE, MAX_SIDE / 2));
         let back = image::load_from_memory(&out.bytes).unwrap();

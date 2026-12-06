@@ -16,7 +16,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const RATE_PER_WINDOW: i64 = 40;
 const RATE_WINDOW_SECS: i64 = 600;
 const MAX_ASK_BYTES: usize = 20_000_000;
-const MAX_ASKS_AT_ONCE: usize = 4;
+const MAX_ASKS_AT_ONCE: usize = 16;
+const ASKS_PER_UPLOAD: usize = 4;
 const QUEUE_WAIT: Duration = Duration::from_secs(3);
 
 static ASKS: Semaphore = Semaphore::const_new(MAX_ASKS_AT_ONCE);
@@ -25,10 +26,8 @@ pub(crate) const REJECTED: &str = "image rejected by moderation";
 pub(crate) const IMAGE_CHECKS_DOWN: &str = "image checks are down, try again later";
 pub(crate) const SLOW_DOWN: &str = "too many uploads, slow down";
 pub(crate) const UNCHECKED: &str = "this picture was never checked, send it again";
-pub(crate) const ANIMATED: &str = "animated images aren't allowed";
 pub(crate) const TOO_BIG_TO_CHECK: &str = "picture too big to check. 20 mb at most";
 pub(crate) const HIDDEN: &str = "hidden";
-pub(crate) const ABOUT_VIDEO_OFF: &str = "videos can't be added to the about page while image checks are on";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UploadKind {
@@ -270,6 +269,67 @@ pub(crate) async fn ask(mime: &str, bytes: &[u8]) -> Result<Flags, Down> {
     read_answer(status, &text)
 }
 
+pub(crate) async fn ask_frames(frames: &[Vec<u8>]) -> Result<Flags, Down> {
+    let lost = || Err(Down::Malformed("lost a frame"));
+    let mut answers = Vec::with_capacity(frames.len());
+    let mut running = tokio::task::JoinSet::new();
+    for frame in frames.iter().cloned() {
+        if running.len() >= ASKS_PER_UPLOAD {
+            if let Some(done) = running.join_next().await {
+                answers.push(done.unwrap_or_else(|_| lost()));
+            }
+        }
+        running.spawn(async move { ask("image/jpeg", &frame).await });
+    }
+    while let Some(done) = running.join_next().await {
+        answers.push(done.unwrap_or_else(|_| lost()));
+    }
+    combine(answers)
+}
+
+pub(crate) fn combine(answers: Vec<Result<Flags, Down>>) -> Result<Flags, Down> {
+    let mut all = Vec::with_capacity(answers.len());
+    for answer in answers {
+        all.push(answer?);
+    }
+    let mut merged = all.pop().ok_or(Down::Malformed("no frames"))?;
+    for f in all {
+        merged.sexual |= f.sexual;
+        merged.graphic |= f.graphic;
+        merged.violence |= f.violence;
+        merged.self_harm |= f.self_harm;
+        if let (Some(into), Some(from)) = (merged.categories.as_object_mut(), f.categories.as_object()) {
+            for (k, v) in from {
+                let on = v.as_bool() == Some(true) || into.get(k).and_then(Value::as_bool) == Some(true);
+                into.insert(k.clone(), Value::Bool(on));
+            }
+        }
+        match (merged.scores.as_object_mut(), f.scores.as_object()) {
+            (Some(into), Some(from)) => {
+                for (k, v) in from {
+                    let most = v.as_f64().unwrap_or(0.0).max(into.get(k).and_then(Value::as_f64).unwrap_or(0.0));
+                    into.insert(k.clone(), json!(most));
+                }
+            }
+            (None, Some(_)) => merged.scores = f.scores.clone(),
+            _ => {}
+        }
+    }
+    Ok(merged)
+}
+
+pub(crate) async fn sample(bytes: &[u8]) -> Result<Vec<Vec<u8>>, ApiError> {
+    let bytes = bytes.to_vec();
+    match tokio::task::spawn_blocking(move || crate::pictures::sample_animation(&bytes)).await {
+        Ok(Ok(frames)) => Ok(frames),
+        Ok(Err(why)) => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, why)),
+        Err(e) => {
+            log::warn!("frame sampling thread: {e}");
+            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN))
+        }
+    }
+}
+
 pub(crate) struct Upload<'a> {
     pub(crate) kind: UploadKind,
     pub(crate) who: Option<Uuid>,
@@ -287,20 +347,6 @@ pub(crate) struct Passed {
     pub(crate) row: Option<Uuid>,
 }
 
-pub(crate) fn refuse_animated(bytes: &[u8]) -> Result<(), ApiError> {
-    if enabled() && is_animated(bytes) {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, ANIMATED));
-    }
-    Ok(())
-}
-
-pub(crate) fn refuse_about_video() -> Result<(), ApiError> {
-    if enabled() {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, ABOUT_VIDEO_OFF));
-    }
-    Ok(())
-}
-
 pub(crate) async fn check(s: &AppState, up: Upload<'_>, bytes: &[u8]) -> Result<Passed, ApiError> {
     if !enabled() {
         return Ok(Passed::default());
@@ -308,17 +354,40 @@ pub(crate) async fn check(s: &AppState, up: Upload<'_>, bytes: &[u8]) -> Result<
     if bytes.len() > MAX_ASK_BYTES {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, TOO_BIG_TO_CHECK));
     }
+    limit(s, &up).await?;
+    let frames = if is_animated(bytes) { Some(sample(bytes).await?) } else { None };
+    judge(s, up, bytes, frames).await
+}
+
+pub(crate) async fn check_frames(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Vec<Vec<u8>>) -> Result<Passed, ApiError> {
+    if !enabled() {
+        return Ok(Passed::default());
+    }
+    limit(s, &up).await?;
+    judge(s, up, bytes, Some(frames)).await
+}
+
+async fn limit(s: &AppState, up: &Upload<'_>) -> Result<(), ApiError> {
     let subject = match (up.who, up.ip) {
         (Some(id), _) => format!("acct:{id}"),
         (None, Some(ip)) => format!("ip:{ip}"),
         (None, None) => "anon".to_owned(),
     };
-    crate::auth::limit(s, &format!("rl:moderate:{subject}"), RATE_WINDOW_SECS, RATE_PER_WINDOW, SLOW_DOWN).await?;
+    crate::auth::limit(s, &format!("rl:moderate:{subject}"), RATE_WINDOW_SECS, RATE_PER_WINDOW, SLOW_DOWN).await
+}
+
+async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Vec<u8>>>) -> Result<Passed, ApiError> {
     let sha = up.sha.map_or_else(|| Cow::Owned(crate::media::sha256_hex(bytes)), Cow::Borrowed);
-    let answer = ask(up.mime, bytes).await;
+    let answer = match &frames {
+        Some(frames) => ask_frames(frames).await,
+        None => ask(up.mime, bytes).await,
+    };
     let decision = decide(policy(up.kind), &answer);
     let ip = up.ip.unwrap_or("?");
-    let kind = up.kind.word();
+    let kind = match &frames {
+        Some(frames) => format!("{} ({} frames)", up.kind.word(), frames.len()),
+        None => up.kind.word().to_owned(),
+    };
     let flags = match &answer {
         Ok(f) => f,
         Err(why) => {
@@ -348,10 +417,16 @@ pub(crate) async fn check_offline(kind: UploadKind, mime: &str, bytes: &[u8]) ->
         return Ok(());
     }
     let sha = crate::media::sha256_hex(bytes);
-    if is_animated(bytes) {
-        return Err(format!("{} {sha}: {ANIMATED}", kind.word()));
-    }
-    let answer = ask(mime, bytes).await;
+    let answer = if is_animated(bytes) {
+        let owned = bytes.to_vec();
+        match tokio::task::spawn_blocking(move || crate::pictures::sample_animation(&owned)).await {
+            Ok(Ok(frames)) => ask_frames(&frames).await,
+            Ok(Err(why)) => return Err(format!("{} {sha}: {why}", kind.word())),
+            Err(e) => return Err(format!("{} {sha}: {IMAGE_CHECKS_DOWN} ({e})", kind.word())),
+        }
+    } else {
+        ask(mime, bytes).await
+    };
     match (decide(policy(kind), &answer), answer) {
         (Decision::Accept { .. }, _) => Ok(()),
         (Decision::Reject { because }, _) => Err(format!("{} {sha}: {REJECTED} ({})", kind.word(), because.join(", "))),
@@ -829,6 +904,61 @@ mod tests {
         assert!(!is_animated(b"GIF89a"));
         assert!(!is_animated(b"RIFF\0\0\0\0WEBP"));
         assert!(!is_animated(b"not a picture at all"));
+    }
+
+    fn frame(categories: Value) -> Result<Flags, Down> {
+        read_answer(200, &answer(categories))
+    }
+
+    #[test]
+    fn one_flagged_frame_flags_the_whole_upload() {
+        let merged = combine(vec![frame(clean()), frame(with("sexual")), frame(clean())]);
+        assert_eq!(decide(policy(UploadKind::Asset), &merged), Decision::Reject { because: vec!["sexual"] });
+        assert_eq!(decide(policy(UploadKind::ChatImage), &merged), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
+        let graphic = combine(vec![frame(with("violence/graphic")), frame(clean())]);
+        assert_eq!(decide(policy(UploadKind::AboutFile), &graphic), Decision::Reject { because: vec!["violence/graphic"] });
+        let merged = merged.unwrap();
+        assert_eq!(merged.categories["sexual"], Value::Bool(true));
+        assert_eq!(merged.categories["violence"], Value::Bool(false));
+    }
+
+    #[test]
+    fn clean_frames_pass_and_scores_keep_the_worst() {
+        let mut a = frame(clean()).unwrap();
+        a.scores = json!({ "sexual": 0.1, "violence": 0.7 });
+        let mut b = frame(clean()).unwrap();
+        b.scores = json!({ "sexual": 0.4, "violence": 0.2 });
+        let merged = combine(vec![Ok(a), Ok(b)]);
+        assert_eq!(decide(policy(UploadKind::Avatar), &merged), Decision::Accept { nsfw: false, graphic: false, logged: vec![] });
+        assert_eq!(merged.unwrap().scores, json!({ "sexual": 0.4, "violence": 0.7 }));
+    }
+
+    #[test]
+    fn any_frame_that_could_not_be_checked_fails_closed() {
+        for down in [Down::NoKey, Down::Busy, Down::Unreachable("timed out".into()), Down::Status(500)] {
+            let answers = vec![frame(clean()), Err(down.clone()), frame(clean())];
+            assert_eq!(combine(answers.clone()), Err(down), "{answers:?}");
+            assert_eq!(decide(policy(UploadKind::ChatImage), &combine(answers)), Decision::Unavailable);
+        }
+        assert_eq!(combine(vec![]), Err(Down::Malformed("no frames")));
+    }
+
+    #[tokio::test]
+    async fn frames_without_a_key_are_refused_before_any_request() {
+        if std::env::var("OPENAI_API_KEY").is_ok_and(|k| !k.trim().is_empty()) {
+            return;
+        }
+        assert_eq!(ask_frames(&[vec![0xFF, 0xD8, 0xFF], vec![0xFF, 0xD8, 0xFF]]).await, Err(Down::NoKey));
+        assert_eq!(ask_frames(&[]).await, Err(Down::Malformed("no frames")));
+    }
+
+    #[tokio::test]
+    async fn a_broken_animation_is_refused_not_waved_through() {
+        let mut cut = crate::pictures::tests::gif(&[[1, 2, 3], [200, 100, 0], [9, 9, 9]], 20, 20);
+        cut.truncate(cut.len() - 30);
+        assert!(is_animated(&cut));
+        let err = sample(&cut).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[test]
