@@ -26,6 +26,7 @@ the tab is a 12-column grid of blocks, kept in two jsonb columns on `streamers` 
   - `PUT /api/streamers/:name/about-blocks[?password=]` with `{ blocks }`: keeps the draft. viewers see nothing new.
   - `POST /api/streamers/:name/about-blocks/publish[?password=]`: the draft becomes the live page and the draft column is cleared.
   - writes go through the bio's gate (`may_write`) and the about page's lock.
+- **the editor's footer** has one commit button, `#about-done` (`frontend/src/infra/about-finish.ts`): it says `publish` while the draft has changes that are not live and `done` when it has none. a click saves the draft first; with changes it then publishes and closes the editor with the published page, so the tab shows it in place. a failed publish keeps the editor open with `not published: <why>` in the status line. without changes it only saves and closes. the status line shows when the draft was last saved, or `not published yet`.
 - **files** are the about files below: the same upload route, the same sniffing, the same caps (a picture 2 MB, a clip 12 MB, a track 8 MB) and the same image moderation. a name has 60 of them at most, text not counted. a file is kept while the draft, the live page or the old page names it; one that none of them names and is over an hour old is deleted on the next save or publish.
 
 ## the upgrade from cards
