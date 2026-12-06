@@ -166,6 +166,11 @@ export const renameAgainAtom = atom((get) => {
   return again > Date.now() ? new Date(again) : null;
 });
 
+export const renameDaysLeftAtom = atom((get) => {
+  const again = get(renameAgainAtom);
+  return again ? Math.max(1, Math.ceil((again.getTime() - Date.now()) / 86400_000)) : null;
+});
+
 export async function renameMe(name: string, password: string): Promise<boolean> {
   store.set(renameBusyAtom, true);
   store.set(renameStatusAtom, '');
@@ -174,10 +179,9 @@ export async function renameMe(name: string, password: string): Promise<boolean>
     store.set(renamedAtAtom, r.renamed_at);
     store.set(meAtom, r.name);
     void fillMeInfo();
-    store.set(renameStatusAtom, `changed. you are ${r.name} now, everywhere you are logged in`);
     return true;
   } catch (err) {
-    store.set(renameStatusAtom, `not changed: ${messageOf(err)}`);
+    store.set(renameStatusAtom, messageOf(err));
     return false;
   } finally {
     store.set(renameBusyAtom, false);

@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCheckboxBlankCircleLine, RiEyeOffLine, RiIndeterminateCircleLine } from '@remixicon/react';
+import { RiCameraLine, RiCheckboxBlankCircleLine, RiEyeOffLine, RiIndeterminateCircleLine, RiTimeLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -6,13 +6,12 @@ import { Link } from 'react-router-dom';
 import {
   clearRenameStatus,
   hasPasswordAtom,
-  heldNamesAtom,
   loadOAuthProviders,
   meAtom,
   oauthProvidersAtom,
   oauthVerifiedAtom,
   RENAME_DAYS,
-  renameAgainAtom,
+  renameDaysLeftAtom,
   renameBusyAtom,
   renameMe,
   renameStatusAtom
@@ -45,97 +44,127 @@ import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { PicturePick } from '@/shared-components/PicturePick';
 import { INPUT } from '@/shared-components/input';
-import { Block, OptionCard, PasswordInput, SavedNote, Status } from '@/shared-components/user-modal/parts';
+import { Block, OptionCard, PasswordInput, SavedNote, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const BIO_INLINE = new Set(['saving', 'saved', 'cleared']);
+const NAME_MAX = 32;
 
 function Rename({ me }: { me: string }) {
   const busy = useAtomValue(renameBusyAtom);
   const status = useAtomValue(renameStatusAtom);
-  const wait = useAtomValue(renameAgainAtom);
-  const held = useAtomValue(heldNamesAtom);
+  const left = useAtomValue(renameDaysLeftAtom);
   const hasPassword = useAtomValue(hasPasswordAtom);
-  const [next, setNext] = useState('');
+  const [next, setNext] = useState(me);
   const [password, setPassword] = useState('');
-  const [sure, setSure] = useState(false);
 
   useEffect(() => {
     clearRenameStatus();
   }, []);
 
   const wanted = cleanName(next);
-  const again = held.includes(wanted) ? null : wait;
-  const ready = !busy && !again && isValidName(wanted) && wanted !== me && (!hasPassword || password.length >= 8);
+  const locked = left !== null;
+  const bad = /[^a-z0-9_-]/.test(wanted);
+  const changed = !locked && !bad && isValidName(wanted) && wanted !== me;
+  const ready = changed && !busy && (!hasPassword || password.length >= 8);
+  const cooldown =
+    left === null ? `${RENAME_DAYS} day cooldown on name changes` : `${RENAME_DAYS} day cooldown on name changes, ${left} ${left === 1 ? 'day' : 'days'} left`;
+  const error = bad ? 'only a-z 0-9 _ -' : status;
+
+  function reset() {
+    setNext(me);
+    setPassword('');
+    clearRenameStatus();
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!sure) {
-      setSure(true);
-      return;
-    }
-    setSure(false);
-    if (await renameMe(wanted, password)) {
-      setNext('');
-      setPassword('');
-      identityChanged('login');
-    }
+    if (!ready) return;
+    if (await renameMe(wanted, password)) identityChanged('login');
   }
 
-  const hint = ['a-z 0-9 _ -', '32 max', again && `next ${again.toISOString().slice(0, 10)}`, held.length > 0 && `held: ${held.join(', ')}`].filter(Boolean).join(' · ');
-
   return (
-    <form onSubmit={(e) => void submit(e)}>
-      <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
-      <div className="flex flex-wrap gap-1.5">
-        <input
-          id="profile-new-name"
-          value={next}
-          onChange={(e) => {
-            setNext(e.target.value);
-            setSure(false);
-          }}
-          aria-label="new name"
-          placeholder="name"
-          maxLength={32}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          aria-describedby="profile-new-name-hint"
-          className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
-        />
-        {hasPassword && (
-          <PasswordInput
-            id="profile-rename-password"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-            placeholder="password"
-            label="your password"
-            className="min-w-0 flex-1 basis-40"
-          />
-        )}
-        {sure ? (
-          <>
-            <Button id="profile-rename" type="submit" size="sm" variant="danger" disabled={!ready}>
-              {`sure? /watch/${me} becomes /watch/${wanted}`}
-            </Button>
-            <Button size="sm" onClick={() => setSure(false)}>
-              keep {me}
-            </Button>
-          </>
-        ) : (
-          <Button id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
-            rename
-          </Button>
+    <section className="py-4 first:pt-0 last:pb-0">
+      <div className="mb-2 flex items-center gap-1.5">
+        <h3 className={SECTION_TITLE}>username</h3>
+        <span aria-hidden className="text-xs font-semibold text-textTertiary">
+          ·
+        </span>
+        <Tooltip content={cooldown}>
+          <span
+            id="profile-rename-cooldown"
+            role="img"
+            aria-label={cooldown}
+            tabIndex={0}
+            className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-textTertiary hover:text-textPrimary focus-visible:text-textPrimary"
+          >
+            {left ?? RENAME_DAYS}
+            <RiTimeLine aria-hidden size={14} />
+          </span>
+        </Tooltip>
+        {error && (
+          <span id="profile-rename-error" aria-live="polite" className="min-w-0 truncate text-xs text-decrease">
+            {error}
+          </span>
         )}
       </div>
-      <p id="profile-new-name-hint" className="mt-1 text-xs text-textTertiary">
-        {hint}
-      </p>
-      <Status id="profile-rename-status" text={status} quiet />
-    </form>
+      <form onSubmit={(e) => void submit(e)}>
+        <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
+        <div className="flex flex-wrap gap-1.5">
+          <div className="relative min-w-0 flex-1 basis-40">
+            <input
+              id="profile-new-name"
+              value={locked ? me : next}
+              disabled={locked}
+              onChange={(e) => {
+                setNext(e.target.value);
+                if (status) clearRenameStatus();
+              }}
+              aria-label="name"
+              aria-invalid={bad || undefined}
+              placeholder="name"
+              maxLength={NAME_MAX}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className={cn(INPUT, 'pr-14', bad && 'border-decrease focus:border-decrease')}
+            />
+            <span
+              id="profile-new-name-count"
+              aria-hidden
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs tabular-nums text-textTertiary"
+            >
+              {`${(locked ? me : next).length}/${NAME_MAX}`}
+            </span>
+          </div>
+          {changed && (
+            <>
+              {hasPassword && (
+                <PasswordInput
+                  id="profile-rename-password"
+                  value={password}
+                  onChange={(v) => {
+                    setPassword(v);
+                    if (status) clearRenameStatus();
+                  }}
+                  autoComplete="current-password"
+                  placeholder="password"
+                  label="your password"
+                  className="min-w-0 flex-1 basis-40"
+                />
+              )}
+              <Button id="profile-rename" type="submit" size="sm" variant="outline" disabled={!ready}>
+                rename
+              </Button>
+              <Button id="profile-rename-cancel" size="sm" variant="outline" onClick={reset}>
+                cancel
+              </Button>
+            </>
+          )}
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -226,7 +255,9 @@ export function ProfileTab() {
                 </span>
               </Tooltip>
             ) : (
-              <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold uppercase leading-5 tracking-wider text-textTertiary">guest</span>
+              <span className="shrink-0 rounded-control border border-primaryStroke px-1.5 text-xs font-semibold uppercase leading-5 tracking-wider text-textTertiary">
+                guest
+              </span>
             )}
             {me && oauthVerified && <OAuthMark id="profile-oauth-verified" size={14} />}
             {me &&
@@ -285,42 +316,40 @@ export function ProfileTab() {
         <Status id="presence-note" text={presenceNote || (canEdit ? '' : whyNot)} quiet />
       </Block>
 
-      <Block title="username" tip={me ? `once every ${RENAME_DAYS} days. the old one stays held for you` : undefined}>
-        {me ? (
-          <Rename me={me} />
-        ) : (
-          <>
-            <div className="flex flex-wrap gap-1.5">
-              <input
-                id="profile-name"
-                value={nick}
-                onChange={(e) => setNick(e.target.value)}
-                onFocus={(e) => {
-                  nickAtFocus.current = e.currentTarget.value;
-                }}
-                onBlur={commitNick}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                }}
-                aria-label="name"
-                placeholder="name"
-                maxLength={24}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                aria-describedby="profile-name-hint"
-                className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
-              />
-              <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => pickTab('security')}>
-                sign up
-              </Button>
-            </div>
-            <p id="profile-name-hint" className="mt-1 text-xs text-textTertiary">
-              a-z 0-9 _ - · 24 max{nick && name !== nick ? ` · saved as ${name}` : ''}
-            </p>
-          </>
-        )}
-      </Block>
+      {me ? (
+        <Rename key={me} me={me} />
+      ) : (
+        <Block title="username">
+          <div className="flex flex-wrap gap-1.5">
+            <input
+              id="profile-name"
+              value={nick}
+              onChange={(e) => setNick(e.target.value)}
+              onFocus={(e) => {
+                nickAtFocus.current = e.currentTarget.value;
+              }}
+              onBlur={commitNick}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              aria-label="name"
+              placeholder="name"
+              maxLength={24}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              aria-describedby="profile-name-hint"
+              className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
+            />
+            <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => pickTab('security')}>
+              sign up
+            </Button>
+          </div>
+          <p id="profile-name-hint" className="mt-1 text-xs text-textTertiary">
+            a-z 0-9 _ - · 24 max{nick && name !== nick ? ` · saved as ${name}` : ''}
+          </p>
+        </Block>
+      )}
 
       <Block title="status" note={<SavedNote id="profile-bio-saved" n={bioSaved.n} word={bioSaved.word} />}>
         <div className="flex gap-1.5">
