@@ -8,7 +8,7 @@ import { socialsAtom, watchNameAtom, watchWelcomeAtom } from '@/infra/atoms/watc
 import { type Welcome, welcomeOf } from '@/infra/atoms/welcome-atoms';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { cleanName, isValidName } from '@/infra/names';
-import { AVATAR_PICTURE, OFFLINE_PICTURE } from '@/infra/picture';
+import { AVATAR_PICTURE } from '@/infra/picture';
 import {
   cleanSocials,
   EMPTY_SOCIALS,
@@ -33,23 +33,16 @@ export const profileBioSavedAtom = atom({ n: 0, word: 'saved' });
 export const profileAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
 export const profileVerifiedAtom = atom(false);
-export const profileOfflineAtom = atom<number | null>(null);
-export const profileOfflineStatusAtom = atom('');
-export const profileOfflineNoteAtom = atom('');
-export const profileOfflineNoteStatusAtom = atom('');
 export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
 export const profileSocialsStatusAtom = atom('');
 const loadedSocialsAtom = atom(socialsKey(EMPTY_SOCIALS));
 export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== get(loadedSocialsAtom));
-
-export const MAX_OFFLINE_NOTE_CHARS = 140;
 
 export const profileWelcomeAtom = atom<Welcome | null>(null);
 export const profileWelcomeDraftAtom = atom('');
 export const profileWelcomeStatusAtom = atom('');
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
-export const myOfflineVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileOfflineAtom) : null));
 
 export const canEditProfileAtom = atom((get) => {
   const name = get(myNameAtom);
@@ -65,7 +58,6 @@ export const whyNotEditAtom = atom((get) => {
 });
 
 let loadedBio = '';
-let loadedNote = '';
 let loadedWelcome = '';
 let generation = 0;
 
@@ -74,7 +66,6 @@ export async function loadMyProfile(): Promise<void> {
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
     if (store.get(profileBioAtom).trim() === loadedBio) store.set(profileBioAtom, '');
-    if (store.get(profileOfflineNoteAtom).trim() === loadedNote) store.set(profileOfflineNoteAtom, '');
     if (store.get(profileWelcomeDraftAtom) === loadedWelcome) store.set(profileWelcomeDraftAtom, '');
     store.set(profileWelcomeAtom, null);
     store.set(profileWelcomeStatusAtom, '');
@@ -82,14 +73,11 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileBioStatusAtom, '');
     store.set(profileAvatarStatusAtom, '');
     store.set(profileAvatarAtom, null);
-    store.set(profileOfflineStatusAtom, '');
-    store.set(profileOfflineAtom, null);
-    store.set(profileOfflineNoteStatusAtom, '');
     store.set(profileSocialsStatusAtom, '');
     store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
     store.set(profileVerifiedAtom, false);
     store.set(profileForAtom, name);
-    loadedBio = loadedNote = loadedWelcome = '';
+    loadedBio = loadedWelcome = '';
   }
   if (!isValidName(name)) return;
   try {
@@ -97,8 +85,6 @@ export async function loadMyProfile(): Promise<void> {
     if (mine !== generation) return;
     loadedBio = p.bio ?? '';
     if (!store.get(profileBioAtom)) store.set(profileBioAtom, loadedBio);
-    loadedNote = p.offline_note ?? '';
-    if (!store.get(profileOfflineNoteAtom)) store.set(profileOfflineNoteAtom, loadedNote);
     const welcome = welcomeOf(p);
     store.set(profileWelcomeAtom, welcome);
     loadedWelcome = welcome?.message ?? '';
@@ -107,7 +93,6 @@ export async function loadMyProfile(): Promise<void> {
     store.set(loadedSocialsAtom, socialsKey(socials));
     if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, socials);
     store.set(profileAvatarAtom, p.avatar ?? null);
-    store.set(profileOfflineAtom, p.offline ?? null);
     store.set(profileVerifiedAtom, p.verified === true);
   } catch {
   }
@@ -170,56 +155,6 @@ export async function removeMyAvatar(): Promise<void> {
     refaceLines(name, null);
   } catch (err) {
     store.set(profileAvatarStatusAtom, `not removed: ${messageOf(err)}`);
-  }
-}
-
-export async function saveMyOffline(file: File): Promise<void> {
-  const name = store.get(myNameAtom);
-  if (!isValidName(name)) {
-    store.set(profileOfflineStatusAtom, 'pick a name first');
-    return;
-  }
-  const jpeg = await cropPicture(file, OFFLINE_PICTURE);
-  if (!jpeg || store.get(myNameAtom) !== name) return;
-  store.set(profileOfflineStatusAtom, 'saving');
-  try {
-    const saved = await api.saveOffline(name, jpeg);
-    store.set(profileOfflineAtom, saved.offline);
-    store.set(profileOfflineStatusAtom, 'saved');
-  } catch (err) {
-    store.set(profileOfflineStatusAtom, `not saved: ${messageOf(err)}`);
-  }
-}
-
-export async function removeMyOffline(): Promise<void> {
-  const name = store.get(myNameAtom);
-  if (!isValidName(name)) return;
-  try {
-    await api.deleteOffline(name);
-    store.set(profileOfflineAtom, null);
-    store.set(profileOfflineStatusAtom, 'removed');
-  } catch (err) {
-    store.set(profileOfflineStatusAtom, `not removed: ${messageOf(err)}`);
-  }
-}
-
-export async function saveMyOfflineNote(): Promise<void> {
-  const name = store.get(myNameAtom);
-  if (!isValidName(name)) {
-    store.set(profileOfflineNoteStatusAtom, 'pick a name first');
-    return;
-  }
-  store.set(profileOfflineNoteStatusAtom, 'saving');
-  const typed = store.get(profileOfflineNoteAtom);
-  try {
-    const saved = await api.saveOfflineNote(name, typed);
-    if (store.get(profileForAtom) === name) {
-      loadedNote = saved.offline_note;
-      if (store.get(profileOfflineNoteAtom) === typed) store.set(profileOfflineNoteAtom, saved.offline_note);
-    }
-    store.set(profileOfflineNoteStatusAtom, saved.offline_note ? 'saved' : 'cleared');
-  } catch (err) {
-    store.set(profileOfflineNoteStatusAtom, `not saved: ${messageOf(err)}`);
   }
 }
 

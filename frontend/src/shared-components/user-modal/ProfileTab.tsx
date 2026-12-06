@@ -24,27 +24,19 @@ import {
   canEditProfileAtom,
   identityChanged,
   loadMyProfile,
-  MAX_OFFLINE_NOTE_CHARS,
   myAvatarVersionAtom,
   myNameAtom,
-  myOfflineVersionAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
   profileBioSavedAtom,
   profileBioStatusAtom,
-  profileOfflineNoteAtom,
-  profileOfflineNoteStatusAtom,
-  profileOfflineStatusAtom,
   removeMyAvatar,
-  removeMyOffline,
   saveMyAvatar,
   saveMyBio,
-  saveMyOffline,
-  saveMyOfflineNote,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
 import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
-import { api, groupWords } from '@/infra/api';
+import { groupWords } from '@/infra/api';
 import { cleanName, isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
@@ -186,10 +178,6 @@ export function ProfileTab() {
   const badges = useAtomValue(myBadgesAtom);
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
-  const offline = useAtomValue(myOfflineVersionAtom);
-  const offlineStatus = useAtomValue(profileOfflineStatusAtom);
-  const offlineNote = useAtomValue(profileOfflineNoteAtom);
-  const offlineNoteStatus = useAtomValue(profileOfflineNoteStatusAtom);
   const nickAtFocus = useRef('');
 
   useEffect(() => {
@@ -198,7 +186,6 @@ export function ProfileTab() {
   }, []);
 
   const left = MAX_BIO_CHARS - chars(bio.trim());
-  const noteLeft = MAX_OFFLINE_NOTE_CHARS - chars(offlineNote.trim());
   const named = isValidName(name);
 
   function commitNick() {
@@ -363,72 +350,6 @@ export function ProfileTab() {
           </Button>
         </div>
         <Status id="profile-bio-status" text={BIO_INLINE.has(bioStatus) ? '' : bioStatus || (canEdit ? '' : whyNot)} quiet />
-      </Block>
-
-      <Block title="offline screen" tip="where the player goes while you're not live">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="flex shrink-0 flex-col gap-1.5">
-            <div className="group/offline relative w-40">
-              {offline !== null ? (
-                <img
-                  id="profile-offline-preview"
-                  src={api.offlineUrl(name, offline)}
-                  alt=""
-                  draggable={false}
-                  className="aspect-video w-full rounded-card border border-primaryStroke bg-black object-cover"
-                />
-              ) : (
-                <div className="flex aspect-video w-full flex-col items-center justify-center gap-1 rounded-card border border-dashed border-secondaryStroke text-xs text-textTertiary">
-                  <RiCameraLine aria-hidden size={18} className="[@media(hover:none)]:hidden" />
-                  16:9
-                </div>
-              )}
-              {canEdit && (
-                <PicturePick
-                  id="profile-offline-file"
-                  label="change picture"
-                  icon={16}
-                  reveal="group-hover/offline:opacity-100"
-                  className="inset-0"
-                  onPick={(file) => void saveMyOffline(file)}
-                />
-              )}
-            </div>
-            {offline !== null && (
-              <Button id="profile-offline-remove" size="sm" variant="outline-danger" className="self-start" disabled={!canEdit} onClick={() => void removeMyOffline()}>
-                remove
-              </Button>
-            )}
-          </div>
-          <div className="flex min-w-0 flex-1 basis-48 gap-1.5 self-center">
-            <input
-              id="profile-offline-note"
-              value={offlineNote}
-              onChange={(e) => {
-                store.set(profileOfflineNoteAtom, e.target.value);
-                if (store.get(profileOfflineNoteStatusAtom)) store.set(profileOfflineNoteStatusAtom, '');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void saveMyOfflineNote();
-              }}
-              aria-label="offline note"
-              placeholder="note"
-              maxLength={MAX_OFFLINE_NOTE_CHARS}
-              disabled={!canEdit}
-              autoComplete="off"
-              aria-describedby="profile-offline-note-count"
-              className={cn(INPUT, 'min-w-0 flex-1')}
-            />
-            <span id="profile-offline-note-count" className={cn('self-center text-xs tabular-nums text-textTertiary', noteLeft < 10 && 'text-decrease')}>
-              {noteLeft}
-            </span>
-            <Button id="profile-save-offline-note" size="sm" variant="outline" disabled={!canEdit} onClick={() => void saveMyOfflineNote()}>
-              save
-            </Button>
-          </div>
-        </div>
-        <Status id="profile-offline-status" text={offlineStatus || (canEdit ? '' : whyNot)} quiet />
-        <Status id="profile-offline-note-status" text={offlineNoteStatus} quiet />
       </Block>
     </div>
   );
