@@ -121,6 +121,7 @@ import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
+import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { INPUT } from '@/shared-components/input';
 import { PersonCard } from '@/shared-components/PersonCard';
@@ -715,16 +716,18 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                           {pin.text && <span className="text-textSecondary">: {pin.text}</span>}
                         </button>
                       </Tooltip>
-                      {pictures.length > 0 && (
-                        <div data-pin-pictures={pin.id} className="relative z-10">
-                          <ChatImages ids={pictures} small />
-                        </div>
-                      )}
-                      {pin.video && (
-                        <div data-pin-video={pin.id} className="relative z-10">
-                          <ChatVideoPlayer video={pin.video} small />
-                        </div>
-                      )}
+                      <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
+                        {pictures.length > 0 && (
+                          <div data-pin-pictures={pin.id} className="relative z-10">
+                            <ChatImages ids={pictures} small />
+                          </div>
+                        )}
+                        {pin.video && (
+                          <div data-pin-video={pin.id} className="relative z-10">
+                            <ChatVideoPlayer video={pin.video} small />
+                          </div>
+                        )}
+                      </MediaGallery>
                       {pin.audio && (
                         <div data-pin-audio={pin.id} className="relative z-10">
                           <ChatAudioPlayer audio={pin.audio} small />
@@ -1666,8 +1669,7 @@ function ChannelDialog({
 
 const PEEK_MS = 200;
 
-const Member = memo(function Member({ member, live, ownerRole, flat }: { member: GroupMember; live: boolean; ownerRole: string; flat: boolean }) {
-  const presence = useAtomValue(presenceOfAtom(member.name));
+function MemberPeek({ member, presence, column, children }: { member: GroupMember; presence: Presence; column: string; children: ReactNode }) {
   const peek = usePeek(PEEK_MS);
   const actions = useCardMod(member.name, peek.close);
   const heard = useHeardUid(member.name);
@@ -1677,12 +1679,32 @@ const Member = memo(function Member({ member, live, ownerRole, flat }: { member:
       data-owner={member.owner || undefined}
       data-presence={presence}
       className="flex"
-      onPointerEnter={(e) => peek.show(e, e.currentTarget.closest('#group-roster'))}
+      onPointerEnter={(e) => peek.show(e, e.currentTarget.closest(column))}
       onPointerLeave={(e) => peek.leave(e.currentTarget)}
-      onFocus={(e) => peek.focus(e, e.currentTarget.closest('#group-roster'))}
+      onFocus={(e) => peek.focus(e, e.currentTarget.closest(column))}
       onBlur={peek.blur}
       onKeyDown={peek.keyDown}
     >
+      {children}
+      {peek.at && (
+        <PersonCard
+          id={`roster-peek-${member.name}`}
+          person={{ name: member.name, verified: true, avatar: member.avatar ?? null, presence }}
+          at={peek.at}
+          actions={actions}
+          follow
+          below={heard && <VoiceLevel id={`roster-peek-${member.name}-level`} name={member.name} uid={heard} pin={peek.hold.pin} />}
+          hold={peek.hold}
+        />
+      )}
+    </li>
+  );
+}
+
+const Member = memo(function Member({ member, live, ownerRole, flat }: { member: GroupMember; live: boolean; ownerRole: string; flat: boolean }) {
+  const presence = useAtomValue(presenceOfAtom(member.name));
+  return (
+    <MemberPeek member={member} presence={presence} column="#group-roster">
       <ProfileLink
         person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
         live={presence === 'streaming'}
@@ -1720,18 +1742,7 @@ const Member = memo(function Member({ member, live, ownerRole, flat }: { member:
           )}
         </span>
       </ProfileLink>
-      {peek.at && (
-        <PersonCard
-          id={`roster-peek-${member.name}`}
-          person={{ name: member.name, verified: true, avatar: member.avatar ?? null, presence }}
-          at={peek.at}
-          actions={actions}
-          follow
-          below={heard && <VoiceLevel id={`roster-peek-${member.name}-level`} name={member.name} uid={heard} pin={peek.hold.pin} />}
-          hold={peek.hold}
-        />
-      )}
-    </li>
+    </MemberPeek>
   );
 });
 
@@ -2043,18 +2054,16 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
         {members.map((member) => {
           const presence = presences.get(member.name) ?? 'offline';
           return (
-            <li key={member.name} data-member={member.name} className="flex">
-              <Tooltip content={member.name} at="left">
-                <ProfileLink
-                  person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
-                  live={presence === 'streaming'}
-                  label={`${member.name} · ${PRESENCE_WORD[presence]}`}
-                  className="flex rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
-                >
-                  <RailFace name={member.name} avatar={member.avatar ?? null} presence={presence} />
-                </ProfileLink>
-              </Tooltip>
-            </li>
+            <MemberPeek key={member.name} member={member} presence={presence} column="#group-members-strip">
+              <ProfileLink
+                person={{ name: member.name, verified: true, avatar: member.avatar ?? null }}
+                live={presence === 'streaming'}
+                label={`${member.name} · ${PRESENCE_WORD[presence]}`}
+                className="flex rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue"
+              >
+                <RailFace name={member.name} avatar={member.avatar ?? null} presence={presence} quiet />
+              </ProfileLink>
+            </MemberPeek>
           );
         })}
         {room.roster_next && (

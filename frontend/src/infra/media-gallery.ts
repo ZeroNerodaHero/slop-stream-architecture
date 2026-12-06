@@ -24,7 +24,8 @@ export function mediaKey(item: MediaItem): string {
 export const pictureKey = (id: string) => `p:${id}`;
 export const videoKey = (id: string) => `v:${id}`;
 
-export function galleryOf(lines: readonly MediaLine[]): MediaItem[] {
+export function mediaOf(line: MediaLine): MediaItem[] {
+  if (line.call) return [];
   const out: MediaItem[] = [];
   const seen = new Set<string>();
   const add = (item: MediaItem) => {
@@ -33,12 +34,9 @@ export function galleryOf(lines: readonly MediaLine[]): MediaItem[] {
     seen.add(key);
     out.push(item);
   };
-  for (const line of lines) {
-    if (line.call) continue;
-    const sender = { from: line.from, avatar: line.avatar ?? null, at: line.at };
-    for (const id of line.images ?? []) add({ kind: 'picture', id, sender });
-    if (line.video) add({ kind: 'video', video: line.video, sender });
-  }
+  const sender = { from: line.from, avatar: line.avatar ?? null, at: line.at };
+  for (const id of line.images ?? []) add({ kind: 'picture', id, sender });
+  if (line.video) add({ kind: 'video', video: line.video, sender });
   return out;
 }
 

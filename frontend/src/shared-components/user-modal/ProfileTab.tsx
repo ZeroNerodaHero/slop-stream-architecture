@@ -30,6 +30,7 @@ import {
   myOfflineVersionAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
+  profileBioSavedAtom,
   profileBioStatusAtom,
   profileOfflineNoteAtom,
   profileOfflineNoteStatusAtom,
@@ -52,9 +53,11 @@ import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { PicturePick } from '@/shared-components/PicturePick';
 import { INPUT } from '@/shared-components/input';
-import { Block, OptionCard, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { Block, OptionCard, PasswordInput, SavedNote, Status } from '@/shared-components/user-modal/parts';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
+
+const BIO_INLINE = new Set(['saving', 'saved', 'cleared']);
 
 function Rename({ me }: { me: string }) {
   const busy = useAtomValue(renameBusyAtom);
@@ -177,6 +180,7 @@ export function ProfileTab() {
   const avatarStatus = useAtomValue(profileAvatarStatusAtom);
   const bio = useAtomValue(profileBioAtom);
   const bioStatus = useAtomValue(profileBioStatusAtom);
+  const bioSaved = useAtomValue(profileBioSavedAtom);
   const canEdit = useAtomValue(canEditProfileAtom);
   const whyNot = useAtomValue(whyNotEditAtom);
   const badges = useAtomValue(myBadgesAtom);
@@ -331,7 +335,7 @@ export function ProfileTab() {
         )}
       </Block>
 
-      <Block title="status">
+      <Block title="status" note={<SavedNote id="profile-bio-saved" n={bioSaved.n} word={bioSaved.word} />}>
         <div className="flex gap-1.5">
           <input
             id="profile-bio"
@@ -358,7 +362,7 @@ export function ProfileTab() {
             save
           </Button>
         </div>
-        <Status id="profile-bio-status" text={bioStatus || (canEdit ? '' : whyNot)} quiet />
+        <Status id="profile-bio-status" text={BIO_INLINE.has(bioStatus) ? '' : bioStatus || (canEdit ? '' : whyNot)} quiet />
       </Block>
 
       <Block title="offline screen" tip="where the player goes while you're not live">

@@ -83,15 +83,21 @@ function chipColor(action: string): string {
   return 'border-primaryStroke text-textTertiary';
 }
 
-const FILTERS = [
-  { word: 'all', actions: null },
-  { word: 'active', actions: null },
+const CATEGORIES = [
   { word: 'deletes', actions: ['delete'] },
   { word: 'bans', actions: ['ban', 'unban'] },
   { word: 'timeouts', actions: ['timeout', 'untimeout'] },
   { word: 'jannies', actions: ['janny', 'unjanny'] }
 ] as const;
-type Filter = (typeof FILTERS)[number]['word'];
+const COVERED: ReadonlySet<string> = new Set(CATEGORIES.flatMap((c) => c.actions));
+const FILTERS = ['all', 'active', ...CATEGORIES.map((c) => c.word), 'other'] as const;
+type Filter = (typeof FILTERS)[number];
+
+function shows(filter: Filter, action: string): boolean {
+  if (filter === 'other') return !COVERED.has(action);
+  const category = CATEGORIES.find((c) => c.word === filter);
+  return !category || (category.actions as readonly string[]).includes(action);
+}
 
 function useFaces(names: string[]): Map<string, number | null> {
   const reads = useQueries({
@@ -550,8 +556,7 @@ export function ModTab({ name }: { name: string }) {
           new Set((jannies.data ?? []).map((j) => j.name))
         )
       : null;
-  const actions = FILTERS.find((f) => f.word === filter)?.actions ?? null;
-  const rows = (log.data ?? []).filter((row) => (live ? live.has(row) : !actions || (actions as readonly string[]).includes(row.action)));
+  const rows = (log.data ?? []).filter((row) => (live ? live.has(row) : shows(filter, row.action)));
 
   const run = async (what: () => Promise<unknown>, done = '') => {
     setBusy(true);
@@ -571,7 +576,7 @@ export function ModTab({ name }: { name: string }) {
   };
 
   const chip = (word: Filter) => (
-    <FilterChip key={word} word={word} picked={filter === word} onPick={() => setFilter(word)} className={cn(word === 'deletes' && 'ml-auto')} />
+    <FilterChip key={word} word={word} picked={filter === word} onPick={() => setFilter(word)} className={cn(word === 'deletes' && 'md:ml-auto')} />
   );
 
   return (
@@ -591,8 +596,8 @@ export function ModTab({ name }: { name: string }) {
       )}
 
       <Card id="mod-log-card" title="mod log" tip={LOG_TIP} count={log.data ? rows.length : undefined}>
-        <div id="mod-log-filters" role="group" aria-label="show" className="flex flex-nowrap gap-2 overflow-x-auto">
-          {FILTERS.map(({ word }) => chip(word))}
+        <div id="mod-log-filters" role="group" aria-label="show" className="flex flex-wrap gap-2">
+          {FILTERS.map(chip)}
         </div>
         {log.isError ? (
           <p className="text-sm text-decrease">{messageOf(log.error)}</p>

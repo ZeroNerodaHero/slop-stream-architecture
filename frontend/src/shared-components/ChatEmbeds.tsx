@@ -189,7 +189,6 @@ function EmbedCard({ embed }: { embed: Embed }) {
             type="button"
             data-embed-play=""
             aria-label={`play the ${name} video`}
-            title="play it here"
             onClick={() => setPlaying(true)}
             className={cn('group/embed absolute inset-0 flex h-full w-full items-center justify-center focus-visible:outline-none', !embed.poster && bg)}
           >
