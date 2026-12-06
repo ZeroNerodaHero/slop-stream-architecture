@@ -31,7 +31,8 @@ const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
 const LIVE_ROW = '[&>li]:w-[300px] max-md:[&>li]:w-[260px]';
 const SQUARES_GUESS = 6;
 const FEATURED_STREAMS = 3;
-const FEATURED_CHANNELS = 5;
+const FEATURED_CHANNELS = 3;
+const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   const query = useQuery({ queryKey: ['explore'], queryFn: api.explore });
@@ -246,6 +247,8 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
   const live = liveCount(group);
   const shown = streams.slice(0, FEATURED_STREAMS);
   const channels = group.channels.slice(0, FEATURED_CHANNELS);
+  const more = group.channels.length - FEATURED_CHANNELS;
+  const morePhone = group.channels.length - FEATURED_CHANNELS_PHONE;
 
   async function join() {
     if (me === null) {
@@ -264,7 +267,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       id="featured-group"
       data-group={group.name}
       aria-labelledby="featured-group-title"
-      className="group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue"
+      className={`group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue ${shown.length > 0 ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]' : ''}`}
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
@@ -280,14 +283,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         )}
         <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
-      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none">
-        <span
-          aria-hidden
-          className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 max-md:bottom-3 max-md:right-3 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
-        >
-          <RiArrowRightLine size={18} />
-        </span>
-      </Link>
+      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none" />
       <span
         id="featured-chip"
         className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1 rounded-control border border-black/15 bg-amber-400 px-2 py-0.5 text-[13px] font-semibold text-neutral-900 md:right-4 md:top-4"
@@ -318,26 +314,41 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
           </span>
-          <span className={cn(PILL, 'tabular-nums')}>
-            {group.channels.length} {group.channels.length === 1 ? 'channel' : 'channels'}
-          </span>
+          {channels.length > 0 && (
+            <span id="featured-channels" className="contents">
+              {channels.map((channel, i) => (
+                <span key={channel.name} className={cn(PILL, i >= FEATURED_CHANNELS_PHONE && 'max-md:hidden')}>
+                  {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
+                  <span className="max-w-[160px] truncate">{channel.name}</span>
+                </span>
+              ))}
+              {more > 0 && <span className={cn(PILL, 'tabular-nums max-md:hidden')}>+{more} more</span>}
+              {morePhone > 0 && <span className={cn(PILL, 'tabular-nums md:hidden')}>+{morePhone}</span>}
+            </span>
+          )}
         </div>
+      </div>
+      <div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">
+        <span
+          aria-hidden
+          className="flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
+        >
+          <RiArrowRightLine size={18} />
+        </span>
         {!group.mine && (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              id="featured-join"
-              variant="primary"
-              disabled={busy}
-              aria-busy={busy}
-              className="pointer-events-auto relative z-10 h-10 px-6 py-0"
-              onClick={() => void join()}
-            >
-              join
-            </Button>
-          </div>
+          <Button
+            id="featured-join"
+            variant="primary"
+            disabled={busy}
+            aria-busy={busy}
+            className="pointer-events-auto relative z-10 h-9 px-5 py-0"
+            onClick={() => void join()}
+          >
+            join
+          </Button>
         )}
       </div>
-      {(shown.length > 0 || channels.length > 0) && (
+      {shown.length > 0 && (
         <div className="pointer-events-none relative grid grid-cols-2 content-center gap-2 p-4 pt-12 max-md:hidden">
           {shown.map((stream) => (
             <Link
@@ -355,19 +366,6 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
               </span>
             </Link>
           ))}
-          {channels.length > 0 && (
-            <div
-              id="featured-channels"
-              className="flex aspect-video flex-col justify-center gap-1 overflow-hidden rounded-card bg-black/55 px-4 py-3 text-sm text-white/90"
-            >
-              {channels.map((channel) => (
-                <span key={channel.name} className="flex min-w-0 items-center gap-1.5">
-                  {channel.kind === 'voice' ? <RiVolumeUpLine aria-hidden size={14} className="shrink-0" /> : <RiHashtag aria-hidden size={14} className="shrink-0" />}
-                  <span className="truncate">{channel.name}</span>
-                </span>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </article>
