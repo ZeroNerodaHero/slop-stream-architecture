@@ -8,7 +8,7 @@ import { loadChannelPins, serverChat } from '@/infra/atoms/chat-atoms';
 import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
-import { pictureSrc } from '@/shared-components/ChatPanel';
+import { pictureSrc } from '@/infra/chat-video';
 import { clock } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
 import { LiveMark } from '@/shared-components/LiveMark';

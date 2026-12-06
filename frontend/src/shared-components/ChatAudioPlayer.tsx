@@ -3,7 +3,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 
 import { audioSrc, barsOf, type ChatAudio, clockOf, markPlayed, PEAK_COUNT, wasPlayed } from '@/infra/chat-audio';
 import { type MediaGone, whyGone } from '@/infra/chat-video';
-import { MediaGoneNote } from '@/shared-components/ChatVideoPlayer';
+import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 

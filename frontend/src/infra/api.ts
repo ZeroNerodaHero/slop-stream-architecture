@@ -848,7 +848,7 @@ export const api = {
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
   uploadChatImage: (picture: Blob) => request<{ id: string }>('POST', '/api/chat-images', picture),
   uploadChatVideo: (video: Blob, onProgress?: (sent: number) => void) =>
-    uploadWithProgress<{ id: string; poster: string; duration_ms: number }>('/api/chat-videos', video, onProgress, 'video too big. 10 mb at most', 'could not send the video'),
+    uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>('/api/chat-videos', video, onProgress, 'video too big. 10 mb at most', 'could not send the video'),
   uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, onProgress?: (sent: number) => void) =>
     uploadWithProgress<{ id: string; duration_ms: number; peaks?: number[] | null }>(
       `/api/chat-audio${peaksQuery(peaks)}`,

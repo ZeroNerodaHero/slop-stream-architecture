@@ -442,7 +442,15 @@ mod tests {
         assert_eq!(left, None);
         assert_eq!(missing(&pool, Kind::Image, poster).await.0, StatusCode::GONE);
         assert_eq!(missing(&pool, Kind::Image, Uuid::from_u128(rand::random())).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(crate::chat_videos::poster_of(&pool, &video.to_string()).await.unwrap(), None, "a video with no poster cannot go on a line");
+        assert_eq!(crate::chat_videos::video_of(&pool, &video.to_string()).await.unwrap(), None, "a video with no poster cannot go on a line");
+
+        let sized = upload(&pool, Kind::Video, alice).await;
+        sqlx::query("UPDATE chat_videos SET width = 720, height = 1280 WHERE id = $1").bind(sized).execute(&pool).await.unwrap();
+        let got = crate::chat_videos::video_of(&pool, &sized.to_string()).await.unwrap().expect("a video with a poster");
+        assert_eq!((got.duration_ms, got.width, got.height, got.bytes), (Some(1000), Some(720), Some(1280), Some(1)));
+        let plain = upload(&pool, Kind::Video, alice).await;
+        let got = crate::chat_videos::video_of(&pool, &plain.to_string()).await.unwrap().expect("a video with a poster");
+        assert_eq!((got.width, got.height), (None, None), "an old row has no size");
     }
     #[test]
     fn only_a_nonempty_v_is_a_version() {

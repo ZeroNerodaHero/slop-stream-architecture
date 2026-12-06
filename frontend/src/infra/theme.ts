@@ -142,6 +142,8 @@ export type PresetName = keyof typeof PRESETS;
 export const PRESET_NAMES = Object.keys(PRESETS) as PresetName[];
 export const PRESET_LABELS: Partial<Record<PresetName, string>> = { bsod: 'BSOD' };
 
+export const READABLE = 4.5;
+
 const WHITE: RGB = [255, 255, 255];
 const BLACK: RGB = [0, 0, 0];
 
@@ -269,6 +271,12 @@ export function derivePalette({ background, accent, text }: DeriveInput): Palett
 
 export const schemeOf = (p: Palette): 'dark' | 'light' => (isDark(p.background) ? 'dark' : 'light');
 
+export const OWN_BUBBLE_VAR = '--own-bubble';
+
+export function ownBubbleOf(p: Palette): RGB {
+  return ensureContrast(p.primaryColor, WHITE, READABLE, BLACK);
+}
+
 export const SIDEBAR_EDGE_SHADOW_VAR = '--sidebar-edge-shadow';
 export const SIDEBAR_EDGE_SHADOW = {
   dark: '4px 0 12px -6px rgb(0 0 0 / 0.55)',
@@ -277,7 +285,8 @@ export const SIDEBAR_EDGE_SHADOW = {
 
 export const toCssVars = (p: Palette): Record<string, string> => ({
   ...Object.fromEntries(TOKENS.map((t) => [CSS_VAR[t], rgb(...p[t]).join(' ')])),
-  [SIDEBAR_EDGE_SHADOW_VAR]: SIDEBAR_EDGE_SHADOW[schemeOf(p)]
+  [SIDEBAR_EDGE_SHADOW_VAR]: SIDEBAR_EDGE_SHADOW[schemeOf(p)],
+  [OWN_BUBBLE_VAR]: ownBubbleOf(p).join(' ')
 });
 
 export function applyPalette(p: Palette, root: HTMLElement = document.documentElement): void {
@@ -290,6 +299,7 @@ export function clearPalette(root: HTMLElement = document.documentElement): void
   const style = root.style;
   for (const t of TOKENS) style.removeProperty(CSS_VAR[t]);
   style.removeProperty(SIDEBAR_EDGE_SHADOW_VAR);
+  style.removeProperty(OWN_BUBBLE_VAR);
   style.removeProperty('color-scheme');
 }
 
@@ -317,7 +327,6 @@ export function parseHex(s: string): string | null {
   return '#' + (digits.length === 3 ? digits.replace(/./g, (ch) => ch + ch) : digits).toLowerCase();
 }
 
-export const READABLE = 4.5;
 
 export function contrastWords(ratio: number): { text: string; readable: boolean } {
   const readable = ratio >= READABLE;

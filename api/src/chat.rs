@@ -434,21 +434,52 @@ pub(crate) struct React {
     pub(crate) on: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub(crate) struct Video {
     pub(crate) id: String,
     pub(crate) poster: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bytes: Option<u64>,
+}
+
+fn known<T: std::str::FromStr + PartialEq + Default>(raw: Option<&str>) -> Option<T> {
+    raw?.trim().parse::<T>().ok().filter(|n| *n != T::default())
 }
 
 impl Video {
     pub(crate) fn parse(raw: Option<&str>) -> Option<Video> {
-        let (id, poster) = raw?.split_once(',')?;
-        let (id, poster) = (Uuid::parse_str(id.trim()).ok()?, Uuid::parse_str(poster.trim()).ok()?);
-        Some(Video { id: id.to_string(), poster: poster.to_string() })
+        let mut parts = raw?.split(',');
+        let id = Uuid::parse_str(parts.next()?.trim()).ok()?;
+        let poster = Uuid::parse_str(parts.next()?.trim()).ok()?;
+        Some(Video {
+            id: id.to_string(),
+            poster: poster.to_string(),
+            duration_ms: known(parts.next()),
+            width: known(parts.next()),
+            height: known(parts.next()),
+            bytes: known(parts.next()),
+        })
     }
 
     pub(crate) fn stored(&self) -> String {
-        format!("{},{}", self.id, self.poster)
+        if self.duration_ms.is_none() && self.width.is_none() && self.height.is_none() && self.bytes.is_none() {
+            return format!("{},{}", self.id, self.poster);
+        }
+        format!(
+            "{},{},{},{},{},{}",
+            self.id,
+            self.poster,
+            self.duration_ms.unwrap_or(0),
+            self.width.unwrap_or(0),
+            self.height.unwrap_or(0),
+            self.bytes.unwrap_or(0)
+        )
     }
 }
 
@@ -1472,8 +1503,8 @@ async fn video_of(db: &sqlx::PgPool, name: &str, id: Option<&str>, who: Option<U
         Err(crate::media::Refusal::Missing) => return Err("no such video"),
         Err(crate::media::Refusal::NotYours) => return Err(NOT_YOUR_VIDEO),
     }
-    match crate::chat_videos::poster_of(db, id).await.map_err(busy)? {
-        Some(poster) => Ok(Some(Video { id: id.to_owned(), poster: poster.to_string() })),
+    match crate::chat_videos::video_of(db, id).await.map_err(busy)? {
+        Some(video) => Ok(Some(video)),
         None => Err("no such video"),
     }
 }
@@ -3136,13 +3167,40 @@ mod tests {
 
     #[test]
     fn a_video_is_kept_as_its_id_and_its_posters() {
-        let v = Video { id: "6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e".into(), poster: "7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e".into() };
+        let v = Video { id: "6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e".into(), poster: "7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e".into(), ..Video::default() };
         assert_eq!(Video::parse(Some(&v.stored())), Some(v.clone()));
         assert_eq!(Video::parse(Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e")), None, "no poster, no video");
         assert_eq!(Video::parse(Some("x,y")), None);
         assert_eq!(Video::parse(None), None);
         let json = serde_json::to_value(&v).unwrap();
         assert_eq!(json["poster"], "7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e");
+        assert!(json.get("duration_ms").is_none() && json.get("width").is_none(), "an old video sends no facts it does not have");
+    }
+
+    #[test]
+    fn a_video_keeps_its_length_size_and_bytes() {
+        let v = Video {
+            id: "6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e".into(),
+            poster: "7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e".into(),
+            duration_ms: Some(14_200),
+            width: Some(720),
+            height: Some(1280),
+            bytes: Some(2_411_724),
+        };
+        assert_eq!(v.stored(), "6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e,7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e,14200,720,1280,2411724");
+        assert_eq!(Video::parse(Some(&v.stored())), Some(v.clone()));
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["duration_ms"], 14_200);
+        assert_eq!(json["width"], 720);
+        assert_eq!(json["height"], 1280);
+        assert_eq!(json["bytes"], 2_411_724);
+        let old = Video::parse(Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e,7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e")).unwrap();
+        assert_eq!((old.duration_ms, old.width, old.height, old.bytes), (None, None, None, None), "rows from before the size keep working");
+        let part = Video::parse(Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e,7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e,9000,0,0,512")).unwrap();
+        assert_eq!((part.duration_ms, part.width, part.height, part.bytes), (Some(9000), None, None, Some(512)), "a zero is unknown");
+        let bad = Video::parse(Some("6b1e0c3a-7c2d-4e5f-9a10-11b12c13d14e,7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e,x,-4,,9")).unwrap();
+        assert_eq!((bad.duration_ms, bad.width, bad.height, bad.bytes), (None, None, None, Some(9)));
+        assert_eq!(Video::parse(Some(&v.stored())).unwrap().stored().split(',').nth(1), Some("7c2d0c3a-7c2d-4e5f-9a10-11b12c13d14e"), "the poster stays the second field");
     }
 
     fn about(wait: Duration, secs: f64) -> bool {

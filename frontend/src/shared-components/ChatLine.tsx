@@ -14,6 +14,7 @@ import type { ChatStyle } from '@/infra/atoms/settings-atoms';
 import { bubbleCorners, type Nook, nookOf } from '@/infra/bubble-run';
 import { plainEmotes } from '@/infra/emotes';
 import { Face } from '@/shared-components/Face';
+import { MediaFlush } from '@/shared-components/media-context';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import type { Reaction } from '@/shared-components/reaction-list';
 import { ReactionPicker } from '@/shared-components/Reactions';
@@ -85,6 +86,7 @@ export interface ChatLineShapeProps extends Place {
   faced?: boolean;
   crowd?: boolean;
   words: ReactNode | null;
+  media?: ReactNode;
   pictures?: ReactNode;
   attrs?: HTMLAttributes<HTMLParagraphElement> & Record<`data-${string}`, string | number | boolean | undefined>;
   mark?: ReactNode;
@@ -363,6 +365,9 @@ function Tail({ tail }: { tail?: ReactNode }) {
 
 const FLASH_FADE_MS = 700;
 
+const OWN_BUBBLE =
+  'border-ownBubble bg-ownBubble text-white [&_[data-bubble-words]_a]:text-white [&_[data-bubble-words]_a]:underline [&_[data-bubble-words]_[data-mention]]:text-white [&_[data-bubble-who]_*]:!text-white [&_[data-reply-quote]]:border-white/50 [&_[data-reply-quote]_*]:!text-white/85';
+
 export function ChatLineShape({
   shape,
   mine,
@@ -375,6 +380,7 @@ export function ChatLineShape({
   first,
   bucket,
   words,
+  media,
   pictures,
   attrs,
   mark,
@@ -467,6 +473,7 @@ export function ChatLineShape({
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="mr-1.5">{who}</span>
             {words}
+            {media}
             {pictures}
             {reactions}
           </span>
@@ -495,6 +502,7 @@ export function ChatLineShape({
               </span>
             )}
             {words}
+            {media}
             {pictures}
             {reactions}
           </span>
@@ -505,24 +513,56 @@ export function ChatLineShape({
     );
   }
   const named = crowd && first;
+  const nameRow = named ? (
+    <span data-bubble-who className={cn('flex min-w-0 items-baseline text-sm leading-4', mine && 'justify-end')}>
+      {who}
+    </span>
+  ) : (
+    <span className="sr-only">{mine ? 'you' : name}: </span>
+  );
+  const said = words ? <span data-bubble-words className="contents">{words}</span> : null;
   const bubble = (
     <span
       data-bubble
+      data-own-bubble={mine || undefined}
+      data-media-bubble={media ? '' : undefined}
       className={cn(
-        'relative flex flex-col rounded-bubble border px-2.5 py-[3px] [overflow-wrap:anywhere] bubble:border-0',
+        'relative flex flex-col rounded-bubble border [overflow-wrap:anywhere] bubble:border-0',
+        media ? 'w-fit overflow-hidden' : 'px-2.5 py-[3px]',
         hug ? 'max-w-[calc(85%-20px)] bubble:max-w-[min(calc(85%-20px),calc(100%-7.25rem))]' : 'max-w-[85%] bubble:max-w-[min(85%,calc(100%-6rem))]',
-        mine ? 'border-primaryBlue bg-primaryBlue/10 bubble:bg-primaryBlue/15' : 'border-primaryStroke bg-backgroundTertiary',
+        mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary',
         bubbleCorners(first, last, mine)
       )}
     >
-      {named ? (
-        <span className={cn('flex min-w-0 items-baseline text-sm leading-4', mine && 'justify-end')}>{who}</span>
+      {media ? (
+        <>
+          {(named || quote) && (
+            <span className="flex w-0 min-w-full flex-col px-2.5 pt-[3px]">
+              {nameRow}
+              {quote}
+            </span>
+          )}
+          {!named && nameRow}
+          <MediaFlush>
+            <span data-bubble-media className="flex flex-col">
+              {media}
+            </span>
+          </MediaFlush>
+          {(said || pictures) && (
+            <span data-bubble-caption className="flex w-0 min-w-full flex-col px-2.5 py-[3px]">
+              {said}
+              {pictures}
+            </span>
+          )}
+        </>
       ) : (
-        <span className="sr-only">{mine ? 'you' : name}: </span>
+        <>
+          {nameRow}
+          {quote}
+          {said}
+          {pictures}
+        </>
       )}
-      {quote}
-      {words}
-      {pictures}
     </span>
   );
   return p(

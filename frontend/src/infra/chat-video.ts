@@ -3,6 +3,10 @@ import { HERE } from './here.ts';
 export interface ChatVideo {
   id: string;
   poster: string;
+  duration_ms?: number;
+  width?: number;
+  height?: number;
+  bytes?: number;
 }
 
 export const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
@@ -12,6 +16,10 @@ const READ_MS = 15_000;
 
 export function videoSrc(id: string): string {
   return `/api/chat-videos/${encodeURIComponent(id)}`;
+}
+
+export function pictureSrc(id: string): string {
+  return `/api/chat-images/${encodeURIComponent(id)}`;
 }
 
 export function posterSrc(id: string): string {
@@ -110,8 +118,14 @@ export async function readVideo(file: File): Promise<{ durationMs: number }> {
   }
 }
 
+const whole = (n: unknown): number | undefined => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : undefined);
+
 export function videoOf(raw: unknown): ChatVideo | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { id, poster } = raw as { id?: unknown; poster?: unknown };
-  return typeof id === 'string' && id && typeof poster === 'string' && poster ? { id, poster } : null;
+  const { id, poster, duration_ms, width, height, bytes } = raw as Record<string, unknown>;
+  if (typeof id !== 'string' || !id || typeof poster !== 'string' || !poster) return null;
+  const video: ChatVideo = { id, poster };
+  const facts = { duration_ms: whole(duration_ms), width: whole(width), height: whole(height), bytes: whole(bytes) };
+  for (const [k, v] of Object.entries(facts)) if (v !== undefined) video[k as keyof typeof facts] = v;
+  return video;
 }

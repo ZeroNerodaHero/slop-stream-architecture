@@ -2,7 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
 import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/chat-audio';
-import { type ChatVideo, readVideo } from '@/infra/chat-video';
+import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
 import { compressChatImage } from '@/infra/picture';
 import { store } from '@/infra/store';
 
@@ -61,7 +61,7 @@ export interface Attached {
 export async function uploadVideo(file: File, onProgress: (sent: number) => void): Promise<ChatVideo> {
   await readVideo(file);
   const saved = await api.uploadChatVideo(file, onProgress);
-  return { id: saved.id, poster: saved.poster };
+  return videoOf(saved) ?? { id: saved.id, poster: saved.poster };
 }
 
 export async function uploadVoice(blob: Blob, peaks: number[] | undefined, onProgress: (sent: number) => void): Promise<ChatAudio> {

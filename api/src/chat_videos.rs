@@ -34,10 +34,23 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chat-videos/{id}", get(show).delete(take_down))
 }
 
-pub(crate) async fn poster_of(db: &PgPool, id: &str) -> Result<Option<Uuid>, sqlx::Error> {
+pub(crate) async fn video_of(db: &PgPool, id: &str) -> Result<Option<crate::chat::Video>, sqlx::Error> {
     let Ok(id) = Uuid::parse_str(id) else { return Ok(None) };
-    let poster: Option<Option<Uuid>> = sqlx::query_scalar("SELECT poster FROM chat_videos WHERE id = $1").bind(id).fetch_optional(db).await?;
-    Ok(poster.flatten())
+    let row: Option<(Option<Uuid>, i32, i32, i32, i32)> =
+        sqlx::query_as("SELECT poster, duration_ms, width, height, bytes FROM chat_videos WHERE id = $1").bind(id).fetch_optional(db).await?;
+    Ok(row.and_then(|(poster, duration_ms, width, height, bytes)| Some(video_row(id, poster?, duration_ms, width, height, bytes))))
+}
+
+pub(crate) fn video_row(id: Uuid, poster: Uuid, duration_ms: i32, width: i32, height: i32, bytes: i32) -> crate::chat::Video {
+    let positive = |n: i32| u32::try_from(n).ok().filter(|n| *n > 0);
+    crate::chat::Video {
+        id: id.to_string(),
+        poster: poster.to_string(),
+        duration_ms: positive(duration_ms).map(u64::from),
+        width: positive(width),
+        height: positive(height),
+        bytes: positive(bytes).map(u64::from),
+    }
 }
 
 async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
@@ -80,8 +93,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     let ip = crate::ratelimit::forwarded_ip(&headers);
     let poster = chat_images::store(&s, &me, crate::moderate::UploadKind::VideoPoster, "image/jpeg", &ready.poster, ip.as_deref()).await?;
     let id: Uuid = match sqlx::query_scalar(
-        "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip, width, height)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(ready.mime)
     .bind(ready.video.len() as i32)
@@ -90,6 +103,8 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     .bind(me.id)
     .bind(media::sha256_hex(&ready.video))
     .bind(ip.as_deref())
+    .bind(ready.size.map_or(0, |(w, _)| w as i32))
+    .bind(ready.size.map_or(0, |(_, h)| h as i32))
     .fetch_one(&s.db)
     .await
     {
@@ -115,7 +130,14 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         ready.mime,
         if ready.encoded { ", encoded again" } else { "" }
     );
-    Ok(Json(json!({ "id": id, "poster": poster, "duration_ms": ready.duration_ms })))
+    Ok(Json(json!({
+        "id": id,
+        "poster": poster,
+        "duration_ms": ready.duration_ms,
+        "width": ready.size.map(|(w, _)| w),
+        "height": ready.size.map(|(_, h)| h),
+        "bytes": ready.video.len()
+    })))
 }
 
 fn too_big() -> ApiError {
@@ -283,6 +305,7 @@ struct Ready {
     video: Vec<u8>,
     poster: Vec<u8>,
     duration_ms: u64,
+    size: Option<(u32, u32)>,
     bytes_in: usize,
     encoded: bool,
 }
@@ -354,12 +377,13 @@ fn prepare(body: &[u8], mime: &'static str) -> Result<Ready, Failed> {
             (encoded, "video/mp4", "mov", true)
         }
     };
+    let size = size_of(&scratch, &kept, kept_demuxer);
     let poster = poster(&scratch, &kept, kept_demuxer)?;
     let video = std::fs::read(&kept).map_err(|e| Failed::Broken(format!("read the copy: {e}")))?;
     if video.is_empty() {
         return Err(Failed::Broken("ffmpeg wrote nothing".to_owned()));
     }
-    Ok(Ready { mime: kept_mime, video, poster, duration_ms: duration_ms.min(MAX_MS + SLACK_MS), bytes_in: body.len(), encoded })
+    Ok(Ready { mime: kept_mime, video, poster, duration_ms: duration_ms.min(MAX_MS + SLACK_MS), size, bytes_in: body.len(), encoded })
 }
 
 fn length_of(header_ms: Option<u64>, packets_ms: Option<u64>) -> Result<u64, Failed> {
@@ -411,6 +435,64 @@ fn probe_streams(scratch: &Scratch, input: &FsPath, demuxer: &str) -> Result<Str
         codecs: parsed.streams.into_iter().map(|s| (s.codec_type, s.codec_name)).collect(),
         duration_ms: parsed.format.and_then(|f| f.duration).as_deref().and_then(seconds_ms),
     })
+}
+
+#[derive(Deserialize)]
+struct SizeJson {
+    #[serde(default)]
+    streams: Vec<SizeStream>,
+}
+
+#[derive(Deserialize)]
+struct SizeStream {
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    side_data_list: Vec<SizeSideData>,
+    #[serde(default)]
+    tags: Option<SizeTags>,
+}
+
+#[derive(Deserialize)]
+struct SizeSideData {
+    #[serde(default)]
+    rotation: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct SizeTags {
+    #[serde(default)]
+    rotate: Option<String>,
+}
+
+fn size_of(scratch: &Scratch, video: &FsPath, demuxer: &str) -> Option<(u32, u32)> {
+    let out = scratch.file("size.json");
+    let mut cmd = Command::new(bin("FFPROBE", "ffprobe"));
+    cmd.args(["-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=width,height:stream_tags=rotate:stream_side_data=rotation", "-of", "json"])
+        .arg(video);
+    if let Err(why) = run(&mut cmd, Some(&out), PROBE_TIMEOUT) {
+        log::info!("chat video: no size ({why})");
+        return None;
+    }
+    let raw = read_capped(&out, MAX_PROBE_OUTPUT).ok()?;
+    shown_size(&raw)
+}
+
+pub(crate) fn shown_size(raw: &[u8]) -> Option<(u32, u32)> {
+    let parsed: SizeJson = serde_json::from_slice(raw).ok()?;
+    let stream = parsed.streams.into_iter().next()?;
+    let (w, h) = (stream.width.filter(|w| *w > 0)?, stream.height.filter(|h| *h > 0)?);
+    let turn = stream
+        .side_data_list
+        .iter()
+        .find_map(|d| d.rotation.as_ref().and_then(|r| r.as_f64().or_else(|| r.as_str().and_then(|s| s.trim().parse().ok()))))
+        .or_else(|| stream.tags.and_then(|t| t.rotate).and_then(|r| r.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    let quarter = (turn / 90.0).round() as i64;
+    Some(if quarter.rem_euclid(2) == 1 { (h, w) } else { (w, h) })
 }
 
 fn packets_end_ms(scratch: &Scratch, input: &FsPath, demuxer: &str) -> Result<Option<u64>, Failed> {
@@ -978,6 +1060,32 @@ mod tests {
         assert_eq!(check_codecs("video/webm", &c(&[("audio", "opus")])), Err(Failed::Refused(NO_VIDEO)));
     }
 
+    #[test]
+    fn the_size_is_the_shown_one_after_rotation() {
+        let probe = |json: &str| shown_size(json.as_bytes());
+        assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080}]}"#), Some((1920, 1080)));
+        assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080,"side_data_list":[{"rotation":-90}]}]}"#), Some((1080, 1920)), "a phone clip held upright");
+        assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080,"side_data_list":[{"rotation":90}]}]}"#), Some((1080, 1920)));
+        assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080,"side_data_list":[{"rotation":180}]}]}"#), Some((1920, 1080)));
+        assert_eq!(probe(r#"{"streams":[{"width":1920,"height":1080,"side_data_list":[{"rotation":"270"}]}]}"#), Some((1080, 1920)));
+        assert_eq!(probe(r#"{"streams":[{"width":1280,"height":720,"tags":{"rotate":"90"}}]}"#), Some((720, 1280)), "the old rotate tag");
+        assert_eq!(probe(r#"{"streams":[{"width":0,"height":720}]}"#), None);
+        assert_eq!(probe(r#"{"streams":[]}"#), None);
+        assert_eq!(probe("not json"), None);
+    }
+
+    #[test]
+    fn a_video_row_turns_zeros_into_unknowns() {
+        let (id, poster) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let v = video_row(id, poster, 14_200, 720, 1280, 2_411_724);
+        assert_eq!((v.duration_ms, v.width, v.height, v.bytes), (Some(14_200), Some(720), Some(1280), Some(2_411_724)));
+        assert_eq!(v.id, id.to_string());
+        assert_eq!(v.poster, poster.to_string());
+        let old = video_row(id, poster, 9_000, 0, 0, 512);
+        assert_eq!((old.duration_ms, old.width, old.height, old.bytes), (Some(9_000), None, None, Some(512)), "rows from before the size column");
+        assert_eq!(video_row(id, poster, -1, -5, 0, 0).width, None);
+    }
+
     fn have_ffmpeg() -> bool {
         if std::env::var("FFMPEG_TESTS").as_deref() == Ok("off") {
             return false;
@@ -1016,6 +1124,7 @@ mod tests {
         assert_eq!(ready.mime, "video/mp4");
         assert!(!ready.encoded, "an H.264 mp4 copies");
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
+        assert_eq!(ready.size, Some((64, 48)), "the size comes from the kept copy");
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"), "the copy keeps no metadata");
         assert!(mp4.windows(12).any(|w| w == b"SECRET-TITLE"), "the clip did have it");
         assert_eq!(&ready.poster[..3], &[0xFF, 0xD8, 0xFF], "the poster is a jpeg");
@@ -1036,6 +1145,7 @@ mod tests {
         let ready = prepare(&webm, "video/webm").expect("a 3s recorder webm is fine");
         assert_eq!(ready.mime, "video/webm");
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
+        assert_eq!(ready.size, Some((64, 48)));
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"));
     }
 

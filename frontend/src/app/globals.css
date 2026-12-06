@@ -17,6 +17,7 @@
   --text-tertiary: 110 118 132;
   --primary-color: 79 139 255;
   --primary-color-hover: 110 160 255;
+  --own-bubble: 65 115 214;
   --primary-stroke: 42 47 58;
   --secondary-stroke: 58 64 78;
   --increase: 63 185 80;
@@ -38,6 +39,7 @@
   --r-panel: 6px;
   --r-control: 6px;
   --r-bubble: 6px;
+  --r-bubble-join: 2px;
   --r-avatar: 6px;
   --r-card: 6px;
 }

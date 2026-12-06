@@ -29,6 +29,7 @@ export default {
         textSecondary: 'rgb(var(--text-secondary) / <alpha-value>)',
         textTertiary: 'rgb(var(--text-tertiary) / <alpha-value>)',
         primaryBlue: 'rgb(var(--primary-color) / <alpha-value>)',
+        ownBubble: 'rgb(var(--own-bubble) / <alpha-value>)',
         primaryBlueHover: 'rgb(var(--primary-color-hover) / <alpha-value>)',
         primaryStroke: 'rgb(var(--primary-stroke) / <alpha-value>)',
         secondaryStroke: 'rgb(var(--secondary-stroke) / <alpha-value>)',

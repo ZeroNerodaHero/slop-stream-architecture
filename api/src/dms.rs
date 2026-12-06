@@ -310,8 +310,8 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
                 Err(Refusal::Missing) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "no such video")),
                 Err(Refusal::NotYours) => return Err(ApiError::new(StatusCode::BAD_REQUEST, NOT_YOUR_VIDEO)),
             }
-            match chat_videos::poster_of(&s.db, &id).await? {
-                Some(poster) => Some(Video { id, poster: poster.to_string() }),
+            match chat_videos::video_of(&s.db, &id).await? {
+                Some(video) => Some(video),
                 None => return Err(ApiError::new(StatusCode::BAD_REQUEST, "no such video")),
             }
         }

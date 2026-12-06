@@ -1,7 +1,7 @@
 export function bubbleCorners(first: boolean, last: boolean, mine: boolean): string {
-  const top = mine ? 'bubble:rounded-tr-bubble-join' : 'bubble:rounded-tl-bubble-join';
-  const bottom = mine ? 'bubble:rounded-br-bubble-join' : 'bubble:rounded-bl-bubble-join';
-  return ['bubble:rounded-bubble-outer', !first && top, !last && bottom].filter(Boolean).join(' ');
+  const top = mine ? 'rounded-tr-bubble-join' : 'rounded-tl-bubble-join';
+  const bottom = mine ? 'rounded-br-bubble-join' : 'rounded-bl-bubble-join';
+  return ['rounded-bubble-outer', !first && top, !last && bottom].filter(Boolean).join(' ');
 }
 
 export interface Nook {
