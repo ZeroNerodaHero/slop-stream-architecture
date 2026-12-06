@@ -137,7 +137,7 @@ export function ExplorePage() {
               key={option.id}
               id={`groups-sort-${option.id}`}
               aria-pressed={sort === option.id}
-              className={cn(INPUT_BUTTON, 'shrink-0', sort === option.id && 'border-primaryBlue text-primaryBlue')}
+              className={cn(INPUT_BUTTON, 'shrink-0 whitespace-nowrap max-md:flex-auto max-md:px-2 max-md:text-sm', sort === option.id && 'border-primaryBlue text-primaryBlue')}
               onClick={() => setSort(option.id)}
             >
               {option.label}
