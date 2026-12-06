@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { byViewers, featuredGroup, freshCount, HOME_WALL, justStarted, liveInGroups, liveOf, mosaic, oddLast, sortGroups, tileSize, uptime, wall, wallSize } from '../src/app/home/arrange.ts';
+import { byViewers, favoritesFirst, featuredGroup, freshCount, GROUP_SORTS, HOME_WALL, justStarted, liveInGroups, liveOf, mosaic, oddLast, sortGroups, tileSize, uptime, wall, wallSize } from '../src/app/home/arrange.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
@@ -178,16 +178,30 @@ test('the featured group has the most live members, then the most members', () =
   );
   const sorted = [g('a', 10, ['x']), g('b', 50), g('c', 20, ['y', 'z'])];
   assert.deepEqual(
-    sortGroups(sorted, 'all').map((s) => s.name),
-    ['a', 'b', 'c']
-  );
-  assert.deepEqual(
-    sortGroups(sorted, 'live').map((s) => s.name),
-    ['c', 'a']
-  );
-  assert.deepEqual(
     sortGroups(sorted, 'members').map((s) => s.name),
     ['b', 'c', 'a']
+  );
+  const j = (name: string, members: number, joined_at: number | null, created_at: number, favorite = false) => ({ name, members, joined_at, created_at, favorite });
+  const joined = [j('a', 5, 300, 10), j('b', 9, 100, 20), j('c', 1, null, 200), j('d', 2, 50, 5, true)];
+  assert.deepEqual(
+    sortGroups(joined, 'recent').map((s) => s.name),
+    ['d', 'a', 'c', 'b']
+  );
+  assert.deepEqual(
+    sortGroups(joined, 'oldest').map((s) => s.name),
+    ['d', 'b', 'c', 'a']
+  );
+  assert.deepEqual(
+    sortGroups(joined, 'members').map((s) => s.name),
+    ['d', 'b', 'a', 'c']
+  );
+  assert.deepEqual(
+    favoritesFirst(joined).map((s) => s.name),
+    ['d', 'a', 'b', 'c']
+  );
+  assert.deepEqual(
+    GROUP_SORTS.map((s) => s.label),
+    ['most members', 'recently joined', 'oldest joined']
   );
 });
 

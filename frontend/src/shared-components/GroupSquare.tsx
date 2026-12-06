@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { groupBanner, groupWords, type Server } from '@/infra/api';
+import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { cn } from '@/utils/cn';
 
@@ -40,10 +41,13 @@ export function GroupSquareFace({ server, corner, compact }: { server: Server; c
   );
 }
 
-export const GroupSquare = memo(function GroupSquare({ server, id }: { server: Server; id: string }) {
+const TILE_STAR =
+  'absolute right-2 top-2 z-10 h-8 w-8 border-white/15 bg-black/55 text-white hover:border-white/50 hover:bg-black/75 max-md:h-10 max-md:w-10';
+
+export const GroupSquare = memo(function GroupSquare({ server, id, star = false }: { server: Server; id: string; star?: boolean }) {
   const live = server.live?.length ?? 0;
   return (
-    <li>
+    <li className={cn(star && 'relative')}>
       <Link
         id={id}
         to={`/groups/${server.name}`}
@@ -54,9 +58,16 @@ export const GroupSquare = memo(function GroupSquare({ server, id }: { server: S
       >
         <GroupSquareFace
           server={server}
-          corner={live > 0 && <span className="absolute right-2 top-2 rounded-control bg-black/55 px-1.5 py-0.5 text-xs font-semibold text-increase">{live} live</span>}
+          corner={
+            live > 0 && (
+              <span className={cn('absolute top-2 rounded-control bg-black/55 px-1.5 py-0.5 text-xs font-semibold text-increase', star ? 'right-12 max-md:right-14' : 'right-2')}>
+                {live} live
+              </span>
+            )
+          }
         />
       </Link>
+      {star && <FavoriteButton group={server.name} favorite={!!server.favorite} id={`${id}-favorite`} className={TILE_STAR} />}
     </li>
   );
 });

@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 
+import { favoritesFirst } from '@/app/home/arrange';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
@@ -53,6 +54,27 @@ function recolor(name: string, color: string) {
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: paint(found.yours), discover: paint(found.discover) });
 }
 
+function markFavorite(name: string, favorite: boolean) {
+  const mark = <T extends { name: string; favorite?: boolean }>(list: T[]): T[] => list.map((g) => (g.name === name ? { ...g, favorite } : g));
+  store.set(groupsAtom, mark(store.get(groupsAtom)));
+  const mine = store.get(myServersAtom);
+  if (mine) store.set(myServersAtom, favoritesFirst(mark(mine)));
+  queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: mark(found.yours) });
+  const room = store.get(roomAtom);
+  if (room?.name === name) store.set(roomAtom, { ...room, favorite });
+}
+
+export async function setGroupFavorite(name: string, favorite: boolean): Promise<boolean> {
+  markFavorite(name, favorite);
+  try {
+    await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name));
+    return true;
+  } catch {
+    markFavorite(name, !favorite);
+    return false;
+  }
+}
+
 let roomColor: { name: string; color: string } | null = null;
 store.sub(roomAtom, () => {
   const room = store.get(roomAtom);
@@ -85,7 +107,7 @@ export function loadServers(maxAgeMs = 0): Promise<void> {
       .then((found) => {
         if (stamp !== serversStamp) return;
         serversAt = Date.now();
-        store.set(myServersAtom, found.yours);
+        store.set(myServersAtom, favoritesFirst(found.yours));
         store.set(
           publicServersAtom,
           found.discover.filter((server) => server.public !== false)
