@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { bubbleCorners, nookOf } from '../src/infra/bubble-run.ts';
@@ -6,17 +7,27 @@ import { bubbleCorners, nookOf } from '../src/infra/bubble-run.ts';
 const set = (s: string) => new Set(s.split(' '));
 
 test('others join on the left: first, middle, last, single', () => {
-  assert.deepEqual(set(bubbleCorners(true, false, false)), set('bubble:rounded-bubble-outer bubble:rounded-bl-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(false, false, false)), set('bubble:rounded-bubble-outer bubble:rounded-tl-bubble-join bubble:rounded-bl-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(false, true, false)), set('bubble:rounded-bubble-outer bubble:rounded-tl-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(true, true, false)), set('bubble:rounded-bubble-outer'));
+  assert.deepEqual(set(bubbleCorners(true, false, false)), set('rounded-bubble-outer rounded-bl-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(false, false, false)), set('rounded-bubble-outer rounded-tl-bubble-join rounded-bl-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(false, true, false)), set('rounded-bubble-outer rounded-tl-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(true, true, false)), set('rounded-bubble-outer'));
+});
+
+test('the join tightens in soft and bubble, and block stays square', () => {
+  const css = readFileSync(new URL('../src/app/globals.css', import.meta.url), 'utf8');
+  const soft = /:root\[data-shape='soft'\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  const bubble = /:root\[data-shape='bubble'\] \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(soft, /--r-bubble-join: 2px;/);
+  assert.doesNotMatch(soft, /--r-bubble-outer/, 'soft keeps its outer corners');
+  assert.match(bubble, /--r-bubble-join: 5px;/);
+  assert.match(css, /--r-bubble-join: var\(--r-bubble\);/, 'block has no join of its own');
 });
 
 test('mine mirror onto the right', () => {
-  assert.deepEqual(set(bubbleCorners(true, false, true)), set('bubble:rounded-bubble-outer bubble:rounded-br-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(false, false, true)), set('bubble:rounded-bubble-outer bubble:rounded-tr-bubble-join bubble:rounded-br-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(false, true, true)), set('bubble:rounded-bubble-outer bubble:rounded-tr-bubble-join'));
-  assert.deepEqual(set(bubbleCorners(true, true, true)), set('bubble:rounded-bubble-outer'));
+  assert.deepEqual(set(bubbleCorners(true, false, true)), set('rounded-bubble-outer rounded-br-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(false, false, true)), set('rounded-bubble-outer rounded-tr-bubble-join rounded-br-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(false, true, true)), set('rounded-bubble-outer rounded-tr-bubble-join'));
+  assert.deepEqual(set(bubbleCorners(true, true, true)), set('rounded-bubble-outer'));
 });
 
 const line = { left: 0, right: 400, top: 100, bottom: 140 };

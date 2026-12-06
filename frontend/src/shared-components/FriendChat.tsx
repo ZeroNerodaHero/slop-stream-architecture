@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
@@ -67,6 +68,8 @@ import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
+import { MediaGallery } from '@/shared-components/MediaGallery';
+import { galleryOf } from '@/infra/media-gallery';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
@@ -544,10 +547,16 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmV
           </span>
         ) : null
       }
+      media={
+        line.images.length > 0 || line.video ? (
+          <>
+            <ChatImages ids={line.images} />
+            {line.video && <ChatVideoPlayer video={line.video} />}
+          </>
+        ) : undefined
+      }
       pictures={
         <>
-          <ChatImages ids={line.images} />
-          {line.video && <ChatVideoPlayer video={line.video} />}
           {line.audio && <ChatAudioPlayer audio={line.audio} />}
           <ChatEmbeds text={line.text} />
           <LinkEmbed embed={line.embed} text={line.text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
@@ -659,6 +668,8 @@ export function FriendChat() {
   const name = dm?.name;
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
+  const peerAvatar = dm?.avatar ?? null;
+  const media = useMemo(() => galleryOf((thread?.lines ?? []).map((l) => ({ ...l, avatar: l.from === me ? myAvatar : peerAvatar }))), [thread?.lines, me, myAvatar, peerAvatar]);
   const draft = (name && drafts[name]) || '';
   const attach = dmAttach(name ?? '');
   const pictures = useAtomValue(attach.picturesAtom);
@@ -1125,6 +1136,7 @@ export function FriendChat() {
                 {thread?.loaded && lines.length === 0 && (
                   <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}: only the two of you see this.</ChatEmpty>
                 )}
+                <MediaGallery items={media}>
                 {lines.map((line, i) => {
                   const mine = line.from === me;
                   const prev = lines[i - 1];
@@ -1152,6 +1164,7 @@ export function FriendChat() {
                     />
                   );
                 })}
+                </MediaGallery>
               </div>
               <ScrollFades target={log} off={!!hits} bottom={touch || !paused} />
               {touch ? (

@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiArrowUpLine, RiCloseLine, RiLoader4Line } from '@remixicon/react';
+import { RiArrowUpLine, RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FocusEvent,
@@ -26,12 +26,14 @@ import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
 import { blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
-import { type MediaGone, shownSrc, whyGone } from '@/infra/chat-video';
+import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { galleryOf, pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, dragFiles, dropFiles, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
+import { MediaView } from '@/shared-components/MediaView';
 import { ChatLineShape, type ChatLineShapeProps, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
 import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker, useChatPicks, useChatSources } from '@/shared-components/ChatSource';
 import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
@@ -41,7 +43,10 @@ import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, sm
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { useTouchChat } from '@/infra/mobile';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
-import { ChatVideoPlayer, MediaGoneNote } from '@/shared-components/ChatVideoPlayer';
+import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
+import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
+import { MediaGallery } from '@/shared-components/MediaGallery';
+import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
@@ -57,10 +62,8 @@ import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
 import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
-import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
-import { CHIP, CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
 import { keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { cn } from '@/utils/cn';
 
@@ -253,14 +256,12 @@ function Marks({ line, mine, small }: { line: ChatLine; mine: boolean; small: bo
   );
 }
 
-export function pictureSrc(id: string): string {
-  return `/api/chat-images/${encodeURIComponent(id)}`;
-}
-
 const THUMB_HOVER =
   "relative after:pointer-events-none after:absolute after:inset-0 after:bg-black/25 after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] hover:after:opacity-100 focus-visible:after:opacity-100";
 
 export function ChatImages({ ids, small = false }: { ids: string[]; small?: boolean }) {
+  const flush = useMediaFlush();
+  const openMedia = useOpenMedia();
   const [view, setView] = useState<{ at: number; host: HTMLElement } | null>(null);
   const [gone, setGone] = useState<Record<string, MediaGone>>({});
   const [sensitive, setSensitive] = useState<Record<string, boolean>>({});
@@ -270,9 +271,65 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
       if (w === 'sensitive') setSensitive((all) => (id in all ? all : { ...all, [id]: false }));
       else if (w) setGone((all) => ({ ...all, [id]: w }));
     });
+  const open = (i: number, el: HTMLElement) => {
+    const id = ids[i];
+    const shown = Object.keys(sensitive).filter((k) => sensitive[k]);
+    if (id !== undefined && openMedia?.(pictureKey(id), shown)) return;
+    setView({ at: i, host: el.ownerDocument.body });
+  };
 
   if (ids.length === 0) return null;
   const many = ids.length > 1;
+  const viewer =
+    view &&
+    createPortal(
+      <MediaView
+        items={ids.map((id) => ({ kind: 'picture', id }))}
+        at={view.at}
+        shown={Object.keys(sensitive).filter((k) => sensitive[k])}
+        onStep={(by) => setView((cur) => (cur ? { ...cur, at: (cur.at + by + ids.length) % ids.length } : cur))}
+        onClose={() => setView(null)}
+      />,
+      view.host
+    );
+  if (flush) {
+    const odd = many && ids.length % 2 === 1;
+    return (
+      <span data-chat-images={ids.length} data-flush="" className={cn('grid w-[240px] max-w-full gap-0.5', many && 'grid-cols-2')}>
+        {ids.map((id, i) => {
+          const wide = odd && i === ids.length - 1;
+          const cell = cn('relative block w-full overflow-hidden', many && (wide ? 'col-span-2 aspect-[2/1]' : 'aspect-square'));
+          const why = gone[id];
+          if (why) return <MediaGoneNote key={id} why={why} className={cn(cell, 'm-0 justify-center py-3', many && 'flex items-center')} />;
+          if (sensitive[id] === false) {
+            return (
+              <span key={id} data-sensitive={id} className={cn(cell, 'flex flex-col items-center justify-center gap-1 bg-backgroundSecondary', !many && 'aspect-[4/3]')}>
+                <span className="relative rounded-control bg-background/70 px-1 text-xs text-textPrimary">sensitive</span>
+                <Button size="sm" className="relative" aria-label="show sensitive picture" onClick={() => setSensitive((all) => ({ ...all, [id]: true }))}>
+                  show
+                </Button>
+              </span>
+            );
+          }
+          return (
+            <Tooltip key={id} content="see it full size">
+              <button type="button" aria-label={many ? `picture ${i + 1} of ${ids.length}` : 'picture'} className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')} onClick={(e) => open(i, e.currentTarget)}>
+                <img
+                  src={srcOf(id)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => failed(id)}
+                  className={many ? 'h-full w-full object-cover' : 'block max-h-[320px] w-full object-cover'}
+                />
+              </button>
+            </Tooltip>
+          );
+        })}
+        {viewer}
+      </span>
+    );
+  }
   const first = ids.length <= 2 ? ids.length : Math.ceil(ids.length / 2);
   const rows = [ids.slice(0, first), ids.slice(first)].filter((row) => row.length > 0);
   return (
@@ -306,7 +363,7 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
                   type="button"
                   aria-label={many ? `picture ${i + 1} of ${ids.length}` : 'picture'}
                   className={cn(THUMB_HOVER, many ? 'min-w-0 flex-1' : 'block max-w-full overflow-hidden rounded-card')}
-                  onClick={(e) => setView({ at: i, host: e.currentTarget.ownerDocument.body })}
+                  onClick={(e) => open(i, e.currentTarget)}
                 >
                   <img
                     src={srcOf(id)}
@@ -322,138 +379,8 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
           })}
         </span>
       ))}
-      {view &&
-        createPortal(
-          <PictureView
-            ids={ids}
-            srcOf={srcOf}
-            blurred={(id) => sensitive[id] === false}
-            onShow={(id) => setSensitive((all) => ({ ...all, [id]: true }))}
-            at={view.at}
-            onStep={(by) => setView((cur) => (cur ? { ...cur, at: (cur.at + by + ids.length) % ids.length } : cur))}
-            onClose={() => setView(null)}
-          />,
-          view.host
-        )}
+      {viewer}
     </span>
-  );
-}
-
-interface PictureViewProps {
-  ids: string[];
-  srcOf: (id: string) => string;
-  blurred: (id: string) => boolean;
-  onShow: (id: string) => void;
-  at: number;
-  onStep: (by: number) => void;
-  onClose: () => void;
-}
-
-const PICTURE_EDGE = 3;
-
-function PictureView({ ids, srcOf, blurred, onShow, at, onStep, onClose }: PictureViewProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pressedBeside = useRef(false);
-  const [ratios, setRatios] = useState<Record<string, number>>({});
-  const many = ids.length > 1;
-  const shown = ids[at];
-  const ratio = shown === undefined ? undefined : ratios[shown];
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
-
-  const close = () => dialogRef.current?.close();
-  useSheetBack(close);
-  const beside = (target: EventTarget) => target instanceof Element && !target.closest('button, img, [data-sensitive]');
-  const span = 100 - 2 * PICTURE_EDGE;
-
-  return (
-    <dialog
-      ref={dialogRef}
-      id="chat-picture-view"
-      aria-label={many ? `picture ${at + 1} of ${ids.length}` : 'picture'}
-      onClose={onClose}
-      onPointerDown={(e) => {
-        pressedBeside.current = beside(e.target);
-      }}
-      onClick={(e) => {
-        if (pressedBeside.current && beside(e.target)) close();
-      }}
-      onKeyDown={(e) => {
-        if (!many || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-        e.preventDefault();
-        onStep(e.key === 'ArrowLeft' ? -1 : 1);
-      }}
-      className="fixed inset-0 m-0 hidden h-auto w-auto max-h-none max-w-none flex-col overflow-hidden border-0 bg-neutral-700/85 p-0 backdrop:bg-transparent open:flex [container-type:size]"
-    >
-      <div className="flex-1" />
-      {shown && blurred(shown) && (
-        <span data-sensitive={shown} className="flex shrink-0 flex-col items-center gap-2 self-center rounded-card bg-backgroundTertiary px-8 py-10 text-sm text-textPrimary">
-          sensitive
-          <Button size="sm" aria-label="show sensitive picture" onClick={() => onShow(shown)}>
-            show
-          </Button>
-        </span>
-      )}
-      {shown && !blurred(shown) && (
-        <img
-          key={shown}
-          src={srcOf(shown)}
-          alt=""
-          draggable={false}
-          onLoad={(e) => {
-            const { naturalWidth, naturalHeight } = e.currentTarget;
-            if (naturalWidth && naturalHeight) setRatios((all) => ({ ...all, [shown]: naturalWidth / naturalHeight }));
-          }}
-          style={ratio === undefined ? undefined : { width: `min(${span}cqw, calc(${span}cqh * ${ratio}))` }}
-          className={cn('shrink-0 self-center', ratio === undefined && 'invisible')}
-        />
-      )}
-      <div className="flex-1 bg-primaryBlue/10" />
-      <button
-        type="button"
-        id="chat-picture-close"
-        aria-label="close"
-        className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-3 h-10 w-10 justify-center', SHEET_CLOSE)}
-        onClick={close}
-      >
-        <RiCloseLine aria-hidden size={24} />
-        <ControlTip at="below-right">close</ControlTip>
-      </button>
-      {many && (
-        <>
-          <span id="chat-picture-count" aria-hidden className={cn(CHIP, 'pointer-events-none absolute right-16 top-3 h-10 items-center px-3 text-sm font-semibold tabular-nums')}>
-            {at + 1} / {ids.length}
-          </span>
-          <button
-            type="button"
-            id="chat-picture-prev"
-            aria-label="previous picture"
-            className={cn(CHIP_BUTTON, 'group/control absolute left-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center')}
-            onClick={() => onStep(-1)}
-          >
-            <RiArrowLeftSLine aria-hidden size={32} />
-            <ControlTip at="above-left">previous picture</ControlTip>
-          </button>
-          <button
-            type="button"
-            id="chat-picture-next"
-            aria-label="next picture"
-            className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center')}
-            onClick={() => onStep(1)}
-          >
-            <RiArrowRightSLine aria-hidden size={32} />
-            <ControlTip at="above-right">next picture</ControlTip>
-          </button>
-        </>
-      )}
-    </dialog>
   );
 }
 
@@ -685,10 +612,16 @@ const ChatRow = memo(function ChatRow({
         ) : null
       }
       pending={line.pending}
+      media={
+        line.images.length > 0 || line.video ? (
+          <>
+            <ChatImages ids={line.images} />
+            {line.video && <ChatVideoPlayer video={line.video} />}
+          </>
+        ) : undefined
+      }
       pictures={
         <>
-          <ChatImages ids={line.images} />
-          {line.video && <ChatVideoPlayer video={line.video} />}
           {line.audio && <ChatAudioPlayer audio={line.audio} />}
           <ChatEmbeds text={line.text} />
           <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
@@ -916,6 +849,7 @@ function ChatLog({
   }
 
   const components = useMemo(() => (hasHeader ? { Header: () => <>{header}</> } : {}), [hasHeader, header]);
+  const media = useMemo(() => galleryOf(lines as ChatLine[]), [lines]);
 
   const toBottom = useCallback(() => {
     vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
@@ -1081,6 +1015,7 @@ function ChatLog({
   );
 
   return (
+    <MediaGallery items={media}>
     <Virtuoso
       ref={vref}
       scrollerRef={(el) => setScroller(el as HTMLElement | null)}
@@ -1110,6 +1045,7 @@ function ChatLog({
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape, hasHeader) }}>{rowNode(lines, i, ctx)}</div>;
       }}
     />
+    </MediaGallery>
   );
 }
 
