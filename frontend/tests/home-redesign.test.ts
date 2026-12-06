@@ -208,6 +208,24 @@ test('groups page: featured banner, search with sort buttons, create tile first,
   assert.doesNotMatch(explore, /online|in voice|peak|newest/);
 });
 
+test('featured banner: amber chip, the whole card opens the group, join stays the only button', () => {
+  const banner = block(explore, 'function FeaturedGroup(', '\n}\n');
+  assert.match(banner, /id="featured-chip"[^>]*bg-amber-400[^>]*text-neutral-900/);
+  assert.match(banner, /<RiStarFill aria-hidden size=\{14\}/);
+  assert.match(banner, /featured group/);
+  assert.match(banner, /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none">/);
+  assert.match(banner, /<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/Link>/);
+  assert.doesNotMatch(banner, />\s*open\s*</);
+  assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
+  assert.match(banner, /bg-clip-padding/);
+  assert.match(banner, /has-\[>a:focus-visible\]:outline-2/);
+  assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
+  assert.match(banner, /\{!group\.mine && \(\s*<div className="mt-4 flex flex-wrap gap-2">\s*<Button\s+id="featured-join"/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 h-10/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 aspect-video/);
+  assert.doesNotMatch(banner, /title=|shadow|ring-/);
+});
+
 test('the redesign keeps the repo rules', () => {
   for (const [name, src] of [
     ['home', home],
