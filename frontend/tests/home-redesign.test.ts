@@ -240,6 +240,8 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
   assert.match(banner, /bg-clip-padding/);
   assert.match(banner, /has-\[>a:focus-visible\]:outline-2/);
+  assert.match(banner, /has-\[>a:focus-visible\]:outline has-/);
+  assert.doesNotMatch(banner, /className=\{cn\('[^']*has-\[>a:focus-visible\]:outline /);
   assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
   assert.match(banner, /\{!group\.mine && \(\s*<div className="mt-4 flex flex-wrap gap-2">\s*<Button\s+id="featured-join"/);
   assert.match(banner, /className="pointer-events-auto relative z-10 h-10/);

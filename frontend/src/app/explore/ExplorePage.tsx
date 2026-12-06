@@ -256,10 +256,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
       id="featured-group"
       data-group={group.name}
       aria-labelledby="featured-group-title"
-      className={cn(
-        'group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)]',
-        'has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue'
-      )}
+      className="group/featured relative isolate mb-4 grid overflow-hidden rounded-card border border-primaryStroke bg-clip-padding bubble:border-transparent md:min-h-[300px] md:grid-cols-[minmax(0,1fr)_minmax(0,520px)] has-[>a:focus-visible]:outline has-[>a:focus-visible]:outline-2 has-[>a:focus-visible]:outline-offset-2 has-[>a:focus-visible]:outline-primaryBlue"
       style={{ backgroundColor: group.color }}
     >
       <span aria-hidden className="absolute inset-0">
@@ -270,24 +267,15 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
             sizes="100vw"
             alt=""
             decoding="async"
-            className={cn('h-full w-full object-cover opacity-40 transition-opacity duration-150', 'group-has-[>a:hover]/featured:opacity-50')}
+            className="h-full w-full object-cover opacity-40 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-50"
           />
         )}
-        <span
-          className={cn(
-            'absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150',
-            'group-has-[>a:hover]/featured:opacity-80'
-          )}
-        />
+        <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
       <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none">
         <span
           aria-hidden
-          className={cn(
-            'absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 max-md:bottom-3 max-md:right-3',
-            'group-has-[>a:hover]/featured:opacity-100',
-            'group-has-[>a:focus-visible]/featured:opacity-100'
-          )}
+          className="absolute bottom-4 right-4 flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 max-md:bottom-3 max-md:right-3 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
         >
           <RiArrowRightLine size={18} />
         </span>
@@ -312,13 +300,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           className="mb-3.5 h-24 w-24 rounded-avatar border-[3px] border-black/40 text-3xl max-md:h-20 max-md:w-20"
         />
         <h2 id="featured-group-title" className="flex min-w-0 items-baseline gap-2 text-[32px] font-bold leading-tight max-md:text-[26px]">
-          <span
-            className={cn(
-              'truncate underline decoration-transparent decoration-2 underline-offset-4 transition-[text-decoration-color] duration-150',
-              'group-has-[>a:hover]/featured:decoration-current',
-              'group-has-[>a:focus-visible]/featured:decoration-current'
-            )}
-          >
+          <span className="truncate underline decoration-transparent decoration-2 underline-offset-4 transition-[text-decoration-color] duration-150 group-has-[>a:hover]/featured:decoration-current group-has-[>a:focus-visible]/featured:decoration-current">
             {words.title}
           </span>
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
