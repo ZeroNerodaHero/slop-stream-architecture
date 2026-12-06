@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
+import { RiArrowLeftLine, RiArrowLeftSLine, RiHome5Line } from '@remixicon/react';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
@@ -7,7 +7,8 @@ import { useIsMobile } from '@/infra/mobile';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
-import { type Section, SECTION_LINE, SECTION_TITLE } from '@/shared-components/section';
+import { type Section, SECTION_DOT } from '@/shared-components/section';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { DrawerOpener } from '@/shared-components/UserPanel';
 import { cn } from '@/utils/cn';
 
@@ -56,20 +57,24 @@ function MobileHomeLink({ caret = false }: { caret?: boolean }) {
   );
 }
 
+const CRUMB =
+  'group/crumb flex h-[37px] w-fit shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary bubble:border-transparent bubble:bg-backgroundTertiary';
+const CRUMB_HOME =
+  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-3 pr-3.5 text-base font-semibold text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-[35px] max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']";
+const CRUMB_DIVIDER = 'my-2 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
+
 function SectionCrumb({ section, titleId, title, className }: { section: Section; titleId?: string; title: ReactNode; className?: string }) {
   return (
-    <nav aria-label="breadcrumb" className={cn(SECTION_TITLE, SECTION_LINE[section], 'min-w-0 max-w-full', className)}>
-      <Link
-        id="home"
-        to="/"
-        className="shrink-0 rounded-control text-textSecondary outline-none transition-colors duration-150 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:underline"
-      >
-        home
-      </Link>
-      <span aria-hidden className="shrink-0 font-normal text-textTertiary">
-        /
-      </span>
-      <h1 id={titleId} aria-current="page" className="flex min-w-0 items-baseline gap-2 truncate text-[length:inherit] font-semibold leading-[inherit]">
+    <nav aria-label="breadcrumb" className={cn(CRUMB, className)}>
+      <Tooltip content="back to home">
+        <Link id="home" to="/" aria-label="back to home" className={CRUMB_HOME}>
+          <RiArrowLeftLine aria-hidden size={18} className="shrink-0" />
+          <span className="max-md:hidden">home</span>
+        </Link>
+      </Tooltip>
+      <span aria-hidden className={CRUMB_DIVIDER} />
+      <h1 id={titleId} aria-current="page" className="flex items-center gap-2 whitespace-nowrap pl-3.5 pr-4 text-xl font-semibold leading-tight">
+        <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', SECTION_DOT[section])} />
         {title}
       </h1>
     </nav>
@@ -208,7 +213,7 @@ export function PageFrame({
             {mobileStart}
             {title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink />}
             {section && title ? (
-              <SectionCrumb section={section} titleId={titleId} title={title} className="ml-1 flex-1 overflow-hidden whitespace-nowrap" />
+              <SectionCrumb section={section} titleId={titleId} title={title} className="ml-1" />
             ) : mobileSub !== undefined ? (
               <div className="ml-1 min-w-0 flex-1">
                 <h1 id={titleId} className="truncate text-base font-medium leading-tight">
