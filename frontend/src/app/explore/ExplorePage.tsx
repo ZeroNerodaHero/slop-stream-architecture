@@ -1,6 +1,6 @@
 import { RiAddLine, RiArrowRightLine, RiHashtag, RiStarFill, RiVolumeUpLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -8,7 +8,7 @@ import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, li
 import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
 import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { joinGroup } from '@/infra/atoms/groups-atoms';
+import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
 import { Button } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -43,13 +43,17 @@ export function ExplorePage() {
   const [text, setText] = useState('');
   const [making, setMaking] = useState(false);
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<GroupSort>('all');
+  const [sort, setSort] = useState<GroupSort>('members');
   const [people, setPeople] = useState<SearchHit[] | null>([]);
+  const joinError = useAtomValue(joinErrorAtom);
+  const setJoinError = useSetAtom(joinErrorAtom);
 
   useEffect(() => {
     enterHome();
     return leaveHome;
   }, []);
+
+  useEffect(() => () => setJoinError(''), [setJoinError]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(text.trim().toLowerCase()), 200);
@@ -110,6 +114,11 @@ export function ExplorePage() {
       <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
+      {joinError && (
+        <p id="groups-join-error" role="alert" className="mb-4 text-sm text-decrease">
+          {joinError}
+        </p>
+      )}
       <div className="mb-8 flex flex-wrap items-center gap-2">
         <SearchInput
           id="groups-search"
@@ -127,7 +136,7 @@ export function ExplorePage() {
               key={option.id}
               id={`groups-sort-${option.id}`}
               aria-pressed={sort === option.id}
-              className={cn(INPUT_BUTTON, 'shrink-0', sort === option.id && 'border-primaryBlue text-primaryBlue')}
+              className={cn(INPUT_BUTTON, 'shrink-0 whitespace-nowrap max-md:flex-auto max-md:px-2 max-md:text-sm', sort === option.id && 'border-primaryBlue text-primaryBlue')}
               onClick={() => setSort(option.id)}
             >
               {option.label}
@@ -196,7 +205,7 @@ export function ExplorePage() {
                 </li>
               )}
               {yours.map((server) => (
-                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} />
+                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} star={!!me} />
               ))}
             </Carousel>
             {yours.length === 0 && <p className="mt-2 text-sm text-textSecondary">{q ? 'nothing in yours matches' : 'you are not in a group yet'}</p>}

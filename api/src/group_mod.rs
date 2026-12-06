@@ -400,6 +400,14 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
     };
+    let favorite: bool = match user {
+        Some(id) if mine => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_group_favorites WHERE user_id = $1 AND group_name = $2)")
+            .bind(id)
+            .bind(&group)
+            .fetch_one(&s.db)
+            .await?,
+        _ => false,
+    };
     let held = match user {
         Some(id) => held(&s.db, id, &group).await?,
         None => Held { owner: false, perms: 0 },
@@ -429,6 +437,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "about": about,
         "members": members,
         "mine": mine,
+        "favorite": favorite,
         "owner": held.owner,
         "owner_role": owner_role,
         "admin": admin,
