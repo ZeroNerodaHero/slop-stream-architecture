@@ -251,7 +251,7 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
     banner,
     /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none" \/>/
   );
-  assert.match(banner, /join\s*<\/Button>\s*\)\}\s*<span\s+aria-hidden\s+className="flex h-9 w-9[^"]*"\s*>\s*<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/div>/);
+  assert.match(banner, /join\s*<\/Button>\s*\)\}\s*<span\s+aria-hidden\s+className="box-border flex h-9 w-9[^"]*"\s*>\s*<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/div>/);
   assert.doesNotMatch(banner, />\s*open\s*</);
   assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
   assert.match(banner, /bg-clip-padding/);
@@ -260,7 +260,8 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.doesNotMatch(banner, /className=\{cn\('[^']*has-\[>a:focus-visible\]:outline /);
   assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
   assert.match(banner, /<div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">/);
-  assert.match(banner, /className="pointer-events-auto relative z-10 h-9 px-5 py-0"/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 leading-none max-md:min-h-0"/);
+  assert.match(banner, /group-has-\[>a:focus-visible\]\/featured:opacity-100 max-md:opacity-100 \[@media\(hover:none\)\]:opacity-100"/);
   assert.match(banner, /className="pointer-events-auto relative z-10 aspect-video/);
   assert.doesNotMatch(banner, /title=|shadow|ring-/);
 });

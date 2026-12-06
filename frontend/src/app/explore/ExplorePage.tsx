@@ -335,7 +335,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
             variant="primary"
             disabled={busy}
             aria-busy={busy}
-            className="pointer-events-auto relative z-10 h-9 px-5 py-0"
+            className="pointer-events-auto relative z-10 box-border h-9 min-h-0 border px-5 py-0 leading-none max-md:min-h-0"
             onClick={() => void join()}
           >
             join
@@ -343,7 +343,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         )}
         <span
           aria-hidden
-          className="flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
+          className="box-border flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <RiArrowRightLine size={18} />
         </span>
