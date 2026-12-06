@@ -26,6 +26,7 @@ interface PageFrameProps {
   fill?: boolean;
   person?: boolean;
   section?: Section;
+  titleEnd?: ReactNode;
   children: ReactNode;
 }
 
@@ -165,6 +166,7 @@ export function PageFrame({
   fill = false,
   person = false,
   section,
+  titleEnd,
   children
 }: PageFrameProps) {
   const titled = Boolean(title || aside);
@@ -242,6 +244,7 @@ export function PageFrame({
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
         </div>
+        {titleEnd && <div className="mb-3">{titleEnd}</div>}
         {children}
       </main>
     );
@@ -276,6 +279,7 @@ export function PageFrame({
       <main ref={mainRef} className={cn('mx-auto max-w-[1360px] px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3 bubble:pb-2')}>
         <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3">
           {title && <SectionCrumb section={section} titleId={titleId} title={title} />}
+          {titleEnd}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {aside}
             <TopActions />

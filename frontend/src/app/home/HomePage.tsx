@@ -521,7 +521,7 @@ function ActiveStats({ list }: { list: LiveStream[] }) {
   const fresh = freshCount(list, now);
   const NUMBER = 'mr-1 text-lg font-semibold tabular-nums text-textPrimary';
   return (
-    <p id="active-stats" className="mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-textSecondary">
+    <p id="active-stats" className="flex min-w-0 items-baseline gap-3 whitespace-nowrap text-sm text-textSecondary">
       <span>
         <b id="active-watching" className={NUMBER}>
           {compactCount(watching)}
@@ -554,7 +554,6 @@ function Mosaic({ live, wall = false }: { live: Live; wall?: boolean }) {
   const fresh = useMemo(() => (wall ? [] : justStarted(list ?? [])), [list, wall]);
   return (
     <LiveState live={live} skeleton={<MosaicSkeleton wall={wall} />}>
-      {!wall && list && list.length > 0 && <ActiveStats list={list} />}
       <ul id={wall ? 'wall' : 'mosaic'} className={cn(MOSAIC, wall && WALL_GAP)}>
         {tiles.map((tile) => (
           <MosaicTile key={tile.stream.name} tile={tile} total={tiles.length} wall={wall} {...hoverOf(cardHover, tile.stream.name)} />
@@ -626,6 +625,7 @@ export function ActivePage() {
     <PageFrame
       wide
       section="live"
+      titleEnd={list && list.length > 0 ? <ActiveStats list={list} /> : undefined}
       titleId="active-title"
       title={
         <>

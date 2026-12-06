@@ -97,4 +97,6 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(mobile, /\{title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink \/>\}/);
   assert.match(mobile, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
   assert.match(mobile, /home=\{homeByGoLive && !section\}/);
+  assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
+  assert.match(variant, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<div className="ml-auto/);
 });
