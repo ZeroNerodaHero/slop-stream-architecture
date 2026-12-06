@@ -218,7 +218,7 @@ offers under the word: `options.people` for `from:`, each with their face, the t
 the filters), a day picker for `before:` and `after:`. The query sent is the same words as
 ever, the chips first (`from:bob has:image hello`).
 
-`export function SearchField`: The search box: one bordered box with the chips in a row and the input after them, wrapping
+`export function SearchField`: The search box: the shared `SearchInput` with the chips in a row and the input after them, wrapping
 when they are many, and under it what the word under the caret could become: the list
 (`SearchSuggestions`) or the day picker (`SearchDay`). A press on the box's empty part puts
 the focus in the input. While the day picker is up, the down arrow or tab in the box goes into
@@ -841,6 +841,21 @@ the pictures `<img>`s, the avatar the streamer's picture moving with the sound (
 A watcher clicks a video layer to see it alone; the streamer takes hold of a layer to move
 it, pulls a corner to resize it, and uses the keys (arrows nudge, shift five times as far,
 delete takes it off, `[` and `]` move it through the stack, escape lets go).
+
+## `frontend/src/shared-components/SearchInput.tsx`
+
+`export function SearchInput`: Every search box on the site, one look: a bordered box (the control radius, so it follows block, soft
+and bubble), the glass on its left as a mark (16px, muted, presses go through it to the box),
+then the input with the one word `search`, 32px tall and `text-sm` (40px and 16px on a phone,
+so a phone does not zoom), and the border blue while the focus is in it. No shadow or ring.
+`chips` go in the row before the input and wrap (the chat search's filters, `SearchField`),
+and `bare` drops the word while they are there. With `onClear`, a boxed `×` (tooltip `clear`)
+shows on the right while there is something to clear, and empties it with the focus kept in
+the box. `folded` is the sidebar's closed rail: the glass alone, centred in the column.
+`mirrored` puts the glass on the right, for the sidebar on the right. The callers keep their
+own handlers: the groups page's search (`#groups-search`), the sidebar's (`#friends-search`),
+the mod tab's janny search (`#mod-janny-search`), the group room's (`#group-search`) and the
+direct message window's (`#friend-chat-search`).
 
 ## `frontend/src/shared-components/Select.tsx`
 

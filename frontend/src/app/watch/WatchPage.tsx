@@ -86,6 +86,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useFitWidth } from '@/shared-components/useFitWidth';
 import { cn } from '@/utils/cn';
 import { streamNumbers } from '@/utils/count';
+import { ago } from '@/utils/since';
 import { roveTabs, TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 
 const NOT_LIVE_WORDS: Partial<Record<Presence, string>> = {
@@ -235,7 +236,10 @@ export function WatchPage() {
   const theater = !mobile && !chatTab;
   const [fitCell, fitTail, fitWidth] = useFitWidth(theater && !!name);
   const cornerTaken = useAtomValue(publishPipAtom);
-  const thumbs = useAtomValue(peeksAtom)[name]?.card.thumbs;
+  const card = useAtomValue(peeksAtom)[name]?.card;
+  const thumbs = card?.thumbs;
+  const lastLive = card?.last_live ?? null;
+  const [now] = useState(() => Date.now());
   const [brokenThumb, setBrokenThumb] = useState<string | null>(null);
   useEffect(() => {
     if (name) void loadPeek(name);
@@ -243,7 +247,7 @@ export function WatchPage() {
   const offlineThumb = offline !== null ? api.offlineUrl(name, offline) : thumbs?.[0] !== undefined ? api.streamThumbUrl(name, thumbs[0]) : null;
   const shownThumb = offlineThumb !== brokenThumb ? offlineThumb : null;
   const streamThumb = thumbs?.[0] !== undefined ? api.streamThumbUrl(name, thumbs[0]) : null;
-  const backdrop = name && (streamThumb !== null || avatar !== null) ? <BlurredPicture name={name} version={avatar} src={streamThumb} /> : null;
+  const backdrop = name ? <BlurredPicture name={name} version={avatar} src={streamThumb} /> : null;
 
   useEffect(() => {
     const name = cleanName(params.name);
@@ -374,7 +378,7 @@ export function WatchPage() {
                   onError={() => setBrokenThumb(shownThumb)}
                 />
               ) : (
-                name && avatar !== null && <BlurredPicture name={name} version={avatar} />
+                name && <BlurredPicture name={name} version={avatar} strong />
               )}
               {phase === 'waiting' && (
                 <span
@@ -393,6 +397,18 @@ export function WatchPage() {
                       </>
                     )}
                   </span>
+                </span>
+              )}
+              {phase === 'waiting' && lastLive && (
+                <span
+                  id="last-live"
+                  className={cn(
+                    'absolute bottom-2 flex items-center rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-xs font-semibold text-white',
+                    !mobile && !chatTab ? 'right-14' : 'right-2',
+                    mobile && strip.overlay
+                  )}
+                >
+                  last live {ago(lastLive, now)}
                 </span>
               )}
               {playerChip}

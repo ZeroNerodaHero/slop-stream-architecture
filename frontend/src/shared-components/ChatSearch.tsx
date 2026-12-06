@@ -17,7 +17,7 @@ import { plainEmotes } from '@/infra/emotes';
 import { Button } from '@/shared-components/Button';
 import { stamp, when } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
-import { FIELD_BOX } from '@/shared-components/input';
+import { SearchInput } from '@/shared-components/SearchInput';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -386,70 +386,50 @@ interface SearchFieldProps {
   input: RefObject<HTMLInputElement | null>;
   id: string;
   label: string;
-  leading?: ReactNode;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
   className?: string;
-  inputClassName?: string;
 }
 
-export function SearchField({ search, input, id, label, leading, onKeyDown, className, inputClassName }: SearchFieldProps) {
+export function SearchField({ search, input, id, label, onKeyDown, className }: SearchFieldProps) {
   const dayInput = useRef<HTMLInputElement | null>(null);
   const listId = `${id}-list`;
   const up = search.suggestions.length > 0 || !!search.day;
   const room = SEARCH_MAX_CHARS - search.chips.reduce((n, chip) => n + chipWord(chip).length + 1, 0);
   return (
     <div className={cn('relative', className)}>
-      <div
-        onMouseDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          e.preventDefault();
-          input.current?.focus();
-        }}
-        className={cn(
-          'flex min-h-[1.875rem] cursor-text flex-wrap items-center gap-1 rounded-control border border-primaryStroke bg-background px-1 py-0.5 focus-within:border-primaryBlue',
-          FIELD_BOX
-        )}
-      >
-        {leading}
-        {search.chips.map((chip, i) => (
+      <SearchInput
+        ref={input}
+        id={id}
+        label={label}
+        chips={search.chips.map((chip, i) => (
           <SearchChip key={chipWord(chip)} chip={chip} onRemove={() => search.removeChip(i)} />
         ))}
-        <label htmlFor={id} className="sr-only">
-          {label}
-        </label>
-        <input
-          ref={input}
-          id={id}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={up}
-          aria-controls={search.day ? `${id}-day` : listId}
-          aria-activedescendant={search.suggestions.length > 0 ? `${listId}-${search.active}` : undefined}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          maxLength={Math.max(0, room)}
-          value={search.text}
-          onChange={search.onChange}
-          onSelect={search.onSelect}
-          onKeyDown={(e) => {
-            const day = search.day;
-            if (day && !e.nativeEvent.isComposing && (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter')) {
-              e.preventDefault();
-              if (e.key === 'Enter' && isDay(day.typed)) search.pickDay(day.typed);
-              else dayInput.current?.focus();
-              return;
-            }
-            if (search.onKeyDown(e)) return;
-            onKeyDown?.(e);
-          }}
-          placeholder={search.chips.length > 0 ? undefined : 'search'}
-          className={cn(
-            'h-6 min-w-[4rem] flex-1 bg-transparent px-1 text-base leading-snug text-textPrimary outline-none placeholder:text-textTertiary max-md:text-[length:max(1rem,16px)]',
-            inputClassName
-          )}
-        />
-      </div>
+        bare={search.chips.length > 0}
+        onClear={() => search.setQuery('')}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={up}
+        aria-controls={search.day ? `${id}-day` : listId}
+        aria-activedescendant={search.suggestions.length > 0 ? `${listId}-${search.active}` : undefined}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        maxLength={Math.max(0, room)}
+        value={search.text}
+        onChange={search.onChange}
+        onSelect={search.onSelect}
+        onKeyDown={(e) => {
+          const day = search.day;
+          if (day && !e.nativeEvent.isComposing && (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter')) {
+            e.preventDefault();
+            if (e.key === 'Enter' && isDay(day.typed)) search.pickDay(day.typed);
+            else dayInput.current?.focus();
+            return;
+          }
+          if (search.onKeyDown(e)) return;
+          onKeyDown?.(e);
+        }}
+      />
       <SearchSuggestions id={listId} search={search} />
       <SearchDay id={`${id}-day`} search={search} input={dayInput} />
     </div>

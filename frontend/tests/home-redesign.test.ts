@@ -3,7 +3,24 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { byViewers, favoritesFirst, featuredGroup, freshCount, GROUP_SORTS, HOME_WALL, justStarted, liveInGroups, liveOf, mosaic, oddLast, sortGroups, tileSize, uptime, wall, wallSize } from '../src/app/home/arrange.ts';
+import {
+  byViewers,
+  favoritesFirst,
+  featuredGroup,
+  freshCount,
+  GROUP_SORTS,
+  HOME_WALL,
+  justStarted,
+  liveInGroups,
+  liveOf,
+  mosaic,
+  oddLast,
+  sortGroups,
+  tileSize,
+  uptime,
+  wall,
+  wallSize
+} from '../src/app/home/arrange.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
@@ -44,7 +61,10 @@ test('home is a live wall: the most watched leads, capped near one screen', () =
       ['f', 'medium']
     ]
   );
-  assert.deepEqual(wall([], () => 0), []);
+  assert.deepEqual(
+    wall([], () => 0),
+    []
+  );
 });
 
 const SPAN: Record<string, [number, number]> = { solo: [12, 7], lead: [7, 6], tall: [5, 6], large: [5, 3], stack: [5, 2], wide: [6, 3], medium: [4, 3] };
@@ -220,6 +240,29 @@ test('groups page: featured banner, search with sort buttons, create tile first,
   assert.match(explore, /<Section id="public" title="discover"/);
   assert.match(explore, /<section id="people"/);
   assert.doesNotMatch(explore, /online|in voice|peak|newest/);
+});
+
+test('featured banner: amber chip, the whole card opens the group, join stays the only button', () => {
+  const banner = block(explore, 'function FeaturedGroup(', '\n}\n');
+  assert.match(banner, /id="featured-chip"[^>]*bg-amber-400[^>]*text-neutral-900/);
+  assert.match(banner, /<RiStarFill aria-hidden size=\{14\}/);
+  assert.match(banner, /featured group/);
+  assert.match(
+    banner,
+    /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none">/
+  );
+  assert.match(banner, /<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/Link>/);
+  assert.doesNotMatch(banner, />\s*open\s*</);
+  assert.doesNotMatch(banner, /buttonClassName|active:scale|scale-\[/);
+  assert.match(banner, /bg-clip-padding/);
+  assert.match(banner, /has-\[>a:focus-visible\]:outline-2/);
+  assert.match(banner, /has-\[>a:focus-visible\]:outline has-/);
+  assert.doesNotMatch(banner, /className=\{cn\('[^']*has-\[>a:focus-visible\]:outline /);
+  assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
+  assert.match(banner, /\{!group\.mine && \(\s*<div className="mt-4 flex flex-wrap gap-2">\s*<Button\s+id="featured-join"/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 h-10/);
+  assert.match(banner, /className="pointer-events-auto relative z-10 aspect-video/);
+  assert.doesNotMatch(banner, /title=|shadow|ring-/);
 });
 
 test('the redesign keeps the repo rules', () => {
