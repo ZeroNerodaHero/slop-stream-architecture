@@ -27,7 +27,7 @@ import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } 
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
 import { blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
-import { galleryOf, pictureKey } from '@/infra/media-gallery';
+import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, dragFiles, dropFiles, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
@@ -312,18 +312,16 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
             );
           }
           return (
-            <Tooltip key={id} content="see it full size">
-              <button type="button" aria-label={many ? `picture ${i + 1} of ${ids.length}` : 'picture'} className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')} onClick={(e) => open(i, e.currentTarget)}>
-                <img
-                  src={srcOf(id)}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => failed(id)}
-                  className={many ? 'h-full w-full object-cover' : 'block max-h-[320px] w-full object-cover'}
-                />
-              </button>
-            </Tooltip>
+            <button key={id} type="button" aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'} className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')} onClick={(e) => open(i, e.currentTarget)}>
+              <img
+                src={srcOf(id)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={() => failed(id)}
+                className={many ? 'h-full w-full object-cover' : 'block max-h-[320px] w-full object-cover'}
+              />
+            </button>
           );
         })}
         {viewer}
@@ -358,23 +356,22 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
               );
             }
             return (
-              <Tooltip key={id} content="see it full size">
-                <button
-                  type="button"
-                  aria-label={many ? `picture ${i + 1} of ${ids.length}` : 'picture'}
-                  className={cn(THUMB_HOVER, many ? 'min-w-0 flex-1' : 'block max-w-full overflow-hidden rounded-card')}
-                  onClick={(e) => open(i, e.currentTarget)}
-                >
-                  <img
-                    src={srcOf(id)}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    onError={() => failed(id)}
-                    className={many ? 'h-full w-full object-cover' : cn('block max-w-full object-contain', small ? 'max-h-20' : 'max-h-[7.5rem]')}
-                  />
-                </button>
-              </Tooltip>
+              <button
+                key={id}
+                type="button"
+                aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
+                className={cn(THUMB_HOVER, many ? 'min-w-0 flex-1' : 'block max-w-full overflow-hidden rounded-card')}
+                onClick={(e) => open(i, e.currentTarget)}
+              >
+                <img
+                  src={srcOf(id)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => failed(id)}
+                  className={many ? 'h-full w-full object-cover' : cn('block max-w-full object-contain', small ? 'max-h-20' : 'max-h-[7.5rem]')}
+                />
+              </button>
             );
           })}
         </span>
@@ -614,10 +611,10 @@ const ChatRow = memo(function ChatRow({
       pending={line.pending}
       media={
         line.images.length > 0 || line.video ? (
-          <>
+          <MediaGallery line={line}>
             <ChatImages ids={line.images} />
             {line.video && <ChatVideoPlayer video={line.video} />}
-          </>
+          </MediaGallery>
         ) : undefined
       }
       pictures={
@@ -849,7 +846,6 @@ function ChatLog({
   }
 
   const components = useMemo(() => (hasHeader ? { Header: () => <>{header}</> } : {}), [hasHeader, header]);
-  const media = useMemo(() => galleryOf(lines as ChatLine[]), [lines]);
 
   const toBottom = useCallback(() => {
     vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
@@ -1015,7 +1011,6 @@ function ChatLog({
   );
 
   return (
-    <MediaGallery items={media}>
     <Virtuoso
       ref={vref}
       scrollerRef={(el) => setScroller(el as HTMLElement | null)}
@@ -1045,7 +1040,6 @@ function ChatLog({
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape, hasHeader) }}>{rowNode(lines, i, ctx)}</div>;
       }}
     />
-    </MediaGallery>
   );
 }
 

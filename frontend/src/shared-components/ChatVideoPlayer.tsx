@@ -12,7 +12,6 @@ import { Button } from '@/shared-components/Button';
 import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { MediaView } from '@/shared-components/MediaView';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { CHIP } from '@/shared-components/VideoControls';
 import { cn } from '@/utils/cn';
 
@@ -102,37 +101,35 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
           </Button>
         </span>
       ) : (
-        <Tooltip content="play">
-          <button
-            type="button"
-            data-chat-video-play=""
-            aria-label="play video"
-            onClick={(e) => open(e.currentTarget)}
-            className={cn(
-              frame,
-              'group/video flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
-            )}
-          >
-            <BlurredPicture name={video.id} version={null} src={poster} strong />
-            <img
-              src={poster}
-              alt=""
-              draggable={false}
-              loading="lazy"
-              decoding="async"
-              onLoad={(e) => setPosterRatio(ratioOf(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight))}
-              className="absolute inset-0 h-full w-full object-contain"
-            />
-            <span className="relative flex h-12 w-12 items-center justify-center rounded-control border border-white/30 bg-black/70 text-white transition-colors duration-150 group-hover/video:bg-black/90 group-focus-visible/video:border-primaryBlue">
-              <RiPlayFill aria-hidden size={26} />
+        <button
+          type="button"
+          data-chat-video-play=""
+          aria-label="play video"
+          onClick={(e) => open(e.currentTarget)}
+          className={cn(
+            frame,
+            'group/video flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue'
+          )}
+        >
+          <BlurredPicture name={video.id} version={null} src={poster} strong />
+          <img
+            src={poster}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            onLoad={(e) => setPosterRatio(ratioOf(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight))}
+            className="absolute inset-0 h-full w-full object-contain"
+          />
+          <span className="relative flex h-12 w-12 items-center justify-center rounded-control border border-white/30 bg-black/70 text-white transition-colors duration-150 group-hover/video:bg-black/90 group-focus-visible/video:border-primaryBlue">
+            <RiPlayFill aria-hidden size={26} />
+          </span>
+          {secondsOk(seconds) && (
+            <span data-chat-video-length="" className={cn(CHIP, 'pointer-events-none absolute bottom-2 right-2 h-6 px-1.5 text-xs tabular-nums')}>
+              {clockOf(seconds * 1000)}
             </span>
-            {secondsOk(seconds) && (
-              <span data-chat-video-length="" className={cn(CHIP, 'pointer-events-none absolute bottom-2 right-2 h-6 px-1.5 text-xs tabular-nums')}>
-                {clockOf(seconds * 1000)}
-              </span>
-            )}
-          </button>
-        </Tooltip>
+          )}
+        </button>
       )}
       {host &&
         createPortal(<MediaView items={[{ kind: 'video', video }]} at={0} shown={sensitive === true ? [video.poster] : []} onClose={() => setHost(null)} />, host)}

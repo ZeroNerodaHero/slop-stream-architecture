@@ -121,6 +121,7 @@ import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
+import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { INPUT } from '@/shared-components/input';
 import { PersonCard } from '@/shared-components/PersonCard';
@@ -715,16 +716,18 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                           {pin.text && <span className="text-textSecondary">: {pin.text}</span>}
                         </button>
                       </Tooltip>
-                      {pictures.length > 0 && (
-                        <div data-pin-pictures={pin.id} className="relative z-10">
-                          <ChatImages ids={pictures} small />
-                        </div>
-                      )}
-                      {pin.video && (
-                        <div data-pin-video={pin.id} className="relative z-10">
-                          <ChatVideoPlayer video={pin.video} small />
-                        </div>
-                      )}
+                      <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
+                        {pictures.length > 0 && (
+                          <div data-pin-pictures={pin.id} className="relative z-10">
+                            <ChatImages ids={pictures} small />
+                          </div>
+                        )}
+                        {pin.video && (
+                          <div data-pin-video={pin.id} className="relative z-10">
+                            <ChatVideoPlayer video={pin.video} small />
+                          </div>
+                        )}
+                      </MediaGallery>
                       {pin.audio && (
                         <div data-pin-audio={pin.id} className="relative z-10">
                           <ChatAudioPlayer audio={pin.audio} small />

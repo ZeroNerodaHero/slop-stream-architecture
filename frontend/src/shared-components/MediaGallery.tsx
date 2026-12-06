@@ -1,11 +1,13 @@
 import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type MediaItem, mediaKey, stepIn } from '@/infra/media-gallery';
+import { type MediaLine, mediaKey, mediaOf, stepIn } from '@/infra/media-gallery';
 import { type OpenMedia, OpenMediaContext } from '@/shared-components/media-context';
 import { MediaView } from '@/shared-components/MediaView';
 
-export function MediaGallery({ items, children }: { items: MediaItem[]; children: ReactNode }) {
+export function MediaGallery({ line, children }: { line: MediaLine; children: ReactNode }) {
+  const { from, avatar, at: sent, images, video, call } = line;
+  const items = useMemo(() => mediaOf({ from, avatar, at: sent, images, video, call }), [from, avatar, sent, images, video, call]);
   const [view, setView] = useState<{ key: string; shown: readonly string[] } | null>(null);
   const latest = useRef(items);
   useLayoutEffect(() => {
@@ -27,7 +29,7 @@ export function MediaGallery({ items, children }: { items: MediaItem[]; children
             items={items}
             at={at}
             shown={view.shown}
-            onStep={(by) => setView((cur) => (cur ? { ...cur, key: stepIn(items, cur.key, by) ?? cur.key } : cur))}
+            onStep={items.length < 2 ? undefined : (by) => setView((cur) => (cur ? { ...cur, key: stepIn(items, cur.key, by) ?? cur.key } : cur))}
             onClose={() => setView(null)}
           />,
           document.body

@@ -175,7 +175,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
         ))}
       <div className="flex-1" />
       {item?.sender && (
-        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 h-10 max-w-[calc(100%-9rem)] gap-2 pl-1.5 pr-3')}>
+        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 h-10 gap-2 pl-1.5 pr-3', many ? 'max-w-[calc(100%-13rem)]' : 'max-w-[calc(100%-9rem)]')}>
           <Face name={item.sender.from} version={item.sender.avatar} className="h-7 w-7 shrink-0 text-xs" />
           <span className="min-w-0 truncate">{item.sender.from}</span>
           {item.sender.at > 0 && <span className="shrink-0 text-xs font-normal tabular-nums text-white/70">{clock(item.sender.at)}</span>}
@@ -219,7 +219,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
           <span
             id="chat-picture-count"
             aria-hidden
-            className={cn(CHIP, 'pointer-events-none absolute right-[6.25rem] top-3 h-10 items-center px-3 text-sm font-semibold tabular-nums max-sm:hidden')}
+            className={cn(CHIP, 'pointer-events-none absolute right-[6.25rem] top-3 h-10 items-center px-3 text-sm font-semibold tabular-nums')}
           >
             {at + 1} / {items.length}
           </span>
