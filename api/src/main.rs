@@ -41,6 +41,7 @@ mod monitor_gate;
 mod notify;
 mod og;
 mod oauth;
+mod pictures;
 mod pins;
 mod presence;
 mod profile;
@@ -60,6 +61,7 @@ mod turnstile;
 mod unfurl;
 mod unix_http;
 mod voice;
+mod webp;
 mod wiki;
 
 use std::collections::{HashMap, HashSet};

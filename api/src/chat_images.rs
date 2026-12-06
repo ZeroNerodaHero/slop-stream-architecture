@@ -12,10 +12,14 @@ use uuid::Uuid;
 use crate::auth::Me;
 use crate::media::{self, Kind};
 use crate::moderate::{self, UploadKind};
+use crate::pictures::{self, Fit};
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
 
 const MAX_BYTES: usize = 256 * 1024;
+const MAX_ANIMATED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_STORED_ANIMATED_BYTES: usize = 1024 * 1024;
+const FIT: Fit = Fit::Within(640, 240);
 const RATE_PER_WINDOW: i64 = 30;
 const RATE_WINDOW_SECS: i64 = 600;
 
@@ -23,7 +27,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/chat-images", post(upload))
         .route("/api/chat-images/{id}", get(show).delete(take_down))
-        .layer(DefaultBodyLimit::max(MAX_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_ANIMATED_BYTES))
 }
 
 async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
@@ -38,24 +42,45 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty picture"));
     }
-    let Some(mime) = kind(&body) else {
+    if pictures::format_of(&body).is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "not a picture"));
-    };
-    moderate::refuse_animated(&body)?;
+    }
+    let animated = moderate::is_animated(&body);
+    too_big(animated, body.len())?;
     crate::auth::limit(&s, &format!("rl:chatimg:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    let id = store(&s, &me, UploadKind::ChatImage, mime, &body, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
+    let stored = match tokio::task::spawn_blocking(move || pictures::to_webp(&body, if animated { FIT } else { Fit::Keep })).await {
+        Ok(Ok(stored)) => stored,
+        Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+    };
+    if stored.animated && stored.bytes.len() > MAX_STORED_ANIMATED_BYTES {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "animation too big. 1 mb at most once it is a webp"));
+    }
+    let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
     Ok(Json(json!({ "id": id })))
+}
+
+fn too_big(animated: bool, len: usize) -> Result<(), ApiError> {
+    match (animated, len) {
+        (false, n) if n > MAX_BYTES => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big")),
+        (true, n) if n > MAX_ANIMATED_BYTES => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "animation too big. 4 mb at most")),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) async fn store(s: &AppState, me: &crate::auth::Account, kind: UploadKind, mime: &str, body: &[u8], ip: Option<&str>) -> Result<Uuid, ApiError> {
     let sha = media::sha256_hex(body);
     let passed = moderate::check(s, moderate::Upload { kind, who: Some(me.id), ip, mime, key: None, sha: Some(&sha) }, body).await?;
+    store_checked(s, me, mime, body, &sha, ip, passed).await
+}
+
+pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime: &str, body: &[u8], sha: &str, ip: Option<&str>, passed: moderate::Passed) -> Result<Uuid, ApiError> {
     let id: Uuid = match sqlx::query_scalar(
         "INSERT INTO chat_images (id, mime, created_by, sha256, uploader_ip, nsfw, graphic, moderated) VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(mime)
     .bind(me.id)
-    .bind(&sha)
+    .bind(sha)
     .bind(ip)
     .bind(passed.nsfw)
     .bind(passed.graphic)
@@ -204,12 +229,23 @@ fn key_of(id: Uuid, mime: &str) -> String {
     format!("chat/{id}.{ext}")
 }
 
-fn kind(body: &[u8]) -> Option<&'static str> {
-    if body.len() >= 3 && body[0] == 0xFF && body[1] == 0xD8 && body[2] == 0xFF {
-        return Some("image/jpeg");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stills_keep_the_small_cap_and_animations_get_a_bigger_one() {
+        assert!(too_big(false, MAX_BYTES).is_ok());
+        assert_eq!(too_big(false, MAX_BYTES + 1).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(too_big(true, MAX_BYTES + 1).is_ok());
+        assert!(too_big(true, MAX_ANIMATED_BYTES).is_ok());
+        assert_eq!(too_big(true, MAX_ANIMATED_BYTES + 1).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
     }
-    if body.len() >= 12 && body.starts_with(b"RIFF") && &body[8..12] == b"WEBP" {
-        return Some("image/webp");
+
+    #[test]
+    fn old_jpeg_pictures_keep_their_key_and_new_ones_are_webp() {
+        let id = Uuid::nil();
+        assert_eq!(key_of(id, "image/jpeg"), format!("chat/{id}.jpg"));
+        assert_eq!(key_of(id, pictures::WEBP), format!("chat/{id}.webp"));
     }
-    None
 }

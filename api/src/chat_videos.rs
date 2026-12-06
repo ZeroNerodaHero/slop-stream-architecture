@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::media::{self, Kind};
+use crate::pictures::WEBP;
 use crate::{chat_images, s3};
 use crate::{ApiError, ApiResult, AppState};
 
@@ -78,7 +79,10 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         return Err(too_big());
     }
     let ip = crate::ratelimit::forwarded_ip(&headers);
-    let poster = chat_images::store(&s, &me, crate::moderate::UploadKind::VideoPoster, "image/jpeg", &ready.poster, ip.as_deref()).await?;
+    let sha = media::sha256_hex(&ready.poster);
+    let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::VideoPoster, who: Some(me.id), ip: ip.as_deref(), mime: WEBP, key: None, sha: Some(&sha) };
+    let passed = crate::moderate::check_frames(&s, up, &ready.poster, ready.frames).await?;
+    let poster = chat_images::store_checked(&s, &me, WEBP, &ready.poster, &sha, ip.as_deref(), passed).await?;
     let id: Uuid = match sqlx::query_scalar(
         "INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, created_by, sha256, uploader_ip)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING id",
@@ -95,14 +99,14 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     {
         Ok(id) => id,
         Err(e) => {
-            chat_images::discard(&s, poster, "image/jpeg").await;
+            chat_images::discard(&s, poster, WEBP).await;
             log::warn!("{}: chat video row: {e}", me.name);
             return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the video"));
         }
     };
     if let Err(e) = s3::put(&s.s3, &key_of(id, ready.mime), &ready.video, ready.mime).await {
         let _ = sqlx::query("DELETE FROM chat_videos WHERE id = $1").bind(id).execute(&s.db).await;
-        chat_images::discard(&s, poster, "image/jpeg").await;
+        chat_images::discard(&s, poster, WEBP).await;
         log::warn!("{}: chat video: {e}", me.name);
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not save the video"));
     }
@@ -282,6 +286,7 @@ struct Ready {
     mime: &'static str,
     video: Vec<u8>,
     poster: Vec<u8>,
+    frames: Vec<Vec<u8>>,
     duration_ms: u64,
     bytes_in: usize,
     encoded: bool,
@@ -301,6 +306,9 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const COPY_TIMEOUT: Duration = Duration::from_secs(30);
 const ENCODE_TIMEOUT: Duration = Duration::from_secs(120);
 const POSTER_TIMEOUT: Duration = Duration::from_secs(15);
+const SAMPLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MIN_SAMPLE_STEP_SECS: f64 = 0.25;
+const SCENE_CUT: f64 = 0.3;
 pub(crate) const MAX_PROBE_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_POSTER_BYTES: usize = 256 * 1024;
 
@@ -355,11 +363,79 @@ fn prepare(body: &[u8], mime: &'static str) -> Result<Ready, Failed> {
         }
     };
     let poster = poster(&scratch, &kept, kept_demuxer)?;
+    let poster = crate::pictures::to_webp(&poster, crate::pictures::Fit::Keep).map_err(|why| Failed::Broken(format!("poster webp: {why}")))?.bytes;
+    let frames = if crate::moderate::enabled() { sample_frames(&scratch, &kept, kept_demuxer, duration_ms)? } else { Vec::new() };
     let video = std::fs::read(&kept).map_err(|e| Failed::Broken(format!("read the copy: {e}")))?;
     if video.is_empty() {
         return Err(Failed::Broken("ffmpeg wrote nothing".to_owned()));
     }
-    Ok(Ready { mime: kept_mime, video, poster, duration_ms: duration_ms.min(MAX_MS + SLACK_MS), bytes_in: body.len(), encoded })
+    Ok(Ready { mime: kept_mime, video, poster, frames, duration_ms: duration_ms.min(MAX_MS + SLACK_MS), bytes_in: body.len(), encoded })
+}
+
+pub(crate) fn sample_step_secs(duration_ms: u64) -> f64 {
+    (duration_ms as f64 / 1000.0 / crate::pictures::PERIODIC as f64).max(MIN_SAMPLE_STEP_SECS)
+}
+
+fn sample_frames(scratch: &Scratch, video: &FsPath, demuxer: &str, duration_ms: u64) -> Result<Vec<Vec<u8>>, Failed> {
+    let step = sample_step_secs(duration_ms);
+    let side = crate::pictures::SAMPLE_SIDE;
+    let graph = format!(
+        "[0:v:0]scale=w='min({side},iw)':h='min({side},ih)':force_original_aspect_ratio=decrease,split=2[a][b];\
+         [a]select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,{step:.3})'[p];[b]select='eq(n\\,0)+gt(scene\\,{SCENE_CUT})'[s]"
+    );
+    let mut cmd = ffmpeg_reading(video, demuxer);
+    cmd.args(["-threads", "2", "-filter_complex", &graph]);
+    for (label, prefix, most) in [("[p]", "p", crate::pictures::PERIODIC), ("[s]", "s", crate::pictures::SCENES + 1)] {
+        cmd.args(["-map", label, "-fps_mode", "passthrough", "-frames:v", &most.to_string(), "-c:v", "mjpeg", "-q:v", "4", "-f", "image2"]);
+        cmd.arg(scratch.file(&format!("{prefix}%02d.jpg")));
+    }
+    run(&mut cmd, None, SAMPLE_TIMEOUT).map_err(|why| refused_or_broken(why, UNREADABLE))?;
+    let mut frames = Vec::new();
+    for (prefix, first, last) in [("p", 1, crate::pictures::PERIODIC), ("s", 2, crate::pictures::SCENES + 1)] {
+        for n in first..=last {
+            let Ok(jpeg) = std::fs::read(scratch.file(&format!("{prefix}{n:02}.jpg"))) else { break };
+            if jpeg.len() < 3 || jpeg[..3] != [0xFF, 0xD8, 0xFF] || jpeg.len() > MAX_POSTER_BYTES {
+                return Err(Failed::Refused(UNREADABLE));
+            }
+            frames.push(jpeg);
+        }
+    }
+    if frames.is_empty() {
+        return Err(Failed::Refused(UNREADABLE));
+    }
+    Ok(frames)
+}
+
+pub(crate) async fn sample_upload(body: &[u8], mime: &str) -> Result<Vec<Vec<u8>>, ApiError> {
+    let demuxer = if mime == "video/webm" { "matroska" } else { "mov" };
+    let body = body.to_vec();
+    let sampled = {
+        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        tokio::task::spawn_blocking(move || -> Result<Vec<Vec<u8>>, Failed> {
+            let scratch = Scratch::new().map_err(|e| Failed::Broken(format!("scratch dir: {e}")))?;
+            let input = scratch.file("in");
+            std::fs::write(&input, &body).map_err(|e| Failed::Broken(format!("write the upload: {e}")))?;
+            let streams = probe_streams(&scratch, &input, demuxer)?;
+            let ms = match streams.duration_ms {
+                Some(ms) if ms > 0 => ms,
+                _ => packets_end_ms(&scratch, &input, demuxer)?.ok_or(Failed::Refused(UNKNOWN_LENGTH))?,
+            };
+            sample_frames(&scratch, &input, demuxer, ms)
+        })
+        .await
+    };
+    match sampled {
+        Ok(Ok(frames)) => Ok(frames),
+        Ok(Err(Failed::Refused(why))) => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, why)),
+        Ok(Err(Failed::Broken(why))) => {
+            log::warn!("video frames: {why}");
+            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, crate::moderate::IMAGE_CHECKS_DOWN))
+        }
+        Err(e) => {
+            log::warn!("video frames thread: {e}");
+            Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, crate::moderate::IMAGE_CHECKS_DOWN))
+        }
+    }
 }
 
 fn length_of(header_ms: Option<u64>, packets_ms: Option<u64>) -> Result<u64, Failed> {
@@ -1018,7 +1094,7 @@ mod tests {
         assert!((2_900..=3_200).contains(&ready.duration_ms), "{}", ready.duration_ms);
         assert!(!ready.video.windows(12).any(|w| w == b"SECRET-TITLE"), "the copy keeps no metadata");
         assert!(mp4.windows(12).any(|w| w == b"SECRET-TITLE"), "the clip did have it");
-        assert_eq!(&ready.poster[..3], &[0xFF, 0xD8, 0xFF], "the poster is a jpeg");
+        assert_eq!(crate::pictures::mime_of(&ready.poster), crate::pictures::WEBP, "the poster is a webp");
         let moov = ready.video.windows(4).position(|w| w == b"moov").unwrap();
         let mdat = ready.video.windows(4).position(|w| w == b"mdat").unwrap();
         assert!(moov < mdat, "moov first");
@@ -1064,6 +1140,69 @@ mod tests {
         assert_eq!(probe(&bare).map(|p| p.duration_ms), Ok(None), "the header walk is happy with it");
         assert_eq!(prepare(&bare, "video/webm").unwrap_err(), Failed::Refused(UNKNOWN_LENGTH));
         assert_eq!(prepare(&webm[..cluster], "video/webm").unwrap_err(), Failed::Refused(UNREADABLE));
+    }
+
+    fn flash_clip(scratch: &Scratch, seconds: u32, flash_at: u32) -> PathBuf {
+        let out = scratch.file("flash.mp4");
+        let status = Command::new(bin("FFMPEG", "ffmpeg"))
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc=size=160x120:rate=10:duration={seconds}")])
+            .args(["-f", "lavfi", "-i", &format!("color=c=red:s=160x120:r=10:d={seconds}")])
+            .args(["-filter_complex", &format!("[0:v][1:v]overlay=enable='between(t,{flash_at},{flash_at}.4)'")])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-f", "mp4"])
+            .arg(&out)
+            .status()
+            .expect("ffmpeg");
+        assert!(status.success(), "ffmpeg made no clip");
+        out
+    }
+
+    fn red(jpeg: &[u8]) -> bool {
+        let img = image::load_from_memory(jpeg).unwrap().to_rgb8();
+        let n = u64::from(img.width() * img.height());
+        let (r, g, b) = img.pixels().fold((0u64, 0u64, 0u64), |(r, g, b), p| (r + u64::from(p.0[0]), g + u64::from(p.0[1]), b + u64::from(p.0[2])));
+        r / n > 180 && g / n < 60 && b / n < 60
+    }
+
+    #[test]
+    fn the_sample_step_spreads_over_the_clip() {
+        assert!((sample_step_secs(30_000) - 3.75).abs() < 1e-9);
+        assert!((sample_step_secs(1_000) - MIN_SAMPLE_STEP_SECS).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_clip_is_sampled_across_its_length_and_a_short_flash_is_caught() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let scratch = Scratch::new().unwrap();
+        let clip = flash_clip(&scratch, 30, 17);
+        let frames = sample_frames(&scratch, &clip, "mov", 30_000).expect("frames");
+        assert!(frames.len() >= crate::pictures::PERIODIC, "{}", frames.len());
+        assert!(frames.len() <= crate::pictures::MAX_SAMPLES, "{}", frames.len());
+        assert!(frames.iter().all(|f| f.starts_with(&[0xFF, 0xD8, 0xFF])));
+        assert!(frames.iter().any(|f| red(f)), "the flash between two periodic frames was missed");
+    }
+
+    #[test]
+    fn a_short_clip_gives_a_few_frames() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let scratch = Scratch::new().unwrap();
+        let clip = flash_clip(&scratch, 1, 5);
+        let frames = sample_frames(&scratch, &clip, "mov", 1_000).expect("frames");
+        assert!((1..=crate::pictures::PERIODIC).contains(&frames.len()), "{}", frames.len());
+    }
+
+    #[test]
+    fn a_video_that_will_not_decode_fails_closed() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let scratch = Scratch::new().unwrap();
+        let junk = scratch.file("junk.mp4");
+        std::fs::write(&junk, b"\0\0\0\x18ftypisom not really a video at all").unwrap();
+        assert_eq!(sample_frames(&scratch, &junk, "mov", 3_000).unwrap_err(), Failed::Refused(UNREADABLE));
     }
 
     #[test]

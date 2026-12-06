@@ -48,6 +48,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
   });
   await scratch.close();
   const JPEG = Buffer.from(dataUrl.split(',')[1], 'base64');
+  const isWebp = (b) => b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP';
   const put = (ctx, name, data) => ctx.put(`/api/streamers/${name}/avatar`, { data, headers: { 'content-type': 'image/jpeg' } });
 
   await step('offline: /watch/<name> is html with a title and og tags, no image, the card says offline', async () => {
@@ -81,7 +82,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
   });
 
   let version;
-  await step('the picture: not a jpeg 400, too big 413, a jpeg 200 and it comes back the same', async () => {
+  await step('the picture: not a jpeg 400, too big 413, a jpeg 200 and it comes back a webp', async () => {
     const text = await put(anon, NAME, Buffer.from('hello'));
     expect(text.status() === 400, `text got ${text.status()}`);
     const big = await put(anon, NAME, Buffer.concat([JPEG, Buffer.alloc(300 * 1024)]));
@@ -91,9 +92,9 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
     expect(ok.status() === 200 && Number.isInteger(saved.avatar), `jpeg got ${ok.status()} ${JSON.stringify(saved)}`);
     version = saved.avatar;
     const back = await anon.get(`/api/streamers/${NAME}/avatar?v=${version}`);
-    expect(back.status() === 200 && back.headers()['content-type'] === 'image/jpeg', `get got ${back.status()} ${back.headers()['content-type']}`);
+    expect(back.status() === 200 && back.headers()['content-type'] === 'image/webp', `get got ${back.status()} ${back.headers()['content-type']}`);
     expect(/public/.test(back.headers()['cache-control'] || ''), `cache-control ${back.headers()['cache-control']}`);
-    expect(Buffer.compare(await back.body(), JPEG) === 0, 'bytes differ');
+    expect(isWebp(await back.body()), 'not a webp');
     const me = await (await anon.get(`/api/streamers/${NAME}`)).json();
     expect(me.avatar === version, `streamer json ${JSON.stringify(me)}`);
     return `${JPEG.length} bytes, v=${version}`;
@@ -124,9 +125,9 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
     expect(ok.status() === 200 && Number.isInteger(saved.offline), `jpeg got ${ok.status()} ${JSON.stringify(saved)}`);
     offlineVersion = saved.offline;
     const back = await anon.get(`/api/streamers/${NAME}/offline?v=${offlineVersion}`);
-    expect(back.status() === 200 && back.headers()['content-type'] === 'image/jpeg', `get got ${back.status()} ${back.headers()['content-type']}`);
+    expect(back.status() === 200 && back.headers()['content-type'] === 'image/webp', `get got ${back.status()} ${back.headers()['content-type']}`);
     expect(/public/.test(back.headers()['cache-control'] || ''), `cache-control ${back.headers()['cache-control']}`);
-    expect(Buffer.compare(await back.body(), JPEG) === 0, 'bytes differ');
+    expect(isWebp(await back.body()), 'not a webp');
     const note = await putNote(anon, NAME, '  back\n tuesday   at 8 ');
     const kept = await note.json();
     expect(note.status() === 200 && kept.offline_note === NOTE, `the line got ${note.status()} ${JSON.stringify(kept)}`);
@@ -159,7 +160,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
   const cornerOf = (page, buf) =>
     page.evaluate(async (b64) => {
       const i = new Image();
-      i.src = 'data:image/jpeg;base64,' + b64;
+      i.src = 'data:image/webp;base64,' + b64;
       await i.decode();
       const c = document.createElement('canvas');
       c.width = i.naturalWidth;
@@ -209,7 +210,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
     offlineVersion = me.offline;
     const bytes = await (await anon.get(`/api/streamers/${NAME}/offline?v=${offlineVersion}`)).body();
     offlineBytes = bytes;
-    expect(bytes.length <= 1024 * 1024 && bytes[0] === 0xff && bytes[1] === 0xd8, `${bytes.length} bytes, not a jpeg under 1 mb`);
+    expect(bytes.length <= 1024 * 1024 && isWebp(bytes), `${bytes.length} bytes, not a webp under 1 mb`);
     const size = await p.evaluate(
       (url) =>
         new Promise((res, rej) => {
@@ -248,7 +249,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
       bytes = await (await anon.get(`/api/streamers/${NAME}/offline?v=${Date.now()}`)).body();
     }
     expect(!bytes.equals(offlineBytes), 'the offline picture did not change');
-    expect(bytes.length <= 1024 * 1024 && bytes[0] === 0xff && bytes[1] === 0xd8, `${bytes.length} bytes, not a jpeg under 1 mb`);
+    expect(bytes.length <= 1024 * 1024 && isWebp(bytes), `${bytes.length} bytes, not a webp under 1 mb`);
     const middle = await cornerOf(p, offlineBytes);
     const corner = await cornerOf(p, bytes);
     expect(middle.b > middle.r + 100, `the middle cut's far corner is rgb(${middle.r},${middle.g},${middle.b}), not blue`);

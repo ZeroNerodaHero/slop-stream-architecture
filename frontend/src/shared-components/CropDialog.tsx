@@ -36,7 +36,8 @@ const ARROWS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], 
 const STEP = 1.1;
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const ZOOM_KEYS: Record<string, number> = { ArrowRight: 1 / STEP, ArrowUp: 1 / STEP, ArrowLeft: STEP, ArrowDown: STEP, PageUp: 1 / STEP ** 3, PageDown: STEP ** 3 };
-const ZOOM_BUTTON = 'h-7 w-7 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary';
+const ZOOM_BUTTON =
+  'h-7 w-7 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary';
 function cutOut(x: number, y: number, w: number, h: number): string {
   const [l, t, r, b] = [`${x}px`, `${y}px`, `${x + w}px`, `${y + h}px`];
   return `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
@@ -330,7 +331,11 @@ function CropBox({ request }: { request: CropRequest }) {
         {spec.where}. drag the box to move it, pull a corner or use the slider to scale it, turn it a quarter at a time. what is inside goes up.
       </p>
 
-      <div ref={stageRef} onPointerDownCapture={touch} className={cn('relative mt-4 flex h-[min(56dvh,440px)] w-full items-center justify-center overflow-hidden bg-black', GRIP)}>
+      <div
+        ref={stageRef}
+        onPointerDownCapture={touch}
+        className={cn('relative mt-4 flex h-[min(56dvh,440px)] w-full items-center justify-center overflow-hidden bg-black', GRIP)}
+      >
         {loaded && size && rect && k > 0 ? (
           <div className="relative overflow-hidden" style={{ width: size.width * k, height: size.height * k }}>
             <img
@@ -408,26 +413,12 @@ function CropBox({ request }: { request: CropRequest }) {
           className="flex-1"
         />
         <Tooltip content="zoom out">
-          <Button
-            id="crop-zoom-out"
-            size="sm"
-            aria-label="zoom out"
-            aria-disabled={atFit}
-            onClick={() => !atFit && scaleBy(STEP)}
-            className={ZOOM_BUTTON}
-          >
+          <Button id="crop-zoom-out" size="sm" aria-label="zoom out" aria-disabled={atFit} onClick={() => !atFit && scaleBy(STEP)} className={ZOOM_BUTTON}>
             <RiSubtractLine aria-hidden size={16} />
           </Button>
         </Tooltip>
         <Tooltip content="zoom in">
-          <Button
-            id="crop-zoom-in"
-            size="sm"
-            aria-label="zoom in"
-            aria-disabled={atMost}
-            onClick={() => !atMost && scaleBy(1 / STEP)}
-            className={ZOOM_BUTTON}
-          >
+          <Button id="crop-zoom-in" size="sm" aria-label="zoom in" aria-disabled={atMost} onClick={() => !atMost && scaleBy(1 / STEP)} className={ZOOM_BUTTON}>
             <RiAddLine aria-hidden size={16} />
           </Button>
         </Tooltip>
@@ -483,7 +474,7 @@ function CropBox({ request }: { request: CropRequest }) {
             onChange={(e) => {
               const next = e.target.files?.[0];
               e.target.value = '';
-              if (next) swapCropFile(id, next);
+              if (next) void swapCropFile(id, next);
             }}
           />
           <button

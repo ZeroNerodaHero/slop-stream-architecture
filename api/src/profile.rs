@@ -11,7 +11,6 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -26,6 +25,7 @@ use crate::auth::{self, Me};
 use crate::chat::clean_text;
 use crate::presence::{self, Presence};
 use crate::moderate::{self, UploadKind};
+use crate::pictures;
 use crate::s3;
 use crate::test_streamers::DummySecret;
 use crate::{is_live, may_write, thumb_exists, unique_violation, valid_name, ApiError, ApiResult, AppState, Name};
@@ -37,7 +37,7 @@ const MAX_THUMBS: i64 = 6;
 const AVATAR_CACHE: &str = "public, max-age=86400";
 const JPEG_MAGIC: [u8; 3] = [0xFF, 0xD8, 0xFF];
 const AVATAR_SIDE: u32 = 96;
-const AVATAR_QUALITY: u8 = 85;
+const MAX_STORED_ANIMATED_AVATAR_BYTES: usize = 512 * 1024;
 const AVATAR_MAX_SOURCE_SIDE: u32 = 8192;
 const NOT_A_JPEG: &str = "not a jpeg";
 const MAX_ASSET_BYTES: usize = 2 * 1024 * 1024;
@@ -112,8 +112,16 @@ fn legacy_avatar_key(name: &str) -> String {
     format!("avatars/{name}.jpg")
 }
 
-fn jpeg(bytes: Vec<u8>) -> Response {
-    ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, AVATAR_CACHE)], bytes).into_response()
+fn picture(bytes: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, pictures::mime_of(&bytes)), (header::CACHE_CONTROL, AVATAR_CACHE)], bytes).into_response()
+}
+
+async fn webp_of(body: Bytes) -> Result<Vec<u8>, ApiError> {
+    match tokio::task::spawn_blocking(move || pictures::to_webp(&body, pictures::Fit::Keep)).await {
+        Ok(Ok(stored)) => Ok(stored.bytes),
+        Ok(Err(why)) => Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(_) => Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+    }
 }
 
 fn no_picture() -> ApiError {
@@ -127,7 +135,7 @@ fn picture_failed(name: &str, what: &str, err: String) -> ApiError {
 
 async fn lift_object(s: &AppState, from: &str, to: &str) -> Result<Option<Vec<u8>>, String> {
     let Some(bytes) = s3::get(&s.s3, from).await? else { return Ok(None) };
-    s3::put(&s.s3, to, &bytes, "image/jpeg").await?;
+    s3::put(&s.s3, to, &bytes, pictures::mime_of(&bytes)).await?;
     if let Err(e) = s3::delete(&s.s3, from).await {
         log::warn!("s3: {from} is at {to} now, but the old copy stayed: {e}");
     }
@@ -158,20 +166,20 @@ async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
     };
     let key = avatar_key(id);
     match s3::get(&s.s3, &key).await {
-        Ok(Some(bytes)) => Ok(jpeg(bytes)),
+        Ok(Some(bytes)) => Ok(picture(bytes)),
         Ok(None) => match lift_object(s, &legacy_avatar_key(&name), &key).await {
-            Ok(Some(bytes)) => Ok(jpeg(bytes)),
+            Ok(Some(bytes)) => Ok(picture(bytes)),
             Ok(None) => match legacy {
                 Some(bytes) => {
                     lift_legacy(s, id, &name, &bytes).await;
-                    Ok(jpeg(bytes))
+                    Ok(picture(bytes))
                 }
                 None => Err(no_picture()),
             },
             Err(e) => match legacy {
                 Some(bytes) => {
                     log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                    Ok(jpeg(bytes))
+                    Ok(picture(bytes))
                 }
                 None => Err(picture_failed(&name, "could not load the picture", e)),
             },
@@ -179,7 +187,7 @@ async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
         Err(e) => match legacy {
             Some(bytes) => {
                 log::warn!("s3 avatar {name}: {e}. serving the copy still in postgres");
-                Ok(jpeg(bytes))
+                Ok(picture(bytes))
             }
             None => Err(picture_failed(&name, "could not load the picture", e)),
         },
@@ -187,7 +195,7 @@ async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
 }
 
 async fn lift_legacy(s: &AppState, id: Uuid, name: &str, bytes: &[u8]) {
-    if let Err(e) = s3::put(&s.s3, &avatar_key(id), bytes, "image/jpeg").await {
+    if let Err(e) = s3::put(&s.s3, &avatar_key(id), bytes, pictures::mime_of(bytes)).await {
         log::warn!("s3: could not move {name}'s picture out of postgres: {e}");
         return;
     }
@@ -270,10 +278,8 @@ fn shrink_avatar(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
     }
     let side = w.min(h);
     let square = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
-    let drawn = square.resize_exact(AVATAR_SIDE, AVATAR_SIDE, FilterType::Lanczos3).to_rgb8();
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, AVATAR_QUALITY).encode_image(&drawn).map_err(|_| NOT_A_JPEG)?;
-    Ok(out)
+    let drawn = DynamicImage::ImageRgb8(square.resize_exact(AVATAR_SIDE, AVATAR_SIDE, FilterType::Lanczos3).to_rgb8());
+    pictures::encode_still(&drawn).map_err(|_| NOT_A_JPEG)
 }
 
 async fn put_avatar(
@@ -285,14 +291,19 @@ async fn put_avatar(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
-    let body = tokio::task::spawn_blocking(move || shrink_avatar(&body))
-        .await
-        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
-        .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    let body = match body {
+        Ok(body) if moderate::is_animated(&body) => pictures::store_animation(body, pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await?,
+        body => {
+            let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
+            tokio::task::spawn_blocking(move || shrink_avatar(&body))
+                .await
+                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture"))?
+                .map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?
+        }
+    };
     let id = ensure_row(&s.db, &name).await?;
-    look(&s, &me, id, &headers, UploadKind::Avatar, "image/jpeg", Some(&avatar_key(id)), &body).await?;
-    if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, "image/jpeg").await {
+    look(&s, &me, id, &headers, UploadKind::Avatar, pictures::WEBP, Some(&avatar_key(id)), &body).await?;
+    if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
         return Err(picture_failed(&name, "could not save the picture", e));
     }
     let version: i64 = sqlx::query_scalar(
@@ -403,9 +414,9 @@ async fn get_thumb(State(s): State<AppState>, Path((raw, n)): Path<(String, i64)
     };
     let key = thumb_key(id, n);
     match s3::get(&s.s3, &key).await {
-        Ok(Some(bytes)) => Ok(jpeg(bytes)),
+        Ok(Some(bytes)) => Ok(picture(bytes)),
         Ok(None) => match lift_object(&s, &legacy_thumb_key(&name, n), &key).await {
-            Ok(Some(bytes)) => Ok(jpeg(bytes)),
+            Ok(Some(bytes)) => Ok(picture(bytes)),
             Ok(None) => Err(no_thumbnail()),
             Err(e) => Err(thumb_failed(&name, "could not load the picture", e)),
         },
@@ -422,9 +433,9 @@ async fn put_thumb(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let body = jpeg_body(body, MAX_AVATAR_BYTES, too_big)?;
+    let body = webp_of(jpeg_body(body, MAX_AVATAR_BYTES, too_big)?).await?;
     let row = ensure_row(&s.db, &name).await?;
-    let looked = look(&s, &me, row, &headers, UploadKind::Thumb, "image/jpeg", None, &body).await?;
+    let looked = look(&s, &me, row, &headers, UploadKind::Thumb, pictures::WEBP, None, &body).await?;
     for _ in 0..2 {
         let id = new_thumb_id();
         let mut tx = s.db.begin().await?;
@@ -452,7 +463,7 @@ async fn put_thumb(
             return Err(too_many_thumbs());
         };
         tx.commit().await?;
-        if let Err(e) = s3::put(&s.s3, &thumb_key(row, id), &body, "image/jpeg").await {
+        if let Err(e) = s3::put(&s.s3, &thumb_key(row, id), &body, pictures::WEBP).await {
             if let Err(drop) = sqlx::query("DELETE FROM stream_thumbs WHERE name = $1 AND id = $2")
                 .bind(&name)
                 .bind(id)
@@ -558,7 +569,7 @@ fn asset_too_big() -> ApiError {
     ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big. 2 mb at most")
 }
 
-fn asset_body(body: Result<Bytes, BytesRejection>) -> Result<(Bytes, &'static Kind), ApiError> {
+fn asset_body(body: Result<Bytes, BytesRejection>) -> Result<Bytes, ApiError> {
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(asset_too_big()),
@@ -567,10 +578,10 @@ fn asset_body(body: Result<Bytes, BytesRejection>) -> Result<(Bytes, &'static Ki
     if body.len() > MAX_ASSET_BYTES {
         return Err(asset_too_big());
     }
-    let Some(kind) = sniff(&body) else {
+    if sniff(&body).is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "not a png, jpeg, gif or webp"));
-    };
-    Ok((body, kind))
+    }
+    Ok(body)
 }
 
 pub(crate) async fn asset_rows(db: &PgPool, name: &str) -> Result<Vec<(i64, String, i32)>, sqlx::Error> {
@@ -630,8 +641,11 @@ async fn put_asset(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let (body, kind) = asset_body(body)?;
-    moderate::refuse_animated(&body)?;
+    let body = webp_of(asset_body(body)?).await?;
+    if body.len() > MAX_ASSET_BYTES {
+        return Err(asset_too_big());
+    }
+    let kind = &WEBP;
     let row = ensure_row(&s.db, &name).await?;
     let looked = look(&s, &me, row, &headers, UploadKind::Asset, kind.mime, None, &body).await?;
     for _ in 0..2 {
@@ -740,7 +754,7 @@ async fn offline(s: &AppState, name: &str) -> Result<Response, ApiError> {
         return Err(no_picture());
     };
     match s3::get(&s.s3, &offline_key(id)).await {
-        Ok(Some(bytes)) => Ok(jpeg(bytes)),
+        Ok(Some(bytes)) => Ok(picture(bytes)),
         Ok(None) => Err(no_picture()),
         Err(e) => Err(offline_failed(name, "could not load the picture", e)),
     }
@@ -755,10 +769,10 @@ async fn put_offline(
     body: Result<Bytes, BytesRejection>,
 ) -> ApiResult {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let body = jpeg_body(body, MAX_OFFLINE_BYTES, offline_too_big)?;
+    let body = webp_of(jpeg_body(body, MAX_OFFLINE_BYTES, offline_too_big)?).await?;
     let id = ensure_row(&s.db, &name).await?;
-    look(&s, &me, id, &headers, UploadKind::Offline, "image/jpeg", Some(&offline_key(id)), &body).await?;
-    if let Err(e) = s3::put(&s.s3, &offline_key(id), &body, "image/jpeg").await {
+    look(&s, &me, id, &headers, UploadKind::Offline, pictures::WEBP, Some(&offline_key(id)), &body).await?;
+    if let Err(e) = s3::put(&s.s3, &offline_key(id), &body, pictures::WEBP).await {
         return Err(offline_failed(&name, "could not save the picture", e));
     }
     let version: i64 = sqlx::query_scalar(
@@ -1321,10 +1335,10 @@ async fn watch_nobody() -> Response {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/streamers/{name}/avatar", get(get_avatar).put(put_avatar).delete(delete_avatar))
         .route("/api/streamers/{name}/thumbs", get(list_thumbs).put(put_thumb))
         .route("/api/streamers/{name}/thumbs/{id}", get(get_thumb).delete(delete_thumb))
         .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES))
+        .route("/api/streamers/{name}/avatar", get(get_avatar).put(put_avatar).delete(delete_avatar).layer(DefaultBodyLimit::max(pictures::MAX_ANIMATED_SOURCE_BYTES)))
         .route(
             "/api/streamers/{name}/offline",
             get(get_offline).put(put_offline).delete(delete_offline).layer(DefaultBodyLimit::max(MAX_OFFLINE_BYTES)),
@@ -1369,16 +1383,40 @@ mod tests {
         assert_eq!(picture_keys(id, &[7, 9], &[(3, "image/png".into()), (4, "image/svg+xml".into())]).len(), 5);
     }
 
+    #[tokio::test]
+    async fn an_animated_avatar_stays_animated_as_a_small_square() {
+        let gif = pictures::tests::gif(&[[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 9, 9]], 400, 300);
+        let stored = pictures::store_animation(Bytes::from(gif), pictures::Fit::Square(AVATAR_SIDE), MAX_STORED_ANIMATED_AVATAR_BYTES).await.unwrap();
+        assert_eq!(pictures::tests::frames_in_webp(&stored).len(), 4);
+        assert_eq!({ let i = image::load_from_memory(&stored).unwrap(); (i.width(), i.height()) }, (AVATAR_SIDE, AVATAR_SIDE));
+        assert!(stored.len() <= MAX_STORED_ANIMATED_AVATAR_BYTES);
+    }
+
     #[test]
-    fn an_avatar_is_kept_as_a_small_square_jpeg() {
+    fn an_avatar_is_kept_as_a_small_square_webp() {
         let img = image::RgbImage::from_fn(400, 240, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 90]));
         let mut jpeg = Vec::new();
         DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
         let small = shrink_avatar(&jpeg).unwrap();
-        assert!(small.starts_with(&JPEG_MAGIC));
-        let back = image::load_from_memory_with_format(&small, ImageFormat::Jpeg).unwrap();
+        assert_eq!(pictures::mime_of(&small), pictures::WEBP);
+        let back = image::load_from_memory_with_format(&small, ImageFormat::WebP).unwrap();
         assert_eq!((back.width(), back.height()), (AVATAR_SIDE, AVATAR_SIDE));
         assert_eq!(shrink_avatar(&[0xFF, 0xD8, 0xFF, 0x00]), Err(NOT_A_JPEG));
+    }
+
+    #[test]
+    fn old_jpegs_and_new_webps_under_the_same_key_are_served_as_what_they_are() {
+        let old = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10];
+        assert_eq!(picture(old.clone()).headers()[header::CONTENT_TYPE], "image/jpeg");
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(20, 10, image::Rgb([1, 2, 3])));
+        let mut jpeg = Vec::new();
+        img.write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        let new = pictures::to_webp(&jpeg, pictures::Fit::Keep).unwrap().bytes;
+        let res = picture(new);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(res.headers()[header::CACHE_CONTROL], AVATAR_CACHE);
+        assert_eq!(asset_key(Uuid::nil(), 3, kind_of("image/png").unwrap().ext), format!("assets/{}/3.png", Uuid::nil()));
+        assert_eq!(asset_key(Uuid::nil(), 4, kind_of(pictures::WEBP).unwrap().ext), format!("assets/{}/4.webp", Uuid::nil()));
     }
 
     #[test]
