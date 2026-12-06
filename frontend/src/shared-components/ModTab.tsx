@@ -1,4 +1,4 @@
-import { type RemixiconComponentType, RiForbidLine, RiIndeterminateCircleLine, RiSearchLine, RiShieldUserLine } from '@remixicon/react';
+import { type RemixiconComponentType, RiForbidLine, RiIndeterminateCircleLine, RiShieldUserLine } from '@remixicon/react';
 import { type UseQueryResult, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -12,9 +12,9 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { INPUT } from '@/shared-components/input';
 import { WELCOME_TIP, WelcomeEditor } from '@/shared-components/WelcomeEditor';
 import { Info } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -148,37 +148,33 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
 
   return (
     <div className="relative min-w-0">
-      <label htmlFor="mod-janny-search" className="sr-only">
-        find someone to make a janny
-      </label>
-      <div className="relative">
-        <RiSearchLine aria-hidden size={18} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-textTertiary max-md:left-3" />
-        <input
-          ref={box}
-          id="mod-janny-search"
-          type="search"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={shown}
-          aria-controls="mod-janny-hits"
-          aria-activedescendant={shown && hits.length > 0 ? `mod-janny-hit-${at}` : undefined}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onKeyDown={onKeyDown}
-          placeholder="search"
-          maxLength={32}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          className={cn(INPUT, 'h-9 pl-10 pr-3 text-sm max-md:pl-12')}
-        />
-      </div>
+      <SearchInput
+        ref={box}
+        id="mod-janny-search"
+        label="find someone to make a janny"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={shown}
+        aria-controls="mod-janny-hits"
+        aria-activedescendant={shown && hits.length > 0 ? `mod-janny-hit-${at}` : undefined}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActive(0);
+          setOpen(true);
+        }}
+        onClear={() => {
+          setQuery('');
+          setActive(0);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+        maxLength={32}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+      />
       {shown && (
         <ul
           id="mod-janny-hits"
