@@ -60,7 +60,7 @@ function MobileHomeLink({ caret = false }: { caret?: boolean }) {
 const CRUMB =
   'group/crumb flex h-[37px] w-fit shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary bubble:border-transparent bubble:bg-backgroundTertiary';
 const CRUMB_HOME =
-  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-3 pr-3.5 text-base font-semibold text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-[35px] max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']";
+  "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-3 pr-3.5 text-xl font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-[35px] max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']";
 const CRUMB_DIVIDER = 'my-2 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
 
 function SectionCrumb({ section, titleId, title, className }: { section: Section; titleId?: string; title: ReactNode; className?: string }) {
@@ -68,7 +68,7 @@ function SectionCrumb({ section, titleId, title, className }: { section: Section
     <nav aria-label="breadcrumb" className={cn(CRUMB, className)}>
       <Tooltip content="back to home">
         <Link id="home" to="/" aria-label="back to home" className={CRUMB_HOME}>
-          <RiArrowLeftLine aria-hidden size={18} className="shrink-0" />
+          <RiArrowLeftLine aria-hidden size={20} className="shrink-0" />
           <span className="max-md:hidden">home</span>
         </Link>
       </Tooltip>
