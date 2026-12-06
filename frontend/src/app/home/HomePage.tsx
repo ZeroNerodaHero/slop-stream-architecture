@@ -627,16 +627,7 @@ export function ActivePage() {
       section="live"
       titleEnd={list && list.length > 0 ? <ActiveStats list={list} /> : undefined}
       titleId="active-title"
-      title={
-        <>
-          active streams
-          {list && (
-            <span id="active-count" className={SECTION_COUNT}>
-              {list.length}
-            </span>
-          )}
-        </>
-      }
+      title="active streams"
     >
       <section id="active" aria-labelledby="active-title">
         <Mosaic live={live} />

@@ -19,7 +19,6 @@ import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
 import { SearchInput } from '@/shared-components/SearchInput';
-import { SECTION_COUNT } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -101,16 +100,7 @@ export function ExplorePage() {
       wide
       section="offline"
       titleId="groups-title"
-      title={
-        <>
-          groups
-          {query.data && (
-            <span id="groups-page-count" className={SECTION_COUNT}>
-              {shownGroups.length}
-            </span>
-          )}
-        </>
-      }
+      title="groups"
     >
       <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}

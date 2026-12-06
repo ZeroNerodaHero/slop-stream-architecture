@@ -7,7 +7,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
-import { type Section, SECTION_DOT } from '@/shared-components/section';
+import { type Section } from '@/shared-components/section';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { DrawerOpener } from '@/shared-components/UserPanel';
 import { cn } from '@/utils/cn';
@@ -64,7 +64,7 @@ const CRUMB_HOME =
   "relative flex shrink-0 items-center gap-1.5 rounded-l-control pl-3 pr-3.5 text-xl font-semibold leading-tight text-textSecondary transition-[background-color,color,transform] duration-100 hover:bg-backgroundTertiary hover:text-textPrimary active:scale-[0.97] focus-visible:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue motion-reduce:active:scale-100 bubble:hover:bg-secondaryStroke max-md:w-[35px] max-md:justify-center max-md:px-0 max-md:after:absolute max-md:after:-inset-[5px] max-md:after:content-['']";
 const CRUMB_DIVIDER = 'my-2 w-px shrink-0 bg-primaryStroke transition-opacity duration-100 group-has-[#home:hover]/crumb:opacity-0 bubble:bg-secondaryStroke';
 
-function SectionCrumb({ section, titleId, title, className }: { section: Section; titleId?: string; title: ReactNode; className?: string }) {
+function SectionCrumb({ titleId, title, className }: { titleId?: string; title: ReactNode; className?: string }) {
   return (
     <nav aria-label="breadcrumb" className={cn(CRUMB, className)}>
       <Tooltip content="back to home">
@@ -74,8 +74,7 @@ function SectionCrumb({ section, titleId, title, className }: { section: Section
         </Link>
       </Tooltip>
       <span aria-hidden className={CRUMB_DIVIDER} />
-      <h1 id={titleId} aria-current="page" className="flex items-center gap-2 whitespace-nowrap pl-3.5 pr-4 text-xl font-semibold leading-tight">
-        <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-control', SECTION_DOT[section])} />
+      <h1 id={titleId} aria-current="page" className="flex items-center whitespace-nowrap pl-3.5 pr-4 text-xl font-semibold leading-tight">
         {title}
       </h1>
     </nav>
@@ -215,7 +214,7 @@ export function PageFrame({
             {mobileStart}
             {title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink />}
             {section && title ? (
-              <SectionCrumb section={section} titleId={titleId} title={title} className="ml-1" />
+              <SectionCrumb titleId={titleId} title={title} className="ml-1" />
             ) : mobileSub !== undefined ? (
               <div className="ml-1 min-w-0 flex-1">
                 <h1 id={titleId} className="truncate text-base font-medium leading-tight">
@@ -278,7 +277,7 @@ export function PageFrame({
     return (
       <main ref={mainRef} className={cn('mx-auto max-w-[1360px] px-5 pb-10 bubble:px-2 [--page-top:calc(var(--title-row,4rem)+0.5rem)]', fill && 'pb-3 bubble:pb-2')}>
         <header ref={headerRef} className="sticky top-[var(--banner-h,0px)] z-30 mb-2 flex h-16 items-center gap-4 bg-background py-3">
-          {title && <SectionCrumb section={section} titleId={titleId} title={title} />}
+          {title && <SectionCrumb titleId={titleId} title={title} />}
           {titleEnd}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {aside}
