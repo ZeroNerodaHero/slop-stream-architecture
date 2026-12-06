@@ -329,12 +329,6 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         </div>
       </div>
       <div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">
-        <span
-          aria-hidden
-          className="flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
-        >
-          <RiArrowRightLine size={18} />
-        </span>
         {!group.mine && (
           <Button
             id="featured-join"
@@ -347,6 +341,12 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
             join
           </Button>
         )}
+        <span
+          aria-hidden
+          className="flex h-9 w-9 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-100 group-has-[>a:focus-visible]/featured:opacity-100"
+        >
+          <RiArrowRightLine size={18} />
+        </span>
       </div>
       {shown.length > 0 && (
         <div className="pointer-events-none relative grid grid-cols-2 content-center gap-2 p-4 pt-12 max-md:hidden">
