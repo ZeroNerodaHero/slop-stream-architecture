@@ -18,6 +18,29 @@ export interface OfflineSave {
   error: string | null;
 }
 
+export interface PictureUrls {
+  offlineUrl: (name: string, version: number) => string;
+  streamThumbUrl: (name: string, id: number) => string;
+}
+
+export function offlinePictureUrl(urls: PictureUrls, name: string, offline: number | null, thumb: number | undefined): string | null {
+  if (offline !== null) return urls.offlineUrl(name, offline);
+  if (thumb !== undefined) return urls.streamThumbUrl(name, thumb);
+  return null;
+}
+
+export function previewPictureUrl(
+  urls: PictureUrls,
+  name: string,
+  offline: number | null,
+  thumb: number | undefined,
+  change: PictureChange,
+  staged: string | null
+): string | null {
+  if (change.kind === 'set') return staged;
+  return offlinePictureUrl(urls, name, change.kind === 'remove' ? null : offline, thumb);
+}
+
 export function canEditOffline(me: string | null, name: string, phase: string, expecting: boolean): boolean {
   return me !== null && name !== '' && me === name && phase === 'waiting' && !expecting;
 }
