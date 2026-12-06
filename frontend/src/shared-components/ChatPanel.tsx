@@ -1,4 +1,4 @@
-import { RiArrowLeftSLine, RiArrowRightSLine, RiArrowUpLine, RiCloseLine, RiLoader4Line } from '@remixicon/react';
+import { RiArrowUpLine, RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FocusEvent,
@@ -32,6 +32,7 @@ import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, dragFiles, dropFiles, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
+import { MediaView } from '@/shared-components/MediaView';
 import { ChatLineShape, type ChatLineShapeProps, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
 import { PlatformBadges, PlatformFace, PlatformMark, PlatformWords, SourcePicker, useChatPicks, useChatSources } from '@/shared-components/ChatSource';
 import { bySource, type ChatSourceLine, PLATFORM_WORDS } from '@/infra/chat-source';
@@ -57,10 +58,8 @@ import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
 import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
-import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
-import { CHIP, CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
 import { keepFocus, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { cn } from '@/utils/cn';
 
@@ -324,8 +323,8 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
       ))}
       {view &&
         createPortal(
-          <PictureView
-            ids={ids}
+          <MediaView
+            items={ids.map((id) => ({ kind: 'picture', id }))}
             srcOf={srcOf}
             blurred={(id) => sensitive[id] === false}
             onShow={(id) => setSensitive((all) => ({ ...all, [id]: true }))}
@@ -336,124 +335,6 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
           view.host
         )}
     </span>
-  );
-}
-
-interface PictureViewProps {
-  ids: string[];
-  srcOf: (id: string) => string;
-  blurred: (id: string) => boolean;
-  onShow: (id: string) => void;
-  at: number;
-  onStep: (by: number) => void;
-  onClose: () => void;
-}
-
-const PICTURE_EDGE = 3;
-
-function PictureView({ ids, srcOf, blurred, onShow, at, onStep, onClose }: PictureViewProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pressedBeside = useRef(false);
-  const [ratios, setRatios] = useState<Record<string, number>>({});
-  const many = ids.length > 1;
-  const shown = ids[at];
-  const ratio = shown === undefined ? undefined : ratios[shown];
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
-
-  const close = () => dialogRef.current?.close();
-  useSheetBack(close);
-  const beside = (target: EventTarget) => target instanceof Element && !target.closest('button, img, [data-sensitive]');
-  const span = 100 - 2 * PICTURE_EDGE;
-
-  return (
-    <dialog
-      ref={dialogRef}
-      id="chat-picture-view"
-      aria-label={many ? `picture ${at + 1} of ${ids.length}` : 'picture'}
-      onClose={onClose}
-      onPointerDown={(e) => {
-        pressedBeside.current = beside(e.target);
-      }}
-      onClick={(e) => {
-        if (pressedBeside.current && beside(e.target)) close();
-      }}
-      onKeyDown={(e) => {
-        if (!many || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-        e.preventDefault();
-        onStep(e.key === 'ArrowLeft' ? -1 : 1);
-      }}
-      className="fixed inset-0 m-0 hidden h-auto w-auto max-h-none max-w-none flex-col overflow-hidden border-0 bg-neutral-700/85 p-0 backdrop:bg-transparent open:flex [container-type:size]"
-    >
-      <div className="flex-1" />
-      {shown && blurred(shown) && (
-        <span data-sensitive={shown} className="flex shrink-0 flex-col items-center gap-2 self-center rounded-card bg-backgroundTertiary px-8 py-10 text-sm text-textPrimary">
-          sensitive
-          <Button size="sm" aria-label="show sensitive picture" onClick={() => onShow(shown)}>
-            show
-          </Button>
-        </span>
-      )}
-      {shown && !blurred(shown) && (
-        <img
-          key={shown}
-          src={srcOf(shown)}
-          alt=""
-          draggable={false}
-          onLoad={(e) => {
-            const { naturalWidth, naturalHeight } = e.currentTarget;
-            if (naturalWidth && naturalHeight) setRatios((all) => ({ ...all, [shown]: naturalWidth / naturalHeight }));
-          }}
-          style={ratio === undefined ? undefined : { width: `min(${span}cqw, calc(${span}cqh * ${ratio}))` }}
-          className={cn('shrink-0 self-center', ratio === undefined && 'invisible')}
-        />
-      )}
-      <div className="flex-1 bg-primaryBlue/10" />
-      <button
-        type="button"
-        id="chat-picture-close"
-        aria-label="close"
-        className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-3 h-10 w-10 justify-center', SHEET_CLOSE)}
-        onClick={close}
-      >
-        <RiCloseLine aria-hidden size={24} />
-        <ControlTip at="below-right">close</ControlTip>
-      </button>
-      {many && (
-        <>
-          <span id="chat-picture-count" aria-hidden className={cn(CHIP, 'pointer-events-none absolute right-16 top-3 h-10 items-center px-3 text-sm font-semibold tabular-nums')}>
-            {at + 1} / {ids.length}
-          </span>
-          <button
-            type="button"
-            id="chat-picture-prev"
-            aria-label="previous picture"
-            className={cn(CHIP_BUTTON, 'group/control absolute left-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center')}
-            onClick={() => onStep(-1)}
-          >
-            <RiArrowLeftSLine aria-hidden size={32} />
-            <ControlTip at="above-left">previous picture</ControlTip>
-          </button>
-          <button
-            type="button"
-            id="chat-picture-next"
-            aria-label="next picture"
-            className={cn(CHIP_BUTTON, 'group/control absolute right-3 top-1/2 h-12 w-12 -translate-y-1/2 justify-center')}
-            onClick={() => onStep(1)}
-          >
-            <RiArrowRightSLine aria-hidden size={32} />
-            <ControlTip at="above-right">next picture</ControlTip>
-          </button>
-        </>
-      )}
-    </dialog>
   );
 }
 
