@@ -1,4 +1,4 @@
-import { type RemixiconComponentType, RiForbidLine, RiIndeterminateCircleLine, RiShieldUserLine } from '@remixicon/react';
+import { type RemixiconComponentType, RiAddLine, RiForbidLine, RiIndeterminateCircleLine, RiShieldUserLine, RiSubtractLine, RiTimerLine } from '@remixicon/react';
 import { type UseQueryResult, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -36,6 +36,15 @@ function countdown(secs: number): string {
 
 function secsLeft(iso: string, now: number): number {
   return Math.ceil((new Date(iso).getTime() - now) / 1000);
+}
+
+function leftWords(secs: number): string {
+  if (secs < 60) return `${secs}s left`;
+  const mins = Math.ceil(secs / 60);
+  if (mins < 60) return `${mins}m left`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ''} left`;
+  const hours = Math.floor((mins % 1440) / 60);
+  return `${Math.floor(mins / 1440)}d${hours ? ` ${hours}h` : ''} left`;
 }
 
 function useNow(ticking: boolean): number {
@@ -220,10 +229,13 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
 
 const LIST_TIPS = {
   jannies: 'jannies can delete lines, time out and ban. not you, not each other',
-  banned: 'who cannot talk in your chat: a ban until you lift it, a timeout until it ends. an ip ban also keeps out a guest from the same place for a day'
+  banned: 'who cannot talk in your chat until you lift the ban. an ip ban also keeps out a guest from the same place for a day',
+  timeouts: 'who is timed out of your chat right now. add or take off 15 minutes, or clear it'
 } as const;
 type List = keyof typeof LIST_TIPS;
-const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine };
+const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine, timeouts: RiTimerLine };
+const LIST_WORDS: Record<List, string> = { jannies: 'jannies', banned: 'banned', timeouts: 'timed out' };
+const STEP_SECS = 15 * 60;
 
 interface HeldRow {
   lift: 'ban' | 'timeout';
@@ -239,14 +251,36 @@ interface HeldRow {
 function heldRows(bans: StreamBans | undefined, now: number): HeldRow[] {
   if (!bans) return [];
   const banned: HeldRow[] = bans.bans.map((b) => ({ lift: 'ban', kind: b.kind ?? 'ban', name: b.name, guest: b.guest, by: b.by, at: b.at, reason: b.reason, left: b.ends ? Math.max(0, secsLeft(b.ends, now)) : null }));
-  const timed: HeldRow[] = bans.timeouts.map((t): HeldRow => ({ lift: 'timeout', kind: 'timeout', name: t.name, guest: t.guest, by: t.by, at: t.at, reason: t.reason ?? '', left: secsLeft(t.until, now) })).filter((t) => (t.left ?? 0) > 0);
-  return [...banned, ...timed].sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
+  return banned.sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
+}
+
+interface TimedRow {
+  name: string;
+  guest?: string;
+  by: string | null;
+  at?: string;
+  reason: string;
+  left: number;
+}
+
+function timedRows(bans: StreamBans | undefined, now: number): TimedRow[] {
+  if (!bans) return [];
+  return bans.timeouts
+    .map((t): TimedRow => ({ name: t.name, guest: t.guest, by: t.by, at: t.at, reason: t.reason ?? '', left: secsLeft(t.until, now) }))
+    .filter((t) => t.left > 0)
+    .sort((a, b) => a.left - b.left);
 }
 
 function liftOf(name: string, row: HeldRow): Promise<unknown> {
   if (row.lift === 'ban') return row.guest ? api.unbanGuestFromChat(name, row.guest) : api.unbanFromChat(name, row.name);
   return row.guest ? api.liftGuestChatTimeout(name, row.guest) : api.liftChatTimeout(name, row.name);
 }
+
+function clearOf(name: string, row: TimedRow): Promise<unknown> {
+  return row.guest ? api.liftGuestChatTimeout(name, row.guest) : api.liftChatTimeout(name, row.name);
+}
+
+const STEP_BUTTON = 'w-8 shrink-0 px-0 max-md:min-w-11';
 
 const COUNT = 'text-sm tabular-nums text-textTertiary';
 const LOG_TIP = 'what you and your jannies did in your chat, newest first';
@@ -406,10 +440,16 @@ function ListsCard({
   const now = useNow((bans.data?.timeouts.length ?? 0) > 0 || (bans.data?.bans ?? []).some((b) => b.ends));
   const skip = new Set([name, ...(jannies.data ?? []).map((j) => j.name)]);
   const held = heldRows(bans.data, now);
+  const timed = timedRows(bans.data, now);
+  const [find, setFind] = useState('');
+  const needle = find.trim().toLowerCase();
+  const found = needle ? timed.filter((t) => t.name.toLowerCase().includes(needle)) : timed;
   const counts: Record<List, number | undefined> = {
     jannies: jannies.data?.length,
-    banned: bans.data ? held.length : undefined
+    banned: bans.data ? held.length : undefined,
+    timeouts: bans.data ? timed.length : undefined
   };
+  const adjust = (t: TimedRow, by: number) => run(() => api.adjustChatTimeout(name, t.name, by, t.guest));
   const words = Object.keys(LIST_TIPS) as List[];
 
   return (
@@ -431,12 +471,12 @@ function ListsCard({
                   tabIndex={on ? 0 : -1}
                   onClick={() => {
                     setList(word);
-                    if (word === 'banned') void bans.refetch();
+                    if (word !== 'jannies') void bans.refetch();
                   }}
                   className={cn(TAB, on ? TAB_ON : TAB_OFF, 'flex shrink-0 items-center gap-1.5 whitespace-nowrap')}
                 >
                   <Icon aria-hidden size={14} className="shrink-0" />
-                  {word}
+                  {LIST_WORDS[word]}
                   {counts[word] !== undefined && <span className={COUNT}>{counts[word]}</span>}
                 </button>
               </Tooltip>
@@ -447,6 +487,19 @@ function ListsCard({
 
       <div id={`mod-lists-panel-${list}`} role="tabpanel" aria-labelledby={`mod-lists-tab-${list}`} className="flex min-h-0 flex-1 flex-col gap-3">
         {list === 'jannies' && <JannySearch skip={skip} busy={busy} onPick={(who) => run(() => api.addStreamJanny(name, who), `${who} is a janny now`)} />}
+        {list === 'timeouts' && (
+          <SearchInput
+            id="mod-timeouts-search"
+            label="find someone timed out"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            onClear={() => setFind('')}
+            maxLength={32}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto md:basis-0">
           {list === 'jannies' &&
@@ -481,9 +534,9 @@ function ListsCard({
             (bans.isError ? (
               <p className="text-sm text-decrease">{messageOf(bans.error)}</p>
             ) : bans.data && held.length === 0 ? (
-              <Empty id="mod-bans-none">no bans or timeouts.</Empty>
+              <Empty id="mod-bans-none">no bans.</Empty>
             ) : (
-              <ul id="mod-bans" aria-label="banned and timed out" className={cn(ROWS, !bans.data && 'hidden')}>
+              <ul id="mod-bans" aria-label="banned" className={cn(ROWS, !bans.data && 'hidden')}>
                 {held.map((h) => (
                   <li key={`${h.lift}:${h.guest ?? h.name}`} data-kind={h.kind} data-guest={h.guest} className={ROW}>
                     <Face name={h.name} version={h.guest ? null : (faces.get(h.name) ?? null)} className={ROW_FACE} />
@@ -511,6 +564,44 @@ function ListsCard({
                     )}
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(h)} className="shrink-0">
                       {h.lift === 'ban' ? 'unban' : 'end timeout'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ))}
+
+          {list === 'timeouts' &&
+            (bans.isError ? (
+              <p className="text-sm text-decrease">{messageOf(bans.error)}</p>
+            ) : bans.data && timed.length === 0 ? (
+              <Empty id="mod-timeouts-none">nobody timed out.</Empty>
+            ) : bans.data && found.length === 0 ? (
+              <Empty id="mod-timeouts-none">nobody found.</Empty>
+            ) : (
+              <ul id="mod-timeouts" aria-label="timed out" className={cn(ROWS, !bans.data && 'hidden')}>
+                {found.map((t) => (
+                  <li key={t.guest ?? t.name} data-guest={t.guest} data-left={t.left} className={ROW}>
+                    <Face name={t.name} version={t.guest ? null : (faces.get(t.name) ?? null)} className={ROW_FACE} />
+                    <div className={ROW_TEXT}>
+                      <ListedName name={t.name} guest={t.guest} />
+                      <span className={ROW_WHAT}>
+                        <span className="tabular-nums text-caution">{leftWords(t.left)}</span>
+                        {t.by ? ` · by ${t.by}` : ''}
+                        {t.reason && <span className="text-textTertiary"> · {t.reason}</span>}
+                      </span>
+                    </div>
+                    <Tooltip content="15 minutes less">
+                      <Button size="sm" aria-label={`take 15 minutes off ${t.name}'s timeout`} disabled={busy} onClick={() => void adjust(t, -STEP_SECS)} className={STEP_BUTTON}>
+                        <RiSubtractLine aria-hidden size={14} />
+                      </Button>
+                    </Tooltip>
+                    <Tooltip content="15 minutes more">
+                      <Button size="sm" aria-label={`add 15 minutes to ${t.name}'s timeout`} disabled={busy} onClick={() => void adjust(t, STEP_SECS)} className={STEP_BUTTON}>
+                        <RiAddLine aria-hidden size={14} />
+                      </Button>
+                    </Tooltip>
+                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => clearOf(name, t), `${t.name}'s timeout is over`)} className="shrink-0">
+                      clear
                     </Button>
                   </li>
                 ))}

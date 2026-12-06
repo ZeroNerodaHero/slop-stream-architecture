@@ -272,6 +272,22 @@ struct TimeoutIn {
     guest: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct AdjustIn {
+    #[serde(default)]
+    name: String,
+    seconds: i64,
+    #[serde(default)]
+    guest: Option<String>,
+}
+
+fn adjustment(seconds: i64) -> Result<i64, ApiError> {
+    if seconds == 0 || seconds.abs() > MAX_TIMEOUT_SECS {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "change a timeout by up to a week either way"));
+    }
+    Ok(seconds)
+}
+
 pub(crate) fn reason_of(raw: &str) -> String {
     crate::chat::clean_text(raw).chars().take(MAX_REASON_CHARS).collect()
 }
@@ -406,6 +422,57 @@ pub(crate) async fn lift_guest_timeout(db: &PgPool, stream: &Stream, me: &Accoun
     Ok(nick)
 }
 
+fn not_timed_out() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "they are not timed out")
+}
+
+fn adjust_note(left: f64, by: i64) -> Value {
+    json!({ "seconds": left.ceil() as i64, "change": by })
+}
+
+pub(crate) async fn adjust_account_timeout(db: &PgPool, stream: &Stream, me: &Account, target: &Account, by: i64) -> Result<Option<i64>, ApiError> {
+    let left: Option<f64> = sqlx::query_scalar(
+        "UPDATE stream_timeouts SET until = LEAST(until + make_interval(secs => $3), now() + make_interval(secs => $4))
+         WHERE stream_id = $1 AND user_id = $2 AND until > now() RETURNING EXTRACT(EPOCH FROM until - now())::float8",
+    )
+    .bind(stream.id)
+    .bind(target.id)
+    .bind(by as f64)
+    .bind(MAX_TIMEOUT_SECS as f64)
+    .fetch_optional(db)
+    .await?;
+    let Some(left) = left else { return Err(not_timed_out()) };
+    if left <= 0.0 {
+        sqlx::query("DELETE FROM stream_timeouts WHERE stream_id = $1 AND user_id = $2").bind(stream.id).bind(target.id).execute(db).await?;
+        log_action(db, stream, me, "untimeout", (Some(target.id), None), &target.name, None, None).await?;
+        return Ok(None);
+    }
+    log_action(db, stream, me, "timeout", (Some(target.id), None), &target.name, None, Some(adjust_note(left, by))).await?;
+    Ok(Some(left.ceil() as i64))
+}
+
+pub(crate) async fn adjust_guest_timeout(db: &PgPool, stream: &Stream, me: &Account, rank: Rank, guest: &str, by: i64) -> Result<(String, Option<i64>), ApiError> {
+    let target = guest_target(db, rank, guest).await?;
+    let left: Option<f64> = sqlx::query_scalar(
+        "UPDATE stream_guest_timeouts SET until = LEAST(until + make_interval(secs => $3), now() + make_interval(secs => $4))
+         WHERE stream_id = $1 AND guest_id = $2 AND until > now() RETURNING EXTRACT(EPOCH FROM until - now())::float8",
+    )
+    .bind(stream.id)
+    .bind(&target.id)
+    .bind(by as f64)
+    .bind(MAX_TIMEOUT_SECS as f64)
+    .fetch_optional(db)
+    .await?;
+    let Some(left) = left else { return Err(not_timed_out()) };
+    if left <= 0.0 {
+        sqlx::query("DELETE FROM stream_guest_timeouts WHERE stream_id = $1 AND guest_id = $2").bind(stream.id).bind(&target.id).execute(db).await?;
+        log_action(db, stream, me, "untimeout", (None, Some(&target.id)), &target.nick, None, None).await?;
+        return Ok((target.nick, None));
+    }
+    log_action(db, stream, me, "timeout", (None, Some(&target.id)), &target.nick, None, Some(adjust_note(left, by))).await?;
+    Ok((target.nick, Some(left.ceil() as i64)))
+}
+
 async fn target(s: &AppState, stream: &Stream, me: &Account, rank: Rank, raw: &str) -> Result<Account, ApiError> {
     let target = account(s, raw).await?;
     if target.id == me.id {
@@ -480,6 +547,26 @@ async fn timeout(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me
     tell(&s, &stream, account_chatter(target.id)).await;
     log::info!("{}: timed {} out of {}'s chat for {}s", me.name, target.name, stream.name, body.seconds);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn adjust_timeout(State(s): State<AppState>, Path(name): Path<String>, Me(me): Me, body: Result<Json<AdjustIn>, JsonRejection>) -> ApiResult {
+    let Json(body) = body?;
+    let by = adjustment(body.seconds)?;
+    let stream = the_stream(&s.db, &name).await?;
+    let (me, rank) = moderator(&s, me, &stream).await?;
+    paced(&s, &me).await?;
+    if let Some(guest) = body.guest.as_deref() {
+        let guest = guest.trim();
+        let (nick, left) = adjust_guest_timeout(&s.db, &stream, &me, rank, guest, by).await?;
+        tell(&s, &stream, guest_chatter(&s.db, guest).await).await;
+        log::info!("{}: moved the guest {}'s timeout in {}'s chat by {}s", me.name, nick, stream.name, by);
+        return Ok(Json(json!({ "left": left })));
+    }
+    let target = target(&s, &stream, &me, rank, &body.name).await?;
+    let left = adjust_account_timeout(&s.db, &stream, &me, &target, by).await?;
+    tell(&s, &stream, account_chatter(target.id)).await;
+    log::info!("{}: moved {}'s timeout in {}'s chat by {}s", me.name, target.name, stream.name, by);
+    Ok(Json(json!({ "left": left })))
 }
 
 async fn lift_timeout(State(s): State<AppState>, Path((name, user)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -756,7 +843,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/streams/{name}/bans", get(list_bans).post(ban))
         .route("/api/streams/{name}/bans/{user}", delete(unban))
         .route("/api/streams/{name}/bans/guest/{guest}", delete(unban_guest_route))
-        .route("/api/streams/{name}/timeouts", axum::routing::post(timeout))
+        .route("/api/streams/{name}/timeouts", axum::routing::post(timeout).patch(adjust_timeout))
         .route("/api/streams/{name}/timeouts/{user}", delete(lift_timeout))
         .route("/api/streams/{name}/timeouts/guest/{guest}", delete(lift_guest_timeout_route))
         .route("/api/streams/{name}/mod-log", get(mod_log))
@@ -787,6 +874,73 @@ mod tests {
         assert_eq!(reason_of(&"é".repeat(MAX_REASON_CHARS + 50)).chars().count(), MAX_REASON_CHARS);
         assert_eq!(timeout_note(60, ""), json!({ "seconds": 60 }));
         assert_eq!(timeout_note(60, "spam"), json!({ "seconds": 60, "reason": "spam" }));
+    }
+
+    #[test]
+    fn a_timeout_moves_by_up_to_a_week_either_way_but_not_by_nothing() {
+        assert_eq!(adjustment(900).unwrap(), 900);
+        assert_eq!(adjustment(-900).unwrap(), -900);
+        assert_eq!(adjustment(MAX_TIMEOUT_SECS).unwrap(), MAX_TIMEOUT_SECS);
+        assert_eq!(adjustment(0).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(adjustment(MAX_TIMEOUT_SECS + 1).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(adjustment(-MAX_TIMEOUT_SECS - 1).unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(adjust_note(899.2, -900), json!({ "seconds": 900, "change": -900 }));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_timeout_moves_fifteen_minutes_at_a_time_and_ends_below_zero() {
+        use crate::auth::tests::{row, test_db};
+        use crate::guests::identify;
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("tadj{run}");
+        let owner = row(&pool, &room, Some("h")).await;
+        let me = Account { id: owner, name: room.clone() };
+        let viewer_name = format!("tadjv{run}");
+        let viewer = Account { id: row(&pool, &viewer_name, Some("h")).await, name: viewer_name.clone() };
+        let stream = stream(&pool, &room).await.unwrap().unwrap();
+        let left_of = |listed: &Value, key: &str, who: &str| -> Option<i64> {
+            listed["timeouts"].as_array().unwrap().iter().find(|t| t[key] == who).map(|t| {
+                let until = chrono::DateTime::parse_from_rfc3339(t["until"].as_str().unwrap()).unwrap();
+                (until.timestamp() - chrono::Utc::now().timestamp()).max(0)
+            })
+        };
+
+        assert_eq!(adjust_account_timeout(&pool, &stream, &me, &viewer, 900).await.unwrap_err().status(), StatusCode::NOT_FOUND, "nothing to move");
+
+        timeout_account(&pool, &stream, &me, &viewer, 600, "").await.unwrap();
+        let left = adjust_account_timeout(&pool, &stream, &me, &viewer, 900).await.unwrap().unwrap();
+        assert!((1495..=1500).contains(&left), "10m + 15m is 25m, got {left}s");
+        let listed = bans_of(&pool, &stream).await.unwrap();
+        assert!((1490..=1500).contains(&left_of(&listed, "name", &viewer_name).unwrap()), "the list shows the new end");
+
+        let left = adjust_account_timeout(&pool, &stream, &me, &viewer, -900).await.unwrap().unwrap();
+        assert!((595..=600).contains(&left), "back to 10m, got {left}s");
+        assert_eq!(adjust_account_timeout(&pool, &stream, &me, &viewer, -900).await.unwrap(), None, "below zero ends it");
+        assert_eq!(left_of(&bans_of(&pool, &stream).await.unwrap(), "name", &viewer_name), None, "off the list");
+        assert_eq!(adjust_account_timeout(&pool, &stream, &me, &viewer, 900).await.unwrap_err().status(), StatusCode::NOT_FOUND, "an ended timeout is not brought back");
+
+        timeout_account(&pool, &stream, &me, &viewer, MAX_TIMEOUT_SECS - 60, "").await.unwrap();
+        let left = adjust_account_timeout(&pool, &stream, &me, &viewer, 900).await.unwrap().unwrap();
+        assert!(left <= MAX_TIMEOUT_SECS, "never past a week, got {left}s");
+
+        let pix = identify(&pool, None, "pix", &format!("198.51.100.{}", run % 200)).await.unwrap();
+        timeout_guest(&pool, &stream, &me, Rank::Owner, &pix.id, 600, "").await.unwrap();
+        let (nick, left) = adjust_guest_timeout(&pool, &stream, &me, Rank::StreamJanny, &pix.id, 900).await.unwrap();
+        assert_eq!(nick, "pix");
+        assert!((1495..=1500).contains(&left.unwrap()));
+        assert!(left_of(&bans_of(&pool, &stream).await.unwrap(), "guest", &pix.id).is_some());
+        assert_eq!(adjust_guest_timeout(&pool, &stream, &me, Rank::Owner, &pix.id, -1800).await.unwrap(), ("pix".to_owned(), None));
+        assert_eq!(left_of(&bans_of(&pool, &stream).await.unwrap(), "guest", &pix.id), None);
+        assert_eq!(adjust_guest_timeout(&pool, &stream, &me, Rank::Nobody, &pix.id, 900).await.unwrap_err().status(), StatusCode::FORBIDDEN, "only moderators move a timeout");
+
+        let log = log_of(&pool, &stream).await.unwrap();
+        let theirs: Vec<(&str, Option<i64>)> = log.as_array().unwrap().iter().filter(|e| e["target"] == viewer_name.as_str()).map(|e| (e["action"].as_str().unwrap(), e["snapshot"]["change"].as_i64())).collect();
+        assert_eq!(theirs, vec![("timeout", Some(900)), ("timeout", None), ("untimeout", None), ("timeout", Some(-900)), ("timeout", Some(900)), ("timeout", None)]);
+        let guests: Vec<&str> = log.as_array().unwrap().iter().filter(|e| e["guest"] == pix.id.as_str()).map(|e| e["action"].as_str().unwrap()).collect();
+        assert_eq!(guests, vec!["untimeout", "timeout", "timeout"]);
     }
 
     #[test]
