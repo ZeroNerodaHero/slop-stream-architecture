@@ -13,6 +13,7 @@ export const groupsAtom = atom<Group[]>([]);
 export const groupsLoadedAtom = atom<boolean | undefined>(undefined);
 export const groupsBusyAtom = atom(false);
 export const groupsStatusAtom = atom('');
+export const joinErrorAtom = atom('');
 export const myGroupsAtom = atom((get) => get(groupsAtom).filter((g) => g.mine));
 export const myBadgesAtom = atom((get) => {
   const mine = get(myGroupsAtom);
@@ -177,8 +178,11 @@ export function setGroupListed(name: string, isPublic: boolean, label: string): 
   return act(isPublic ? 'public' : 'private', () => api.setGroupPublic(name, isPublic), isPublic ? `${label} is public` : `${label} is private`, false);
 }
 
-export function joinGroup(name: string): Promise<boolean> {
-  return act('joined', () => api.joinGroup(name), `joined ${name}`, true);
+export async function joinGroup(name: string): Promise<boolean> {
+  store.set(joinErrorAtom, '');
+  const ok = await act('joined', () => api.joinGroup(name), `joined ${name}`, true);
+  if (!ok) store.set(joinErrorAtom, store.get(groupsStatusAtom));
+  return ok;
 }
 
 export function leaveGroup(name: string): Promise<boolean> {

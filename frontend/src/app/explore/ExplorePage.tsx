@@ -1,6 +1,6 @@
 import { RiAddLine, RiHashtag, RiVolumeUpLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -8,7 +8,7 @@ import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, li
 import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
 import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { groupsStatusAtom, joinGroup } from '@/infra/atoms/groups-atoms';
+import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
@@ -44,13 +44,15 @@ export function ExplorePage() {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<GroupSort>('members');
   const [people, setPeople] = useState<SearchHit[] | null>([]);
-  const [joinFailed, setJoinFailed] = useState(false);
-  const status = useAtomValue(groupsStatusAtom);
+  const joinError = useAtomValue(joinErrorAtom);
+  const setJoinError = useSetAtom(joinErrorAtom);
 
   useEffect(() => {
     enterHome();
     return leaveHome;
   }, []);
+
+  useEffect(() => () => setJoinError(''), [setJoinError]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(text.trim().toLowerCase()), 200);
@@ -110,10 +112,10 @@ export function ExplorePage() {
     >
       <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
-      {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} onJoined={(ok) => setJoinFailed(!ok)} />}
-      {joinFailed && status && (
+      {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
+      {joinError && (
         <p id="groups-join-error" role="alert" className="mb-4 text-sm text-decrease">
-          {status}
+          {joinError}
         </p>
       )}
       <div className="mb-8 flex flex-wrap items-center gap-2">
@@ -236,7 +238,7 @@ export function ExplorePage() {
   );
 }
 
-function FeaturedGroup({ group, streams, onJoined }: { group: Server; streams: LiveStream[]; onJoined: (ok: boolean) => void }) {
+function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[] }) {
   const me = useAtomValue(meAtom);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -255,7 +257,6 @@ function FeaturedGroup({ group, streams, onJoined }: { group: Server; streams: L
     setBusy(true);
     const ok = await joinGroup(group.name);
     setBusy(false);
-    onJoined(ok);
     if (ok) navigate(`/groups/${group.name}`);
   }
 
