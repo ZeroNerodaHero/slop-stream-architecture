@@ -271,6 +271,7 @@ test('featured banner: channel chips sit in the pill row, the right column is on
   assert.match(explore, /const FEATURED_CHANNELS_PHONE = 2;/);
   assert.doesNotMatch(banner, /channels' : 'channel'|'channel' : 'channels'|aspect-video flex-col/);
   assert.match(banner, /<span id="featured-channels" className="contents">/);
+  assert.match(banner, /!group\.mine && 'max-md:pr-\[84px\]', shown\.length === 0 && 'md:pr-36'/);
   assert.match(banner, /<span className="max-w-\[160px\] truncate">\{channel\.name\}<\/span>/);
   assert.match(banner, /\+\{more\} more<\/span>/);
   assert.match(banner, /\+\{morePhone\}<\/span>/);

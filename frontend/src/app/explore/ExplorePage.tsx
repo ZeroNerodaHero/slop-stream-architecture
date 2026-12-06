@@ -310,7 +310,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
           {words.tag && <span className="shrink-0 text-[22px] font-normal text-white/60">#{words.tag}</span>}
         </h2>
         {group.about && <p className="mt-1.5 line-clamp-2 max-w-xl text-[15px] text-white/80 [overflow-wrap:anywhere]">{group.about}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className={cn('mt-3 flex flex-wrap gap-2', !group.mine && 'max-md:pr-[84px]', shown.length === 0 && 'md:pr-36')}>
           <span className={cn(PILL, 'tabular-nums')}>
             {compactCount(group.members)} {group.members === 1 ? 'member' : 'members'}
           </span>
