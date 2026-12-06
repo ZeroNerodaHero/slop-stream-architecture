@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiSearchLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -33,8 +33,9 @@ import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { SearchInput } from '@/shared-components/SearchInput';
 import { StreamStill } from '@/shared-components/StreamStill';
-import { FIELD_TAP, INPUT } from '@/shared-components/input';
+import { FIELD_TAP } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UnreadBadge } from '@/shared-components/UnreadBadge';
 import { cn } from '@/utils/cn';
@@ -699,32 +700,21 @@ export function Friends({ open, side, onPick }: FriendsProps) {
     <div id="friends" role="region" aria-label="following and groups" className="flex min-h-0 flex-1 flex-col">
       <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])} style={{ paddingTop: (spacing.gaps.top ?? MIN_GAP) + TOP_EXTRA_PX, paddingBottom: spacing.gaps.search }}>
-          <label htmlFor="friends-search" className="sr-only">
-            find someone or a group
-          </label>
-          <label className={cn('relative block', open ? 'w-full' : FACE_COLUMN_W, mirrored && 'ml-auto', FIELD_TAP)}>
-            <RiSearchLine
-              aria-hidden
-              size={18}
-              className={cn('pointer-events-none absolute top-1/2 -translate-y-1/2 text-textTertiary', mirrored ? 'right-2 max-md:right-3' : 'left-2 max-md:left-3')}
-            />
-            <input
+          <div className={cn('relative', open ? 'w-full' : FACE_COLUMN_W, mirrored && 'ml-auto', FIELD_TAP)}>
+            <SearchInput
               id="friends-search"
-              type="search"
+              label="find someone or a group"
               value={query}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="search"
+              onClear={() => setSearchQuery('')}
+              folded={!open}
+              mirrored={mirrored}
               maxLength={32}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              className={cn(
-                INPUT,
-                'h-8 text-sm',
-                open ? (mirrored ? 'pl-3 pr-10 max-md:pr-12' : 'pl-10 pr-3 max-md:pl-12') : 'px-0 text-transparent placeholder:text-transparent'
-              )}
             />
-          </label>
+          </div>
         </div>
         {searching ? (
           <Results side={side} open={open} onPick={onPick} gap={fit.gap} />

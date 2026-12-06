@@ -21,7 +21,6 @@ import {
   RiPushpinFill,
   RiPushpinLine,
   RiRefreshLine,
-  RiSearchLine,
   RiSettings3Line,
   RiShieldStarLine,
   RiTimeLine,
@@ -812,7 +811,7 @@ function LiveFace({ name }: { name: string }) {
   );
 }
 
-function RoomSearch({ search, input, flat, className }: { search: ChatSearch; input: RefObject<HTMLInputElement | null>; flat: boolean; className?: string }) {
+function RoomSearch({ search, input, className }: { search: ChatSearch; input: RefObject<HTMLInputElement | null>; className?: string }) {
   return (
     <form id="group-search-form" onSubmit={search.submit} className={cn('group/search relative shrink-0', className)}>
       <SearchField
@@ -820,25 +819,9 @@ function RoomSearch({ search, input, flat, className }: { search: ChatSearch; in
         search={search}
         input={input}
         label="search members and every channel"
-        leading={
-          <Tooltip content="search">
-            <button
-              id="group-search-go"
-              type="submit"
-              aria-label="search"
-              className={cn(
-                'flex h-6 shrink-0 items-center justify-center text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none',
-                flat ? 'w-6' : 'w-5'
-              )}
-            >
-              <RiSearchLine aria-hidden size={14} />
-            </button>
-          </Tooltip>
-        }
         onKeyDown={(e) => {
           if (e.key === 'Escape') search.setQuery('');
         }}
-        inputClassName="text-sm"
       />
       <SearchFilters
         id="group-search-filters"
@@ -1942,13 +1925,13 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
       >
         {flat ? (
           <>
-            <RoomSearch search={search} input={input} flat />
+            <RoomSearch search={search} input={input} />
             {heading}
           </>
         ) : (
           <>
             <div className="flex shrink-0 gap-1">
-              <RoomSearch search={search} input={input} flat={false} className="min-w-0 flex-1" />
+              <RoomSearch search={search} input={input} className="min-w-0 flex-1" />
               <Tooltip content="hide members">
                 <button
                   ref={hideRef}
