@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { byViewers, featuredGroup, freshCount, justStarted, liveInGroups, liveOf, mosaic, sortGroups, splitHero, tileSize, uptime, UP_NEXT } from '../src/app/home/arrange.ts';
+import { byViewers, featuredGroup, freshCount, HOME_WALL, justStarted, liveInGroups, liveOf, mosaic, oddLast, sortGroups, tileSize, uptime, wall, wallSize } from '../src/app/home/arrange.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const home = read('app/home/HomePage.tsx');
@@ -24,44 +24,74 @@ const at = (mins: number) => new Date(now - mins * 60_000).toISOString();
 const stream = (name: string, viewers: number | null, mins: number | null) => ({ name, viewers, since: mins === null ? null : at(mins) });
 const views = (list: { name: string; viewers: number | null }[]) => (name: string) => list.find((s) => s.name === name)?.viewers ?? null;
 
-test('the hero is the most watched stream, the next few go up next and the rest to the carousel', () => {
+test('home is a live wall: the most watched leads, capped near one screen', () => {
   const list = [stream('a', 5, 10), stream('b', 90, 20), stream('c', null, 30), stream('d', 40, 40), stream('e', 40, 50), stream('f', 1, 60), stream('g', 2, 70)];
   const ranked = byViewers(list, views(list));
   assert.deepEqual(
     ranked.map((s) => s.name),
     ['b', 'd', 'e', 'a', 'g', 'f', 'c']
   );
-  const { hero, next, rest } = splitHero(ranked);
-  assert.equal(hero?.name, 'b');
-  assert.equal(next.length, UP_NEXT);
+  const tiles = wall(list, views(list));
+  assert.equal(HOME_WALL, 6);
   assert.deepEqual(
-    next.map((s) => s.name),
-    ['d', 'e', 'a', 'g']
+    tiles.map((t) => [t.stream.name, t.size]),
+    [
+      ['b', 'lead'],
+      ['d', 'large'],
+      ['e', 'large'],
+      ['a', 'medium'],
+      ['g', 'medium'],
+      ['f', 'medium']
+    ]
   );
-  assert.deepEqual(
-    rest.map((s) => s.name),
-    ['f', 'c']
-  );
-  const phone = splitHero(ranked, 0);
-  assert.equal(phone.next.length, 0);
-  assert.equal(phone.rest.length, list.length - 1);
-  assert.deepEqual(splitHero([]), { hero: null, next: [], rest: [] });
+  assert.deepEqual(wall([], () => 0), []);
 });
 
-test('the home hero has the live badge, viewers, uptime, a gradient caption and boxed watch and follow', () => {
-  const hero = block(cards, 'export function Hero(', '\n}\n');
-  assert.match(hero, /<LiveBadge/);
-  assert.match(hero, /<ViewersPill name=\{stream\.name\} id=\{`viewers-\$\{stream\.name\}`\}/);
-  assert.match(hero, /<StreamPicture stream=\{stream\} eager playing \/>/);
-  assert.match(hero, /aria-label=\{`watch \$\{stream\.name\}`\}/);
-  assert.match(hero, /<HeroCaption stream=\{stream\} idPrefix="hero-" follow \/>/);
+const SPAN: Record<string, [number, number]> = { solo: [12, 7], lead: [7, 6], tall: [5, 6], large: [5, 3], stack: [5, 2], wide: [6, 3], medium: [4, 3] };
+
+test('the wall tiles a full rectangle on desktop for any count, and a lone last tile spans the row on phone', () => {
+  for (let live = 1; live <= 12; live++) {
+    const shown = Math.min(live, HOME_WALL);
+    const sizes = Array.from({ length: shown }, (_, i) => wallSize(i + 1, shown));
+    const area = sizes.reduce((sum, size) => sum + SPAN[size][0] * SPAN[size][1], 0);
+    const rows = shown === 1 ? 7 : shown <= 4 ? 6 : 9;
+    assert.equal(area, 12 * rows, `${live} live: ${sizes.join(',')}`);
+    const phone = 1 + Math.ceil((shown - 1) / 2);
+    const lone = Array.from({ length: shown }, (_, i) => oddLast(i + 1, shown)).filter(Boolean).length;
+    assert.equal(lone, shown > 1 && (shown - 1) % 2 === 1 ? 1 : 0, `${live} live`);
+    assert.ok(phone <= 4);
+  }
+  assert.deepEqual(
+    [1, 2, 3, 4, 5].map((n) => Array.from({ length: n }, (_, i) => wallSize(i + 1, n)).join(',')),
+    ['solo', 'lead,tall', 'lead,large,large', 'lead,stack,stack,stack', 'lead,large,large,wide,wide']
+  );
+  assert.equal(oddLast(6, 6), true);
+  assert.equal(oddLast(5, 5), false);
+  assert.equal(oddLast(1, 1), false);
+});
+
+test('home renders the mosaic as a wall under the active streams header, with the hero caption on the lead', () => {
+  const page = block(home, 'export function HomePage(', '\n}\n');
+  assert.match(page, /<Mosaic live=\{live\} wall \/>/);
+  assert.doesNotMatch(home, /HomeLive|splitHero|UP_NEXT|HERO_ROW|id="up-next"|id="everyone-live"|<Hero /);
+  assert.doesNotMatch(cards, /export function Hero\(/);
+  const mosaicFn = block(home, 'function Mosaic(', '\n}\n');
+  assert.match(mosaicFn, /wallTiles\(list \?\? \[\], viewersOf, HOME_WALL\)/);
+  assert.match(mosaicFn, /!wall && list && list\.length > 0 && <ActiveStats/);
+  assert.match(mosaicFn, /cn\(MOSAIC, wall && WALL_GAP\)/);
+  assert.match(home, /const WALL_GAP = 'gap-3';/);
+  assert.match(home, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
+  const tile = block(home, 'function MosaicTile(', '\n}\n');
+  assert.match(tile, /wall \? \(\s*<HeroCaption stream=\{stream\} idPrefix="hero-" follow \/>/);
+  assert.match(tile, /\{!wall && \(\s*<span\s+id=\{`share-/);
+  assert.match(tile, /wall && oddLast\(rank, total\) && ODD_LAST/);
+  assert.match(tile, /wall \? 'line-clamp-2 \[overflow-wrap:anywhere\] max-md:text-sm' : 'truncate'/);
   const caption = block(cards, 'export function HeroCaption(', '\n}\n');
   assert.match(caption, /bg-gradient-to-t from-black\/90/);
   assert.match(caption, /up <Uptime since=\{stream\.since\} \/>/);
   assert.match(caption, /<FollowButton id=\{`\$\{idPrefix\}follow-/);
   assert.match(caption, /buttonClassName\('primary', 'h-10 px-5 py-0 text-sm'\)\}>\s*watch\s*<\/Link>/);
-  assert.match(block(home, 'function HomeLive(', '\n}\n'), /<Hero stream=\{hero\} \/>[\s\S]*id="up-next"[\s\S]*<Carousel id="everyone-live"/);
-  assert.match(block(home, 'function HomeLive(', '\n}\n'), /splitHero\(ranked \?\? \[\], mobile \? 0 : UP_NEXT\)/);
+  assert.match(caption, /compact \? 'truncate' : 'line-clamp-2 \[overflow-wrap:anywhere\]'/);
 });
 
 test('uptime reads like the mock', () => {
