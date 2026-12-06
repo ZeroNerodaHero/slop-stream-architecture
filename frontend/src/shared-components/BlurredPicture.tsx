@@ -4,6 +4,7 @@ import { Face } from '@/shared-components/Face';
 import { cn } from '@/utils/cn';
 
 const BLURRED = 'absolute inset-0 h-full w-full scale-125 object-cover blur-xl';
+const BLURRED_STRONG = 'absolute inset-0 h-full w-full scale-[1.2] rounded-none object-cover blur-[40px]';
 
 interface BlurredPictureProps {
   name: string;
@@ -12,9 +13,11 @@ interface BlurredPictureProps {
   className?: string;
   loading?: 'eager' | 'lazy';
   fetchPriority?: 'high' | 'low' | 'auto';
+  strong?: boolean;
 }
 
-export function BlurredPicture({ name, version, src = null, className, loading, fetchPriority }: BlurredPictureProps) {
+export function BlurredPicture({ name, version, src = null, className, loading, fetchPriority, strong = false }: BlurredPictureProps) {
+  const blurred = strong ? BLURRED_STRONG : BLURRED;
   const [broken, setBroken] = useState<string | null>(null);
   const picture = src !== broken ? src : null;
   return (
@@ -27,13 +30,13 @@ export function BlurredPicture({ name, version, src = null, className, loading, 
           loading={loading}
           fetchPriority={fetchPriority}
           decoding={loading === 'lazy' ? 'async' : undefined}
-          className={BLURRED}
+          className={blurred}
           onError={() => setBroken(picture)}
         />
       ) : (
-        <Face name={name} version={version} className={cn(BLURRED, 'text-6xl')} />
+        <Face name={name} version={version} className={cn(blurred, 'text-6xl')} />
       )}
-      <span className="absolute inset-0 bg-black/40" />
+      <span className={cn('absolute inset-0', strong ? 'bg-black/50' : 'bg-black/40')} />
     </span>
   );
 }
