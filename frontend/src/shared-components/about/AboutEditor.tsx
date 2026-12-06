@@ -37,6 +37,7 @@ import {
   starterBlock,
   wireBlock
 } from '@/infra/about-blocks';
+import { finish, finishWord } from '@/infra/about-finish';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
@@ -145,7 +146,13 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
   const [sel, setSel] = useState<string | null>(start.blocks[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
   const [preview, setPreview] = useState(false);
-  const [changed, setChanged] = useState(Boolean(start.changed));
+  const [changed, setChangedState] = useState(Boolean(start.changed));
+  const changedRef = useRef(Boolean(start.changed));
+  const setChanged = useCallback((next: boolean) => {
+    changedRef.current = next;
+    setChangedState(next);
+  }, []);
+  const [publishing, setPublishing] = useState(false);
   const [status, setStatus] = useState('');
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -182,7 +189,7 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
       saving.current = run;
       return run;
     },
-    [name]
+    [name, setChanged]
   );
 
   const flush = useCallback(async () => {
@@ -220,6 +227,7 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
 
   const touch = (fn: (list: AboutBlock[]) => AboutBlock[]) => {
     dirty.current = true;
+    setChanged(true);
     setBlocks(fn);
   };
   const patch = (id: string, part: Partial<AboutBlock>) => touch((list) => list.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b)));
@@ -264,20 +272,25 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
     setSel(blocks[at + 1]?.id ?? blocks[at - 1]?.id ?? null);
   };
 
-  const publish = async () => {
-    await flush();
-    try {
-      const page = await api.publishAbout(name);
-      published.current = page;
-      setChanged(Boolean(page.changed));
-      setStatus('published');
-    } catch (err: unknown) {
-      setStatus(`not published: ${err instanceof Error ? err.message : 'could not publish'}`);
-    }
-  };
   const done = async () => {
-    await flush();
-    onClose(published.current);
+    if (publishing) return;
+    setPublishing(true);
+    const out = await finish({
+      flush,
+      changed: () => changedRef.current,
+      publish: async () => {
+        const page = await api.publishAbout(name);
+        published.current = page;
+        return page;
+      },
+      live: published.current
+    });
+    if (out.close) {
+      onClose(out.live);
+      return;
+    }
+    setPublishing(false);
+    setStatus(out.status);
   };
   const upload = async (kind: 'image' | 'video' | 'sound', file: File) => {
     const saved = await api.saveAboutFile(name, kind, file);
@@ -621,11 +634,16 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
         <Button id="about-preview" size="sm" className="px-2.5 py-1 text-xs max-md:min-h-0" aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
           {preview ? 'edit' : 'preview'}
         </Button>
-        <Button id="about-publish" size="sm" variant="outline" className="px-2.5 py-1 text-xs max-md:min-h-0" disabled={!changed} onClick={() => void publish()}>
-          publish
-        </Button>
-        <Button id="about-done" size="sm" variant="primary" className="px-2.5 py-1 text-xs max-md:min-h-0" onClick={() => void done()}>
-          done
+        <Button
+          id="about-done"
+          size="sm"
+          variant="primary"
+          className="px-2.5 py-1 text-xs max-md:min-h-0"
+          disabled={publishing}
+          aria-busy={publishing}
+          onClick={() => void done()}
+        >
+          {finishWord(changed)}
         </Button>
       </div>
       {preview ? (
