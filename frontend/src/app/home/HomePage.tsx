@@ -4,12 +4,11 @@ import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-import { freshCount, justStarted, mosaic, splitHero, type Tile, type TileSize, UP_NEXT } from '@/app/home/arrange';
-import { CARD, CARD_LINK } from '@/app/home/cards';
+import { freshCount, HOME_WALL, justStarted, mosaic, oddLast, type Tile, type TileSize, wall as wallTiles } from '@/app/home/arrange';
+import { CARD_LINK } from '@/app/home/cards';
 import {
   Card,
   Face,
-  Hero,
   HeroCaption,
   hoverOf,
   HoverPreviews,
@@ -28,7 +27,6 @@ import { api, messageOf, type LiveStream, type Recent, type Server } from '@/inf
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { enterHome, homeErrorAtom, homeGroups, homeNowAtom, homeStreamsAtom, homeViewersAtom, leaveHome } from '@/infra/atoms/home-atoms';
-import { useIsMobile } from '@/infra/mobile';
 import { Face as PersonFace } from '@/shared-components/Face';
 import { GroupSquare } from '@/shared-components/GroupSquare';
 import { buttonClassName } from '@/shared-components/Button';
@@ -51,8 +49,6 @@ const PEEK_MS = 200;
 
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4';
 const RECENT_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3';
-const HERO_ROW = 'grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_340px]';
-const LIVE_ROW = '[&>li]:w-[262px] max-md:[&>li]:w-[230px]';
 const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[132px]';
 const MOSAIC = 'grid grid-flow-row-dense auto-rows-[56px] grid-cols-12 gap-1.5 xl:auto-rows-[70px] max-md:auto-rows-[52px] max-md:grid-cols-6';
 const TILE: Record<TileSize, string> = {
@@ -60,9 +56,23 @@ const TILE: Record<TileSize, string> = {
   lead: 'col-span-7 row-span-6 max-md:col-span-6 max-md:row-span-5',
   tall: 'col-span-5 row-span-6 max-md:col-span-6 max-md:row-span-3',
   large: 'col-span-5 row-span-3 max-md:col-span-6 max-md:row-span-3',
+  stack: 'col-span-5 row-span-2 max-md:col-span-3 max-md:row-span-2',
+  wide: 'col-span-6 row-span-3 max-md:col-span-3 max-md:row-span-2',
   medium: 'col-span-4 row-span-3 max-md:col-span-3 max-md:row-span-2',
   small: 'col-span-3 row-span-2 max-md:col-span-3 max-md:row-span-2'
 };
+const WALL_GAP = 'gap-3';
+const WALL: Record<TileSize, string> = {
+  solo: 'col-span-12 row-span-7 max-md:col-span-6 max-md:row-span-6',
+  lead: 'col-span-7 row-span-6 max-md:col-span-6 max-md:row-span-6',
+  tall: 'col-span-5 row-span-6 max-md:col-span-3 max-md:row-span-2',
+  large: 'col-span-5 row-span-3 max-md:col-span-3 max-md:row-span-2',
+  stack: 'col-span-5 row-span-2 max-md:col-span-3 max-md:row-span-2',
+  wide: 'col-span-6 row-span-3 max-md:col-span-3 max-md:row-span-2',
+  medium: 'col-span-4 row-span-3 max-md:col-span-3 max-md:row-span-2',
+  small: 'col-span-3 row-span-2 max-md:col-span-3 max-md:row-span-2'
+};
+const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';
 const GROUPS_GUESS = 6;
 const RECENT_GUESS = 6;
 const MOSAIC_GUESS = 6;
@@ -349,39 +359,12 @@ function Groups() {
   );
 }
 
-function MiniBones() {
+function MosaicSkeleton({ wall }: { wall: boolean }) {
+  const sizes = wall ? WALL : TILE;
   return (
-    <div className="flex flex-col gap-2 max-md:hidden">
-      <Bone className="h-4 w-16" />
-      {Array.from({ length: UP_NEXT }, (_, i) => (
-        <div key={i} className={cn(CARD, 'grid grid-cols-[148px_minmax(0,1fr)] items-center gap-2.5 p-1.5 max-xl:grid-cols-[120px_minmax(0,1fr)]')}>
-          <Bone className="aspect-video rounded-card" />
-          <div className="flex flex-col gap-1.5">
-            <Bone className="h-4 w-20 max-w-full" />
-            <Bone className="h-3 w-28 max-w-full" />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function HeroSkeleton() {
-  return (
-    <Skeleton id="loading" className={HERO_ROW}>
-      <div className={cn(CARD, 'relative aspect-[2/1] max-md:aspect-square')}>
-        <Bone className="absolute inset-0 rounded-none" />
-      </div>
-      <MiniBones />
-    </Skeleton>
-  );
-}
-
-function MosaicSkeleton() {
-  return (
-    <Skeleton id="loading" className={MOSAIC}>
+    <Skeleton id="loading" className={cn(MOSAIC, wall && WALL_GAP)}>
       {Array.from({ length: MOSAIC_GUESS }, (_, i) => (
-        <Bone key={i} className={cn(TILE[i === 0 ? 'lead' : i < 3 ? 'large' : 'medium'], 'rounded-card')} />
+        <Bone key={i} className={cn(sizes[i === 0 ? 'lead' : i < 3 ? 'large' : 'medium'], wall && oddLast(i + 1, MOSAIC_GUESS) && ODD_LAST, 'rounded-card')} />
       ))}
     </Skeleton>
   );
@@ -431,44 +414,24 @@ function LiveState({ live, skeleton, children }: { live: Live; skeleton: ReactNo
   );
 }
 
-function HomeLive({ live }: { live: Live }) {
-  const { ranked, cardHover } = live;
-  const mobile = useIsMobile();
-  const { hero, next, rest } = splitHero(ranked ?? [], mobile ? 0 : UP_NEXT);
-  return (
-    <LiveState live={live} skeleton={<HeroSkeleton />}>
-      {hero && (
-        <div id="hero-row" className={cn(HERO_ROW, next.length === 0 && 'md:grid-cols-1 xl:grid-cols-1')}>
-          <Hero stream={hero} />
-          {next.length > 0 && (
-            <div id="up-next" className="flex min-w-0 flex-col gap-2">
-              <h3 className="px-0.5 text-xs font-semibold text-textTertiary">up next</h3>
-              {next.map((stream) => (
-                <MiniCard key={stream.name} stream={stream} {...hoverOf(cardHover, stream.name)} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      {rest.length > 0 && (
-        <Carousel id="everyone-live" label="everyone live" title="everyone live" className="mt-6" trackClassName={LIVE_ROW}>
-          {rest.map((stream) => (
-            <li key={stream.name}>
-              <Card stream={stream} featured={false} {...hoverOf(cardHover, stream.name)} />
-            </li>
-          ))}
-        </Carousel>
-      )}
-    </LiveState>
-  );
-}
-
-function MosaicTile({ tile, onEnter, onLeave }: { tile: Tile<LiveStream>; onEnter: (pointer: string) => void; onLeave: () => void }) {
+function MosaicTile({
+  tile,
+  total,
+  wall,
+  onEnter,
+  onLeave
+}: {
+  tile: Tile<LiveStream>;
+  total: number;
+  wall: boolean;
+  onEnter: (pointer: string) => void;
+  onLeave: () => void;
+}) {
   const { stream, rank, share, size } = tile;
   const lead = size === 'lead' || size === 'solo';
   const hovered = useHovered(stream.name);
   return (
-    <li className={cn(TILE[size], 'relative min-w-0')} data-rank={rank} data-size={size}>
+    <li className={cn(wall ? WALL[size] : TILE[size], wall && oddLast(rank, total) && ODD_LAST, 'relative min-w-0')} data-rank={rank} data-size={size}>
       <article
         id={`tile-${stream.name}`}
         data-featured={lead ? stream.name : undefined}
@@ -488,44 +451,76 @@ function MosaicTile({ tile, onEnter, onLeave }: { tile: Tile<LiveStream>; onEnte
             <StreamPicture stream={stream} eager={rank <= 3} playing={lead || hovered} />
           </span>
           {!lead && <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent" />}
+          {lead && wall && <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-black/45 via-transparent to-transparent" />}
         </Link>
-        <span className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1.5">
-          {lead && <LiveBadge />}
-          <ViewersPill name={stream.name} id={`tile-viewers-${stream.name}`} short className="px-1.5 text-xs" />
-          {stream.since && (
-            <span className={cn(PILL, 'px-1.5 text-xs tabular-nums', !lead && 'max-md:hidden')}>
-              <Uptime since={stream.since} />
+        {wall ? (
+          <>
+            <span className="pointer-events-none absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
+              {lead ? (
+                <LiveBadge />
+              ) : (
+                stream.since && (
+                  <span id={`tile-uptime-${stream.name}`} className={cn(PILL, 'px-1.5 text-xs tabular-nums')}>
+                    <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-increase bubble:rounded-avatar" />
+                    <Uptime since={stream.since} />
+                  </span>
+                )
+              )}
             </span>
-          )}
-        </span>
-        <span
-          id={`rank-${stream.name}`}
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute z-10 font-extrabold tabular-nums leading-none text-white/90',
-            lead ? 'right-5 top-3 text-4xl max-md:text-3xl' : 'right-3 top-2 text-xl'
-          )}
-        >
-          {rank}
-        </span>
+            <ViewersPill
+              name={stream.name}
+              id={lead ? `viewers-${stream.name}` : `tile-viewers-${stream.name}`}
+              short={lead ? false : 'phone'}
+              className={cn('pointer-events-none absolute right-2.5 top-2.5 z-10', !lead && 'px-1.5 text-xs')}
+            />
+          </>
+        ) : (
+          <>
+            <span className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1.5">
+              {lead && <LiveBadge />}
+              <ViewersPill name={stream.name} id={`tile-viewers-${stream.name}`} short className="px-1.5 text-xs" />
+              {stream.since && (
+                <span className={cn(PILL, 'px-1.5 text-xs tabular-nums', !lead && 'max-md:hidden')}>
+                  <Uptime since={stream.since} />
+                </span>
+              )}
+            </span>
+            <span
+              id={`rank-${stream.name}`}
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute z-10 font-extrabold tabular-nums leading-none text-white/90',
+                lead ? 'right-5 top-3 text-4xl max-md:text-3xl' : 'right-3 top-2 text-xl'
+              )}
+            >
+              {rank}
+            </span>
+          </>
+        )}
         {lead ? (
-          <HeroCaption stream={stream} idPrefix="tile-" compact />
+          wall ? (
+            <HeroCaption stream={stream} idPrefix="hero-" follow />
+          ) : (
+            <HeroCaption stream={stream} idPrefix="tile-" compact />
+          )
         ) : (
           <span className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-center gap-2 text-white">
             <Face stream={stream} className="h-7 w-7 border-white/20 text-xs" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold leading-tight">{stream.name}</span>
+              <span className={cn('block font-semibold leading-tight', wall ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate')}>{stream.name}</span>
               {stream.bio && <span className={cn('block truncate text-xs text-white/75', size === 'small' ? 'hidden' : 'max-md:hidden')}>{stream.bio}</span>}
             </span>
           </span>
         )}
-        <span
-          id={`share-${stream.name}`}
-          data-share={share.toFixed(3)}
-          aria-hidden
-          className="pointer-events-none absolute bottom-0 left-0 z-20 h-1 bg-increase"
-          style={{ width: `${(share * 100).toFixed(1)}%` }}
-        />
+        {!wall && (
+          <span
+            id={`share-${stream.name}`}
+            data-share={share.toFixed(3)}
+            aria-hidden
+            className="pointer-events-none absolute bottom-0 left-0 z-20 h-1 bg-increase"
+            style={{ width: `${(share * 100).toFixed(1)}%` }}
+          />
+        )}
       </article>
     </li>
   );
@@ -561,17 +556,20 @@ function ActiveStats({ list }: { list: LiveStream[] }) {
   );
 }
 
-function Mosaic({ live }: { live: Live }) {
+function Mosaic({ live, wall = false }: { live: Live; wall?: boolean }) {
   const { list, cardHover } = live;
   const viewers = useAtomValue(homeViewersAtom);
-  const tiles = useMemo(() => mosaic(list ?? [], (name) => viewers.get(name) ?? null), [list, viewers]);
-  const fresh = useMemo(() => justStarted(list ?? []), [list]);
+  const tiles = useMemo(() => {
+    const viewersOf = (name: string) => viewers.get(name) ?? null;
+    return wall ? wallTiles(list ?? [], viewersOf, HOME_WALL) : mosaic(list ?? [], viewersOf);
+  }, [list, viewers, wall]);
+  const fresh = useMemo(() => (wall ? [] : justStarted(list ?? [])), [list, wall]);
   return (
-    <LiveState live={live} skeleton={<MosaicSkeleton />}>
-      {list && list.length > 0 && <ActiveStats list={list} />}
-      <ul id="mosaic" className={MOSAIC}>
+    <LiveState live={live} skeleton={<MosaicSkeleton wall={wall} />}>
+      {!wall && list && list.length > 0 && <ActiveStats list={list} />}
+      <ul id={wall ? 'wall' : 'mosaic'} className={cn(MOSAIC, wall && WALL_GAP)}>
         {tiles.map((tile) => (
-          <MosaicTile key={tile.stream.name} tile={tile} {...hoverOf(cardHover, tile.stream.name)} />
+          <MosaicTile key={tile.stream.name} tile={tile} total={tiles.length} wall={wall} {...hoverOf(cardHover, tile.stream.name)} />
         ))}
       </ul>
       {fresh.length > 0 && (
@@ -622,7 +620,7 @@ export function HomePage() {
           </>
         }
       >
-        <HomeLive live={live} />
+        <Mosaic live={live} wall />
       </Part>
       <HoverPreviews names={namesKey} playing={lead} />
       {!error && <Groups />}
