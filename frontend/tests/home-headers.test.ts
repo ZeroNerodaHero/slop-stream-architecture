@@ -80,7 +80,9 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   const crumb = block(frame, 'function SectionCrumb(', '\n}\n');
   assert.match(crumb, /<nav aria-label="breadcrumb" className=\{cn\(CRUMB, className\)\}>/);
   assert.match(crumb, /<Tooltip content="back to home">\s*<Link id="home" to="\/" aria-label="back to home" className=\{CRUMB_HOME\}>/);
-  assert.match(crumb, /<RiArrowLeftLine aria-hidden size=\{18\}/);
+  assert.match(crumb, /<RiArrowLeftLine aria-hidden size=\{20\}/);
+  assert.match(block(frame, 'const CRUMB_HOME =', 'const CRUMB_DIVIDER'), /gap-1\.5 rounded-l-control pl-3 pr-3\.5 text-xl font-semibold leading-tight text-textSecondary/);
+  assert.match(crumb, /<h1 id=\{titleId\} aria-current="page" className="[^"]*text-xl font-semibold leading-tight"/);
   assert.match(crumb, /<span className="max-md:hidden">home<\/span>/);
   assert.match(crumb, /<span aria-hidden className=\{CRUMB_DIVIDER\} \/>\s*<h1 id=\{titleId\} aria-current="page"/);
   assert.match(crumb, /SECTION_DOT\[section\]/);
@@ -95,4 +97,6 @@ test('the section header is a segmented pill: a back to home segment, a divider 
   assert.match(mobile, /\{title && !section && !homeByGoLive && !homeByEnd && <MobileHomeLink \/>\}/);
   assert.match(mobile, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} className="ml-1" \/>/);
   assert.match(mobile, /home=\{homeByGoLive && !section\}/);
+  assert.match(mobile, /<\/div>\s*\{titleEnd && <div className="mb-3">\{titleEnd\}<\/div>\}\s*\{children\}/);
+  assert.match(variant, /<SectionCrumb section=\{section\} titleId=\{titleId\} title=\{title\} \/>\}\s*\{titleEnd\}\s*<div className="ml-auto/);
 });

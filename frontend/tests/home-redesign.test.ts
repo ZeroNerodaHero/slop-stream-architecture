@@ -77,7 +77,9 @@ test('home renders the mosaic as a wall under the active streams header, with th
   assert.doesNotMatch(cards, /export function Hero\(/);
   const mosaicFn = block(home, 'function Mosaic(', '\n}\n');
   assert.match(mosaicFn, /wallTiles\(list \?\? \[\], viewersOf, HOME_WALL\)/);
-  assert.match(mosaicFn, /!wall && list && list\.length > 0 && <ActiveStats/);
+  assert.doesNotMatch(mosaicFn, /ActiveStats/);
+  assert.match(block(home, 'export function ActivePage(', '\n}\n'), /titleEnd=\{list && list\.length > 0 \? <ActiveStats list=\{list\} \/> : undefined\}/);
+  assert.match(home, /<p id="active-stats" className="flex min-w-0 items-baseline gap-3 whitespace-nowrap text-sm text-textSecondary">/);
   assert.match(mosaicFn, /cn\(MOSAIC, wall && WALL_GAP\)/);
   assert.match(home, /const WALL_GAP = 'gap-3';/);
   assert.match(home, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
