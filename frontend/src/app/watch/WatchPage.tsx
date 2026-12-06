@@ -84,6 +84,8 @@ import { StreamTile } from '@/shared-components/StreamTile';
 import { IconButton, PipIcon, SoundControl, revealClassName } from '@/shared-components/VideoControls';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useFitWidth } from '@/shared-components/useFitWidth';
+import { OfflineEdit } from '@/app/watch/OfflineEdit';
+import { canEditOffline } from '@/infra/offline-edit';
 import { cn } from '@/utils/cn';
 import { streamNumbers } from '@/utils/count';
 import { ago } from '@/utils/since';
@@ -366,7 +368,7 @@ export function WatchPage() {
             )}
           </Skeleton>
         ) : (
-          <div id="profile" data-presence={presence} data-kbd-video={mobile || undefined} className={cn('relative', mobile && strip.box, videoCap)} style={mobile ? strip.style : fitStyle}>
+          <div id="profile" data-presence={presence} data-kbd-video={mobile || undefined} className={cn('group/offline relative', mobile && strip.box, videoCap)} style={mobile ? strip.style : fitStyle}>
             <div className={cn('relative aspect-video w-full overflow-hidden rounded-panel border border-primaryStroke bg-black bubble:border-transparent max-md:rounded-none max-md:border-x-0 max-md:border-t-0', mobile && strip.frame)}>
               {shownThumb ? (
                 <img
@@ -412,6 +414,7 @@ export function WatchPage() {
                 </span>
               )}
               {playerChip}
+              {canEditOffline(me, name, phase, expecting) && <OfflineEdit name={name} avatar={avatar} offline={offline} note={offlineNote} className={mobile ? strip.overlay : undefined} />}
               {!mobile && !chatTab && (
                 <div className="absolute bottom-0 right-0 p-3">
                   <ChatOpenButton />
