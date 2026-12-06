@@ -1,3 +1,5 @@
+import { isAnimatedFile } from './animated.ts';
+
 export interface Rect {
   x: number;
   y: number;
@@ -47,7 +49,7 @@ export const AVATAR_PICTURE: PictureSpec = {
   size: { width: 256, height: 256 },
   qualities: [0.85],
   max: 256 * 1024,
-  stored: { width: 96, height: 96, type: 'image/jpeg' }
+  stored: { width: 96, height: 96, type: 'image/webp' }
 };
 
 export const THUMB_PICTURE: PictureSpec = {
@@ -301,8 +303,13 @@ const CHAT_LINES = 5;
 const CHAT_MAX_H = CHAT_LINE_PX * CHAT_LINES * 2;
 const CHAT_MAX_W = 640;
 const CHAT_MAX_BYTES = 256 * 1024;
+export const CHAT_ANIMATED_MAX_BYTES = 4 * 1024 * 1024;
 
 export async function compressChatImage(file: Blob): Promise<Blob> {
+  if (await isAnimatedFile(file)) {
+    if (file.size > CHAT_ANIMATED_MAX_BYTES) throw new Error(`that animation is too big. ${kb(CHAT_ANIMATED_MAX_BYTES)} at most`);
+    return file;
+  }
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);

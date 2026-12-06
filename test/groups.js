@@ -177,7 +177,7 @@ const dropAll = async (ctx, names) => {
   });
 
   await step('the pictures are the owner\'s whatever the roles say; a role reaches only the powers its holder has', async () => {
-    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9]);
+    const JPEG = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAAAwEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAIAAgDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCwCiC7/9k=', 'base64');
     const put = (ctx, kind, data) => ctx.put(`/api/groups/${slug}/${kind}`, { data, headers: { 'content-type': 'image/jpeg' } });
     const role = (ctx, perms, name) => ctx.post(`/api/groups/${slug}/roles`, { data: { name, color: '#3fb950', perms } });
     const everything = await body(await role(maker, { appearance: true, roles: true, channels: true, kick: true, ban: true }, 'everything'));

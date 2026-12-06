@@ -33,7 +33,7 @@ const NAME_MIN: usize = 2;
 const NAME_MAX: usize = 32;
 
 const NAME_RULE: &str = "an emote name is 2 to 32 of a-z 0-9 _";
-const NOT_A_PICTURE: &str = "not a picture. png, jpeg or webp";
+const NOT_A_PICTURE: &str = "not a picture. png, jpeg, gif or webp";
 const TOO_BIG: &str = "picture too big. 512 kb at most";
 const TAKEN: &str = "that name is taken in this group";
 const FULL: &str = "this group has 50 emotes already";
@@ -161,8 +161,16 @@ pub(crate) async fn usable(db: &PgPool, user: Uuid, id: Uuid) -> Result<bool, sq
 }
 
 pub(crate) fn redraw(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    if crate::moderate::is_animated(bytes) {
+        return match crate::pictures::to_webp(bytes, crate::pictures::Fit::Square(SIDE)) {
+            Ok(stored) if too_big(stored.bytes.len()) => Err(TOO_BIG),
+            Ok(stored) => Ok(stored.bytes),
+            Err(crate::pictures::TOO_MANY_FRAMES) => Err(crate::pictures::TOO_MANY_FRAMES),
+            Err(_) => Err(NOT_A_PICTURE),
+        };
+    }
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| NOT_A_PICTURE)?;
-    if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) {
+    if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) {
         return Err(NOT_A_PICTURE);
     }
     let mut limits = Limits::default();
@@ -208,7 +216,8 @@ pub(crate) fn refusal(status: StatusCode, message: &str) -> &'static str {
         TAKEN => "name taken",
         FULL => "group full",
         NOT_SAVED => "storage failure",
-        crate::moderate::REJECTED | crate::moderate::ANIMATED => "moderation refused",
+        crate::moderate::REJECTED => "moderation refused",
+        crate::pictures::TOO_MANY_FRAMES => "too big",
         crate::moderate::IMAGE_CHECKS_DOWN => "moderation down",
         _ => match status {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "forbidden",
@@ -593,6 +602,18 @@ mod tests {
     }
 
     #[test]
+    fn an_animation_stays_animated_cut_square() {
+        let gif = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0], [0, 0, 255]], 300, 200);
+        let webp = redraw(&gif).unwrap();
+        assert!(crate::moderate::is_animated(&webp));
+        assert_eq!(crate::pictures::tests::frames_in_webp(&webp).len(), 3);
+        let first = image::load_from_memory_with_format(&webp, ImageFormat::WebP).unwrap();
+        assert_eq!((first.width(), first.height()), (SIDE, SIDE));
+        let still = crate::pictures::tests::gif(&[[9, 9, 9]], 40, 40);
+        assert!(!crate::moderate::is_animated(&redraw(&still).unwrap()));
+    }
+
+    #[test]
     fn a_non_picture_is_refused() {
         assert_eq!(redraw(b"GIF89a....").unwrap_err(), NOT_A_PICTURE);
         assert_eq!(redraw(b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap_err(), NOT_A_PICTURE);
@@ -645,7 +666,7 @@ mod tests {
         assert_eq!(why(StatusCode::CONFLICT, FULL), "group full");
         assert_eq!(why(StatusCode::TOO_MANY_REQUESTS, "slow down: too many emotes this hour"), "rate limited");
         assert_eq!(why(StatusCode::UNPROCESSABLE_ENTITY, crate::moderate::REJECTED), "moderation refused");
-        assert_eq!(why(StatusCode::UNPROCESSABLE_ENTITY, crate::moderate::ANIMATED), "moderation refused");
+        assert_eq!(why(StatusCode::BAD_REQUEST, crate::pictures::TOO_MANY_FRAMES), "too big");
         assert_eq!(why(StatusCode::SERVICE_UNAVAILABLE, crate::moderate::IMAGE_CHECKS_DOWN), "moderation down");
         assert_eq!(why(StatusCode::BAD_GATEWAY, NOT_SAVED), "storage failure");
         assert_eq!(why(StatusCode::FORBIDDEN, "you can't manage the emotes here"), "forbidden");

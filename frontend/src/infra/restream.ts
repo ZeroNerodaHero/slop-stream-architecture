@@ -21,6 +21,7 @@ export const restreamMessageAtom = atom('');
 export const directStatusAtom = atom<Record<string, RelayStatus>>({});
 
 const FPS = 30;
+const ANIMATED_TYPES = ['image/gif', 'image/webp', 'image/png', 'image/apng'];
 const VIDEO_BITRATE = 4_500_000;
 const START_KBPS = 2500;
 const MIN_KBPS = 1500;
@@ -179,12 +180,12 @@ class Compositor {
   private async loadGif(url: string) {
     try {
       const res = await fetch(url);
-      const type = res.headers.get('content-type') ?? '';
-      if (!res.ok || !res.body || !type.startsWith('image/gif') || !(await ImageDecoder.isTypeSupported('image/gif'))) {
+      const type = (res.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
+      if (!res.ok || !res.body || !ANIMATED_TYPES.includes(type) || !(await ImageDecoder.isTypeSupported(type))) {
         this.gifs.set(url, 'still');
         return;
       }
-      const decoder = new ImageDecoder({ data: res.body, type: 'image/gif' });
+      const decoder = new ImageDecoder({ data: res.body, type });
       await decoder.completed;
       const count = decoder.tracks.selectedTrack?.frameCount ?? 0;
       if (this.gifs.get(url) !== 'loading' || count < 2) {
@@ -293,7 +294,14 @@ class Compositor {
     } else if (layer.kind === 'chat') {
       const style = layer.style ?? CHAT_STYLE;
       const lines = this.inputs.chat?.(layer.chat) ?? [];
-      paintChat(this.ctx, box, { lines, style, shape: textShape(style, store.get(shapeAtom)), faces: chatFacesOf(layer.chat) }, this.canvas.height, emoteImage, faceImage);
+      paintChat(
+        this.ctx,
+        box,
+        { lines, style, shape: textShape(style, store.get(shapeAtom)), faces: chatFacesOf(layer.chat) },
+        this.canvas.height,
+        emoteImage,
+        faceImage
+      );
     }
   }
 

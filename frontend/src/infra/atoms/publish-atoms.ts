@@ -44,6 +44,7 @@ import {
   pruneKeptDemos
 } from '@/infra/model-store';
 import { cleanName, isValidName } from '@/infra/names';
+import { isAnimatedFile } from '@/infra/animated';
 import { centredRect, cutPicture, SCENE_PICTURE, THUMB_PICTURE } from '@/infra/picture';
 import { type Box, connectRelay, type Fit, isVideoLayer, type Scene, SCREEN_SLOTS, type SlotInfo, viewersOf, waitForIceGathering } from '@/infra/relay';
 import { sceneSendScheduler } from '@/infra/scene-send';
@@ -1695,7 +1696,7 @@ export async function addImage(file: File): Promise<void> {
     return;
   }
   if (store.get(sourceStatusAtom) === 'uploading') return;
-  const picture = file.type === 'image/gif' ? file : await cropPicture(file, SCENE_PICTURE);
+  const picture = file.type === 'image/gif' || (await isAnimatedFile(file)) ? file : await cropPicture(file, SCENE_PICTURE);
   if (!picture || store.get(streamNameAtom) !== name) return;
   store.set(sourceStatusAtom, 'uploading');
   try {

@@ -19,23 +19,42 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 - **Size:** a picture over 20,000,000 bytes (`MAX_ASK_BYTES`) is never sent to OpenAI. `check`
   answers 413 `picture too big to check. 20 mb at most` before the count or the call. Every upload route has a smaller limit of
   its own today, so this is a guard for later routes.
-- **The bytes checked are the bytes kept.** An emote is checked after `redraw` turns it into a
-  webp. A chat video's poster is checked as the frame ffmpeg drew. Everything else is stored as
-  the page sent it, so the upload itself is checked. Video bytes are never checked (see
-  follow-ups). Stream chat videos stay off (`STREAM_CHAT_VIDEO = false`).
-- **At most 4 calls at once:** one api process sends at most `MAX_ASKS_AT_ONCE` (4) moderation
-  calls to OpenAI at the same time (a tokio `Semaphore` in `ask`). A check that waits more than 3
-  seconds (`QUEUE_WAIT`) for a turn fails closed with the usual 503 `image checks are down, try
-  again later`, and the log says how many were running. This bounds what a burst of uploads
-  costs and keeps us under OpenAI's per-minute limits.
+- **The bytes checked are the bytes kept.** Every picture is turned into a webp first
+  (`pictures::to_webp`, see "Stored as webp" below) and the webp is what gets checked. An emote is
+  checked after `redraw` makes it 128 px. A chat video is checked by its sampled frames (below).
+  Stream chat videos stay off (`STREAM_CHAT_VIDEO = false`). Audio is never checked.
+- **Animations and videos are checked frame by frame.** A still picture is one call. An animated
+  GIF, WebP or PNG (`moderate::is_animated`) is decoded in `pictures::sample_animation`: 12
+  frames or fewer are all sent; a longer one sends 8 frames spread evenly from the first to the
+  last, plus up to 4 scene changes (the frames that differ most from the one before, on a 16x16
+  grey signature, at least 8% apart), 12 at most (`MAX_SAMPLES`). A chat video, and an about page
+  video, is sampled by ffmpeg (`chat_videos::sample_frames`): one frame every eighth of its length
+  (a quarter second at least, 8 at most) plus up to 4 frames where the scene changes by more than
+  0.3. Every frame is a JPEG of 640 px at most, sent as its own call; no grids, because the model
+  shrinks big inputs and a tile of a grid loses the detail that matters. The answers are merged
+  (`moderate::combine`): a category is true if it is true on any frame, a score is the highest
+  on any frame, and the merged answer goes through the same policy as one picture. So one flagged
+  frame refuses a public upload, or marks a chat upload `nsfw`. Any frame that could not be checked
+  (no key, timeout, busy, a bad answer) fails the whole upload closed with 503, and a file whose
+  frames cannot all be read (`could not read every frame of that picture`, `could not read that
+  video`), or that is too long or too big to decode (over 1000 frames, 150 million pixels across
+  all frames, or 4096 px a side: `that animation is too long or too big`), is refused with 422.
+- **At most 16 calls at once, 4 per upload:** one api process sends at most `MAX_ASKS_AT_ONCE` (16)
+  moderation calls to OpenAI at the same time (a tokio `Semaphore` in `ask`), and one upload's
+  frames go at most `ASKS_PER_UPLOAD` (4) at a time, so a 12-frame video takes 3 rounds and leaves
+  room for other uploads. A call that waits more than 3 seconds (`QUEUE_WAIT`) for a turn fails
+  closed with the usual 503 `image checks are down, try again later`, and the log says how many
+  were running. This bounds what a burst of uploads costs and keeps us under OpenAI's per-minute
+  limits.
 - **The sha256 is computed once per upload.** Chat pictures, video posters and emotes hash the
   bytes once and pass it to `check` (`Upload.sha`), which uses it for the log and the `uploads`
   row, and the caller uses it for its own table. Other kinds pass `None` and `check` hashes the
   bytes itself, only when moderation is on.
 - **The api acts only on OpenAI's `categories` booleans.** There are no score thresholds of our
   own. `category_scores` is stored as it came back, on the `uploads` row.
-- **Rate limit:** before each call, a per-uploader count in redis (`rl:moderate:acct:<id>`, or the
-  address): 40 per 10 minutes, across every kind of upload. Past it the upload gets 429 `too many
+- **Rate limit:** before each upload's check, a per-uploader count in redis (`rl:moderate:acct:<id>`, or the
+  address): 40 uploads per 10 minutes, across every kind of upload. An animation or a video
+  counts once however many frames it sends, and the count comes before any frame is decoded. Past it the upload gets 429 `too many
   uploads, slow down`. This count is separate from the route tiers in docs/rate-limits.md. It is
   above chat pictures' own 30 per 10 minutes, so a person sending pictures never meets it, but a
   script spending our moderation quota does.
@@ -62,8 +81,8 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 | what happened | status | words |
 | --- | --- | --- |
 | refused by policy | 422 | `image rejected by moderation` (nothing stored) |
-| animated picture on a public kind | 422 | `animated images aren't allowed` |
-| video on the about page | 422 | `videos can't be added to the about page while image checks are on` |
+| an animation or video whose frames cannot all be read | 422 | `could not read every frame of that picture` / `could not read that video` |
+| an animation over 1000 frames, 150 million pixels in all, or 4096 px a side | 422 | `that animation is too long or too big` |
 | over 20,000,000 bytes | 413 | `picture too big to check. 20 mb at most` |
 | stream chat line naming a picture that was never checked | error frame | `this picture was never checked, send it again` |
 | no key, timeout, 429 from OpenAI, 5xx, any other non-2xx, unreadable answer, no free slot within 3 s | 503 | `image checks are down, try again later` |
@@ -148,11 +167,9 @@ off in this group` in the picture's or the video's place (`MediaGoneNote`). The 
 real query (`chat_images::shown_facts`) and the lock's update against a throwaway postgres:
 `TEST_DATABASE_URL=... cargo test -- --ignored the_adult_lock_holds`.
 
-**Animated pictures.** While moderation is on, an animated picture is refused with 422 `animated
-images aren't allowed` on the public kinds that keep the bytes as sent: scene assets (profile.rs
-`put_asset`), about files (about_page.rs `put_file`), and chat pictures (chat_images.rs
-`upload`). OpenAI looks at one frame, so the other frames of an animation would go unchecked.
-`moderate::is_animated` sniffs the bytes:
+**Animated pictures.** Animated GIF, WebP and PNG are accepted for chat pictures, scene assets,
+about files and emotes, and stay animated (as an animated webp). Their frames are sampled and
+checked as above. `moderate::is_animated` sniffs the bytes:
 
 - GIF: it walks the blocks (header, global color table, extensions and their sub-blocks, image
   descriptors with their local color table and data). More than one image descriptor means
@@ -165,11 +182,28 @@ images aren't allowed` on the public kinds that keep the bytes as sent: scene as
 - PNG: an `acTL` chunk before the first `IDAT`. An `acTL` after `IDAT` is ignored, as the APNG
   spec says.
 
-Model thumbnails (`api models`) are refused when animated too, with `animated images aren't
-allowed`, while `MODERATION_ENABLED` is set in the CLI's shell. Emotes are exempt, because
-`redraw` turns every emote into one still webp. Avatars, offline
-pictures, thumbnails and group pictures are JPEG only. When moderation is off, animated pictures
-are accepted as before.
+Model thumbnails (`api models`) that are animated have their frames sampled and checked the same
+way, while `MODERATION_ENABLED` is set in the CLI's shell. Avatars, offline pictures, thumbnails
+and group pictures still go up as a JPEG cut on the page, so they are stills.
+
+**Stored as webp.** Every new picture is kept as a webp (`pictures::to_webp`, encoded with
+libwebp through `libwebp-sys`, built into the api binary, so the image needs no new package).
+A still is decoded (EXIF rotation applied) and encoded lossy at quality 82, with alpha only when
+it has see-through pixels; a still that is already a webp and needs no resizing is kept as sent.
+An animation is decoded frame by frame and encoded as an animated webp at quality 75, every frame
+kept with its timing (a GIF delay under 20 ms plays as 100 ms, as browsers do), looping forever;
+an animated webp that needs no resizing is kept as sent. Chat animations are shrunk to fit
+640x240 (the box a chat picture is drawn in), emotes are cut square to 128 px, everything else
+keeps its size. Avatars (96 px), offline pictures, thumbnails, group icons and banners (and the
+banner's cut sizes), chat video posters and link preview pictures are webp too. Their bucket keys
+keep the old `.jpg` names, so pictures stored before stay where they are and are served as
+they are: the content type is read from the first bytes (`pictures::mime_of`), so an old JPEG goes
+out as `image/jpeg` and a new webp as `image/webp`. Assets, about files and chat pictures keep
+their mime on their row, so old rows keep their old key and type. Nothing old is rewritten.
+
+Limits: a chat picture is still 256 KB for a still; an animated one may be up to 4 MB as sent and
+1 MB once it is a webp (`animation too big. 1 mb at most once it is a webp`). Assets and about
+images stay 2 MB, before and after. Emotes stay 512 KB.
 
 **The `moderated` flag.** `chat_images.moderated` is set to true when the check ran on the upload.
 Rows made before this migration, or while moderation was off, stay false. While moderation is
@@ -179,10 +213,10 @@ moderation was off cannot be posted publicly later without a check. A group chan
 content refuses it the same way, since an unchecked picture could be sexual. DMs and groups with
 adult content on do not look at the flag.
 
-**About page videos.** While moderation is on, `PUT` of `type=video` on the about page is refused
-with 422 `videos can't be added to the about page while image checks are on`. This is a known
-gap, on purpose: no frame of the video is checked yet, and the about page is public. It goes away
-when video frame sampling lands (see follow-ups). Sounds are still accepted.
+**About page videos.** While moderation is on, `PUT` of `type=video` on the about page has its
+frames sampled by ffmpeg like a chat video (`chat_videos::sample_upload`, sharing the two ffmpeg
+slots of chat videos) and checked as a public upload (`about_file`): one sexual or graphic frame
+refuses it. A video whose length cannot be read is refused. Sounds are still accepted unchecked.
 
 **The `api models` CLI.** `check_offline` only checks when `MODERATION_ENABLED` is set in the
 shell that runs `api models`. It does not read the api container's environment. Without it, model
@@ -297,7 +331,7 @@ pictures either way.
 ## Rollback
 
 Set `MODERATION_ENABLED=false` (or unset it) in `.env` and restart the api. The checks, the
-count, the animated and about-video refusals, the `moderated` gate on stream chat, and the
+count, the frame sampling, the `moderated` gate on stream chat, and the
 `uploads` rows all stop, and every upload is kept as before. Flags already set
 stay: `nsfw` and `graphic` pictures are still blurred in DMs and groups, and the say still refuses flagged
 pictures in a stream's chat and in groups without adult content. A group's `adult_content` stays
@@ -311,10 +345,9 @@ until a site admin lifts it (`DELETE /api/groups/:group/adult/lock`). To clear t
   `csam_reports` row, delete the object and purge the Cloudflare cache, add a `site_bans` entry
   for the uploader, and have Billy file the NCMEC report.
 - **A `Report image` button** on pictures, feeding the same admin queue.
-- **Video frame sampling:** check several frames of a chat video, not just the poster. Until
-  then, stream chat videos stay off, and about page videos are refused while moderation is on.
-- **Animated pictures:** check several frames instead of refusing animated assets, about files
-  and chat pictures.
+- **Stream chat videos:** frames are sampled now, so `STREAM_CHAT_VIDEO` could be turned on.
+- **Animated emotes, avatars and group pictures on the page:** the api takes them, but the crop
+  dialog draws a still, so the page only sends animations for chat pictures and scene assets.
 - **Blur polish:** a per-viewer "always show" setting, and blur in the pins list's full view.
 
 ## Pending Mod Guard sign-off

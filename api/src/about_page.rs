@@ -531,18 +531,17 @@ async fn put_file(
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
     let kind = sniffed(&q.kind, &body)?;
-    match kind.kind {
-        "image" => crate::moderate::refuse_animated(&body)?,
-        "video" => crate::moderate::refuse_about_video()?,
-        _ => {}
-    }
+    let (body, kind) = if kind.kind == "image" { (stored_image(body).await?, Sniffed { kind: "image", mime: crate::pictures::WEBP, ext: "webp" }) } else { (body, kind) };
     let row = ensure_row(&s.db, &name).await?;
-    let looked = if kind.kind == "image" {
-        let ip = crate::ratelimit::forwarded_ip(&headers);
-        let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::AboutFile, who: Some(me.0.as_ref().map_or(row, |a| a.id)), ip: ip.as_deref(), mime: kind.mime, key: None, sha: None };
-        crate::moderate::check(&s, up, &body).await?
-    } else {
-        crate::moderate::Passed::default()
+    let ip = crate::ratelimit::forwarded_ip(&headers);
+    let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::AboutFile, who: Some(me.0.as_ref().map_or(row, |a| a.id)), ip: ip.as_deref(), mime: kind.mime, key: None, sha: None };
+    let looked = match kind.kind {
+        "image" => crate::moderate::check(&s, up, &body).await?,
+        "video" if crate::moderate::enabled() => {
+            let frames = crate::chat_videos::sample_upload(&body, kind.mime).await?;
+            crate::moderate::check_frames(&s, up, &body, frames).await?
+        }
+        _ => crate::moderate::Passed::default(),
     };
     for _ in 0..2 {
         let id = ((OsRng.next_u64() >> 11) as i64).max(1);
@@ -618,6 +617,18 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
             Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the file"))
         }
     }
+}
+
+async fn stored_image(body: Bytes) -> Result<Bytes, ApiError> {
+    let stored = match tokio::task::spawn_blocking(move || crate::pictures::to_webp(&body, crate::pictures::Fit::Keep)).await {
+        Ok(Ok(stored)) => stored,
+        Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
+    };
+    if stored.bytes.len() > MAX_IMAGE {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big. 2 mb at most"));
+    }
+    Ok(Bytes::from(stored.bytes))
 }
 
 #[derive(Debug)]
