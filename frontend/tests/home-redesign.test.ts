@@ -261,6 +261,7 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /group-has-\[>a:hover\]\/featured:decoration-current/);
   assert.match(banner, /<div className="pointer-events-none absolute bottom-4 right-4 z-10 flex items-center gap-2 max-md:bottom-3 max-md:right-3">/);
   assert.match(banner, /className="pointer-events-auto relative z-10 h-9 px-5 py-0"/);
+  assert.match(banner, /group-has-\[>a:focus-visible\]\/featured:opacity-100 max-md:opacity-100 \[@media\(hover:none\)\]:opacity-100"/);
   assert.match(banner, /className="pointer-events-auto relative z-10 aspect-video/);
   assert.doesNotMatch(banner, /title=|shadow|ring-/);
 });
