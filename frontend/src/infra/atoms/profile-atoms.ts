@@ -29,6 +29,7 @@ export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)))
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
+export const profileBioSavedAtom = atom({ n: 0, word: 'saved' });
 export const profileAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
 export const profileVerifiedAtom = atom(false);
@@ -132,7 +133,9 @@ export async function saveMyBio(): Promise<void> {
       loadedBio = saved.bio;
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
     }
-    store.set(profileBioStatusAtom, saved.bio ? 'saved' : 'cleared');
+    const word = saved.bio ? 'saved' : 'cleared';
+    store.set(profileBioStatusAtom, word);
+    store.set(profileBioSavedAtom, { n: store.get(profileBioSavedAtom).n + 1, word });
   } catch (err) {
     store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
   }
