@@ -47,7 +47,8 @@ import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { useMediaFlush, useOpenMedia } from '@/shared-components/media-context';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
-import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
+import { AttachMenu } from '@/shared-components/AttachMenu';
+import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
@@ -59,7 +60,7 @@ import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
-import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
+import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -1063,7 +1064,7 @@ export function ChatPanel({
   const server = channel !== undefined;
   const bar = useChatWindowBar();
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const textRef = useRef<HTMLTextAreaElement | null>(null);
+  const textRef = useRef<ComposerElement | null>(null);
   const linesRef = useRef<HTMLDivElement | null>(null);
   const sendKeepsFocus = useRef(false);
   const room = chatRoomFor(name, server);
@@ -1405,7 +1406,7 @@ export function ChatPanel({
                 ))}
               </div>
             )}
-            <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[textarea[data-multi]]:rounded-card')}>
+            <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}>
               {emotes.list}
               {mentions.list}
               {!recording && (
@@ -1419,6 +1420,8 @@ export function ChatPanel({
                   )}
                   onImage={pickImage}
                   onVoice={pickVoice}
+                  composer={textRef}
+                  group={server ? name : null}
                 />
               )}
               <input ref={fileRef} id="chat-picture-file" type="file" accept={takesVideos ? ATTACH_ACCEPT : PICTURE_ACCEPT} multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />

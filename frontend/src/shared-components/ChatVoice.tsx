@@ -1,34 +1,13 @@
-import { RiAddLine, RiArrowUpLine, RiDeleteBinLine, RiErrorWarningFill, RiImageLine, RiLoader4Line, RiMicLine, RiRefreshLine, RiStopFill } from '@remixicon/react';
+import { RiArrowUpLine, RiDeleteBinLine, RiErrorWarningFill, RiLoader4Line, RiMicLine, RiRefreshLine, RiStopFill } from '@remixicon/react';
 import { type ReactNode } from 'react';
 
 import type { PendingVoice } from '@/infra/chat-attach';
 import { clockOf, MAX_AUDIO_MS } from '@/infra/chat-audio';
 import { Button } from '@/shared-components/Button';
 import { AUDIO_BUTTON, AudioPlayer, StripFill } from '@/shared-components/ChatAudioPlayer';
-import { MenuButton } from '@/shared-components/MenuButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { LIVE_BARS, type RecordedClip, type VoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { cn } from '@/utils/cn';
-
-export function AttachMenu({ id, className, iconSize = 20, onImage, onVoice }: { id: string; className: string; iconSize?: number; onImage: () => void; onVoice: () => void }) {
-  return (
-    <MenuButton
-      id={id}
-      menuId={`${id}-menu`}
-      label="attach"
-      className={className}
-      boxed
-      hideOnPress
-      tip={false}
-      items={[
-        { key: 'image', id: `${id}-image`, label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage },
-        { key: 'voice', id: `${id}-voice`, label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice }
-      ]}
-    >
-      <RiAddLine size={iconSize} aria-hidden />
-    </MenuButton>
-  );
-}
 
 function IconAction({ label, onClick, danger, className, children }: { label: string; onClick: () => void; danger?: boolean; className?: string; children: ReactNode }) {
   return (
