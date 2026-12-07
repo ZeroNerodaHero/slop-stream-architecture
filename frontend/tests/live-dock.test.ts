@@ -503,3 +503,14 @@ test('duplicate copies into the first empty slot and names it a copy, or does no
   assert.equal(copyName('z'.repeat(40)).length, LAYOUT_NAME_MAX);
   assert.ok(copyName('z'.repeat(40)).endsWith(' copy'));
 });
+
+test('source edits re-render the preview, not the whole studio page', () => {
+  const page = readFileSync(join(import.meta.dirname, '../src/app/live/LivePage.tsx'), 'utf8');
+  const root = page.slice(page.indexOf('export function LivePage('));
+  const preview = page.slice(page.indexOf('function LivePreview('), page.indexOf('export function LivePage('));
+  for (const atom of ['sourcesAtom', 'previewSceneAtom', 'waitingSourcesAtom', 'selectedSourceAtom']) {
+    assert.doesNotMatch(root, new RegExp(`useAtomValue\\(${atom}\\)`), atom);
+    assert.match(preview, new RegExp(`useAtomValue\\(${atom}\\)`), atom);
+  }
+  assert.match(root, /<LivePreview mobile=\{mobile\} strip=\{strip\} previewRef=\{previewRef\} windowed=\{windowed\} \/>/);
+});

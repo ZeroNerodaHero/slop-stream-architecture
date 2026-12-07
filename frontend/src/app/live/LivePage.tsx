@@ -5,6 +5,7 @@ import {
   lazy,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
   Suspense,
   useEffect,
   useLayoutEffect,
@@ -627,31 +628,24 @@ function Rail({ open, width, onToggle }: { open: boolean; width: number; onToggl
   );
 }
 
-export function LivePage() {
+function LivePreview({
+  mobile,
+  strip,
+  previewRef,
+  windowed
+}: {
+  mobile: boolean;
+  strip: ReturnType<typeof keyboardStrip>;
+  previewRef: RefObject<HTMLVideoElement | null>;
+  windowed: boolean;
+}) {
   const navigate = useNavigate();
-  const mobile = useIsMobile();
-  usePinnedPage(mobile);
-  usePresetKeys();
-  useHudBeside(!mobile);
-  const keyboard = useKeyboard().keyboard;
-  const typing = useTypingIn('chat-text') && mobile;
-  const docked = typing && keyboard;
-  const strip = keyboardStrip(docked);
-  const [tab, setTab] = useState<PhoneTab>(keptTab);
-  const [picking, setPicking] = useState(false);
-  const [drawer, setDrawer] = useState(false);
-  const previewRef = useRef<HTMLVideoElement | null>(null);
-  const park = useRef<HTMLDivElement | null>(null);
-  const hosts = useHosts();
   const name = useAtomValue(streamNameAtom);
   const chatRoom = useAtomValue(chatRoomAtom);
   const owner = useAtomValue(ownerAtom);
   const publishing = useAtomValue(isPublishingAtom);
   const phase = useAtomValue(publishPhaseAtom);
   const stats = useAtomValue(publishStatsAtom);
-  const watchUrl = useAtomValue(watchUrlAtom);
-  const viewers = useAtomValue(liveViewersAtom);
-  const chatSide = useChatSide();
   const chatOpen = useAtomValue(chatModalOpenAtom);
   const scene = useAtomValue(previewSceneAtom);
   const waiting = useAtomValue(waitingSourcesAtom);
@@ -662,24 +656,8 @@ export function LivePage() {
   const mixerOpen = useAtomValue(mixerOpenAtom);
   const myAvatar = useAtomValue(myAvatarVersionAtom);
   const avatarLook = useAtomValue(avatarLookAtom);
-  const me = useAtomValue(meAtom);
-  const panels = useAtomValue(livePanelsAtom);
-  const layout = useAtomValue(liveLayoutAtom);
-  const builtIn = useAtomValue(liveBuiltInAtom);
-  const editing = useAtomValue(liveEditingAtom);
-  const preset = useAtomValue(livePresetAtom);
-  const presets = useAtomValue(livePresetsAtom);
-  const rail = useAtomValue(liveRailAtom);
-  const railWidth = useAtomValue(liveRailWidthAtom);
   const cameraOnly = useAtomValue(cameraOnlyAtom);
   const seeThrough = useAtomValue(modelSeeThroughAtom);
-  const width = useWindowWidth();
-  const [deskRef, deskWidth] = useWidthOf(!mobile);
-  const windowed = !mobile && chatSide === 'modal';
-  const phoneTabs = PHONE_TABS.filter((t) => !panels.hidden.includes(t));
-  const shownTab = phoneTabs.includes(tab) ? tab : (phoneTabs[0] ?? 'chat');
-  const unread = useUnread(chatRoom, mobile && shownTab !== 'chat');
-  const openModel = () => setPicking(true);
 
   const edit: SceneEdit = {
     selectedId: selected,
@@ -700,45 +678,13 @@ export function LivePage() {
     }
   };
 
-  useEffect(() => {
-    setCameraOnly(false);
-  }, []);
-
-  useEffect(() => watchPresets(), []);
-
-  useEffect(() => {
-    void startCamera();
-    void enterLivePage();
-    watchSources();
-    return () => {
-      leaveLivePage();
-      if (!store.get(publishPipAtom)) stopSounds();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const parking = park.current;
-    if (!parking) return;
-    for (const id of TILE_IDS) {
-      const host = hosts[id];
-      const slot = host.parentElement;
-      if (slot === parking) continue;
-      if (!slot?.isConnected || !(slot.dataset.slot ?? '').split(' ').includes(id)) parking.appendChild(host);
-    }
-  });
-
   const toCorner = () => {
     startPublishPip();
     navigate('/');
   };
   const homePress = usePrefetchOnPointerDown('/');
 
-  const openTab = (t: PhoneTab) => {
-    setTab(t);
-    keepTab(t);
-  };
-
-  const preview = (
+  return (
     <div data-kbd-video={mobile || undefined} className={cn('group relative', mobile && strip.box)} style={mobile ? strip.style : undefined}>
       <SceneView
         id="scene"
@@ -786,6 +732,79 @@ export function LivePage() {
       </div>
     </div>
   );
+}
+
+export function LivePage() {
+  const mobile = useIsMobile();
+  usePinnedPage(mobile);
+  usePresetKeys();
+  useHudBeside(!mobile);
+  const keyboard = useKeyboard().keyboard;
+  const typing = useTypingIn('chat-text') && mobile;
+  const docked = typing && keyboard;
+  const strip = keyboardStrip(docked);
+  const [tab, setTab] = useState<PhoneTab>(keptTab);
+  const [picking, setPicking] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  const park = useRef<HTMLDivElement | null>(null);
+  const hosts = useHosts();
+  const name = useAtomValue(streamNameAtom);
+  const chatRoom = useAtomValue(chatRoomAtom);
+  const watchUrl = useAtomValue(watchUrlAtom);
+  const viewers = useAtomValue(liveViewersAtom);
+  const chatSide = useChatSide();
+  const myAvatar = useAtomValue(myAvatarVersionAtom);
+  const me = useAtomValue(meAtom);
+  const panels = useAtomValue(livePanelsAtom);
+  const layout = useAtomValue(liveLayoutAtom);
+  const builtIn = useAtomValue(liveBuiltInAtom);
+  const editing = useAtomValue(liveEditingAtom);
+  const preset = useAtomValue(livePresetAtom);
+  const presets = useAtomValue(livePresetsAtom);
+  const rail = useAtomValue(liveRailAtom);
+  const railWidth = useAtomValue(liveRailWidthAtom);
+  const width = useWindowWidth();
+  const [deskRef, deskWidth] = useWidthOf(!mobile);
+  const windowed = !mobile && chatSide === 'modal';
+  const phoneTabs = PHONE_TABS.filter((t) => !panels.hidden.includes(t));
+  const shownTab = phoneTabs.includes(tab) ? tab : (phoneTabs[0] ?? 'chat');
+  const unread = useUnread(chatRoom, mobile && shownTab !== 'chat');
+  const openModel = () => setPicking(true);
+
+  useEffect(() => {
+    setCameraOnly(false);
+  }, []);
+
+  useEffect(() => watchPresets(), []);
+
+  useEffect(() => {
+    void startCamera();
+    void enterLivePage();
+    watchSources();
+    return () => {
+      leaveLivePage();
+      if (!store.get(publishPipAtom)) stopSounds();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const parking = park.current;
+    if (!parking) return;
+    for (const id of TILE_IDS) {
+      const host = hosts[id];
+      const slot = host.parentElement;
+      if (slot === parking) continue;
+      if (!slot?.isConnected || !(slot.dataset.slot ?? '').split(' ').includes(id)) parking.appendChild(host);
+    }
+  });
+
+  const openTab = (t: PhoneTab) => {
+    setTab(t);
+    keepTab(t);
+  };
+
+  const preview = <LivePreview mobile={mobile} strip={strip} previewRef={previewRef} windowed={windowed} />;
 
   const modelDialog = picking && <ModelDialog onClose={() => setPicking(false)} />;
 
