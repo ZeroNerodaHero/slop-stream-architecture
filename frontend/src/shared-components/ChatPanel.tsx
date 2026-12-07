@@ -1203,6 +1203,7 @@ export function ChatPanel({
   return (
     <aside
       id="chat"
+      data-chat-panel=""
       data-phase={phase}
       data-room={room.key}
       className={embedded ? cn('relative flex flex-col', className) : panelClassName(cn('relative flex min-h-[320px] flex-col bubble:border-transparent', className))}
