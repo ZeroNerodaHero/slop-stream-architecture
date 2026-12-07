@@ -14,6 +14,8 @@ export {
   emoteIds,
   type EmotePart,
   emoteQueryAt,
+  EMOTE_COLUMNS,
+  emoteRows,
   type EmoteSlot,
   emoteSlots,
   emoteSrc,
@@ -21,6 +23,7 @@ export {
   isEmoteId,
   MAX_EMOTES,
   matchEmotes,
+  rowsThatFit,
   splitEmotes,
   tokensAsTyped
 } from '@/infra/emote-text';
