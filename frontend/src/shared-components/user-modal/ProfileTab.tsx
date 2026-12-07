@@ -24,6 +24,7 @@ import {
   identityChanged,
   loadMyProfile,
   myAvatarVersionAtom,
+  myCustomAvatarAtom,
   myNameAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
@@ -196,6 +197,7 @@ export function ProfileTab() {
   const nick = useAtomValue(nickAtom);
   const name = useAtomValue(myNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
+  const customAvatar = useAtomValue(myCustomAvatarAtom);
   const avatarStatus = useAtomValue(profileAvatarStatusAtom);
   const bio = useAtomValue(profileBioAtom);
   const bioStatus = useAtomValue(profileBioStatusAtom);
@@ -250,7 +252,7 @@ export function ProfileTab() {
             <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
           </div>
         )}
-        {picking && <AvatarDialog name={name} version={avatar} onClose={() => setPicking(false)} />}
+        {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 font-semibold leading-tight">
             <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>

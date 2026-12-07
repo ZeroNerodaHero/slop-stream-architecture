@@ -156,7 +156,7 @@ async fn get_avatar(State(s): State<AppState>, Name(name): Name, RawQuery(q): Ra
 async fn avatar(s: &AppState, name: String) -> Result<Response, ApiError> {
     let name = auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
     let row: Option<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT id, avatar FROM streamers WHERE name = $1 AND (avatar IS NOT NULL OR avatar_at IS NOT NULL)",
+        "SELECT id, avatar FROM streamers WHERE name = $1 AND (avatar IS NOT NULL OR avatar_at IS NOT NULL OR custom_avatar_at IS NOT NULL)",
     )
     .bind(&name)
     .fetch_optional(&s.db)
@@ -306,13 +306,7 @@ async fn put_avatar(
     if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
         return Err(picture_failed(&name, "could not save the picture", e));
     }
-    let version: i64 = sqlx::query_scalar(
-        "UPDATE streamers SET avatar = NULL, avatar_at = now(), updated_at = now() WHERE id = $1
-         RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint",
-    )
-    .bind(id)
-    .fetch_one(&s.db)
-    .await?;
+    let version = stamp_avatar(&s.db, id).await?;
     log::info!("{name}: new picture, {} bytes", body.len());
     Ok(Json(json!({ "name": name, "avatar": version })))
 }
@@ -324,7 +318,7 @@ async fn delete_avatar(
     secret: DummySecret,
 ) -> Result<StatusCode, ApiError> {
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
-    let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE name = $1")
+    let version: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM COALESCE(avatar_at, custom_avatar_at)))::bigint FROM streamers WHERE name = $1")
         .bind(&name)
         .fetch_optional(&s.db)
         .await?
@@ -338,7 +332,7 @@ async fn delete_avatar(
             return Err(picture_failed(&name, "could not remove the picture", e));
         }
     }
-    sqlx::query("UPDATE streamers SET avatar = NULL, avatar_at = NULL, updated_at = now() WHERE name = $1")
+    sqlx::query("UPDATE streamers SET avatar = NULL, avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE name = $1")
         .bind(&name)
         .execute(&s.db)
         .await?;
@@ -347,6 +341,98 @@ async fn delete_avatar(
     paths.extend(version.map(|v| format!("{bare}?v={v}")));
     crate::cf_purge::purge(paths);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stamp_avatar(db: &PgPool, id: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE streamers SET avatar = NULL, avatar_at = now(), custom_avatar_at = NULL, updated_at = now() WHERE id = $1
+         RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AvatarUse {
+    Generated,
+    Custom,
+}
+
+#[derive(Deserialize)]
+struct AvatarUseBody {
+    #[serde(rename = "use")]
+    pick: AvatarUse,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct AvatarInUse {
+    avatar: Option<i64>,
+    custom_avatar: Option<i64>,
+    avatar_generated: bool,
+}
+
+pub(crate) async fn avatar_in_use(db: &PgPool, name: &str) -> Result<AvatarInUse, sqlx::Error> {
+    let row: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint, (EXTRACT(EPOCH FROM custom_avatar_at))::bigint FROM streamers WHERE name = $1",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    let (avatar, kept) = row.unwrap_or((None, None));
+    Ok(AvatarInUse { avatar, custom_avatar: avatar.or(kept), avatar_generated: kept.is_some() })
+}
+
+pub(crate) async fn use_avatar(db: &PgPool, name: &str, pick: AvatarUse) -> Result<AvatarInUse, ApiError> {
+    match pick {
+        AvatarUse::Generated => {
+            sqlx::query(
+                "UPDATE streamers SET custom_avatar_at = avatar_at, avatar_at = NULL, updated_at = now()
+                 WHERE name = $1 AND avatar_at IS NOT NULL",
+            )
+            .bind(name)
+            .execute(db)
+            .await?;
+        }
+        AvatarUse::Custom => {
+            sqlx::query(
+                "UPDATE streamers SET avatar_at = custom_avatar_at, custom_avatar_at = NULL, updated_at = now()
+                 WHERE name = $1 AND custom_avatar_at IS NOT NULL",
+            )
+            .bind(name)
+            .execute(db)
+            .await?;
+        }
+    }
+    let now = avatar_in_use(db, name).await?;
+    if pick == AvatarUse::Custom && now.avatar.is_none() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "no picture to use. upload one first"));
+    }
+    Ok(now)
+}
+
+fn no_store(body: AvatarInUse) -> Response {
+    ([(header::CACHE_CONTROL, "private, no-store")], Json(body)).into_response()
+}
+
+async fn get_avatar_use(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret) -> Result<Response, ApiError> {
+    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    Ok(no_store(avatar_in_use(&s.db, &name).await?))
+}
+
+async fn put_avatar_use(
+    State(s): State<AppState>,
+    Name(name): Name,
+    me: Me,
+    secret: DummySecret,
+    body: Result<Json<AvatarUseBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(body) = body?;
+    may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
+    let now = use_avatar(&s.db, &name, body.pick).await?;
+    log::info!("{name}: picture in use is {:?}", body.pick);
+    Ok(no_store(now))
 }
 
 fn thumb_key(id: Uuid, n: i64) -> String {
@@ -1345,6 +1431,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/api/streamers/{name}/assets", get(list_assets).put(put_asset).layer(DefaultBodyLimit::max(MAX_ASSET_BYTES)))
         .route("/api/streamers/{name}/assets/{id}", get(get_asset).delete(delete_asset))
+        .route("/api/streamers/{name}/avatar/use", get(get_avatar_use).put(put_avatar_use))
         .route("/api/streamers/{name}/offline-note", put(put_offline_note))
         .route("/api/streamers/{name}/about", put(put_about))
         .route("/api/streamers/{name}/welcome", put(put_welcome))
@@ -1370,6 +1457,42 @@ mod tests {
   </body>
 </html>
 "#;
+
+    #[tokio::test]
+    #[ignore]
+    async fn generated_keeps_the_upload_and_custom_brings_it_back() {
+        let pool = crate::auth::tests::test_db().await;
+        let name = format!("keep-{}-{}", std::process::id(), OsRng.next_u32());
+        let id = crate::auth::tests::row(&pool, &name, None).await;
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.err().map(|e| e.0), Some(StatusCode::CONFLICT));
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), AvatarInUse { avatar: None, custom_avatar: None, avatar_generated: false });
+
+        let v = stamp_avatar(&pool, id).await.unwrap();
+        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false });
+
+        let generated = AvatarInUse { avatar: None, custom_avatar: Some(v), avatar_generated: true };
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated);
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated, "twice is the same as once");
+        assert_eq!(load_profile(&pool, &name).await.unwrap().avatar, None, "the public profile shows the generated face");
+        let public: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
+        assert_eq!(public, None, "every read of avatar_at sends no picture");
+
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false });
+        assert_eq!(load_profile(&pool, &name).await.unwrap().avatar, Some(v));
+
+        use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap();
+        let fresh = stamp_avatar(&pool, id).await.unwrap();
+        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(fresh), custom_avatar: Some(fresh), avatar_generated: false }, "a new upload is in use");
+    }
+
+    #[test]
+    fn the_use_body_is_generated_or_custom() {
+        let pick = |raw: &str| serde_json::from_str::<AvatarUseBody>(raw).map(|b| b.pick).ok();
+        assert_eq!(pick(r#"{"use":"generated"}"#), Some(AvatarUse::Generated));
+        assert_eq!(pick(r#"{"use":"custom"}"#), Some(AvatarUse::Custom));
+        assert_eq!(pick(r#"{"use":"mine"}"#), None);
+        assert_eq!(pick("{}"), None);
+    }
 
     #[test]
     fn picture_keys_are_under_the_id() {
