@@ -297,7 +297,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
           </Skeleton>
         ) : friends.length === 0 ? (
           <p id="friend-chat-pick-empty" className="p-3 text-sm text-textSecondary">
-            nobody follows you back yet. a chat is with a friend: someone you follow who follows you.
+            nobody follows you back yet.
           </p>
         ) : (
           <ul aria-label="friends" className="flex flex-col">
@@ -354,7 +354,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
         </Skeleton>
       ) : friends.length === 0 ? (
         <p id="friend-chat-pick-empty" className="text-sm text-textSecondary">
-          nobody follows you back yet. a chat is with a friend: someone you follow who follows you.
+          nobody follows you back yet.
         </p>
       ) : (
         <>
@@ -1132,7 +1132,7 @@ export function FriendChat() {
               >
                 {!thread?.loaded && lines.length === 0 && <p className="text-textTertiary">loading</p>}
                 {thread?.loaded && lines.length === 0 && (
-                  <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}: only the two of you see this.</ChatEmpty>
+                  <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}.</ChatEmpty>
                 )}
                 {lines.map((line, i) => {
                   const mine = line.from === me;

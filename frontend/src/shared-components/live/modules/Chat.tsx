@@ -47,7 +47,7 @@ export function ChatBody({ className, embedded = true, sourcesAbove = false }: {
   if (!chatRoom)
     return (
       <aside id="chat" className={cn('flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-textTertiary', className)}>
-        pick a name and the chat opens here. once you are live, your lines are marked.
+        pick a name and the chat opens here.
       </aside>
     );
   return (

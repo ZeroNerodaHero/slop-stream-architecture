@@ -81,7 +81,7 @@ the camera is the one picked in the user modal's voice tab (`settings.voiceCamer
 
 a click on a voice channel in the panel puts `?voice=<channel>` on the page, and the call takes the chat's place ([VoiceRoom.tsx](../frontend/src/app/explore/VoiceRoom.tsx)); a click on a text channel (or back) gives the chat back, and the call goes on. the panel's row controls (signal, mute, deafen, leave) still work from either.
 
-- **not in it:** a card with the channel's name and about line, who is in it (faces with their presence square), and `join voice`. in another channel already, it says joining moves you.
+- **not in it:** a card with the channel's name and about line, who is in it (faces with their presence square), and `join voice`. in another channel already, `join voice` moves you.
 - **in it:** a tile per person, their camera or their face, a ring while their mic's level says they talk, their mute and deafen (and a server mute, red, once the room says it). a shared screen is a tile of its own. a click on a tile puts it big with the rest in a strip under it; a click on it again puts the grid back.
 - **the bar:** mic, deafen, camera, screen (where the browser can share one), the voice tab, leave. a phone's is pinned to the foot over the safe area, with the tiles in one or two columns.
 
