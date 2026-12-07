@@ -126,35 +126,41 @@ export async function saveMyBio(): Promise<void> {
   }
 }
 
-export async function saveMyAvatar(file: File): Promise<void> {
+export function cropAvatar(file: File): Promise<Blob | null> {
+  return cropPicture(file, AVATAR_PICTURE);
+}
+
+export async function saveMyAvatar(picture: Blob): Promise<boolean> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) {
     store.set(profileAvatarStatusAtom, 'pick a name first');
-    return;
+    return false;
   }
-  const jpeg = await cropPicture(file, AVATAR_PICTURE);
-  if (!jpeg || store.get(myNameAtom) !== name) return;
   store.set(profileAvatarStatusAtom, 'saving');
   try {
-    const saved = await api.saveAvatar(name, jpeg);
+    const saved = await api.saveAvatar(name, picture);
     store.set(profileAvatarAtom, saved.avatar);
     store.set(profileAvatarStatusAtom, 'saved');
     refaceLines(name, saved.avatar);
+    return true;
   } catch (err) {
     store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+    return false;
   }
 }
 
-export async function removeMyAvatar(): Promise<void> {
+export async function removeMyAvatar(): Promise<boolean> {
   const name = store.get(myNameAtom);
-  if (!isValidName(name)) return;
+  if (!isValidName(name)) return false;
   try {
     await api.deleteAvatar(name);
     store.set(profileAvatarAtom, null);
     store.set(profileAvatarStatusAtom, 'removed');
     refaceLines(name, null);
+    return true;
   } catch (err) {
     store.set(profileAvatarStatusAtom, `not removed: ${messageOf(err)}`);
+    return false;
   }
 }
 

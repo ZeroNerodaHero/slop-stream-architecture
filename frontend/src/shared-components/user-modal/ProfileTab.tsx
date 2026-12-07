@@ -29,8 +29,6 @@ import {
   profileBioAtom,
   profileBioSavedAtom,
   profileBioStatusAtom,
-  removeMyAvatar,
-  saveMyAvatar,
   saveMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
@@ -38,11 +36,11 @@ import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { groupWords } from '@/infra/api';
 import { cleanName, isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
+import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
-import { PicturePick } from '@/shared-components/PicturePick';
 import { INPUT } from '@/shared-components/input';
 import { Block, OptionCard, PasswordInput, SavedNote, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -208,6 +206,7 @@ export function ProfileTab() {
   const choice = useAtomValue(presenceChoiceAtom);
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
   const nickAtFocus = useRef('');
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     void loadMyProfile();
@@ -224,27 +223,34 @@ export function ProfileTab() {
   return (
     <div className="divide-y divide-primaryStroke">
       <section className="flex flex-wrap items-center gap-3 pb-4">
-        <div className="group/avatar relative flex shrink-0">
-          <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
-          {canEdit && (
-            <>
+        {canEdit ? (
+          <Tooltip content="change picture">
+            <button
+              id="profile-avatar-open"
+              type="button"
+              aria-label="change picture"
+              aria-haspopup="dialog"
+              onClick={() => setPicking(true)}
+              className="group/avatar relative flex shrink-0 transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
+            >
+              <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
               <span
                 aria-hidden
-                className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center bg-black/70 text-white group-hover/avatar:opacity-0 [@media(hover:none)]:hidden"
+                className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 [@media(hover:none)]:hidden"
               >
                 <RiCameraLine size={12} />
               </span>
-              <PicturePick
-                id="profile-avatar-file"
-                label="change picture"
-                icon={12}
-                reveal="group-hover/avatar:opacity-100"
-                className="inset-0"
-                onPick={(file) => void saveMyAvatar(file)}
-              />
-            </>
-          )}
-        </div>
+              <span aria-hidden className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center bg-black/70 text-white group-hover/avatar:opacity-0">
+                <RiCameraLine size={12} />
+              </span>
+            </button>
+          </Tooltip>
+        ) : (
+          <div className="flex shrink-0">
+            <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
+          </div>
+        )}
+        {picking && <AvatarDialog name={name} version={avatar} onClose={() => setPicking(false)} />}
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 font-semibold leading-tight">
             <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>
@@ -279,18 +285,11 @@ export function ProfileTab() {
           )}
           <Status id="profile-avatar-status" text={avatarStatus || (canEdit ? '' : whyNot)} quiet />
         </div>
-        {(avatar !== null || (me && !oauthVerified && !!oauthProviders?.length)) && (
+        {me && !oauthVerified && !!oauthProviders?.length && (
           <div className="flex flex-wrap gap-1.5">
-            {me && !oauthVerified && !!oauthProviders?.length && (
-              <Button id="profile-get-verified" size="sm" variant="outline" onClick={() => pickTab('security')}>
-                get verified
-              </Button>
-            )}
-            {avatar !== null && (
-              <Button id="profile-avatar-remove" size="sm" variant="outline-danger" disabled={!canEdit} onClick={() => void removeMyAvatar()}>
-                remove
-              </Button>
-            )}
+            <Button id="profile-get-verified" size="sm" variant="outline" onClick={() => pickTab('security')}>
+              get verified
+            </Button>
           </div>
         )}
       </section>
