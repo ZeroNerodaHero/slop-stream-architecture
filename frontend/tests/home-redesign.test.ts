@@ -237,7 +237,7 @@ test('groups page: featured banner, search with sort buttons, create tile first,
   assert.match(explore, /<MakeGroupDialog/);
   assert.match(explore, /<Carousel\s+id="live-groups-row"/);
   assert.match(explore, /corner=\{<GroupChip group=\{group\} \/>\}/);
-  assert.match(explore, /<Section id="public" title="discover"/);
+  assert.match(explore, /<Section\s+id="public"\s+title="discover"/);
   assert.match(explore, /<section id="people"/);
   assert.doesNotMatch(explore, /online|in voice|peak|newest/);
 });
