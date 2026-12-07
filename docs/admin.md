@@ -64,7 +64,7 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
 On the node, from the repo:
 
 ```
-./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD if missing, admin_ro, build, up, health
+./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_LOGIN_USER, ADMIN_LOGIN_PASSWORD if missing, admin_ro, build, up, health
 ./scripts/deploy.sh admin status
 ./scripts/deploy.sh admin logs 200
 ```
