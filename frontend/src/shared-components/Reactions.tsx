@@ -120,7 +120,7 @@ export function ReactionPicker({
             onPick(emoji);
           }}
           className={cn(
-            'flex items-center justify-center rounded-control border border-transparent leading-none hover:bg-primaryStroke/30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent max-md:h-11 max-md:w-11',
+            'flex items-center justify-center rounded-control border border-transparent leading-none hover:bg-primaryStroke/30 focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent max-md:h-11 max-md:w-11',
             big ? 'h-9 w-9 text-xl' : 'h-8 w-8 text-lg',
             yours && 'border-primaryBlue bg-primaryBlue/10'
           )}

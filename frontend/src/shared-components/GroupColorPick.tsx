@@ -26,7 +26,7 @@ export function GroupColorPick({ id, value, onChange }: { id: string; value: str
             data-swatch={hex}
             onClick={() => onChange(hex)}
             style={{ backgroundColor: hex }}
-            className={cn('h-6 w-6 shrink-0 rounded-control focus-visible:outline-primaryBlue', hex === color && 'outline outline-2 outline-offset-1 outline-textPrimary')}
+            className={cn('h-6 w-6 shrink-0 rounded-control focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue', hex === color && 'outline outline-2 outline-offset-1 outline-textPrimary')}
           />
         </Tooltip>
       ))}
@@ -46,7 +46,7 @@ export function GroupColorPick({ id, value, onChange }: { id: string; value: str
   );
 }
 
-const TEXT_SWATCH = 'h-6 w-6 shrink-0 rounded-control transition-transform duration-100 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
+const TEXT_SWATCH = 'h-6 w-6 shrink-0 rounded-control transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
 const TEXT_ON = 'outline outline-2 outline-offset-1 outline-textPrimary';
 
 export function GroupTextPick({ id, value, background, onChange }: { id: string; value: string | null; background: string; onChange: (hex: string | null) => void }) {

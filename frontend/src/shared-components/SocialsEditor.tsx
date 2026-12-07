@@ -222,7 +222,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
             <p className="text-sm text-textTertiary">
               {full
                 ? `${MAX_SOCIALS} at most. remove one first.`
-                : `${draft.links.length} of ${MAX_SOCIALS}. the globe is any other site; a web row takes a place's icon when its link lands there.`}
+                : `${draft.links.length} of ${MAX_SOCIALS}`}
             </p>
           </div>
 

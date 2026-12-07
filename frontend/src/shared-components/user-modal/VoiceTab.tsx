@@ -224,12 +224,12 @@ function InputMeter() {
   );
 }
 
-function Toggle({ id, label, tip, checked, onChange }: { id: string; label: string; tip: string; checked: boolean; onChange: (on: boolean) => void }) {
+function Toggle({ id, label, tip, checked, onChange }: { id: string; label: string; tip?: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="flex items-center justify-between gap-4 py-1.5">
       <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
         <label htmlFor={id}>{label}</label>
-        <Info tip={tip} />
+        {tip && <Info tip={tip} />}
       </span>
       <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className={CHECKBOX} />
     </div>
@@ -247,7 +247,6 @@ function InputProcessing() {
         <Toggle
           id="voice-isolation"
           label="voice isolation"
-          tip="strong noise removal (rnnoise): keyboards, fans, the street. your voice only. the browser's own noise suppression is off while it is on"
           checked={isolation}
           onChange={setVoiceIsolation}
         />
