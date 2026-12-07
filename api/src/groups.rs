@@ -313,7 +313,12 @@ fn group_json((name, badge, color, about, made_by, members, mine, public, title,
 }
 
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
-    let rows: Vec<GroupRow> = sqlx::query_as(
+    let rows = listed(&s.db, me.as_ref().map(|a| a.id)).await?;
+    Ok(Json(Value::Array(rows.into_iter().map(group_json).collect())))
+}
+
+async fn listed(db: &PgPool, me: Option<Uuid>) -> Result<Vec<GroupRow>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT g.name, g.badge, g.color, g.about, maker.name,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1),
@@ -327,11 +332,10 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
             OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1)
          ORDER BY g.name = $2 DESC, g.created_at, g.name",
     )
-    .bind(me.as_ref().map(|a| a.id))
+    .bind(me)
     .bind(BOT_GROUP)
-    .fetch_all(&s.db)
-    .await?;
-    Ok(Json(Value::Array(rows.into_iter().map(group_json).collect())))
+    .fetch_all(db)
+    .await
 }
 
 #[derive(Deserialize)]
@@ -816,11 +820,7 @@ fn favorites_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
     servers
 }
 
-async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
-    let user = me.as_ref().map(|a| a.id);
-    let admin = me.as_ref().is_some_and(|a| s.admins.iter().any(|admin| admin.id == a.id));
-    let mut living = live_members(&s.db, &live_names(&s).await?).await?;
-    let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
+async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Vec<ExploreRow>, sqlx::Error> {
     let sql = format!(
         "SELECT g.name, g.badge, g.color, g.text_color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name) AS members,
@@ -857,7 +857,15 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
          ORDER BY g.created_at, g.name, c.position NULLS LAST, c.created_at, c.name",
         sees_sql("$1", "$2")
     );
-    let rows: Vec<ExploreRow> = sqlx::query_as(&sql).bind(user).bind(admin).bind(BOT_GROUP).fetch_all(&s.db).await?;
+    sqlx::query_as(&sql).bind(user).bind(admin).bind(BOT_GROUP).fetch_all(db).await
+}
+
+async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
+    let user = me.as_ref().map(|a| a.id);
+    let admin = me.as_ref().is_some_and(|a| s.admins.iter().any(|admin| admin.id == a.id));
+    let mut living = live_members(&s.db, &live_names(&s).await?).await?;
+    let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
+    let rows = explore_rows(&s.db, user, admin).await?;
     let mut mutes = mutes_of(&s.db, user).await?;
     let mut servers: Vec<ServerView> = Vec::new();
     for row in rows {
@@ -1394,6 +1402,44 @@ mod tests {
         assert_eq!(theirs.get(&group), Some(&vec!["loud".to_string()]));
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, other]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_nsfw_group_is_off_every_list_but_opens_and_joins_by_its_address() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let nsfw = format!("nsfw{run}");
+        let plain = format!("plain{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public, adult_content) VALUES ($1, 'NS', '#5865f2', true, true), ($2, 'PL', '#5865f2', true, false)")
+            .bind(&nsfw)
+            .bind(&plain)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let member = row(&pool, &format!("nsm{run}"), Some("h")).await;
+        let stranger = row(&pool, &format!("nss{run}"), Some("h")).await;
+        assert!(add_member(&pool, member, &format!("nsm{run}"), &nsfw).await.unwrap());
+        let names = |rows: Vec<GroupRow>| rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        for who in [None, Some(stranger)] {
+            let listed = names(listed(&pool, who).await.unwrap());
+            assert!(listed.contains(&plain), "{who:?}");
+            assert!(!listed.contains(&nsfw), "{who:?}");
+            for admin in [false, true] {
+                let explored: Vec<String> = explore_rows(&pool, who, admin).await.unwrap().into_iter().map(|r| r.name).collect();
+                assert!(explored.contains(&plain), "{who:?} {admin}");
+                assert!(!explored.contains(&nsfw), "{who:?} {admin}");
+            }
+        }
+        let mine = explore_rows(&pool, Some(member), false).await.unwrap();
+        assert!(mine.iter().any(|r| r.name == nsfw && r.mine), "a member keeps it in yours");
+        assert!(listed(&pool, Some(member)).await.unwrap().iter().any(|r| r.0 == nsfw && r.6));
+        assert_eq!(crate::group_mod::server(&pool, &nsfw).await.unwrap(), nsfw, "the address opens it");
+        assert!(add_member(&pool, stranger, &format!("nss{run}"), &nsfw).await.unwrap(), "anyone with the address joins");
+        assert!(member_count(&pool, &nsfw).await.unwrap() == 2);
+        sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![nsfw, plain]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![member, stranger]).execute(&pool).await.unwrap();
     }
 
     #[test]

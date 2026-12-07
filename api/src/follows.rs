@@ -376,6 +376,29 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_member_of_an_nsfw_group_stays_findable() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("nsfwf{run}");
+        let name = format!("nsf{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color, public, adult_content) VALUES ($1, 'NS', '#5865f2', true, true)").bind(&group).execute(&pool).await.unwrap();
+        let member = row(&pool, &name, Some("h")).await;
+        let fan = row(&pool, &format!("nsfan{run}"), Some("h")).await;
+        assert!(crate::groups::add_member(&pool, member, &name, &group).await.unwrap());
+        let found = search_rows(&pool, &name, Some(fan), false).await.unwrap();
+        assert!(found.iter().any(|r| r.0 == name), "user search still finds them");
+        let people = people_rows(&pool, Some(fan), false).await.unwrap();
+        assert!(people.iter().any(|r| r.0 == name), "the people list still lists them");
+        sqlx::query("INSERT INTO follows (follower_id, followed_id) VALUES ($1, $2)").bind(fan).bind(member).execute(&pool).await.unwrap();
+        let followed = search_rows(&pool, &name, Some(fan), false).await.unwrap();
+        assert!(followed.iter().any(|r| r.0 == name && r.4), "following them still works");
+        assert!(crate::groups::badge_of(&pool, &name).await.unwrap().is_none(), "only the nsfw group's badge stays off their card");
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![member, fan]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn following_a_held_name_follows_the_account_that_holds_it() {
         let pool = test_db().await;
         let run = std::process::id();
