@@ -7,7 +7,6 @@ export interface ProfilePopupTarget {
   verified: boolean;
   oauth_verified?: boolean;
   avatar: number | null;
-  lines?: string;
 }
 
 export const profilePopupAtom = atom<ProfilePopupTarget | null>(null);
