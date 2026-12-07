@@ -1,7 +1,7 @@
 import { RiKickLine, RiLinkM, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { api, type DestinationPlatform, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
@@ -29,6 +29,7 @@ import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButto
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { cn } from '@/utils/cn';
 
 export function SecurityTab() {
   const me = useAtomValue(meAtom);
@@ -82,7 +83,10 @@ function LoggedIn({ me }: { me: string }) {
         </p>
       </Block>
 
-      <Block title="password">
+      <Block
+        title="password"
+        note={<PasswordHint id="sec-new-hint" text={problem ?? `${hasPassword ? '' : 'no password yet · '}8–128 · a number and a symbol · no reset`} bad={!!problem} />}
+      >
         <form onSubmit={(e) => void submit(e)}>
           <input type="text" name="username" value={me} autoComplete="username" readOnly tabIndex={-1} aria-hidden className="sr-only" />
           <div className="flex flex-wrap gap-1.5">
@@ -108,13 +112,17 @@ function LoggedIn({ me }: { me: string }) {
               describedBy="sec-new-hint"
               className="min-w-0 flex-1 basis-40"
             />
-            <Button id="sec-change" type="submit" size="sm" variant="outline" disabled={busy || (hasPassword && !old) || !fresh || !!problem}>
+            <Button
+              id="sec-change"
+              type="submit"
+              size="sm"
+              variant="outline"
+              className="max-md:min-h-10"
+              disabled={busy || (hasPassword && !old) || !fresh || !!problem}
+            >
               {hasPassword ? 'change' : 'set'}
             </Button>
           </div>
-          <p id="sec-new-hint" className="mt-1 text-xs text-textTertiary">
-            {problem ? <span className="text-decrease">{problem}</span> : `${hasPassword ? '' : 'no password yet · '}8–128 · a number and a symbol · no reset`}
-          </p>
           <Status id="sec-status" text={status} quiet />
         </form>
       </Block>
@@ -161,10 +169,35 @@ function LoggedIn({ me }: { me: string }) {
   );
 }
 
-
 const PILL = 'flex min-w-0 items-stretch overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary text-sm font-semibold max-md:min-h-11';
 const SEGMENT = 'flex shrink-0 items-center whitespace-nowrap border-l border-primaryStroke px-3 transition-colors duration-100';
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
+const CHIP =
+  'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
+const UNLINK = 'text-textSecondary hover:border-decrease hover:bg-decrease/10 hover:text-decrease';
+
+function PasswordHint({ id, text, bad }: { id: string; text: string; bad: boolean }) {
+  const line = useRef<HTMLParagraphElement | null>(null);
+  const [cut, setCut] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (!el) return;
+    const measure = () => setCut(el.scrollWidth > el.clientWidth);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text]);
+
+  return (
+    <Tooltip content={cut ? text : null} className="max-w-72 whitespace-normal">
+      <p ref={line} id={id} tabIndex={cut ? 0 : undefined} className={cn('ml-auto min-w-0 truncate text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}>
+        {text}
+      </p>
+    </Tooltip>
+  );
+}
 
 function LinkedPicture({ provider, src }: { provider: string; src?: string | null }) {
   const [broken, setBroken] = useState<string | null>(null);
@@ -237,8 +270,8 @@ function LinkedLogins() {
                   {providerLabel(p)}
                 </span>
                 {on ? (
-                  <span className={PILL}>
-                    <span className="flex min-w-0 items-center gap-2 py-1.5 pl-1.5 pr-3 text-textPrimary">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={CHIP}>
                       <LinkedPicture provider={p} src={on.avatar} />
                       <Tooltip content={`since ${new Date(on.linked_at).toLocaleDateString()}`}>
                         <span id={`sec-linked-name-${p}`} tabIndex={0} className={`min-w-0 max-w-[180px] truncate ${FOCUS}`}>
@@ -248,31 +281,25 @@ function LinkedLogins() {
                     </span>
                     {lastWayIn ? (
                       <Tooltip content="your only login">
-                        <span id={`sec-unlink-${p}-why`} tabIndex={0} aria-label="unlink: your only login" className={`flex h-full shrink-0 ${FOCUS}`}>
-                          <button type="button" disabled className={`pointer-events-none ${SEGMENT} text-textTertiary opacity-50`}>
+                        <span id={`sec-unlink-${p}-why`} tabIndex={0} aria-label="unlink: your only login" className={`flex shrink-0 rounded-control ${FOCUS}`}>
+                          <Button size="sm" disabled className={`pointer-events-none ${UNLINK}`}>
                             unlink
-                          </button>
+                          </Button>
                         </span>
                       </Tooltip>
                     ) : sure === p ? (
                       <>
-                        <button
-                          id={`sec-unlink-${p}`}
-                          type="button"
-                          disabled={busy}
-                          className={`${SEGMENT} ${FOCUS} border-decrease bg-decrease text-white hover:opacity-90 disabled:opacity-50`}
-                          onClick={() => void unlink(p)}
-                        >
+                        <Button id={`sec-unlink-${p}`} size="sm" variant="danger" disabled={busy} className="shrink-0" onClick={() => void unlink(p)}>
                           sure? unlink
-                        </button>
-                        <button type="button" className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary`} onClick={() => setSure(null)}>
+                        </Button>
+                        <Button size="sm" className="shrink-0" onClick={() => setSure(null)}>
                           keep
-                        </button>
+                        </Button>
                       </>
                     ) : (
-                      <button id={`sec-unlink-${p}`} type="button" className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-decrease/10 hover:text-decrease`} onClick={() => setSure(p)}>
+                      <Button id={`sec-unlink-${p}`} size="sm" className={`shrink-0 ${UNLINK}`} onClick={() => setSure(p)}>
                         unlink
-                      </button>
+                      </Button>
                     )}
                   </span>
                 ) : providers?.includes(p) ? (
@@ -282,7 +309,11 @@ function LinkedLogins() {
                     onClick={() => rememberReturn(true)}
                     aria-label={`link ${providerLabel(p)}`}
                     style={providerBrandStyle(p)}
-                    className={buttonClassName('primary', 'border-[var(--brand)] bg-[var(--brand)] text-[var(--brand-on)] hover:border-[var(--brand-hover)] hover:bg-[var(--brand-hover)]', 'sm')}
+                    className={buttonClassName(
+                      'primary',
+                      'border-[var(--brand)] bg-[var(--brand)] text-[var(--brand-on)] hover:border-[var(--brand-hover)] hover:bg-[var(--brand-hover)]',
+                      'sm'
+                    )}
                   >
                     link
                   </a>
@@ -362,7 +393,11 @@ function StreamDestinations() {
                     >
                       sure? disconnect
                     </button>
-                    <button type="button" className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary`} onClick={() => setSure(null)}>
+                    <button
+                      type="button"
+                      className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary`}
+                      onClick={() => setSure(null)}
+                    >
                       keep
                     </button>
                   </>
