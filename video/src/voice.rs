@@ -100,9 +100,7 @@ impl Api {
             .map_err(|()| "api unreachable")?;
         let status = res.status();
         if !status.is_success() {
-            if !status.is_client_error() {
-                log::warn!("voice: api answered {status} to redeem");
-            }
+            log::warn!("voice: api answered {status} to redeem");
             return Err("bad grant");
         }
         let who = res.json::<Redeemed>().await.map_err(|e| {

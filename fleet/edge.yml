@@ -76,6 +76,8 @@ services:
       API_URL: http://frontend:8081
 
   voice:
+    ports:
+      - "${HUB_WG_IP:?}:7881:7881"
     environment:
       API_URL: http://frontend:8081
 
