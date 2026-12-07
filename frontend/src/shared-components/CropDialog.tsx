@@ -22,7 +22,7 @@ import {
 } from '@/infra/picture';
 import { Button } from '@/shared-components/Button';
 import { Slider } from '@/shared-components/Slider';
-import { INPUT } from '@/shared-components/input';
+import { CONTROL_HEIGHT, INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -32,7 +32,6 @@ const ARROWS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], 
 const STEP = 1.1;
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const ZOOM_KEYS: Record<string, number> = { ArrowRight: 1 / STEP, ArrowUp: 1 / STEP, ArrowLeft: STEP, ArrowDown: STEP, PageUp: 1 / STEP ** 3, PageDown: STEP ** 3 };
-const CONTROL_HEIGHT = 'h-7 max-md:h-11';
 const ZOOM_BUTTON = cn(
   CONTROL_HEIGHT,
   'w-7 shrink-0 px-0 py-0 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary'
@@ -395,7 +394,7 @@ function CropBox({ request }: { request: CropRequest }) {
             if (factor !== undefined) scaleBy(factor);
             else zoomTo(e.key === 'Home' ? 1 : zoomMost);
           }}
-          className={cn('flex-1', CONTROL_HEIGHT)}
+          className="flex-1"
         />
         <Tooltip content="zoom out">
           <Button id="crop-zoom-out" size="sm" aria-label="zoom out" aria-disabled={atFit} onClick={() => !atFit && scaleBy(STEP)} className={ZOOM_BUTTON}>

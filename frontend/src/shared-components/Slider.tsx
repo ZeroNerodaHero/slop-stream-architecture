@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 
+import { CONTROL_HEIGHT } from '@/shared-components/input';
 import { cn } from '@/utils/cn';
 
 export type SliderTone = 'page' | 'player' | 'thin';
@@ -157,7 +158,10 @@ export function Slider({
           ? 'h-8'
           : thin
             ? 'h-3'
-            : 'h-[22px] overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary text-xs tabular-nums transition-colors duration-150 focus-visible:border-primaryBlue',
+            : cn(
+                CONTROL_HEIGHT,
+                'overflow-hidden rounded-control border border-primaryStroke bg-backgroundTertiary text-xs tabular-nums transition-colors duration-150 focus-visible:border-primaryBlue'
+              ),
         !player && !thin && !disabled && 'hover:border-primaryBlue/50 data-[dragging]:border-primaryBlue/50 focus-visible:hover:border-primaryBlue',
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
         className
