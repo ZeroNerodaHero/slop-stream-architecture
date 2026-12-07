@@ -18,10 +18,15 @@ closes it too.
 
 ## `frontend/src/shared-components/AuthForm.tsx`
 
-`export function AuthForm`: Log in and sign up, one form: a name, a password, a button. The password goes to the api as
-typed, over https; the api hashes it. See docs/accounts.md. The autocomplete values are what
-make password managers offer to save it. Shown in the auth dialog (AuthDialog.tsx), over
-whatever page you were on; the security tab has its own.
+`export function AuthForm`: Log in and sign up, one form, titled "nodentity": the provider rows, "or", a name, a password,
+the Turnstile widget and one button. As the name is typed (300ms debounce) it asks
+`GET /api/names/{name}` (infra/name-check.ts): a taken name is an account, so the button says
+"log in" and the password rules stay hidden; a free one says "sign up" and shows them; until
+the answer it says "continue". infra/auth-intent.ts picks the call: log in for taken, register
+for free, and a register that comes back taken (someone got there first) logs in instead. The
+password goes to the api as typed, over https; the api hashes it. See docs/accounts.md. Every
+log in and sign up button (sidebar, drawer, settings tabs, chat's "accounts only", /login and
+/signup) opens this, in the auth dialog (AuthDialog.tsx).
 
 ## `frontend/src/shared-components/Avatar.tsx`
 
@@ -634,7 +639,7 @@ it (Notifications, mounted by the Shell) and closes it again.
 
 `export function ProviderIcon`: The provider's mark, or a plain one for a provider this build has no icon for (infra/oauth.ts).
 
-`export function OAuthButtons`: the provider logins. `big` (the log in dialog): brand-filled google / discord / twitch / kick buttons, 2×2, first in the dialog, then an "or" line over the password form. Without it (settings): "or continue with" outlined tiles. Only the providers the
+`export function OAuthButtons`: the provider logins: brand-filled google / discord / twitch / kick rows, mark then name, 2×2, 40px tall (44px on a phone), the same in the dialog, /oauth and settings. Only the providers the
 api turned on (their env vars are set); none, and this is nothing at all. Plain links: the
 browser goes to the provider and comes back to /oauth (OAuthPage.tsx), then to the page it
 left. A provider login nobody here has asks for a name first; a known one logs straight in.

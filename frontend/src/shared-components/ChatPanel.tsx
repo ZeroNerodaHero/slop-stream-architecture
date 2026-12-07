@@ -18,14 +18,14 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { type GroupBadge, type Owner } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { BOT_GROUP, type ChatLine, type ChatRoom, chatRoomFor, chatSpeakerAtom, isBotLine, MAX_CHAT_IMAGES, nickAtom, nickIsValidAtom, setNick } from '@/infra/atoms/chat-atoms';
 import { followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
-import { blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
+import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
@@ -1325,7 +1325,16 @@ export function ChatPanel({
       <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
         {blocked && !held && (
           <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
-            {blocked}
+            {blocked === ACCOUNTS_ONLY ? (
+              <>
+                {ACCOUNTS_ONLY.replace(/log in$/, '')}
+                <button id="chat-blocked-login" type="button" onClick={() => openAuthDialog('login')} className="text-primaryBlue underline-offset-2 hover:underline">
+                  log in
+                </button>
+              </>
+            ) : (
+              blocked
+            )}
           </p>
         )}
         {held ? (
