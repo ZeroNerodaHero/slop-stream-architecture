@@ -442,6 +442,12 @@
   .keyline { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 11px; color: var(--t3); align-items: center; flex: none; }
   .np-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .np-head .name { font-size: 17px; }
+  .np-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; }
+  .np-switch button { color: var(--t2); background: var(--bg3); border: 1px solid var(--stroke); padding: 1px 8px; font-variant-numeric: tabular-nums; }
+  .np-switch button:hover, .np-switch button:focus-visible { color: var(--t1); border-color: var(--blue); outline: none; }
+  .np-switch button.on { color: var(--t1); border-color: var(--blue); background: rgb(79 139 255 / .16); }
+  .np-switch .of { color: var(--t2); min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
+  .np-switch .chips { display: flex; gap: 4px; margin-left: 6px; }
   .desc { color: var(--t2); margin: 8px 0 0; font-size: 13px; }
   .use { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 2px 8px; align-items: center; font-size: 12px; margin-top: 4px; }
   .use .lbl { color: var(--t3); }
@@ -773,6 +779,7 @@
       sel.af = { m: csv('am'), t: csv('at').filter((t) => TAG_COLOR[t]), c: csv('ac') };
       sel.ag = p.get('group') === 'feature' ? 'feature' : 'machine';
       sel.fold = csv('fold');
+      pinned.set(ALL, p.get('node') || null);
     }
     const v = views[tab];
     if (v) {
@@ -804,6 +811,7 @@
       if (sel.af.c.length) p.set('ac', sel.af.c.join(','));
       if (sel.ag !== 'machine') p.set('group', sel.ag);
       if (sel.fold.length) p.set('fold', sel.fold.join(','));
+      if (pinned.get(ALL)) p.set('node', pinned.get(ALL));
     }
     const v = views[sel.tab];
     if (v) {
@@ -933,6 +941,16 @@
     if (e.key === 'Escape') { e.preventDefault(); openRow(v, null); }
     else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); stepRow(v, 1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); stepRow(v, -1); }
+  });
+  let archStep = null;
+  document.addEventListener('keydown', (e) => {
+    if (!archStep || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (sel.tab !== 'containers' || sel.cview !== 'arch') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if ($box.contains(t) || (t.closest && t.closest('[role=listbox], [role=combobox], [role=menu]'))) return;
+    e.preventDefault();
+    archStep(e.key === 'ArrowLeft' ? -1 : 1);
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2032,6 +2050,7 @@
     const side = el('aside', 'side');
     side.dataset.scroll = 'arch-side';
     const graph = archGraph(data, netColor, now, () => {
+      writeHash();
       panel(built2.now);
       const m = pinnedMachine();
       if (m) loadSpark(m, false).then((c) => { if (c) render(); });
@@ -2136,6 +2155,8 @@
       const p = pinned.get(K);
       const n = p && data.nodes.find((x) => x.id === p);
       side.replaceChildren();
+      graph.pin(p);
+      archStep = null;
       const lit = litEdge.get(K);
       if (lit && !data.edges.includes(lit)) litEdge.set(K, null);
       if (!n) {
@@ -2165,11 +2186,34 @@
       if (chip) head.append(chip);
       if (n.up_since && n.state === 'running') head.append(el('span', 'muted', `up ${human(secsSince(n.up_since, when))}`));
       if (n.remote && n.state !== 'running') head.append(el('span', 'muted', `last seen ${agoWord(agoSecs(when, n.probe && n.probe.last_ok))}`));
-      const close = button('dim', '✕', () => { pinned.set(K, null); graph.pin(null); panel(when); });
+      const close = button('dim', '✕', () => { pinned.set(K, null); graph.pin(null); writeHash(); panel(when); });
       close.style.cssText = 'margin-left: auto; background: none; border: 0;';
       close.setAttribute('aria-label', 'close');
       head.append(close);
       side.append(head);
+      const rs = replicaSets(data.nodes).find((r) => r.members.some((c) => c.id === n.id));
+      if (rs) {
+        const k = rs.members.length, at = rs.members.findIndex((c) => c.id === n.id);
+        const go = (id) => { pinned.set(K, id); litEdge.set(K, null); writeHash(); panel(when); };
+        const step = (d) => go(rs.members[(at + d + k) % k].id);
+        archStep = step;
+        const sw = el('div', 'np-switch');
+        sw.setAttribute('role', 'group');
+        sw.setAttribute('aria-label', `instances of ${rs.base}`);
+        const prev = button(null, '‹', () => step(-1));
+        prev.setAttribute('aria-label', 'previous instance');
+        const next = button(null, '›', () => step(1));
+        next.setAttribute('aria-label', 'next instance');
+        const chips = el('span', 'chips');
+        rs.members.forEach((c, i) => {
+          const b = button(i === at ? 'on' : null, `#${rs.nums[i]}`, () => go(c.id));
+          b.setAttribute('aria-pressed', String(i === at));
+          b.title = `${c.name}${c.state === 'running' ? `, ${c.health || 'running'}` : `, ${c.state}`}`;
+          chips.append(b);
+        });
+        sw.append(prev, el('span', 'of', `#${rs.nums[at]} of ${k}`), next, chips);
+        side.append(sw);
+      }
       if (n.machine) side.append(el('p', 'desc', `on ${n.machine}${(machines.find((m) => m.name === n.machine) || {}).role ? `, the ${(machines.find((m) => m.name === n.machine) || {}).role}` : ''}`));
       if (n.description) side.append(el('p', 'desc', n.description));
       if (n.remote) {
@@ -2760,6 +2804,13 @@
             });
           });
         }
+        g.addEventListener('click', () => {
+          const next = n.members.some((c) => c.id === pinned.get(K)) ? null : n.members[0].id;
+          pinned.set(K, next);
+          litEdge.set(K, null);
+          pin(next);
+          onPin();
+        });
         g.addEventListener('mouseenter', () => { around(n.id); showSetTip(n, g); });
         g.addEventListener('mouseleave', () => { tipBox.hidden = true; rest(); });
         nodeLayer.append(g);
