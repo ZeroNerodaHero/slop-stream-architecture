@@ -1,10 +1,7 @@
 export const MAIN_SITE = 'https://nodentity.xyz';
-export const ENTER_URL = `${MAIN_SITE}/api/admin-site/enter`;
 
 export interface Me {
-  gate: boolean;
-  user: { id: string; name?: string } | null;
-  admin: boolean;
+  user: string | null;
 }
 
 export interface UserRow {
@@ -15,7 +12,6 @@ export interface UserRow {
   owned_groups: number;
   groups: number;
   janny: boolean;
-  admin: boolean;
   providers: string[];
   emails: string[];
 }
@@ -58,7 +54,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getMe = () => call<Me>('/api/me');
-export const openGate = (password: string) => call<void>('/api/gate', { method: 'POST', body: JSON.stringify({ password }) });
+export const logIn = (username: string, password: string) => call<Me>('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) });
 export const logOut = () => call<void>('/api/logout', { method: 'POST' });
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);

@@ -21,8 +21,8 @@ services:
     environment:
       DATABASE_URL: postgres://admin_ro:${ADMIN_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/stream
       REDIS_URL: redis://${ADMIN_REDIS_HOST:-redis}:6379/0
-      ADMIN_NAMES: ${ADMIN_NAMES:-}
-      ADMIN_GATE_PASSWORD: ${ADMIN_GATE_PASSWORD:-test}
+      ADMIN_LOGIN_USER: ${ADMIN_LOGIN_USER:-test}
+      ADMIN_LOGIN_PASSWORD: ${ADMIN_LOGIN_PASSWORD:-test}
       PORT: "4700"
       RUST_LOG: info
     networks: [core, inside]

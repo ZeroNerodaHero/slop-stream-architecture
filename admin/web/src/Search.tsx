@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { ApiError, type GroupRow, MAIN_SITE, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
+import { ThemeToggle } from './theme';
 import { Button, Chip, Tooltip } from './ui';
 
 type Kind = 'users' | 'groups';
@@ -60,7 +61,10 @@ export function Search({ name, onOut, onRefused }: { name: string; onOut: () => 
         <span className="ml-auto truncate text-sm text-textSecondary" id="who">
           {name}
         </span>
-        <Button onClick={onOut}>log out</Button>
+        <ThemeToggle />
+        <Button id="logout" onClick={onOut}>
+          log out
+        </Button>
       </header>
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -199,7 +203,6 @@ function Users({ page }: { page: Page<UserRow> | null }) {
               </td>
               <td className={TD}>
                 <span className="flex flex-wrap gap-1">
-                  {u.admin && <Chip tone="blue">admin</Chip>}
                   {u.janny && <Chip tone="green">janny</Chip>}
                   {u.test && <Chip>test</Chip>}
                 </span>

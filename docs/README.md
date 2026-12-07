@@ -48,7 +48,7 @@ the database is one file, `api/schema.sql`, applied by the api at boot to an emp
 - `voice.md` — built, off on the live box. voice channels in a group: who is in each on the group page's right, the call where the chat is, cameras and screens in it, `video voice` as the server.
 - `keyframes.md` — built. how video gets a joining watcher its first picture: keyframe requests to the publisher, not a cache of the last keyframe.
 - `vp9.md` — built. the camera in vp9 simulcast when the browser encodes it well, a small vp8 copy for watchers that cannot decode vp9, how each watcher's codec is picked from its own offer, the numbers.
-- `admin.md` — admin.nodentity.xyz: user and group search, its gate and admin login, its own compose project in `admin/`.
+- `admin.md` — admin.nodentity.xyz: user and group search, its temporary username and password login, its own compose project in `admin/`.
 - `jannies.md` — who may clean a stream's chat, and only its chat. `api/src/janny.rs`.
 - `test-streamers.md` — built, backend only. the dummy box's fake streams as `streamers` rows flagged `is_test` (migration `0017-test-streamers.sql`), the dummy secret as an `X-Dummy-Password` header, the narrowed rate-limit skip, and `HIDE_TEST_STREAMERS`, which leaves them out of every list.
 - `rate-limits.md` — every route's limit (`api/src/ratelimit.rs`, `video/src/limits.rs`), the `429` with `Retry-After`, the numbers.

@@ -24,6 +24,22 @@
   --r-card: 0px;
 }
 
+:root[data-theme='paper'] {
+  color-scheme: light;
+  --background: 247 243 235;
+  --background-secondary: 240 235 225;
+  --background-tertiary: 231 225 213;
+  --text-primary: 38 32 26;
+  --text-secondary: 104 94 82;
+  --text-tertiary: 132 121 107;
+  --primary-color: 37 88 176;
+  --primary-color-hover: 29 71 146;
+  --primary-stroke: 212 204 189;
+  --secondary-stroke: 188 179 163;
+  --increase: 20 125 58;
+  --decrease: 196 48 36;
+}
+
 body {
   @apply bg-background font-sans text-base leading-relaxed text-textPrimary antialiased;
 }
