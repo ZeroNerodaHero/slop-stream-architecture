@@ -65,7 +65,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro;
 GRANT SELECT (id, name, created_at, is_test) ON streamers TO admin_ro;
 GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content) ON groups TO admin_ro;
 GRANT SELECT (user_id, group_name, owner, joined_at) ON memberships TO admin_ro;
-GRANT SELECT (name, user_id) ON admin_pins TO admin_ro;
 GRANT SELECT (user_id, provider, email) ON oauth_identities TO admin_ro;
 GRANT SELECT (user_id) ON site_jannies TO admin_ro;
 SQL

@@ -41,7 +41,7 @@ fn private(v: serde_json::Value) -> Response {
     res
 }
 
-type UserRow = (Uuid, String, DateTime<Utc>, bool, i64, i64, bool, bool, Vec<String>, Vec<String>);
+type UserRow = (Uuid, String, DateTime<Utc>, bool, i64, i64, bool, Vec<String>, Vec<String>);
 
 pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
@@ -51,7 +51,6 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
             (SELECT count(*) FROM memberships m WHERE m.user_id = s.id AND m.owner),
             (SELECT count(*) FROM memberships m WHERE m.user_id = s.id),
             EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = s.id),
-            EXISTS (SELECT 1 FROM admin_pins p WHERE p.user_id = s.id AND p.name = ANY($4)),
             COALESCE((SELECT array_agg(DISTINCT o.provider) FROM oauth_identities o WHERE o.user_id = s.id), '{}'::text[]),
             COALESCE((SELECT array_agg(DISTINCT o.email) FROM oauth_identities o WHERE o.user_id = s.id AND o.email IS NOT NULL), '{}'::text[])
          FROM streamers s
@@ -60,12 +59,11 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
             OR s.id::text = $1
             OR EXISTS (SELECT 1 FROM oauth_identities o WHERE o.user_id = s.id AND o.email ILIKE $2)
          ORDER BY (s.name = $1) DESC, s.created_at DESC, s.id
-         LIMIT $3 OFFSET $5",
+         LIMIT $3 OFFSET $4",
     )
     .bind(&s.exact)
     .bind(&s.like)
     .bind(PAGE + 1)
-    .bind(&app.admin_names)
     .bind((s.page - 1) * PAGE)
     .fetch_all(&app.db)
     .await?;
@@ -73,8 +71,8 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
     let list: Vec<_> = rows
         .into_iter()
         .take(PAGE as usize)
-        .map(|(id, name, created_at, is_test, owned, joined, janny, admin, providers, emails)| {
-            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "owned_groups": owned, "groups": joined, "janny": janny, "admin": admin, "providers": providers, "emails": emails })
+        .map(|(id, name, created_at, is_test, owned, joined, janny, providers, emails)| {
+            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "owned_groups": owned, "groups": joined, "janny": janny, "providers": providers, "emails": emails })
         })
         .collect();
     Ok(private(json!({ "rows": list, "page": s.page, "more": more })))
