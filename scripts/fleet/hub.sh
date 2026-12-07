@@ -2,12 +2,22 @@
 set -euo pipefail
 
 FLEET_DIR="${SLOP_FLEET_DIR:-/etc/slop-fleet}"
+if [ -r "$FLEET_DIR/hub.env" ]; then
+  while IFS='=' read -r _k _v; do
+    case "$_k" in
+      SLOP_WG_NET|SLOP_WG_IFACE|SLOP_WG_PORT|SLOP_PUSH_PORT)
+        [ -n "${!_k:-}" ] || export "$_k=$_v" ;;
+    esac
+  done < "$FLEET_DIR/hub.env"
+  unset _k _v
+fi
 WG_DIR="${SLOP_WG_DIR:-/etc/wireguard}"
 IFACE="${SLOP_WG_IFACE:-wg0}"
 PORT="${SLOP_WG_PORT:-51820}"
 NET="${SLOP_WG_NET:-10.66.0}"
 HUB_IP="$NET.1"
 FLEET_PORT="${SLOP_FLEET_PORT:-4400}"
+PUSH_PORT="${SLOP_PUSH_PORT:-3003}"
 CHAIN_IN="SLOP-FLEET-IN"
 CHAIN_HOST="SLOP-FLEET-HOST"
 CHAIN_RELAY="SLOP-FLEET-RELAY"
@@ -193,6 +203,7 @@ firewall() {
   ipt -A "$CHAIN_IN" -o "$IFACE" -j DROP
   ipt -A "$CHAIN_IN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
   ipt -A "$CHAIN_IN" -p tcp --dport "$FLEET_PORT" -j RETURN
+  ipt -A "$CHAIN_IN" -p tcp --dport "$PUSH_PORT" -j RETURN
   while IFS=$'\t' read -r name port; do
     [ -n "$name" ] || continue
     ip="$(field "$name" 2)"

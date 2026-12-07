@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
-use crate::agent::{round, ApiHealth, ApiRun, Container, Sample};
+use crate::agent::{round, ApiHealth, ApiRun, Container, Link, Sample};
 use crate::monitor_gate::Gate;
 use crate::timings;
 
@@ -37,7 +37,9 @@ pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
 const TIERS: [(&str, i64, usize); 3] = [("1h", 15, 240), ("24h", 120, 720), ("7d", 900, 672)];
-const HOST_SERIES: [&str; 12] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io"];
+const HOST_SERIES: [&str; 16] = ["cpu_pct", "steal_pct", "iowait_pct", "load1", "mem_used", "swap_used", "disk_used", "rx_bps", "tx_bps", "psi_cpu", "psi_memory", "psi_io", "net_ms", "rtt_ms", "server_ms", "lag_ms"];
+const PUSH_MAX_BYTES: usize = 8 << 20;
+const PUSH_KEEP: usize = 240;
 const CONTAINER_SERIES: [&str; 7] = ["cpu_pct", "mem_bytes", "rx_bps", "tx_bps", "read_bps", "write_bps", "pids"];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -104,6 +106,7 @@ struct Config {
     down_after: u32,
     data_dir: PathBuf,
     port: u16,
+    push_port: Option<u16>,
     build: String,
     hub_ip: Option<String>,
 }
@@ -199,6 +202,7 @@ struct History {
     timings: timings::History,
     agent_failures: u32,
     agent_down: bool,
+    pushed_at: Option<DateTime<Utc>>,
 }
 
 fn agent_check(h: &mut History, name: &str, result: Result<(), &str>, down_after: u32) -> Option<(&'static str, String)> {
@@ -226,6 +230,7 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
     let h = &s.host;
     let b = |v: Option<u64>| v.map(|x| x as f64);
     let net = h.net.as_ref();
+    let link = s.link.as_ref();
     vec![
         h.cpu_pct,
         h.steal_pct,
@@ -239,6 +244,10 @@ fn host_values(s: &Sample) -> Vec<Option<f64>> {
         h.pressure.cpu,
         h.pressure.memory,
         h.pressure.io,
+        link.and_then(|l| l.rtt_ms).map(|r| r / 2.0),
+        link.and_then(|l| l.rtt_ms),
+        link.and_then(|l| l.server_ms),
+        link.and_then(|l| l.lag_ms),
     ]
 }
 
@@ -1267,12 +1276,13 @@ async fn metrics_loop(app: App) {
     loop {
         tick.tick().await;
         let targets = app.targets();
-        let since: Vec<Option<DateTime<Utc>>> = {
+        let pull_from = Utc::now();
+        let (since, pushing): (Vec<Option<DateTime<Utc>>>, Vec<bool>) = {
             let m = app.metrics.lock().await;
-            targets.iter().map(|t| m.get(&t.name).and_then(|h| h.latest.as_ref()).map(|s| s.at)).collect()
+            targets.iter().map(|t| m.get(&t.name)).map(|h| (h.and_then(|h| h.latest.as_ref()).map(|s| s.at), h.is_some_and(|h| push_is_fresh(h.pushed_at, pull_from, app.cfg.metrics_every)))).unzip()
         };
         let mut set = JoinSet::new();
-        for (i, t) in targets.iter().enumerate().filter(|(_, t)| !t.off) {
+        for (i, t) in targets.iter().enumerate().filter(|(i, t)| !t.off && !pushing[*i]) {
             let (client, t, since) = (app.client(t), t.clone(), since[i]);
             set.spawn(async move { (t.name.clone(), pull_metrics(&client, &t, since).await) });
         }
@@ -1335,6 +1345,91 @@ async fn metrics_loop(app: App) {
             saved = Instant::now();
         }
     }
+}
+
+fn push_is_fresh(pushed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, every: Duration) -> bool {
+    let window = TimeDelta::from_std(every * 3).unwrap_or(TimeDelta::seconds(45));
+    pushed_at.is_some_and(|p| now - p < window)
+}
+
+fn pusher(targets: &[Target], headers: &axum::http::HeaderMap) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let given = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?.trim();
+    if given.is_empty() {
+        return None;
+    }
+    let given = Sha256::digest(given);
+    targets.iter().find(|t| t.token.as_deref().is_some_and(|tok| Sha256::digest(tok) == given)).map(|t| t.name.clone())
+}
+
+#[derive(Deserialize)]
+struct PushBody {
+    #[serde(default)]
+    link: Option<Link>,
+    #[serde(default)]
+    agent: Option<Value>,
+    #[serde(default)]
+    samples: Vec<Sample>,
+}
+
+fn stamp_link(samples: &mut [Sample], link: Option<Link>, received: DateTime<Utc>) {
+    let Some(last) = samples.last_mut() else { return };
+    let mut link = link.unwrap_or_default();
+    let age = (received - last.at).num_microseconds().unwrap_or(0) as f64 / 1000.0;
+    link.lag_ms = Some(round((age - link.offset_ms.unwrap_or(0.0)).max(0.0), 2));
+    last.link = Some(link);
+}
+
+async fn push(State(app): State<App>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    let received = Utc::now();
+    let Some(name) = pusher(&app.targets(), &headers) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "token refused" }))).into_response();
+    };
+    let body: PushBody = match serde_json::from_slice(&body) {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("bad push: {e}") }))).into_response(),
+    };
+    let mut samples = body.samples;
+    samples.sort_by_key(|s| s.at);
+    let extra = samples.len().saturating_sub(PUSH_KEEP);
+    samples.drain(..extra);
+    stamp_link(&mut samples, body.link, received);
+    let acked = samples.last().map(|s| s.at);
+    let lines = erroring_lines(&samples);
+    let change = {
+        let mut m = app.metrics.lock().await;
+        let h = m.entry(name.clone()).or_default();
+        h.checked_at = Some(received);
+        h.pushed_at = Some(received);
+        for s in samples {
+            h.add(s);
+        }
+        if body.agent.is_some() {
+            h.agent = body.agent;
+        }
+        h.status = None;
+        agent_check(h, &name, Ok(()), app.cfg.down_after)
+    };
+    if let Some((kind, text)) = change {
+        let mut store = app.store.lock().await;
+        if let Some(t) = store.targets.iter_mut().find(|t| t.name == name && t.status == Status::Up) {
+            push_event(t, received, kind, text.clone());
+            log::info!("{text}");
+        }
+    }
+    if !lines.is_empty() {
+        let app = app.clone();
+        tokio::spawn(async move { capture_faults(&app, vec![(name, lines)]).await });
+    }
+    Json(json!({ "received_at": received, "replied_at": Utc::now(), "acked": acked })).into_response()
+}
+
+fn push_router(app: App) -> Router {
+    Router::new()
+        .route("/push", post(push))
+        .layer(axum::extract::DefaultBodyLimit::max(PUSH_MAX_BYTES))
+        .with_state(app)
+        .layer(axum::middleware::map_response(crate::agent::no_store))
 }
 
 fn erroring_lines(samples: &[Sample]) -> Vec<(String, u64)> {
@@ -1929,6 +2024,7 @@ fn config() -> Config {
         down_after: env::var("DOWN_AFTER").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(3),
         data_dir: PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "/data".into())),
         port: env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3002),
+        push_port: env::var("PUSH_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0),
         build: env::var("BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()),
         hub_ip,
     }
@@ -2007,6 +2103,17 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(fleet_loop(app.clone(), tracker));
     tokio::spawn(rolls_loop(app.clone()));
 
+    if let Some(port) = cfg.push_port {
+        let addr = SocketAddr::from(([0, 0, 0, 0], port));
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        log::info!("monitor takes agent pushes on {addr}/push");
+        let push_app = push_router(app.clone());
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, push_app).with_graceful_shutdown(crate::wait_for_signal()).await {
+                log::error!("push listener: {e}");
+            }
+        });
+    }
     let router = router(app.clone());
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     log::info!("monitor on {addr}, store {}", cfg.data_dir.join(STORE_FILE).display());
@@ -2569,6 +2676,7 @@ mod tests {
                 down_after: 3,
                 data_dir: std::env::temp_dir(),
                 port: 0,
+                push_port: None,
                 build: "b1".into(),
                 hub_ip: Some("10.66.0.1".into()),
             }),
@@ -2764,6 +2872,47 @@ mod tests {
         let mut h = History::default();
         h.add(Sample { site: Some(crate::agent::Site { live: Some(3), viewers: Some(118), ..Default::default() }), ..sample(30, 5.0, &[]) });
         assert_eq!(h.summary()["site"], json!({ "live": 3, "viewers": 118 }));
+    }
+
+    #[tokio::test]
+    async fn a_pushing_agent_is_known_by_its_token_and_its_link_is_charted() {
+        let app = gated(Gate::new("billy", "hunter2"));
+        let node = Target { name: "thinkpad".into(), url: "http://10.66.7.2:4300".into(), token: Some("node-token-0123456789".into()), off: false, fleet: true };
+        *app.targets.write().unwrap() = Arc::new(vec![node]);
+        let base = serve(push_router(app.clone())).await;
+        let c = quick(false);
+        let at = |i: i64| Utc::now() - TimeDelta::seconds(30 - i);
+        let body = json!({
+            "sent_at": Utc::now(),
+            "link": { "rtt_ms": 36.0, "server_ms": 2.5, "offset_ms": 0.0 },
+            "samples": [ { "at": at(0), "host": { "cpu_pct": 10.0 } }, { "at": at(15), "host": { "cpu_pct": 20.0 } } ],
+        });
+        let none = c.post(format!("{base}/push")).json(&body).send().await.unwrap();
+        assert_eq!(none.status(), 401);
+        let wrong = c.post(format!("{base}/push")).bearer_auth("nope").json(&body).send().await.unwrap();
+        assert_eq!(wrong.status(), 401);
+        let ok = c.post(format!("{base}/push")).bearer_auth("node-token-0123456789").json(&body).send().await.unwrap();
+        assert_eq!(ok.status(), 200);
+        let reply: crate::agent::PushReply = ok.json().await.unwrap();
+        assert!(reply.replied_at >= reply.received_at);
+        assert_eq!(reply.acked.map(|a| a.timestamp()), Some(at(15).timestamp()));
+        let m = app.metrics.lock().await;
+        let h = m.get("thinkpad").expect("a history for the pusher");
+        assert!(push_is_fresh(h.pushed_at, Utc::now(), Duration::from_secs(15)));
+        let link = h.latest.as_ref().and_then(|s| s.link.clone()).expect("the newest sample carries the link");
+        assert!(link.lag_ms.is_some_and(|l| l >= 14_000.0), "the newest sample was 15 s old when it came");
+        let series = h.series(0);
+        assert_eq!(series["host"]["net_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(18.0));
+        assert_eq!(series["host"]["server_ms"].as_array().and_then(|a| a.last()).and_then(Value::as_f64), Some(2.5));
+    }
+
+    #[test]
+    fn a_machine_that_stopped_pushing_is_pulled_again() {
+        let now = Utc::now();
+        let every = Duration::from_secs(15);
+        assert!(!push_is_fresh(None, now, every));
+        assert!(push_is_fresh(Some(now - TimeDelta::seconds(20)), now, every));
+        assert!(!push_is_fresh(Some(now - TimeDelta::seconds(46)), now, every));
     }
 
     async fn serve(router: Router) -> String {

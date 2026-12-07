@@ -22,6 +22,7 @@ NODE_DIR = os.environ.get("SLOP_NODE_DIR", "/etc/slop-node")
 IFACE = os.environ.get("SLOP_NODE_IFACE", "wg-slop")
 PROJECT = "stream"
 FILES = ["docker-compose.yml", "fleet/node.yml"]
+CORE_FILE = "fleet/node-core.yml"
 GROUPS = [
     ("stateless", ["api", "chat", "events", "home"]),
     ("restream", ["relay"]),
@@ -278,13 +279,22 @@ class Node:
             env["NODE_DUMMY_RESOLUTION"] = self.state.get("DUMMY_RESOLUTION", "")
             env["NODE_DUMMY_GROUP"] = self.dummy_group()
             env["NODE_DUMMY_FPS"] = self.state.get("DUMMY_FPS", "")
+        if self.local_data(services):
+            env.update(read_env(os.path.join(NODE_DIR, "secrets", "api.env")))
         if "database-replica" in services:
             env["NODE_DATABASE_REPLICA_URL"] = REPLICA_URL.format(env.get("POSTGRES_PASSWORD", ""))
         env.update(extra or {})
         return "".join(f"{k}={v}\n" for k, v in env.items())
 
-    def files(self):
-        out = [os.path.join(ROOT, f) for f in FILES]
+    def local_data(self, services=()):
+        return bool(PRIMARY & (set(services) | set(self.chosen())))
+
+    def base_files(self, services=()):
+        names = FILES + ([CORE_FILE] if self.local_data(services) and os.path.exists(os.path.join(ROOT, CORE_FILE)) else [])
+        return [os.path.join(ROOT, f) for f in names]
+
+    def files(self, services=()):
+        out = self.base_files(services)
         if os.path.exists(REPLICAS_FILE):
             out.append(REPLICAS_FILE)
         return out
@@ -298,7 +308,7 @@ class Node:
                 f.write(self.env_text(services, env))
             os.chmod(path, 0o600)
             cmd = ["docker", "compose", "-p", PROJECT, "--project-directory", ROOT]
-            for f in self.files():
+            for f in self.files(services):
                 cmd += ["-f", f]
             cmd += ["--env-file", path, *args]
             if self.dry and not capture:
@@ -381,12 +391,12 @@ class Node:
     def replicas_line(self):
         return ", ".join(f"{s} {self.count(s)}" for s in REPLICABLE)
 
-    def write_replicas(self):
+    def write_replicas(self, services=()):
         if self.dry:
             print(f"[dry-run] write {REPLICAS_FILE}: {replicas.counts_text(self.counts()) or 'one of each'}")
             return
         try:
-            replicas.build("docker", PROJECT, ROOT, [os.path.join(ROOT, f) for f in FILES], self.counts(), True, REPLICAS_FILE)
+            replicas.build("docker", PROJECT, ROOT, self.base_files(services), self.counts(), True, REPLICAS_FILE)
         except (ValueError, RuntimeError, OSError) as e:
             sys.exit(f"couldn't write {REPLICAS_FILE}: {e}")
 
@@ -577,7 +587,7 @@ class Node:
         if gone:
             self.stop(gone)
         self.shrink(wanted, force)
-        self.write_replicas()
+        self.write_replicas(wanted)
         ps = self.container_rows()
         fresh, rolled = [], []
         for name in self.compose_names(wanted):

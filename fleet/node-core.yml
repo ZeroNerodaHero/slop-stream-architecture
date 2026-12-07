@@ -1,0 +1,30 @@
+services:
+  api:
+    environment:
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/debug
+      REDIS_URL: redis://redis:6379/0
+    extra_hosts: !reset []
+
+  chat:
+    environment:
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      REDIS_URL: redis://redis:6379/0
+
+  events:
+    environment:
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      REDIS_URL: redis://redis:6379/0
+
+  home:
+    environment:
+      DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@database:5432/stream
+      REDIS_URL: redis://redis:6379/0
+
+  database:
+    ports:
+      - "${NODE_IP:?}:5432:5432"
+
+  redis:
+    ports:
+      - "${NODE_IP:?}:6379:6379"

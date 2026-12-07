@@ -1316,9 +1316,9 @@ struct MessagesQuery {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/explore", get(explore))
-        .route("/api/groups", get(list).post(create))
-        .route("/api/groups/{group}", get(crate::group_mod::room).delete(remove))
+        .route("/api/explore", get(explore).layer(axum::middleware::from_fn(crate::media::anon_public)))
+        .route("/api/groups", get(list).layer(axum::middleware::from_fn(crate::media::anon_public)).post(create))
+        .route("/api/groups/{group}", get(crate::group_mod::room).layer(axum::middleware::from_fn(crate::media::anon_public)).delete(remove))
         .route("/api/groups/{group}/join", post(join))
         .route("/api/groups/{group}/leave", post(leave))
         .route("/api/groups/{group}/primary", put(set_primary).delete(clear_primary))

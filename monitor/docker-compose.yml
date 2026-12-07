@@ -40,10 +40,12 @@ services:
       METRICS_EVERY_SECS: ${METRICS_EVERY_SECS:-15}
       DOWN_AFTER: ${DOWN_AFTER:-3}
       PORT: "3002"
+      PUSH_PORT: ${STATS_PUSH_PORT:-3003}
       DATA_DIR: /data
       RUST_LOG: info
     ports:
       - "127.0.0.1:${MONITOR_PORT:-3002}:3002"
+      - "${STATS_PUSH_BIND:-127.0.0.1}:3003:${STATS_PUSH_PORT:-3003}"
     volumes:
       - monitor-data:/data
     healthcheck:

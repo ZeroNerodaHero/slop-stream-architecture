@@ -547,7 +547,7 @@ compose_up() {
   fi
   build_one pages
   build_one video
-  build_one dummy
+  is_edge || build_one dummy
   build_one api
   local cid running built
   cid="$("${DOCKER[@]}" compose ps -q --status running video 2>/dev/null || true)"
@@ -763,16 +763,16 @@ purge_html_cache() {
 reload_caddy() {
   local out n status
   for n in 1 2 3; do
-    if out="$("${DOCKER[@]}" compose exec -T frontend caddy reload --config - --adapter caddyfile < frontend/Caddyfile 2>&1)"; then
+    if out="$("${DOCKER[@]}" compose exec -T frontend caddy reload --config - --adapter caddyfile < "$(caddyfile)" 2>&1)"; then
       return 0
     fi
     [ "$n" -eq 3 ] || sleep 1
   done
   read -r status _ <<< "$(container_state frontend)"
   if [ "$status" = running ] \
-     && ! "${DOCKER[@]}" compose exec -T frontend caddy validate --config - --adapter caddyfile < frontend/Caddyfile >/dev/null 2>&1; then
+     && ! "${DOCKER[@]}" compose exec -T frontend caddy validate --config - --adapter caddyfile < "$(caddyfile)" >/dev/null 2>&1; then
     printf '%s\n' "$out" >&2
-    die "caddy rejected frontend/Caddyfile (its words above) and keeps the config it has. fix the file, then deploy again"
+    die "caddy rejected $(caddyfile) (its words above) and keeps the config it has. fix the file, then deploy again"
   fi
   printf '%s\n' "$out" >&2
   warn "caddy did not take the Caddyfile over a reload; recreating it instead (open websockets drop, browsers reconnect)"
@@ -782,25 +782,25 @@ reload_caddy() {
 caddy_stale() {
   local mounted
   mounted="$("${DOCKER[@]}" compose exec -T frontend cat /etc/caddy/Caddyfile 2>/dev/null)" || return 0
-  [ "$mounted" != "$(cat frontend/Caddyfile)" ]
+  [ "$mounted" != "$(cat "$(caddyfile)")" ]
 }
 
 sync_caddy() {
   local status out
   read -r status _ <<< "$(container_state frontend)"
   if [ "$status" != running ]; then
-    note "caddy is $status, so there is no running config to bring up to frontend/Caddyfile"
+    note "caddy is $status, so there is no running config to bring up to $(caddyfile)"
     return 0
   fi
   if ! caddy_stale; then
     reload_caddy
     return 0
   fi
-  if ! out="$("${DOCKER[@]}" compose exec -T frontend caddy validate --config - --adapter caddyfile < frontend/Caddyfile 2>&1)"; then
+  if ! out="$("${DOCKER[@]}" compose exec -T frontend caddy validate --config - --adapter caddyfile < "$(caddyfile)" 2>&1)"; then
     printf '%s\n' "$out" >&2
-    die "caddy rejected frontend/Caddyfile (its words above) and keeps the config it has. fix the file, then deploy again"
+    die "caddy rejected $(caddyfile) (its words above) and keeps the config it has. fix the file, then deploy again"
   fi
-  say "frontend/Caddyfile changed since caddy started, recreating it (open websockets drop, browsers reconnect)"
+  say "$(caddyfile) changed since caddy started, recreating it (open websockets drop, browsers reconnect)"
   "${DOCKER[@]}" compose up -d --no-deps --force-recreate frontend
 }
 
@@ -822,6 +822,8 @@ compose_files() {
 }
 
 has_fleet() { [[ ":$(compose_files):" == *":fleet/hub.yml:"* ]]; }
+is_edge() { [[ ":$(compose_files):" == *":fleet/edge.yml:"* ]]; }
+caddyfile() { if is_edge; then echo frontend/Caddyfile.edge; else echo frontend/Caddyfile; fi; }
 
 replicas_of() {
   local key v
@@ -1155,7 +1157,12 @@ redeploy_service() {
     warn "redeploying video ends every live stream right now. watchers reconnect on their own; streamers press start again."
   fi
   build_one "$1"
-  if [ "$1" = api ]; then
+  if [ "$1" = api ] && is_edge; then
+    say "edge: api runs on the data node, so only fleet and the agent take the new image here"
+    "${DOCKER[@]}" compose up -d --no-deps ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} fleet agent
+    wait_fleet
+    sync_caddy
+  elif [ "$1" = api ]; then
     "${DOCKER[@]}" compose up -d --no-deps --no-recreate s3
     roll_app
   else
@@ -1180,6 +1187,7 @@ dummy_password_stale() {
 }
 
 redeploy_dummy() {
+  if is_edge; then note "edge: dummy runs on the data node (./scripts/slop-node there), nothing to do here"; return 0; fi
   build_one dummy
   local -a also=() moved=()
   local svc
@@ -1311,7 +1319,7 @@ redeploy_targets() {
       dummy) redeploy_dummy ;;
       voice) ! voice_on || build_one video ;;
       stats) build_one api; deploy_monitor; redeploy_stats ;;
-      caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy ;;
+      caddy) say "Caddyfile changed, bringing caddy up to it"; sync_caddy; ! is_edge || "${DOCKER[@]}" compose up -d --no-deps --force-recreate cache ;;
       compose) say "docker-compose.yml changed, applying it"; "${DOCKER[@]}" compose up -d ${UP_FLAGS[@]+"${UP_FLAGS[@]}"} ;;
     esac
     case "$t" in video|voice|compose) voice=1 ;; esac
@@ -1415,7 +1423,7 @@ changed_services() {
       video/*) printf 'video\ndummy\n' ;;
       random-media/gifs/*) echo dummy ;;
       random-media/vrms/*) echo models ;;
-      frontend/Caddyfile) echo caddy ;;
+      frontend/Caddyfile|frontend/Caddyfile.edge|frontend/maintenance.html|frontend/edge-cache.conf) echo caddy ;;
       frontend/*) echo frontend ;;
       docker-compose.yml) echo compose ;;
       monitor/*) echo monitor ;;

@@ -34,6 +34,45 @@ pub(crate) struct Sample {
     pub(crate) timings: Vec<crate::timings::Timing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) site: Option<Site>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) link: Option<Link>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct Link {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) rtt_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) server_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) monitor_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) offset_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) lag_ms: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct PushReply {
+    pub(crate) received_at: DateTime<Utc>,
+    pub(crate) replied_at: DateTime<Utc>,
+    pub(crate) acked: Option<DateTime<Utc>>,
+}
+
+pub(crate) fn link_after(sent_at: DateTime<Utc>, round_trip: Duration, reply: &PushReply, server_ms: Option<f64>) -> Link {
+    let ms = |d: chrono::Duration| d.num_microseconds().unwrap_or(0) as f64 / 1000.0;
+    let total = round_trip.as_secs_f64() * 1000.0;
+    let monitor = ms(reply.replied_at - reply.received_at).max(0.0);
+    let got_at = sent_at + chrono::Duration::from_std(round_trip).unwrap_or_default();
+    let offset = (ms(reply.received_at - sent_at) + ms(reply.replied_at - got_at)) / 2.0;
+    Link {
+        rtt_ms: Some(round((total - monitor).max(0.0), 2)),
+        server_ms,
+        monitor_ms: Some(round(monitor, 2)),
+        offset_ms: Some(round(offset, 2)),
+        lag_ms: None,
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -445,7 +484,16 @@ struct DockerInfo {
     root: Option<String>,
 }
 
+struct Push {
+    url: String,
+    probe: Option<String>,
+}
+
+const PUSH_MAX_SAMPLES: usize = 40;
+const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
+
 struct Config {
+    push: Option<Push>,
     port: u16,
     every: Duration,
     keep: usize,
@@ -872,9 +920,71 @@ async fn sample_loop(app: App) {
             last_problems = problems.clone();
         }
         let mut ring = app.ring.lock().await;
-        ring.push_back(Sample { at, host, containers, problems, timings, site });
+        ring.push_back(Sample { at, host, containers, problems, timings, site, link: None });
         while ring.len() > app.cfg.keep {
             ring.pop_front();
+        }
+    }
+}
+
+async fn time_get(http: &reqwest::Client, url: &str) -> Option<f64> {
+    let t0 = Instant::now();
+    let res = http.get(url).send().await.ok()?;
+    let ok = res.status().is_success();
+    let _ = res.bytes().await;
+    ok.then(|| round(t0.elapsed().as_secs_f64() * 1000.0, 2))
+}
+
+fn unsent(ring: &VecDeque<Sample>, acked: Option<DateTime<Utc>>) -> Vec<Sample> {
+    let fresh: Vec<&Sample> = ring.iter().filter(|s| acked.is_none_or(|a| s.at > a)).collect();
+    fresh[fresh.len().saturating_sub(PUSH_MAX_SAMPLES)..].iter().map(|s| (*s).clone()).collect()
+}
+
+async fn push_loop(app: App, token: String) {
+    let Some(push) = app.cfg.push.as_ref() else { return };
+    let Ok(http) = reqwest::Client::builder().timeout(PUSH_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build() else { return };
+    let mut tick = tokio::time::interval(app.cfg.every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut acked: Option<DateTime<Utc>> = None;
+    let mut link = Link::default();
+    let mut failing = false;
+    loop {
+        tick.tick().await;
+        if let Some(probe) = push.probe.as_deref() {
+            link.server_ms = time_get(&http, probe).await;
+        }
+        let samples = unsent(&*app.ring.lock().await, acked);
+        let newest = samples.last().map(|s| s.at);
+        let sent_at = Utc::now();
+        let t0 = Instant::now();
+        let body = json!({
+            "sent_at": sent_at,
+            "link": link,
+            "agent": { "build": app.cfg.build, "up_secs": app.started.elapsed().as_secs(), "every_secs": app.cfg.every.as_secs(), "keep": app.cfg.keep },
+            "samples": samples,
+        });
+        let res = http.post(&push.url).bearer_auth(&token).json(&body).send().await;
+        let round_trip = t0.elapsed();
+        let outcome = match res {
+            Ok(r) if r.status().is_success() => r.json::<PushReply>().await.map_err(|e| format!("bad reply: {e}")),
+            Ok(r) => Err(format!("{}", r.status())),
+            Err(e) => Err(e.to_string()),
+        };
+        match outcome {
+            Ok(reply) => {
+                link = link_after(sent_at, round_trip, &reply, link.server_ms);
+                acked = reply.acked.or(newest).or(acked);
+                if failing {
+                    log::info!("push to {} works again", push.url);
+                    failing = false;
+                }
+            }
+            Err(why) => {
+                if !failing {
+                    log::warn!("push to {} failed: {why}. the monitor can still pull /api/metrics", push.url);
+                    failing = true;
+                }
+            }
         }
     }
 }
@@ -963,7 +1073,12 @@ fn config() -> Config {
         let host = PathBuf::from("/host/proc");
         if host.join("stat").exists() { host } else { PathBuf::from("/proc") }
     });
+    let push = env::var("PUSH_URL").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://") || u.starts_with("https://")).map(|url| Push {
+        url,
+        probe: env::var("PUSH_PROBE").ok().map(|u| u.trim().to_owned()).filter(|u| u.starts_with("http://")),
+    });
     Config {
+        push,
         port: env_num("PORT", 4300),
         every: Duration::from_secs(env_num("SAMPLE_EVERY_SECS", 15)),
         keep: env_num("KEEP_SAMPLES", 240),
@@ -1008,6 +1123,14 @@ pub async fn run() -> anyhow::Result<()> {
     }
     let app = App { cfg: cfg.clone(), ring: Arc::new(Mutex::new(VecDeque::with_capacity(cfg.keep + 1))), started: Instant::now(), faults: crate::timings::FaultLookup::from_env() };
     tokio::spawn(sample_loop(app.clone()));
+    match (cfg.push.as_ref(), cfg.token.clone()) {
+        (Some(p), Some(token)) => {
+            log::info!("agent: pushing samples to {} every {}s", p.url, cfg.every.as_secs());
+            tokio::spawn(push_loop(app.clone(), token));
+        }
+        (Some(_), None) => log::warn!("PUSH_URL is set but there is no OPS_TOKEN to push with, so nothing is pushed"),
+        _ => {}
+    }
     let router = Router::new()
         .route("/health", get(agent_health))
         .route("/api/metrics", get(metrics))
@@ -1024,6 +1147,33 @@ pub async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_link_splits_a_push_into_network_and_monitor_time() {
+        let sent = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let reply = PushReply {
+            received_at: sent + chrono::Duration::milliseconds(20 + 500),
+            replied_at: sent + chrono::Duration::milliseconds(20 + 500 + 4),
+            acked: None,
+        };
+        let link = link_after(sent, Duration::from_millis(44), &reply, Some(3.5));
+        assert_eq!(link.rtt_ms, Some(40.0), "44 ms there and back, 4 of them in the monitor");
+        assert_eq!(link.monitor_ms, Some(4.0));
+        assert_eq!(link.offset_ms, Some(500.0), "the monitor's clock runs half a second ahead");
+        assert_eq!(link.server_ms, Some(3.5));
+    }
+
+    #[test]
+    fn only_unacked_samples_are_pushed_and_at_most_a_batch() {
+        let at = |i: i64| DateTime::from_timestamp(1_800_000_000 + i, 0).unwrap();
+        let ring: VecDeque<Sample> = (0..100).map(|i| Sample { at: at(i), ..Default::default() }).collect();
+        let all = unsent(&ring, None);
+        assert_eq!(all.len(), PUSH_MAX_SAMPLES);
+        assert_eq!(all.last().map(|s| s.at), Some(at(99)));
+        let rest = unsent(&ring, Some(at(97)));
+        assert_eq!(rest.iter().map(|s| s.at).collect::<Vec<_>>(), vec![at(98), at(99)]);
+        assert!(unsent(&ring, Some(at(99))).is_empty());
+    }
 
     #[test]
     fn network_counters_fall_back_to_the_first_real_interface() {
@@ -1138,7 +1288,7 @@ mod tests {
 
     #[test]
     fn a_sample_reads_back() {
-        let s = Sample { at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(), host: Host { cpu_pct: Some(1.5), ..Default::default() }, containers: vec![], problems: vec![], timings: vec![], site: None };
+        let s = Sample { at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(), host: Host { cpu_pct: Some(1.5), ..Default::default() }, containers: vec![], problems: vec![], timings: vec![], site: None, link: None };
         let back: Sample = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert_eq!(back, s);
     }

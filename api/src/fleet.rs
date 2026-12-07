@@ -478,6 +478,7 @@ pub(crate) struct Config {
     pub(crate) pages: PathBuf,
     pub(crate) ctl_port: u16,
     pub(crate) build: String,
+    pub(crate) maint_flag: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -1320,10 +1321,15 @@ async fn sync_caddy(app: &App) {
     }
     let Ok(reg) = registry(&app.cfg.dir) else { return };
     let forward = relay_forward(&app.cfg.dir);
-    let want = {
+    let (want, down) = {
         let f = app.fleet.lock().await;
-        f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref())
+        let want = f.upstreams(&reg, app.cfg.scale_realtime, forward.as_deref());
+        let down = site_down(&want, f.hub_healthy("api", 1));
+        (want, down)
     };
+    if let Some(flag) = app.cfg.maint_flag.as_deref() {
+        mark_maintenance(flag, down);
+    }
     let (servers, etag) = match crate::unix_http::request_with(sock, "GET", SERVERS, None, &[], CADDY_TIMEOUT).await {
         Ok((200, headers, body)) => (serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null), headers.into_iter().find(|(k, _)| k == "etag").map(|(_, v)| v)),
         Ok((code, _, _)) => return log::warn!("caddy admin answered {code}"),
@@ -1346,6 +1352,24 @@ async fn sync_caddy(app: &App) {
         }
         Ok((code, _, b)) => log::warn!("caddy PATCH {SERVERS}: {code} {}", String::from_utf8_lossy(&b).chars().take(200).collect::<String>()),
         Err(e) => log::warn!("caddy PATCH {SERVERS}: {e}"),
+    }
+}
+
+pub(crate) fn site_down(want: &BTreeMap<&'static str, Vec<String>>, hub_api_healthy: bool) -> bool {
+    want.get("api").is_none_or(|l| l.is_empty()) && !hub_api_healthy
+}
+
+fn mark_maintenance(flag: &Path, down: bool) {
+    match (down, flag.exists()) {
+        (true, false) => match std::fs::write(flag, format!("{}\n", chrono::Utc::now().to_rfc3339())) {
+            Ok(()) => log::warn!("fleet: no healthy api anywhere, maintenance page on ({})", flag.display()),
+            Err(e) => log::warn!("fleet: can't write {}: {e}", flag.display()),
+        },
+        (false, true) => match std::fs::remove_file(flag) {
+            Ok(()) => log::info!("fleet: an api is healthy again, maintenance page off"),
+            Err(e) => log::warn!("fleet: can't remove {}: {e}", flag.display()),
+        },
+        _ => {}
     }
 }
 
@@ -1392,6 +1416,7 @@ fn config() -> Config {
         targets_token: get("TARGETS_TOKEN"),
         pages: PathBuf::from(get("PAGES_DIR").unwrap_or_else(|| "/pages".into())),
         ctl_port: get("CTL_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::fleet_ui::CTL_PORT),
+        maint_flag: get("MAINT_FLAG").map(PathBuf::from),
         build: get("BUILD").unwrap_or_else(|| "dev".into()),
     }
 }
@@ -1522,6 +1547,31 @@ pub async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_site_is_down_only_when_no_api_answers_anywhere() {
+        let mut want: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        assert!(site_down(&want, false), "no node api and no hub api");
+        assert!(!site_down(&want, true), "the hub's own api still answers");
+        want.insert("api", vec![]);
+        assert!(site_down(&want, false));
+        want.insert("api", vec!["10.66.7.3:4000".to_owned()]);
+        assert!(!site_down(&want, false), "a node api is routed");
+    }
+
+    #[test]
+    fn the_maintenance_flag_follows_the_site() {
+        let dir = std::env::temp_dir().join(format!("maint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let flag = dir.join("down");
+        mark_maintenance(&flag, true);
+        assert!(flag.exists());
+        mark_maintenance(&flag, true);
+        assert!(flag.exists());
+        mark_maintenance(&flag, false);
+        assert!(!flag.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const AHEAD: u16 = 10;
 

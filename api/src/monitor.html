@@ -1360,6 +1360,11 @@
       chart({ label: 'pressure', now, src: s, max: 5, read: pct1, value: `cpu ${pct1(H.pressure && H.pressure.cpu)} · mem ${pct1(H.pressure && H.pressure.memory)} · io ${pct1(H.pressure && H.pressure.io)}`,
         lines: [{ name: 'cpu', v: S.psi_cpu, color: COLORS.blue }, { name: 'memory', v: S.psi_memory, color: COLORS.violet }, { name: 'io', v: S.psi_io, color: COLORS.yellow }] })
     ];
+    const L = (latest && latest.link) || null;
+    if ((S.net_ms || []).some(has) || L) {
+      tiles.push(chart({ label: 'link to the edge', now, src: s, read: ms, value: L ? `network ${ms(has(L.rtt_ms) ? L.rtt_ms / 2 : null)} each way · server ${ms(L.server_ms)} · data ${ms(L.lag_ms)} old` : '—',
+        lines: [{ name: 'network', v: S.net_ms, color: COLORS.blue }, { name: 'server', v: S.server_ms, color: COLORS.green }, { name: 'round trip', v: S.rtt_ms, color: COLORS.violet }] }));
+    }
     charts2.append(...tiles);
     for (const c of charts.slice(base)) watchSize(c);
     if (s) hostBuilt.set(t.name, { series: s, range: sel.range, tiles, cs: charts.slice(base) });

@@ -37,6 +37,23 @@ pub(crate) fn public_cache(value: &'static str) -> impl FnMut(Response) -> std::
     }
 }
 
+pub(crate) const ANON_EDGE_CACHE: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=30";
+
+pub(crate) fn signed_in(headers: &HeaderMap) -> bool {
+    headers.contains_key(header::AUTHORIZATION)
+        || headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|line| line.split(';')).any(|kv| kv.trim().starts_with("login="))
+}
+
+pub(crate) async fn anon_public(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let anon = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) && !signed_in(req.headers());
+    let mut res = next.run(req).await;
+    if anon && res.status() == StatusCode::OK && !res.headers().contains_key(header::SET_COOKIE) && !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(ANON_EDGE_CACHE));
+        res.headers_mut().append(header::VARY, HeaderValue::from_static("Cookie"));
+    }
+    res
+}
+
 pub(crate) async fn no_store_by_default(mut res: Response) -> Response {
     res.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static(PRIVATE_CACHE));
     res
@@ -469,6 +486,37 @@ mod tests {
         let missing = versioned_cache(Err(ApiError::new(StatusCode::NOT_FOUND, "no picture")), Some("v=3")).unwrap_err().into_response();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         assert!(missing.headers().get(header::CACHE_CONTROL).is_none());
+    }
+
+    #[tokio::test]
+    async fn only_signed_out_reads_are_marked_for_the_edge_cache() {
+        use axum::middleware::{from_fn, map_response};
+        use axum::routing::get;
+        let app = axum::Router::new()
+            .route("/profile", get(|| async { "profile" }).post(|| async { "posted" }).layer(from_fn(anon_public)))
+            .route("/gone", get(|| async { StatusCode::NOT_FOUND }).layer(from_fn(anon_public)))
+            .route("/cookie", get(|| async { ([(header::SET_COOKIE, "x=1")], "hi") }).layer(from_fn(anon_public)))
+            .layer(map_response(no_store_by_default));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let cc = |r: &reqwest::Response| r.headers()[header::CACHE_CONTROL].to_str().unwrap().to_owned();
+        let anon = http.get(format!("http://{addr}/profile")).send().await.unwrap();
+        assert_eq!(cc(&anon), ANON_EDGE_CACHE);
+        assert_eq!(anon.headers()[header::VARY], "Cookie");
+        let mine = http.get(format!("http://{addr}/profile")).header(header::COOKIE, "theme=dark; login=abc").send().await.unwrap();
+        assert_eq!(cc(&mine), PRIVATE_CACHE);
+        let bearer = http.get(format!("http://{addr}/profile")).header(header::AUTHORIZATION, "Bearer x").send().await.unwrap();
+        assert_eq!(cc(&bearer), PRIVATE_CACHE);
+        let other_cookie = http.get(format!("http://{addr}/profile")).header(header::COOKIE, "theme=dark").send().await.unwrap();
+        assert_eq!(cc(&other_cookie), ANON_EDGE_CACHE);
+        let posted = http.post(format!("http://{addr}/profile")).send().await.unwrap();
+        assert_eq!(cc(&posted), PRIVATE_CACHE);
+        let gone = http.get(format!("http://{addr}/gone")).send().await.unwrap();
+        assert_eq!(cc(&gone), PRIVATE_CACHE);
+        let cookie = http.get(format!("http://{addr}/cookie")).send().await.unwrap();
+        assert_eq!(cc(&cookie), PRIVATE_CACHE);
     }
 
     #[tokio::test]
