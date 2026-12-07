@@ -207,7 +207,7 @@ const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: 
   {
     key: 'channels',
     label: 'channels',
-    description: 'add, rename, reorder and delete channels, set their cooldowns and who sees them, and see every channel',
+    description: 'add, edit and delete channels',
     Icon: RiHashtag
   },
   { key: 'kick', label: 'kick', description: 'kick members and time them out', Icon: RiUserUnfollowLine },
@@ -1647,13 +1647,6 @@ function ChannelDialog({
           <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
             {editing ? `edit ${voice ? '' : '#'}${editing.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
-          {(editing || !voice) && (
-            <p className="mt-2 text-sm text-textSecondary">
-              {editing
-                ? 'a new name, a new line about it, or both. everyone in the server sees the change at once.'
-                : 'a name, and a line about it if you like. it goes under the last channel; manage moves it.'}
-            </p>
-          )}
         </div>
         <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
           <div className="relative">

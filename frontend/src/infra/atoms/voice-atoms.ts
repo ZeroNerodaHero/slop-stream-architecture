@@ -39,7 +39,7 @@ export interface VoiceSeat {
   video?: { kind: VideoKind; mid: string | null }[];
 }
 
-const NO_AUDIO_PATH = 'no audio path: nothing got through to the voice server over udp, a firewall is closing it';
+const NO_AUDIO_PATH = 'no audio path: udp blocked';
 
 export const voiceSeatsAtom = atom<VoiceSeat[]>([]);
 export const voiceSpeakingAtom = atom<ReadonlySet<string>>(new Set<string>());
