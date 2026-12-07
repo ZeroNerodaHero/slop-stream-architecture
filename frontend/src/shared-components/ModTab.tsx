@@ -351,8 +351,7 @@ function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run
   const pick = (next: ChatMode) => {
     if (busy || next === value) return;
     setPicked(next);
-    const label = MODE_OPTIONS.find((o) => o.value === next)?.label ?? next;
-    void run(() => api.setChatMode(name, next), `chat is ${label} now`).then(() => setPicked(null));
+    void run(() => api.setChatMode(name, next)).then(() => setPicked(null));
   };
   return (
     <Card id="mod-chat-mode" title="chat mode" tip={MODE_TIP}>
@@ -418,7 +417,7 @@ function Detail({ text }: { text: string }) {
   );
 }
 
-type Run = (what: () => Promise<unknown>, done?: string) => Promise<void>;
+type Run = (what: () => Promise<unknown>) => Promise<void>;
 
 function ListsCard({
   name,
@@ -486,7 +485,7 @@ function ListsCard({
       </div>
 
       <div id={`mod-lists-panel-${list}`} role="tabpanel" aria-labelledby={`mod-lists-tab-${list}`} className="flex min-h-0 flex-1 flex-col gap-3">
-        {list === 'jannies' && <JannySearch skip={skip} busy={busy} onPick={(who) => run(() => api.addStreamJanny(name, who), `${who} is a janny now`)} />}
+        {list === 'jannies' && <JannySearch skip={skip} busy={busy} onPick={(who) => run(() => api.addStreamJanny(name, who))} />}
         {list === 'timeouts' && (
           <SearchInput
             id="mod-timeouts-search"
@@ -520,7 +519,7 @@ function ListsCard({
                       size="sm"
                       variant="outline-danger"
                       disabled={busy}
-                      onClick={() => void run(() => api.removeStreamJanny(name, j.name), `${j.name} is not a janny any more`)}
+                      onClick={() => void run(() => api.removeStreamJanny(name, j.name))}
                       className="shrink-0"
                     >
                       remove
@@ -600,7 +599,7 @@ function ListsCard({
                         <RiAddLine aria-hidden size={14} />
                       </Button>
                     </Tooltip>
-                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => clearOf(name, t), `${t.name}'s timeout is over`)} className="shrink-0">
+                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => clearOf(name, t))} className="shrink-0">
                       clear
                     </Button>
                   </li>
@@ -618,7 +617,7 @@ function ListsCard({
           onYes={() => {
             const row = asking;
             setAsking(null);
-            void run(() => liftOf(name, row), row.lift === 'ban' ? `${row.name}'s ban is lifted` : `${row.name}'s timeout is over`);
+            void run(() => liftOf(name, row));
           }}
           onNo={() => setAsking(null)}
         />
@@ -649,12 +648,11 @@ export function ModTab({ name }: { name: string }) {
       : null;
   const rows = (log.data ?? []).filter((row) => (live ? live.has(row) : shows(filter, row.action)));
 
-  const run = async (what: () => Promise<unknown>, done = '') => {
+  const run = async (what: () => Promise<unknown>) => {
     setBusy(true);
     setStatus('');
     try {
       await what();
-      setStatus(done);
     } catch (err) {
       setStatus(messageOf(err));
     } finally {
