@@ -554,11 +554,13 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmV
         ) : undefined
       }
       pictures={
-        <>
-          {line.audio && <ChatAudioPlayer audio={line.audio} />}
-          <ChatEmbeds text={line.text} />
-          <LinkEmbed embed={line.embed} text={line.text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
-        </>
+        line.audio || line.text || line.embed ? (
+          <>
+            {line.audio && <ChatAudioPlayer audio={line.audio} />}
+            <ChatEmbeds text={line.text} />
+            <LinkEmbed embed={line.embed} text={line.text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
+          </>
+        ) : undefined
       }
       actions={
         <LineActions
