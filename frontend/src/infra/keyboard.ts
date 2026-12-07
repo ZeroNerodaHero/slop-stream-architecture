@@ -242,8 +242,8 @@ function tapField(at: EventTarget | null): HTMLElement | null {
   if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) return typedIn(at) ? at : null;
   if (at.closest('button, a, select, [role="button"], [role="menuitem"], [contenteditable]')) return null;
   const label = at.closest('label');
-  const field = label?.control ?? label?.querySelector('textarea, input');
-  return (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typedIn(field) ? field : null;
+  const field = label?.querySelector('[data-composer]') ?? label?.control ?? label?.querySelector('textarea, input');
+  return field instanceof HTMLElement && typedIn(field) ? field : null;
 }
 
 function canScroll(from: EventTarget | null, dy: number): boolean {

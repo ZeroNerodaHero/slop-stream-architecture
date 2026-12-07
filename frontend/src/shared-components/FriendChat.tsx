@@ -70,7 +70,8 @@ import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
-import { AttachMenu, PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
+import { AttachMenu } from '@/shared-components/AttachMenu';
+import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { ChatImages } from '@/shared-components/ChatPanel';
 import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } from '@/shared-components/ChatSearch';
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
@@ -89,7 +90,7 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
-import { ChatTextBox, isSendKey } from '@/shared-components/ChatTextBox';
+import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -436,7 +437,7 @@ function useSheet(active: boolean, onDismiss: () => void) {
 
   const grip: SheetGrip = {
     onPointerDown(e) {
-      if (e.button !== 0 || held.current || (e.target as Element).closest('button, input, textarea, a')) return;
+      if (e.button !== 0 || held.current || (e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       held.current = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
     },
@@ -697,7 +698,7 @@ export function FriendChat() {
   });
   const ref = useRef<HTMLElement | null>(null);
   useStackedWindow(ref, 'dm', open && !mobile);
-  const input = useRef<HTMLTextAreaElement | null>(null);
+  const input = useRef<ComposerElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const log = useRef<HTMLDivElement | null>(null);
@@ -1010,7 +1011,7 @@ export function FriendChat() {
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
     const el = ref.current;
     if (e.button !== 0 || stop.current || !el) return;
-    if ((e.target as Element).closest('button, input, textarea, a')) return;
+    if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();
     const startX = e.clientX;
@@ -1293,7 +1294,7 @@ export function FriendChat() {
                   ))}
                 </div>
               )}
-              <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[textarea[data-multi]]:rounded-card')}>
+              <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}>
                 <label htmlFor="friend-chat-text" className="sr-only">
                   message {name}
                 </label>
@@ -1309,6 +1310,7 @@ export function FriendChat() {
                     )}
                     onImage={() => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
                     onVoice={recorder.start}
+                    composer={input}
                   />
                 )}
                 <input

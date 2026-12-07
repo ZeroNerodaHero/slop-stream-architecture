@@ -5,7 +5,7 @@ import { api } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
 
-import { type Emote, encodeEmotesBy, type EmotePart, onlyEmotesBy, plainEmotesBy } from '@/infra/emote-text';
+import { type Emote, emoteIdsByName, encodeEmotesBy, type EmotePart, onlyEmotesBy, plainEmotesBy } from '@/infra/emote-text';
 
 export {
   type Emote,
@@ -17,8 +17,11 @@ export {
   EMOTE_COLUMNS,
   emoteRows,
   type EmoteSlot,
+  emoteSections,
   emoteSlots,
   emoteSrc,
+  type EmoteSection,
+  gridMove,
   type GroupEmote,
   isEmoteId,
   MAX_EMOTES,
@@ -148,4 +151,8 @@ export function notePicked(emote: Emote) {
 
 export function encodeEmotes(text: string, mine: readonly Emote[] = store.get(myEmotesAtom)): string {
   return encodeEmotesBy(text, mine, picked);
+}
+
+export function composerEmoteIds(mine: readonly Emote[]): Map<string, string> {
+  return emoteIdsByName(mine, picked);
 }
