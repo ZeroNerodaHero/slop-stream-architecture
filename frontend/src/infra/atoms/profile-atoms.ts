@@ -192,7 +192,7 @@ export async function saveMyWelcome(on: boolean, message: string): Promise<void>
       if (store.get(profileWelcomeDraftAtom) === message) store.set(profileWelcomeDraftAtom, welcome.message);
       loadedWelcome = welcome.message;
     }
-    store.set(profileWelcomeStatusAtom, saved.welcome_on ? 'saved' : 'saved · off');
+    store.set(profileWelcomeStatusAtom, '');
     if (welcome) alsoOnWatchPage(name, { welcome });
   } catch (err) {
     store.set(profileWelcomeStatusAtom, `not saved: ${messageOf(err)}`);
