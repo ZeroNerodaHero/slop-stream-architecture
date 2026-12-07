@@ -47,7 +47,7 @@ function around(wrapper: HTMLElement): Box | null {
 }
 
 function hostOf(wrapper: HTMLElement): HTMLElement {
-  return wrapper.closest<HTMLElement>('dialog:modal') ?? document.body;
+  return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
 }
 
 export function Tooltip({ content, at = 'top', id, className, hideOnPress = false, open = false, beside = false, children }: TooltipProps) {
