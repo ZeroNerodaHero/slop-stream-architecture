@@ -1100,7 +1100,7 @@ const dropAll = async (ctx, names) => {
     const speaker = await q.getAttribute(name, 'data-from');
     await q.click(name);
     await q.waitForSelector(`#profile-popup[open][data-name="${speaker}"]`, { timeout: 10000 });
-    await q.waitForSelector('#profile-popup-lines', { timeout: 5000 });
+    expect(!(await q.$('#profile-popup-lines')), 'the popup still has their messages');
     await q.click('#profile-popup-close');
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     await q.click(row);

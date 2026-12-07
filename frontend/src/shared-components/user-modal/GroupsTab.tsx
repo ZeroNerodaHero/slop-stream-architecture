@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { groupWords, type Group, type Server } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import {
   clearGroupsStatus,
   groupsAtom,
@@ -17,7 +17,7 @@ import {
   myServersAtom,
   setPrimaryGroup
 } from '@/infra/atoms/groups-atoms';
-import { closeUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
+import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -48,7 +48,7 @@ export function GroupsTab() {
     return (
       <div className="divide-y divide-primaryStroke">
         <Block title="groups">
-          <Button id="groups-log-in" size="sm" variant="outline" onClick={() => pickTab('security')}>
+          <Button id="groups-log-in" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
             log in to join
           </Button>
         </Block>

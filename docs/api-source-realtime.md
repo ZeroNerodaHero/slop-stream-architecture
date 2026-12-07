@@ -221,12 +221,11 @@ older than the id the client sent, so a line kept in both is not returned twice.
 `GET /chat/<name>/search?q=`   matching lines in this room, newest first. off: history is not kept.
                                 the box takes filters among the words (`parse_search`): `from:<name>`,
                                 `has:image`, `has:link`, `has:video`, `before:<day>`, `after:<day>`.
-`GET /chat/<name>/by/<name>`   that account's verified lines in this room, newest first.
 `GET /chat/<name>/around/<id>` a window around one line. redis when the id is still in
 the stream, otherwise postgres. the panel scrolls to that id.
 
-A server channel is the same four reads with the room `server/channel`:
-`/chat/<server>/<channel>/before`, `search`, `by/<account>`, `around/<id>`. Its search is
+A server channel is the same three reads with the room `server/channel`:
+`/chat/<server>/<channel>/before`, `search`, `around/<id>`. Its search is
 the server's: every text channel the caller sees at once (groups.rs `visible_text_channels`),
 each hit saying which channel it is in, unless `channel:<name>` among the words names one.
 

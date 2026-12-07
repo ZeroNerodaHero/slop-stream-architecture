@@ -4,7 +4,7 @@ import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from
 import { Link, useLocation } from 'react-router-dom';
 
 import { type Notification, roomOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import { myServersAtom } from '@/infra/atoms/groups-atoms';
@@ -365,7 +365,7 @@ function NotificationsList() {
             type="button"
             onClick={() => {
               closeNotifications();
-              openUserModal('security');
+              openAuthDialog('login');
             }}
             className="text-primaryBlue underline-offset-2 hover:underline"
           >

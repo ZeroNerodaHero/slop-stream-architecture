@@ -1,0 +1,905 @@
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
+use resvg::{tiny_skia, usvg};
+use sqlx::PgPool;
+use tokio::sync::Semaphore;
+
+use crate::presence::Presence;
+use crate::profile::{self, Profile};
+use crate::{is_live, valid_name, AppState};
+
+const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
+const FACE_MAP: &str = include_str!("share/face-map.txt");
+const FACE_SIDE: u32 = 128;
+const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
+const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
+const CLOTHES: [&str; 16] = ["#49a5d4", "#4971d4", "#5449d4", "#8949d4", "#bd49d4", "#d449b7", "#d44983", "#d4494f", "#d47749", "#d4ab49", "#c8d449", "#94d449", "#60d449", "#49d466", "#49d49a", "#49d4ce"];
+const BG: [&str; 16] = ["#e6abab", "#e6c1ab", "#e6d7ab", "#dfe6ab", "#c9e6ab", "#b3e6ab", "#abe6ba", "#abe6d0", "#abe6e6", "#abd0e6", "#abbae6", "#b3abe6", "#c9abe6", "#dfabe6", "#e6abd7", "#e6abc1"];
+const OUTLINE: &str = "#241631";
+const WHITE: &str = "#fafafa";
+const BOW: &str = "#c8143a";
+
+pub(crate) const SITE: &str = "nodentity";
+const DOMAIN: &str = "nodentity.xyz";
+const SITE_LEAD: &str = "live streams, groups and chat";
+const SITE_CTA: &str = "join nodentity, no account needed";
+const GROUP_CTA: &str = "see it on nodentity, no account needed";
+const WATCH_CTA: &str = "watch on nodentity, no account needed";
+const SITE_MARK: &str = "join, no account needed";
+const GROUP_MARK: &str = "see it, no account needed";
+const WATCH_MARK: &str = "watch, no account needed";
+const DESCRIPTION_MAX: usize = 160;
+const ABOUT_MAX: usize = 150;
+const CARD_VERSION: &str = "1";
+pub(crate) const WIDTH: u32 = 1200;
+pub(crate) const HEIGHT: u32 = 630;
+const PAD: f32 = 64.0;
+const ICON: u32 = 160;
+const SITE_FILL: [u8; 3] = [0x14, 0x14, 0x1a];
+const LIVE_RED: &str = "#e5484d";
+const HEAD_CACHE: &str = "public, max-age=0, s-maxage=300, stale-while-revalidate=60";
+const NO_STORE: &str = "no-store";
+const IMAGE_CACHE: &str = "public, max-age=600, s-maxage=600, stale-while-revalidate=60";
+const RENDER_WAIT: Duration = Duration::from_secs(5);
+const KEEP_FOR: Duration = Duration::from_secs(600);
+const KEPT_CARDS: usize = 96;
+const SOURCE_SIDE: u32 = 4096;
+const SOURCE_ALLOC: u64 = 128 * 1024 * 1024;
+
+static RENDERING: Semaphore = Semaphore::const_new(2);
+
+pub(crate) fn attr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            '{' => out.push_str("&#123;"),
+            '}' => out.push_str("&#125;"),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub(crate) fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn clip(text: &str, max: usize) -> String {
+    let flat = flat(text);
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let cut: String = flat.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+pub(crate) fn invite(lead: &str, cta: &str) -> String {
+    let room = DESCRIPTION_MAX.saturating_sub(cta.chars().count() + 3).min(ABOUT_MAX);
+    let lead = clip(lead, room);
+    if lead.is_empty() {
+        cta.to_owned()
+    } else {
+        format!("{lead} · {cta}")
+    }
+}
+
+fn fingerprint(parts: &[&str]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for part in parts.iter().chain(std::iter::once(&CARD_VERSION)) {
+        for b in part.bytes().chain(std::iter::once(0x1f)) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{:012x}", h & 0xffff_ffff_ffff)
+}
+
+pub(crate) fn hex_color(raw: &str) -> Option<String> {
+    let hex = raw.trim().strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        6 => Some(format!("#{}", hex.to_ascii_lowercase())),
+        3 => Some(format!("#{}", hex.chars().flat_map(|c| [c, c]).collect::<String>().to_ascii_lowercase())),
+        _ => None,
+    }
+}
+
+fn rgb_of(hex: &str) -> [u8; 3] {
+    let hex = hex.trim_start_matches('#');
+    let at = |i: usize| hex.get(i..i + 2).and_then(|p| u8::from_str_radix(p, 16).ok()).unwrap_or(0);
+    [at(0), at(2), at(4)]
+}
+
+fn css(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+pub(crate) fn face_hash(text: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for unit in text.encode_utf16() {
+        h ^= u32::from(unit);
+        h = h.wrapping_mul(0x01000193);
+    }
+    h
+}
+
+pub(crate) fn name_color(name: &str) -> [u8; 3] {
+    let hue = f64::from(face_hash(name) % 360).to_radians();
+    let (l, c) = (0.55_f64, 0.14_f64);
+    let (a, b) = (c * hue.cos(), c * hue.sin());
+    let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let s_ = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+    let lin = [
+        4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+        -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+        -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_,
+    ];
+    lin.map(|x| {
+        let x = x.clamp(0.0, 1.0);
+        let v = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+        (v * 255.0).round().clamp(0.0, 255.0) as u8
+    })
+}
+
+pub(crate) fn face(name: &str) -> RgbaImage {
+    let key = name.trim().to_lowercase();
+    let h = face_hash(&key);
+    let pick = |list: &[&str; 16], shift: u32| rgb_of(list[((h >> shift) & 0xf) as usize]);
+    let palette = [rgb_of(OUTLINE), pick(&SKIN, 0), pick(&HAIR, 4), rgb_of(WHITE), rgb_of(BOW), pick(&CLOTHES, 8), pick(&BG, 12)];
+    let mut img = RgbaImage::new(FACE_SIDE, FACE_SIDE);
+    for (i, region) in FACE_MAP.bytes().take((FACE_SIDE * FACE_SIDE) as usize).enumerate() {
+        let [r, g, b] = region.checked_sub(b'0').and_then(|n| palette.get(n as usize)).copied().unwrap_or([0, 0, 0]);
+        img.put_pixel(i as u32 % FACE_SIDE, i as u32 / FACE_SIDE, image::Rgba([r, g, b, 255]));
+    }
+    img
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Head {
+    pub(crate) title: String,
+    pub(crate) og_title: String,
+    pub(crate) description: String,
+    pub(crate) url: String,
+    pub(crate) image: String,
+    pub(crate) sized: bool,
+    pub(crate) theme: Option<String>,
+}
+
+impl Head {
+    pub(crate) fn html(&self) -> String {
+        let (title, og_title, description, url, image) = (attr(&self.title), attr(&self.og_title), attr(&self.description), attr(&self.url), attr(&self.image));
+        let mut h = format!(
+            "<title>{title}</title>\n\
+             <meta name=\"description\" content=\"{description}\">\n\
+             <link rel=\"canonical\" href=\"{url}\">\n\
+             <meta property=\"og:type\" content=\"website\">\n\
+             <meta property=\"og:site_name\" content=\"{SITE}\">\n\
+             <meta property=\"og:title\" content=\"{og_title}\">\n\
+             <meta property=\"og:description\" content=\"{description}\">\n\
+             <meta property=\"og:url\" content=\"{url}\">\n\
+             <meta property=\"og:image\" content=\"{image}\">\n\
+             <meta property=\"og:image:alt\" content=\"{og_title}\">\n"
+        );
+        if self.sized {
+            h.push_str(&format!("<meta property=\"og:image:width\" content=\"{WIDTH}\">\n<meta property=\"og:image:height\" content=\"{HEIGHT}\">\n"));
+        }
+        h.push_str(&format!(
+            "<meta name=\"twitter:card\" content=\"summary_large_image\">\n\
+             <meta name=\"twitter:title\" content=\"{og_title}\">\n\
+             <meta name=\"twitter:description\" content=\"{description}\">\n\
+             <meta name=\"twitter:image\" content=\"{image}\">\n"
+        ));
+        if let Some(theme) = &self.theme {
+            h.push_str(&format!("<meta name=\"theme-color\" content=\"{}\">\n", attr(theme)));
+        }
+        h
+    }
+}
+
+pub(crate) fn site_head(origin: &str) -> Head {
+    Head {
+        title: SITE.to_owned(),
+        og_title: SITE.to_owned(),
+        description: invite(SITE_LEAD, SITE_CTA),
+        url: format!("{origin}/"),
+        image: format!("{origin}/api/og/site.png?v={}", fingerprint(&[])),
+        sized: true,
+        theme: None,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct GroupCard {
+    pub(crate) name: String,
+    pub(crate) title: Option<String>,
+    pub(crate) tag: Option<i32>,
+    pub(crate) color: String,
+    pub(crate) about: String,
+    pub(crate) members: i64,
+    pub(crate) icon: Option<i64>,
+    pub(crate) banner: Option<i64>,
+    pub(crate) public: bool,
+    pub(crate) adult: bool,
+}
+
+impl GroupCard {
+    pub(crate) fn shown(&self) -> bool {
+        self.name != crate::groups::BOT_GROUP && crate::moderate::roster_public(self.public, self.adult)
+    }
+
+    fn title(&self) -> String {
+        self.title.as_deref().map(flat).filter(|t| !t.is_empty()).unwrap_or_else(|| self.name.clone())
+    }
+
+    fn tag(&self) -> Option<String> {
+        self.tag.map(|t| format!("#{t:04}"))
+    }
+
+    fn members_words(&self) -> String {
+        if self.members == 1 {
+            "1 member".to_owned()
+        } else {
+            format!("{} members", self.members)
+        }
+    }
+
+    fn version(&self) -> String {
+        let (tag, members, icon, banner) = (self.tag().unwrap_or_default(), self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner));
+        fingerprint(&["group", &self.name, &self.title(), &tag, &self.color, &members, &icon, &banner])
+    }
+}
+
+pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
+    let Some(card) = card.filter(|c| c.shown()) else {
+        return site_head(origin);
+    };
+    let title = card.title();
+    let about = flat(&card.about);
+    let lead = if about.is_empty() { card.members_words() } else { about };
+    Head {
+        title: format!("{title} · {SITE}"),
+        og_title: title,
+        description: invite(&lead, GROUP_CTA),
+        url: format!("{origin}/groups/{}", card.name),
+        image: format!("{origin}/api/og/groups/{}.png?v={}", card.name, card.version()),
+        sized: true,
+        theme: hex_color(&card.color),
+    }
+}
+
+fn watch_lead(p: &Profile, presence: Presence) -> String {
+    let (bio, note) = (flat(&p.bio), flat(&p.offline_note));
+    match presence {
+        Presence::Streaming if bio.is_empty() => "live now".to_owned(),
+        Presence::Streaming => bio,
+        _ if !note.is_empty() => note,
+        _ if !bio.is_empty() => bio,
+        Presence::Online => "online, not live".to_owned(),
+        Presence::Dnd => "do not disturb, not live".to_owned(),
+        Presence::Offline => "not live right now".to_owned(),
+    }
+}
+
+fn watch_version(p: &Profile, live: bool) -> String {
+    fingerprint(&["watch", &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline), if live { "live" } else { "off" }])
+}
+
+pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thumb: bool) -> Head {
+    let live = presence == Presence::Streaming;
+    let og_title = if live { format!("{} · live", p.name) } else { p.name.clone() };
+    let thumb = live && live_thumb;
+    let image = if thumb {
+        format!("{origin}/thumb/{}.jpg", p.name)
+    } else {
+        format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, live))
+    };
+    Head {
+        title: format!("{og_title} · {SITE}"),
+        og_title,
+        description: invite(&watch_lead(p, presence), WATCH_CTA),
+        url: format!("{origin}/watch/{}", p.name),
+        image,
+        sized: !thumb,
+        theme: None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Group(String),
+    Site,
+}
+
+pub(crate) fn route_of(path: &str) -> Route {
+    let path = path.trim_matches('/');
+    let mut parts = path.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("groups"), Some(slug), None) => {
+            let slug = slug.to_lowercase();
+            if valid_name(&slug) {
+                Route::Group(slug)
+            } else {
+                Route::Site
+            }
+        }
+        _ => Route::Site,
+    }
+}
+
+async fn load_group(db: &PgPool, name: &str) -> Result<Option<GroupCard>, sqlx::Error> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(String, Option<String>, Option<i32>, String, String, i64, Option<i64>, Option<i64>, bool, bool)> = sqlx::query_as(
+        "SELECT g.name, g.title, g.tag, g.color, g.about,
+                (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
+                (EXTRACT(EPOCH FROM g.icon_at))::bigint,
+                (EXTRACT(EPOCH FROM g.banner_at))::bigint,
+                g.public, g.adult_content
+         FROM groups g WHERE g.name = $1",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(name, title, tag, color, about, members, icon, banner, public, adult)| GroupCard { name, title, tag, color, about, members, icon, banner, public, adult }))
+}
+
+fn head_out(head: &Head, cache: &'static str) -> Response {
+    let mut res = (StatusCode::OK, [(header::CACHE_CONTROL, cache)], Html(head.html())).into_response();
+    res.headers_mut().remove(header::SET_COOKIE);
+    res
+}
+
+async fn head_for(s: &AppState, headers: &HeaderMap, path: &str) -> Response {
+    let origin = profile::origin(profile::public_url(), headers);
+    match route_of(path) {
+        Route::Group(name) => match load_group(&s.db, &name).await {
+            Ok(card) => head_out(&group_head(&origin, card.as_ref()), HEAD_CACHE),
+            Err(e) => {
+                log::warn!("postgres: share card for {name}: {e}");
+                head_out(&site_head(&origin), NO_STORE)
+            }
+        },
+        Route::Site => head_out(&site_head(&origin), HEAD_CACHE),
+    }
+}
+
+async fn head_root(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    head_for(&s, &headers, "").await
+}
+
+async fn head_at(State(s): State<AppState>, headers: HeaderMap, Path(rest): Path<String>) -> Response {
+    head_for(&s, &headers, &rest).await
+}
+
+pub(crate) struct Art {
+    pub(crate) background: Option<Vec<u8>>,
+    pub(crate) fill: [u8; 3],
+    pub(crate) icon: Option<Vec<u8>>,
+    pub(crate) face: String,
+    pub(crate) name: String,
+    pub(crate) tag: Option<String>,
+    pub(crate) live: bool,
+    pub(crate) line: Option<String>,
+    pub(crate) mark: &'static str,
+}
+
+fn font() -> &'static ttf_parser::Face<'static> {
+    static FONT: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    FONT.get_or_init(|| ttf_parser::Face::parse(GEIST_BOLD, 0).expect("geist bold parses"))
+}
+
+pub(crate) fn text_width(text: &str, size: f32) -> f32 {
+    let f = font();
+    let upem = f32::from(f.units_per_em());
+    let units: f32 = text.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).map(f32::from).unwrap_or(upem * 0.55)).sum();
+    units * size / upem
+}
+
+pub(crate) fn fit(text: &str, max_width: f32, big: f32, small: f32) -> (String, f32) {
+    let mut size = big;
+    while size > small && text_width(text, size) > max_width {
+        size -= 4.0;
+    }
+    let size = size.max(small);
+    if text_width(text, size) <= max_width {
+        return (text.to_owned(), size);
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let cut = format!("{}…", chars.iter().collect::<String>().trim_end());
+        if text_width(&cut, size) <= max_width {
+            return (cut, size);
+        }
+    }
+    ("…".to_owned(), size)
+}
+
+fn decode(bytes: &[u8]) -> Option<DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(SOURCE_SIDE);
+    limits.max_image_height = Some(SOURCE_SIDE);
+    limits.max_alloc = Some(SOURCE_ALLOC);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+fn data_uri(img: &DynamicImage, format: ImageFormat) -> Option<String> {
+    let mut out = Cursor::new(Vec::new());
+    match format {
+        ImageFormat::Jpeg => DynamicImage::ImageRgb8(img.to_rgb8()).write_to(&mut out, ImageFormat::Jpeg).ok()?,
+        _ => img.write_to(&mut out, ImageFormat::Png).ok()?,
+    }
+    let mime = if format == ImageFormat::Jpeg { "image/jpeg" } else { "image/png" };
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(out.into_inner())))
+}
+
+fn pill(x: f32, words: &str, fill: &str, fill_opacity: f32) -> (String, f32) {
+    let size = 28.0;
+    let width = text_width(words, size) + 36.0;
+    let svg = format!(
+        "<rect x=\"{x}\" y=\"502\" width=\"{width}\" height=\"48\" rx=\"24\" fill=\"{fill}\" fill-opacity=\"{fill_opacity}\"/>\
+         <text x=\"{}\" y=\"536\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{}</text>",
+        x + 18.0,
+        attr(words)
+    );
+    (svg, width)
+}
+
+pub(crate) fn svg_of(art: &Art) -> String {
+    let w = WIDTH as f32;
+    let h = HEIGHT as f32;
+    let background = art
+        .background
+        .as_deref()
+        .and_then(decode)
+        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
+        .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
+        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
+        .unwrap_or_default();
+    let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
+        Some(img) => (data_uri(&img.resize_to_fill(ICON, ICON, FilterType::Lanczos3), ImageFormat::Png), false),
+        None => (data_uri(&DynamicImage::ImageRgba8(face(&art.face)), ImageFormat::Png), true),
+    };
+    let (ix, iy) = (PAD, h - PAD - ICON as f32);
+    let r = ICON as f32 / 2.0;
+    let (cx, cy) = (ix + r, iy + r);
+    let rendering = if pixelated { " image-rendering=\"optimizeSpeed\"" } else { "" };
+    let icon = icon_uri
+        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{ICON}\" height=\"{ICON}\" clip-path=\"url(#round)\"{rendering} xlink:href=\"{uri}\"/>"))
+        .unwrap_or_default();
+    let tx = ix + ICON as f32 + 36.0;
+    let (name, size) = fit(&art.name, w - PAD - tx, 88.0, 48.0);
+    let mut row = String::new();
+    let mut x = tx;
+    if let Some(tag) = &art.tag {
+        let (svg, width) = pill(x, tag, "#ffffff", 0.2);
+        row.push_str(&svg);
+        x += width + 14.0;
+    }
+    if art.live {
+        let (svg, width) = pill(x, "live", LIVE_RED, 1.0);
+        row.push_str(&svg);
+        x += width + 14.0;
+    }
+    if let Some(line) = &art.line {
+        row.push_str(&format!("<text x=\"{}\" y=\"536\" font-family=\"Geist\" font-weight=\"700\" font-size=\"28\" fill=\"#ffffff\" fill-opacity=\"0.78\">{}</text>", x + 4.0, attr(line)));
+    }
+    let name_y = if row.is_empty() { cy + size * 0.36 } else { 472.0 };
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
+         <defs>\
+         <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.86\"/></linearGradient>\
+         <linearGradient id=\"top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
+         <clipPath id=\"round\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\"/></clipPath>\
+         </defs>\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{fill}\"/>\
+         {background}\
+         <rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#top)\"/>\
+         <rect y=\"220\" width=\"{w}\" height=\"410\" fill=\"url(#fade)\"/>\
+         {icon}\
+         <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.9\" stroke-width=\"4\"/>\
+         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
+         {row}\
+         <text x=\"{right}\" y=\"92\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"30\" fill=\"#ffffff\" fill-opacity=\"0.92\">{DOMAIN}</text>\
+         <text x=\"{right}\" y=\"{mark_y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{mark}</text>\
+         </svg>",
+        fill = css(art.fill),
+        rr = r - 2.0,
+        name = attr(&name),
+        right = w - PAD,
+        mark_y = h - PAD,
+        mark = attr(art.mark),
+    )
+}
+
+fn options() -> &'static usvg::Options<'static> {
+    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        let mut opt = usvg::Options { font_family: "Geist".to_owned(), ..usvg::Options::default() };
+        opt.fontdb_mut().load_font_data(GEIST_BOLD.to_vec());
+        opt
+    })
+}
+
+pub(crate) fn render(art: &Art) -> Result<Vec<u8>, String> {
+    let tree = usvg::Tree::from_str(&svg_of(art), options()).map_err(|e| e.to_string())?;
+    let mut pixmap = tiny_skia::Pixmap::new(WIDTH, HEIGHT).ok_or("no pixmap")?;
+    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let rgba = RgbaImage::from_raw(WIDTH, HEIGHT, pixmap.take_demultiplied()).ok_or("bad pixmap")?;
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(rgba).to_rgb8()).write_to(&mut out, ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+struct Kept {
+    at: Instant,
+    png: Arc<Vec<u8>>,
+}
+
+fn kept() -> &'static Mutex<HashMap<String, Kept>> {
+    static KEPT: OnceLock<Mutex<HashMap<String, Kept>>> = OnceLock::new();
+    KEPT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn recall(key: &str) -> Option<Arc<Vec<u8>>> {
+    let kept = kept().lock().ok()?;
+    kept.get(key).filter(|k| k.at.elapsed() < KEEP_FOR).map(|k| k.png.clone())
+}
+
+fn keep(key: String, png: Arc<Vec<u8>>) {
+    let Ok(mut kept) = kept().lock() else { return };
+    kept.retain(|_, k| k.at.elapsed() < KEEP_FOR);
+    while kept.len() >= KEPT_CARDS {
+        let Some(oldest) = kept.iter().min_by_key(|(_, k)| k.at).map(|(key, _)| key.clone()) else { break };
+        kept.remove(&oldest);
+    }
+    kept.insert(key, Kept { at: Instant::now(), png });
+}
+
+fn png_out(png: &[u8]) -> Response {
+    (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, IMAGE_CACHE)], png.to_vec()).into_response()
+}
+
+fn busy() -> Response {
+    (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, NO_STORE), (header::RETRY_AFTER, "5")], "busy").into_response()
+}
+
+async fn draw(key: String, art: Art) -> Response {
+    if let Some(png) = recall(&key) {
+        return png_out(&png);
+    }
+    let Ok(Ok(_turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
+        return busy();
+    };
+    if let Some(png) = recall(&key) {
+        return png_out(&png);
+    }
+    match tokio::task::spawn_blocking(move || render(&art)).await {
+        Ok(Ok(png)) => {
+            let png = Arc::new(png);
+            keep(key, png.clone());
+            png_out(&png)
+        }
+        Ok(Err(e)) => {
+            log::error!("share card {key}: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, [(header::CACHE_CONTROL, NO_STORE)], "could not draw the card").into_response()
+        }
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, [(header::CACHE_CONTROL, NO_STORE)], "could not draw the card").into_response(),
+    }
+}
+
+pub(crate) fn site_art() -> Art {
+    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, live: false, line: None, mark: SITE_MARK }
+}
+
+async fn site_image() -> Response {
+    draw(format!("site:{}", fingerprint(&[])), site_art()).await
+}
+
+fn png_name(file: &str) -> Option<String> {
+    let name = file.strip_suffix(".png")?.to_lowercase();
+    valid_name(&name).then_some(name)
+}
+
+async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
+    let Some(name) = png_name(&file) else { return site_image().await };
+    let card = match load_group(&s.db, &name).await {
+        Ok(Some(card)) if card.shown() => card,
+        Ok(_) => return site_image().await,
+        Err(e) => {
+            log::warn!("postgres: share card for {name}: {e}");
+            return busy();
+        }
+    };
+    let key = format!("group:{name}:{}", card.version());
+    if let Some(png) = recall(&key) {
+        return png_out(&png);
+    }
+    let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
+    let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
+    let fill = hex_color(&card.color).map(|c| rgb_of(&c)).unwrap_or(SITE_FILL);
+    let art = Art { background, fill, icon, face: name.clone(), name: card.title(), tag: card.tag(), live: false, line: Some(card.members_words()), mark: GROUP_MARK };
+    draw(key, art).await
+}
+
+async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
+    let Some(name) = png_name(&file) else { return site_image().await };
+    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, &name).await, Ok(false)) {
+        return site_image().await;
+    }
+    let (p, live) = match (profile::load_profile(&s.db, &name).await, is_live(&s, &name).await) {
+        (Ok(p), live) => (p, live.unwrap_or(false)),
+        (Err(e), _) => {
+            log::warn!("postgres: share card for {name}: {e}");
+            return busy();
+        }
+    };
+    if !p.verified && !live {
+        return site_image().await;
+    }
+    let key = format!("watch:{name}:{}", watch_version(&p, live));
+    if let Some(png) = recall(&key) {
+        return png_out(&png);
+    }
+    let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+    let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
+    let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live, line: None, mark: WATCH_MARK };
+    draw(key, art).await
+}
+
+async fn site_png() -> Response {
+    site_image().await
+}
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/og/head/", get(head_root))
+        .route("/api/og/head/{*rest}", get(head_at))
+        .route("/api/og/site.png", get(site_png))
+        .route("/api/og/groups/{file}", get(group_image))
+        .route("/api/og/watch/{file}", get(watch_image))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(public: bool) -> GroupCard {
+        GroupCard {
+            name: "t4t-7236".into(),
+            title: Some("t4t".into()),
+            tag: Some(7236),
+            color: "#E91E63".into(),
+            about: String::new(),
+            members: 12,
+            icon: None,
+            banner: None,
+            public,
+            adult: false,
+        }
+    }
+
+    #[test]
+    fn a_public_group_gets_its_own_card() {
+        let head = group_head("https://nodentity.xyz", Some(&group(true)));
+        let html = head.html();
+        assert!(html.contains("<title>t4t · nodentity</title>"));
+        assert!(html.contains(r#"<meta property="og:title" content="t4t">"#));
+        assert!(html.contains(r#"<meta property="og:description" content="12 members · see it on nodentity, no account needed">"#));
+        assert!(html.contains(r#"<meta name="twitter:description" content="12 members · see it on nodentity, no account needed">"#));
+        assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/groups/t4t-7236">"#));
+        assert!(html.contains(r#"<link rel="canonical" href="https://nodentity.xyz/groups/t4t-7236">"#));
+        assert!(html.contains(r#"<meta property="og:site_name" content="nodentity">"#));
+        assert!(html.contains(r#"<meta property="og:type" content="website">"#));
+        assert!(html.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+        assert!(html.contains(r##"<meta name="theme-color" content="#e91e63">"##));
+        assert!(html.contains(r#"<meta property="og:image" content="https://nodentity.xyz/api/og/groups/t4t-7236.png?v="#));
+        assert!(html.contains(r#"<meta property="og:image:width" content="1200">"#));
+        assert_eq!(html.matches("<title>").count(), 1);
+    }
+
+    #[test]
+    fn the_about_leads_and_the_whole_line_stays_short() {
+        let mut g = group(true);
+        g.about = "a  place\nfor ".repeat(80);
+        let head = group_head("https://x", Some(&g));
+        assert!(head.description.chars().count() <= DESCRIPTION_MAX);
+        assert!(head.description.ends_with(" · see it on nodentity, no account needed"));
+        assert!(head.description.starts_with("a place for a place"));
+        assert!(head.description.contains('…'));
+        g.about = "short about".into();
+        assert_eq!(group_head("https://x", Some(&g)).description, "short about · see it on nodentity, no account needed");
+        g.members = 1;
+        g.about = " ".into();
+        assert_eq!(group_head("https://x", Some(&g)).description, "1 member · see it on nodentity, no account needed");
+    }
+
+    #[test]
+    fn a_private_group_leaks_nothing() {
+        let mut g = group(false);
+        g.about = "secret plans".into();
+        g.title = Some("hush".into());
+        let head = group_head("https://nodentity.xyz", Some(&g));
+        assert_eq!(head, site_head("https://nodentity.xyz"));
+        let html = head.html();
+        for leak in ["hush", "secret", "t4t", "7236", "e91e63", "members"] {
+            assert!(!html.contains(leak), "{leak} leaked");
+        }
+        let mut adult = group(true);
+        adult.adult = true;
+        assert_eq!(group_head("https://nodentity.xyz", Some(&adult)), site_head("https://nodentity.xyz"));
+        assert_eq!(group_head("https://nodentity.xyz", None), site_head("https://nodentity.xyz"));
+        let mut bot = group(true);
+        bot.name = "bot".into();
+        assert_eq!(group_head("https://nodentity.xyz", Some(&bot)), site_head("https://nodentity.xyz"));
+    }
+
+    #[test]
+    fn the_site_card_invites() {
+        let head = site_head("https://nodentity.xyz");
+        assert_eq!(head.description, "live streams, groups and chat · join nodentity, no account needed");
+        let html = head.html();
+        assert!(html.contains("<title>nodentity</title>"));
+        assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/">"#));
+        assert!(html.contains(r#"<meta property="og:image" content="https://nodentity.xyz/api/og/site.png?v="#));
+        assert!(!html.contains("theme-color"));
+    }
+
+    #[test]
+    fn injected_words_are_escaped() {
+        let mut g = group(true);
+        g.title = Some(r#""><script>alert(1)</script>"#.into());
+        g.about = "[[og httpInclude \"/etc/passwd\"]] {{x}} & 'q' <b>".into();
+        g.color = "red\" onload=\"x".into();
+        let html = group_head("https://x", Some(&g)).html();
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("[["));
+        assert!(!html.contains("]]"));
+        assert!(!html.contains("{{"));
+        assert!(!html.contains("onload"));
+        assert!(html.contains("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("&#91;&#91;og httpInclude &quot;/etc/passwd&quot;&#93;&#93; &#123;&#123;x&#125;&#125; &amp; &#39;q&#39; &lt;b&gt;"));
+        for line in html.lines() {
+            assert!(line.starts_with('<') && line.ends_with('>'), "{line}");
+            assert_eq!(line.matches('"').count() % 2, 0, "{line}");
+        }
+        assert_eq!(attr("a\u{7}b"), "a b");
+    }
+
+    #[test]
+    fn routes_pick_a_group_or_the_site() {
+        assert_eq!(route_of("groups/t4t-7236"), Route::Group("t4t-7236".into()));
+        assert_eq!(route_of("/groups/T4T-7236/"), Route::Group("t4t-7236".into()));
+        assert_eq!(route_of("groups/a/b"), Route::Site);
+        assert_eq!(route_of("groups/%3Cx%3E"), Route::Site);
+        assert_eq!(route_of("groups/"), Route::Site);
+        assert_eq!(route_of(""), Route::Site);
+        assert_eq!(route_of("live"), Route::Site);
+        assert_eq!(route_of("watch/bob"), Route::Site);
+    }
+
+    fn profile(bio: &str, note: &str) -> Profile {
+        Profile {
+            name: "bob".into(),
+            bio: bio.into(),
+            avatar: Some(1),
+            verified: true,
+            oauth_verified: false,
+            offline: None,
+            offline_note: note.into(),
+            joined: None,
+            socials: Default::default(),
+            about: String::new(),
+            welcome_on: false,
+            welcome: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_watch_card_says_live_or_the_note() {
+        let live = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Streaming, true);
+        assert_eq!(live.og_title, "bob · live");
+        assert_eq!(live.title, "bob · live · nodentity");
+        assert_eq!(live.description, "making beats · watch on nodentity, no account needed");
+        assert_eq!(live.image, "https://x/thumb/bob.jpg");
+        assert!(!live.sized);
+        let off = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Offline, false);
+        assert_eq!(off.og_title, "bob");
+        assert_eq!(off.description, "back at 9 · watch on nodentity, no account needed");
+        assert!(off.image.starts_with("https://x/api/og/watch/bob.png?v="));
+        assert!(off.sized);
+        let bare = watch_head("https://x", &profile("", ""), Presence::Offline, false);
+        assert_eq!(bare.description, "not live right now · watch on nodentity, no account needed");
+        let no_thumb = watch_head("https://x", &profile("", ""), Presence::Streaming, false);
+        assert_eq!(no_thumb.description, "live now · watch on nodentity, no account needed");
+        assert!(no_thumb.image.contains("/api/og/watch/bob.png"));
+        assert_ne!(no_thumb.image, bare.image);
+    }
+
+    #[test]
+    fn the_face_matches_the_frontend() {
+        assert_eq!(face_hash("t4t"), 2760723411);
+        assert_eq!(face_hash("billy"), 1108376575);
+        assert_eq!(face_hash("nodentity"), 3980344361);
+        assert_eq!(FACE_MAP.len(), (FACE_SIDE * FACE_SIDE) as usize);
+        assert!(FACE_MAP.bytes().all(|b| (b'0'..=b'6').contains(&b)));
+        let img = face("T4T ");
+        assert_eq!(img.dimensions(), (FACE_SIDE, FACE_SIDE));
+        assert_eq!(img, face("t4t"));
+    }
+
+    #[test]
+    fn a_long_name_shrinks_then_cuts() {
+        let (short, size) = fit("t4t", 800.0, 88.0, 48.0);
+        assert_eq!((short.as_str(), size), ("t4t", 88.0));
+        let (cut, size) = fit(&"w".repeat(80), 800.0, 88.0, 48.0);
+        assert_eq!(size, 48.0);
+        assert!(cut.ends_with('…'));
+        assert!(text_width(&cut, size) <= 800.0);
+    }
+
+    #[test]
+    fn a_card_is_a_1200_by_630_png() {
+        let mut art = site_art();
+        art.tag = Some("#7236".into());
+        art.line = Some("12 members".into());
+        art.live = true;
+        art.name = "<t4t> & \"friends\"".into();
+        let png = render(&art).expect("renders");
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
+        assert!(svg_of(&art).contains("&lt;t4t&gt; &amp; &quot;friends&quot;"));
+    }
+
+    #[test]
+    fn a_card_survives_a_broken_picture() {
+        let mut art = site_art();
+        art.background = Some(b"not a picture".to_vec());
+        art.icon = Some(vec![0xff, 0xd8, 0xff]);
+        assert!(render(&art).is_ok());
+    }
+
+    #[test]
+    fn the_name_color_is_the_frontends_oklch() {
+        let [r, g, b] = name_color("bob");
+        assert!(r > 0 || g > 0 || b > 0);
+        assert_eq!(name_color("bob"), name_color("bob"));
+    }
+
+    #[test]
+    fn kept_cards_are_bounded() {
+        for i in 0..(KEPT_CARDS + 10) {
+            keep(format!("test:{i}"), Arc::new(vec![1]));
+        }
+        assert!(kept().lock().unwrap().len() <= KEPT_CARDS);
+        assert!(recall(&format!("test:{}", KEPT_CARDS + 9)).is_some());
+    }
+}

@@ -1585,6 +1585,11 @@ async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): P
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub(crate) async fn picture_bytes(s: &AppState, group: &str, banner: bool) -> Option<Vec<u8>> {
+    let key = if banner { banner_key(group) } else { icon_key(group) };
+    s3::get(&s.s3, &key).await.ok().flatten()
+}
+
 fn icon_key(group: &str) -> String {
     format!("groups/{group}/icon.jpg")
 }
