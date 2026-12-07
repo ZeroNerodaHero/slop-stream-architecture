@@ -5,7 +5,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const INLINE = 'h-[1.375em] w-[1.375em] align-[-0.35em]';
-const JUMBO = 'h-[3em] w-[3em] align-bottom';
+const JUMBO = 'h-[3em] w-[3em] align-top';
 
 export function Emote({
   id,
