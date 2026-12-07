@@ -214,6 +214,7 @@ export interface GroupBadge {
   members?: number | null;
   banner?: number | null;
   title?: string | null;
+  text_color?: string | null;
 }
 
 export interface Group extends GroupBadge {
@@ -233,6 +234,7 @@ export interface NewGroup {
   name: string;
   badge: string;
   color: string;
+  text_color?: string | null;
   about: string;
   public?: boolean;
 }
@@ -278,6 +280,7 @@ export interface Server {
   name: string;
   badge: string;
   color: string;
+  text_color?: string | null;
   about: string;
   members: number;
   mine: boolean;
@@ -326,6 +329,7 @@ export interface GroupRoom {
   name: string;
   badge: string;
   color: string;
+  text_color?: string | null;
   about: string;
   members: number;
   mine: boolean;
@@ -766,7 +770,8 @@ export const api = {
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   readChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`),
   saveGroupAbout: (name: string, about: string) => request<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
-  saveGroupColor: (name: string, color: string) => request<{ color: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color }),
+  saveGroupColor: (name: string, color: string, textColor: string | null) =>
+    request<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }),
   setGroupPublic: (name: string, isPublic: boolean) => request<{ public: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/access`, { public: isPublic }),
   setGroupAdult: (name: string, adult: boolean) => request<{ adult: boolean; locked: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/adult`, { adult }),
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),

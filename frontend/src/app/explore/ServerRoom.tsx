@@ -62,6 +62,7 @@ import {
   CHANNEL_CAP,
   type ChannelKind,
   groupBanner,
+  groupImage,
   type GroupMember,
   type GroupRole,
   type GroupTimeout,
@@ -105,6 +106,7 @@ import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
+import { cleanInk } from '@/infra/group-ink';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -112,7 +114,9 @@ import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/sh
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { RailFace } from '@/shared-components/Friends';
-import { GROUP_SWATCHES, GroupColorPick } from '@/shared-components/GroupColorPick';
+import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
+import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
+import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GroupModHost, lineModItems, useCardMod } from '@/shared-components/GroupMod';
 import { PAGE_DIALOG, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
@@ -2432,28 +2436,56 @@ function PicturesSection({ server, room, run }: ManageProps) {
   );
 }
 
+const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
+
 function ColorSection({ server, room, run }: ManageProps) {
   const saved = room.color || GROUP_SWATCHES[0].hex;
-  const [draft, setDraft] = useState({ base: saved, color: saved });
-  const color = draft.base === saved ? draft.color : saved;
-  const changed = color.toLowerCase() !== saved.toLowerCase();
+  const savedInk = cleanInk(room.text_color);
+  const [draft, setDraft] = useState({ base: saved, baseInk: savedInk, color: saved, ink: savedInk });
+  const fresh = draft.base === saved && draft.baseInk === savedInk;
+  const color = fresh ? draft.color : saved;
+  const ink = fresh ? draft.ink : savedInk;
+  const changed = color.toLowerCase() !== saved.toLowerCase() || ink !== savedInk;
+  const title = groupTitle({ name: server, title: room.title });
   return (
     <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
-        <GroupMark id="manage-color-mark" name={server} color={color} icon={room.icon} className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg" />
-        <Badge group={{ name: server, badge: room.badge, color }} preview size="md" />
+        <GroupMark id="manage-color-mark" name={server} color={color} icon={room.icon} ink={ink} className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg" />
+        <Badge group={{ name: server, badge: room.badge, color, text_color: ink }} preview size="md" />
       </div>
       <form
-        className="flex flex-wrap items-center gap-1.5"
+        className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (changed) void run(() => api.saveGroupColor(server, color));
+          if (changed) void run(() => api.saveGroupColor(server, color, ink));
         }}
       >
-        <GroupColorPick id="group-color" value={color} onChange={(hex) => setDraft({ base: saved, color: hex })} />
-        <Button id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed} className="ml-auto">
-          save
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={COLOR_ROW_LABEL}>background</span>
+          <GroupColorPick id="group-color" value={color} onChange={(hex) => setDraft({ base: saved, baseInk: savedInk, color: hex, ink })} />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={COLOR_ROW_LABEL}>text</span>
+          <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => setDraft({ base: saved, baseInk: savedInk, color, ink: hex })} />
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex w-full max-w-[300px] flex-col gap-1.5">
+            <span className="text-sm text-textSecondary">share link</span>
+            <GroupSharePreview
+              id="group-share-preview"
+              slug={server}
+              title={title}
+              color={color}
+              textColor={ink}
+              members={room.members}
+              icon={groupImage(server, 'icon', room.icon)}
+              banner={groupImage(server, 'banner', room.banner)}
+            />
+          </div>
+          <Button id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed} className="ml-auto">
+            save
+          </Button>
+        </div>
       </form>
     </Section>
   );

@@ -321,6 +321,8 @@ struct AboutIn {
 #[derive(Deserialize)]
 struct ColorIn {
     color: String,
+    #[serde(default)]
+    text_color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -387,18 +389,18 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let group = server(&s.db, &group).await?;
     let user = me.as_ref().map(|a| a.id);
     #[allow(clippy::type_complexity)]
-    let row: (String, String, String, i64, Option<i64>, Option<i64>, bool, Option<String>, Option<i32>, String, String, bool, bool) = sqlx::query_as(
+    let row: (String, String, String, i64, Option<i64>, Option<i64>, bool, Option<String>, Option<i32>, String, String, bool, bool, Option<String>) = sqlx::query_as(
         "SELECT g.badge, g.color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 (EXTRACT(EPOCH FROM g.banner_at))::bigint,
-                g.public, g.title, g.tag, g.member_order, g.owner_role, g.adult_content, g.adult_locked_by IS NOT NULL
+                g.public, g.title, g.tag, g.member_order, g.owner_role, g.adult_content, g.adult_locked_by IS NOT NULL, g.text_color
          FROM groups g WHERE g.name = $1",
     )
     .bind(&group)
     .fetch_one(&s.db)
     .await?;
-    let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked) = row;
+    let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color) = row;
     let mine = match user {
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
@@ -437,6 +439,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "name": group,
         "badge": badge,
         "color": color,
+        "text_color": text_color,
         "about": about,
         "members": members,
         "mine": mine,
@@ -602,9 +605,16 @@ async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
     let color = groups::clean_color(&body.color)?;
-    sqlx::query("UPDATE groups SET color = $2 WHERE name = $1").bind(&group).bind(&color).execute(&s.db).await?;
-    groups::tell(&s, &group, "color", json!({ "color": color })).await;
-    Ok(Json(json!({ "color": color })))
+    let text_color: Option<String> = match body.text_color.as_deref() {
+        Some(raw) => {
+            let text_color = groups::clean_text_color(Some(raw))?;
+            sqlx::query("UPDATE groups SET color = $2, text_color = $3 WHERE name = $1").bind(&group).bind(&color).bind(&text_color).execute(&s.db).await?;
+            text_color
+        }
+        None => sqlx::query_scalar("UPDATE groups SET color = $2 WHERE name = $1 RETURNING text_color").bind(&group).bind(&color).fetch_one(&s.db).await?,
+    };
+    groups::tell(&s, &group, "color", json!({ "color": color, "text_color": text_color })).await;
+    Ok(Json(json!({ "color": color, "text_color": text_color })))
 }
 
 fn role_json(id: uuid::Uuid, name: &str, color: &str, perms: i32, channels: &[String], cooldown: i32) -> Value {

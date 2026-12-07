@@ -3,8 +3,8 @@ import { useAtomValue } from 'jotai';
 
 import { type GroupBadge, groupImage } from '@/infra/api';
 import { BOT_GROUP } from '@/infra/atoms/chat-atoms';
-import { groupColorsAtom, groupIconsAtom } from '@/infra/atoms/groups-atoms';
-import { fromHex, isDark } from '@/infra/theme';
+import { groupColorsAtom, groupIconsAtom, groupInksAtom } from '@/infra/atoms/groups-atoms';
+import { groupInk } from '@/infra/group-ink';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
@@ -29,7 +29,9 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
   const icons = useAtomValue(groupIconsAtom);
   const icon = icons.has(carried.name) ? icons.get(carried.name) : carried.icon;
   const heard = useAtomValue(groupColorsAtom).get(carried.name);
-  const group = !preview && heard && heard !== carried.color ? { ...carried, color: heard } : carried;
+  const heardInk = useAtomValue(groupInksAtom).get(carried.name);
+  const colored = !preview && heard && heard !== carried.color ? { ...carried, color: heard } : carried;
+  const group = !preview && heardInk !== undefined && heardInk !== (colored.text_color ?? null) ? { ...colored, text_color: heardInk } : colored;
   const pill = (
     <span
       id={id}
@@ -38,7 +40,7 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
       aria-label={card ? `group ${groupTitle(group)}` : undefined}
       className={cn('inline-flex items-center overflow-hidden rounded-control align-middle', card && 'cursor-default', className)}
     >
-      <GroupMark name={group.name} color={group.color} icon={icon} src={src} className={MARK[size]} />
+      <GroupMark name={group.name} color={group.color} icon={icon} src={src} ink={group.text_color} className={MARK[size]} />
       {(!bare || group.badge) && <Pill group={group} className={PILL[size]} />}
     </span>
   );
@@ -52,10 +54,9 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
 }
 
 function Pill({ group, className }: { group: GroupBadge; className?: string }) {
-  const dark = isDark(fromHex(group.color));
   return (
     <span
-      style={{ backgroundColor: group.color, color: dark ? '#fff' : '#000' }}
+      style={{ backgroundColor: group.color, color: groupInk(group.color, group.text_color) }}
       className={cn('whitespace-nowrap px-1 text-xs font-semibold uppercase leading-4 tracking-wider', className)}
     >
       {group.badge}
@@ -78,7 +79,7 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
       <span className="flex flex-col px-[14px] pb-[22px]" style={{ backgroundColor: band }}>
         <span className="flex gap-3">
           <span className="relative -mt-10 h-20 w-20 shrink-0 overflow-hidden rounded-avatar border-4 border-solid" style={{ borderColor: band, backgroundColor: band }}>
-            <GroupMark name={group.name} color={group.color} icon={icon} className="h-full w-full text-3xl" />
+            <GroupMark name={group.name} color={group.color} icon={icon} ink={group.text_color} className="h-full w-full text-3xl" />
           </span>
           <span className="flex h-10 min-w-0 flex-1 items-center gap-2">
             <Tooltip content={title}>

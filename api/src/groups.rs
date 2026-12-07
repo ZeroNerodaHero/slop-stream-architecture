@@ -47,19 +47,21 @@ pub(crate) struct Badge {
     pub(crate) banner: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) text_color: Option<String>,
 }
 
-type BadgeRow = (String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>);
+type BadgeRow = (String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>, Option<String>);
 
 const BADGE_COLUMNS: &str = "g.name, g.badge, g.color, (EXTRACT(EPOCH FROM g.icon_at))::bigint, g.about,
         (SELECT count(*) FROM memberships c WHERE c.group_name = g.name),
-        (EXTRACT(EPOCH FROM g.banner_at))::bigint, g.title";
+        (EXTRACT(EPOCH FROM g.banner_at))::bigint, g.title, g.text_color";
 
 impl From<BadgeRow> for Badge {
-    fn from((name, badge, color, icon, about, members, banner, title): BadgeRow) -> Self {
+    fn from((name, badge, color, icon, about, members, banner, title, text_color): BadgeRow) -> Self {
         let about = Some(about).filter(|a| !a.is_empty());
         let title = title.filter(|t| !t.is_empty());
-        Badge { name, badge, color, icon, about, members: Some(members), banner, title }
+        Badge { name, badge, color, icon, about, members: Some(members), banner, title, text_color }
     }
 }
 
@@ -86,7 +88,8 @@ pub(crate) async fn badge_of(db: &PgPool, name: &str) -> Result<Option<Badge>, s
 }
 
 pub(crate) async fn badges_by_name(db: &PgPool, names: &[String]) -> Result<HashMap<String, Badge>, sqlx::Error> {
-    let rows: Vec<(String, String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>)> = sqlx::query_as(&format!(
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>, Option<String>)> = sqlx::query_as(&format!(
         "SELECT DISTINCT ON (st.name) st.name, {BADGE_COLUMNS} FROM streamers st
          JOIN memberships m ON m.user_id = st.id
          JOIN groups g ON g.name = m.group_name
@@ -98,7 +101,7 @@ pub(crate) async fn badges_by_name(db: &PgPool, names: &[String]) -> Result<Hash
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(who, name, badge, color, icon, about, members, banner, title)| (who, Badge::from((name, badge, color, icon, about, members, banner, title))))
+        .map(|(who, name, badge, color, icon, about, members, banner, title, text_color)| (who, Badge::from((name, badge, color, icon, about, members, banner, title, text_color))))
         .collect())
 }
 
@@ -156,6 +159,13 @@ pub(crate) fn clean_color(raw: &str) -> Result<String, ApiError> {
         Ok(color)
     } else {
         Err(ApiError::new(StatusCode::BAD_REQUEST, "color: #rrggbb"))
+    }
+}
+
+pub(crate) fn clean_text_color(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    match raw.map(str::trim) {
+        None | Some("" | "auto") => Ok(None),
+        Some(hex) => clean_color(hex).map(Some).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "text color: #rrggbb or auto")),
     }
 }
 
@@ -280,13 +290,14 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
-type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool);
+type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool, Option<String>);
 
-fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite): GroupRow) -> Value {
+fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite, text_color): GroupRow) -> Value {
     json!({
         "name": name,
         "badge": badge,
         "color": color,
+        "text_color": text_color,
         "about": about,
         "made_by": made_by,
         "members": members,
@@ -308,7 +319,8 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1),
                 g.public, g.title, g.tag, (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1 AND m.is_primary),
-                EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1)
+                EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1),
+                g.text_color
          FROM groups g
          LEFT JOIN streamers maker ON maker.id = g.created_by_id
          WHERE (g.public AND NOT g.adult_content) OR g.name = $2
@@ -327,6 +339,8 @@ struct NewGroup {
     name: String,
     badge: String,
     color: String,
+    #[serde(default)]
+    text_color: Option<String>,
     #[serde(default)]
     about: String,
     #[serde(default = "default_public")]
@@ -409,13 +423,17 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
     let title = group_name(&body.name)?;
     let badge = clean_badge(&body.badge)?;
     let color = clean_color(&body.color)?;
+    let text_color = clean_text_color(body.text_color.as_deref())?;
     let about = clean_about(&body.about);
     if title == BOT_GROUP {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     let (slug, tag) = make_group(&s.db, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
+    if text_color.is_some() {
+        sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
+    }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
-    Ok((StatusCode::CREATED, Json(group_json((slug, badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false)))))
+    Ok((StatusCode::CREATED, Json(group_json((slug, badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color)))))
 }
 
 async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -683,6 +701,7 @@ struct ServerView {
     name: String,
     badge: String,
     color: String,
+    text_color: Option<String>,
     about: String,
     members: i64,
     mine: bool,
@@ -732,6 +751,7 @@ struct ExploreRow {
     name: String,
     badge: String,
     color: String,
+    text_color: Option<String>,
     about: String,
     members: i64,
     mine: bool,
@@ -761,6 +781,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
             name: row.try_get("name")?,
             badge: row.try_get("badge")?,
             color: row.try_get("color")?,
+            text_color: row.try_get("text_color")?,
             about: row.try_get("about")?,
             members: row.try_get("members")?,
             mine: row.try_get("mine")?,
@@ -801,7 +822,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut living = live_members(&s.db, &live_names(&s).await?).await?;
     let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
     let sql = format!(
-        "SELECT g.name, g.badge, g.color, g.about,
+        "SELECT g.name, g.badge, g.color, g.text_color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name) AS members,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1) AS mine,
                 g.public, g.title, g.tag,
@@ -848,6 +869,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 name: row.name,
                 badge: row.badge,
                 color: row.color,
+                text_color: row.text_color,
                 about: row.about,
                 members: row.members,
                 mine: row.mine,
@@ -1396,6 +1418,18 @@ mod tests {
     }
 
     #[test]
+    fn text_colors_are_hex_or_auto() {
+        assert_eq!(clean_text_color(None).unwrap(), None);
+        assert_eq!(clean_text_color(Some("")).unwrap(), None);
+        assert_eq!(clean_text_color(Some(" auto ")).unwrap(), None);
+        assert_eq!(clean_text_color(Some("#FFFFFF")).unwrap().as_deref(), Some("#ffffff"));
+        assert_eq!(clean_text_color(Some("#000000")).unwrap().as_deref(), Some("#000000"));
+        for bad in ["white", "#fff", "000000", "#12345g", "#ffffff\" onload=\"x"] {
+            assert_eq!(clean_text_color(Some(bad)).unwrap_err().status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    #[test]
     fn group_names_follow_the_name_rule() {
         assert_eq!(group_name(" VIP ").unwrap(), "vip");
         assert!(group_name("").is_err());
@@ -1671,11 +1705,11 @@ mod tests {
 
     #[test]
     fn a_badge_serialises_plainly() {
-        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None };
+        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vec![b.clone()]).unwrap();
         assert_eq!(text, r##"[{"name":"bot","badge":"BOT","color":"#5865f2"}]"##);
         assert_eq!(serde_json::from_str::<Vec<Badge>>(&text).unwrap(), vec![b]);
-        let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None, title: None };
+        let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None, title: None, text_color: None };
         let text = serde_json::to_string(&vip).unwrap();
         assert_eq!(text, r##"{"name":"vip","badge":"VIP","color":"#ff00aa","icon":1700000000}"##);
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), vip);
@@ -1683,12 +1717,18 @@ mod tests {
         let text = serde_json::to_string(&card).unwrap();
         assert_eq!(text, r##"{"name":"vip","badge":"VIP","color":"#ff00aa","icon":1700000000,"about":"the vips","members":12,"banner":1700000001}"##);
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), card);
-        let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None, Some(String::new()));
+        let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None, Some(String::new()), None);
         assert_eq!(Badge::from(row).about, None);
-        assert_eq!(Badge::from(("t4t-7236".into(), "T4T".into(), "#000000".into(), None, String::new(), 1, None, None)).title, None);
+        assert_eq!(Badge::from(("t4t-7236".into(), "T4T".into(), "#000000".into(), None, String::new(), 1, None, None, None)).title, None);
         let titled = Badge { title: Some("t4t".into()), ..card };
         let text = serde_json::to_string(&titled).unwrap();
         assert!(text.ends_with(r##""banner":1700000001,"title":"t4t"}"##));
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), titled);
+        let inked = Badge { text_color: Some("#000000".into()), ..titled };
+        let text = serde_json::to_string(&inked).unwrap();
+        assert!(text.ends_with(r##""title":"t4t","text_color":"#000000"}"##));
+        assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), inked);
+        let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None, None, Some("#ffeb3b".into()));
+        assert_eq!(Badge::from(row).text_color.as_deref(), Some("#ffeb3b"));
     }
 }

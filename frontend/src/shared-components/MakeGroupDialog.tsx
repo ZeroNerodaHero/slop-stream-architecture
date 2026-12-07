@@ -10,7 +10,8 @@ import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
-import { GROUP_SWATCHES, GroupColorPick } from '@/shared-components/GroupColorPick';
+import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
+import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
@@ -20,6 +21,7 @@ import { cn } from '@/utils/cn';
 
 const MAX_BADGE_CHARS = 12;
 const MAX_ABOUT_CHARS = 200;
+const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
 
 interface Picked {
   blob: Blob;
@@ -36,6 +38,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   const [name, setName] = useState(() => cleanName(initialName));
   const [badge, setBadge] = useState('');
   const [color, setColor] = useState<string>(GROUP_SWATCHES[0].hex);
+  const [ink, setInk] = useState<string | null>(null);
   const [about, setAbout] = useState('');
   const [isPublic, setPublic] = useState(true);
   const [icon, setIcon] = useState<Picked | null>(null);
@@ -78,7 +81,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     if (!ok || busy || sending) return;
     setSpoke(true);
     setSending(true);
-    const made = await createGroup({ name: clean, badge: badge.trim(), color, about: about.trim(), public: isPublic });
+    const made = await createGroup({ name: clean, badge: badge.trim(), color, text_color: ink, about: about.trim(), public: isPublic });
     if (!made) {
       setSending(false);
       return;
@@ -133,7 +136,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
             />
           </div>
           <div className="group/icon absolute -bottom-8 left-4 flex">
-            <GroupMark id="groups-make-icon" name={clean || 'new'} color={color} src={icon?.url} className="h-16 w-16 rounded-avatar border-4 border-backgroundSecondary text-2xl" />
+            <GroupMark id="groups-make-icon" name={clean || 'new'} color={color} src={icon?.url} ink={ink} className="h-16 w-16 rounded-avatar border-4 border-backgroundSecondary text-2xl" />
             <PicturePick
               id="groups-make-icon-pick"
               label={icon ? 'change picture' : 'add a picture'}
@@ -185,8 +188,26 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
           className={INPUT}
         />
         <div className="flex flex-wrap items-center gap-1.5">
+          <span className={COLOR_ROW_LABEL}>background</span>
           <GroupColorPick id="groups-make-color" value={color} onChange={setColor} />
-          <Badge group={{ name: clean || 'new', badge: badge.trim() || 'badge', color }} src={icon?.url} preview size="md" className="ml-auto" />
+          <Badge group={{ name: clean || 'new', badge: badge.trim() || 'badge', color, text_color: ink }} src={icon?.url} preview size="md" className="ml-auto" />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={COLOR_ROW_LABEL}>text</span>
+          <GroupTextPick id="groups-make-text-color" value={ink} background={color} onChange={setInk} />
+        </div>
+        <div className="flex w-full max-w-[300px] flex-col gap-1.5">
+          <span className="text-sm text-textSecondary">share link</span>
+          <GroupSharePreview
+            id="groups-make-share-preview"
+            slug={`${clean || 'new'}-0000`}
+            title={clean || 'new'}
+            color={color}
+            textColor={ink}
+            members={1}
+            icon={icon?.url ?? null}
+            banner={banner?.url ?? null}
+          />
         </div>
         <div className="flex items-center justify-between gap-3">
           <VisibilityToggle isPublic={isPublic} onChange={setPublic} ids={['groups-make-public', 'groups-make-private']} />
