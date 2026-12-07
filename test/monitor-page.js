@@ -462,12 +462,61 @@ async function architectureEveryMachine(browser, MON) {
       const pinnedRow = await page.$eval(row, (x) => x.classList.contains('ipin'));
       const pinnedCard = await page.$eval(`svg.arch g.rset[data-id="${r.id}"]`, (x) => x.classList.contains('pinned'));
       expect(pinnedRow && pinnedCard, 'the clicked row and its card are not marked pinned');
+      const card = `svg.arch g.rset[data-id="${r.id}"]`;
+      const order = await page.$$eval(`${card} g.inst`, (rs) => rs.map((x) => x.dataset.id));
+      const k = order.length;
+      const nameOf = (id) => g.nodes.find((n) => n.id === id).name;
+      const onPanel = async (id, how) => {
+        await page.waitForFunction((n) => (document.querySelector('.np-head .name') || {}).textContent === n, nameOf(id), { timeout: 5000 }).catch(() => {});
+        const s = await page.evaluate((c) => ({
+          name: (document.querySelector('.np-head .name') || {}).textContent,
+          of: (document.querySelector('.np-switch .of') || {}).textContent,
+          chips: [...document.querySelectorAll('.np-switch .chips button')].map((b) => `${b.textContent}${b.classList.contains('on') ? '*' : ''}`).join(' '),
+          rows: [...document.querySelectorAll(`${c} g.inst.ipin`)].map((x) => x.dataset.id).join(','),
+        }), card);
+        const i = order.indexOf(id);
+        expect(s.name === nameOf(id), `${how}: the panel shows ${s.name}, want ${nameOf(id)}`);
+        expect(s.of === `#${i + 1} of ${k}`, `${how}: the switcher says ${s.of}, want #${i + 1} of ${k}`);
+        expect(s.chips === order.map((_, j) => `#${j + 1}${j === i ? '*' : ''}`).join(' '), `${how}: the chips are ${s.chips}`);
+        expect(s.rows === id, `${how}: rows marked ${s.rows || 'none'}, want ${id}`);
+        expect(hashOf('node') === id, `${how}: the hash has node ${hashOf('node')}, want ${id}`);
+      };
+      await onPanel(second, 'clicking a row');
+      await page.keyboard.press('ArrowRight');
+      await onPanel(order[(order.indexOf(second) + 1) % k], 'arrow right');
+      await page.click('.np-switch button[aria-label="previous instance"]');
+      await onPanel(second, 'the ‹ button');
+      await page.click('.np-switch .chips button >> nth=0');
+      await onPanel(order[0], 'the #1 chip');
+      await page.keyboard.press('ArrowLeft');
+      await onPanel(order[k - 1], 'arrow left from #1');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector(`${card} g.inst.ipin`, { timeout: 20000 });
+      await onPanel(order[k - 1], 'after a reload');
+      await page.click(`${card} text.nm`);
+      await page.waitForFunction(() => !document.querySelector('.np-head'), null, { timeout: 5000 });
+      expect(!hashOf('node'), `clicking the open card's header left node ${hashOf('node')} in the hash`);
+      await page.click(`${card} text.nm`);
+      await onPanel(order[0], 'clicking the header');
+      await page.click(`${card} text.sub`, { position: { x: 2, y: 2 } });
+      await page.waitForFunction(() => !document.querySelector('.np-head'), null, { timeout: 5000 });
+      await page.click(`${card} rect.box`, { position: { x: 60, y: 36 } });
+      await onPanel(order[0], 'clicking the card body');
+      const single = containers.find((n) => !endOf.has(n.id));
+      if (single) {
+        await page.click(`svg.arch g.node[data-id="${single.id}"]`);
+        await page.waitForFunction((n) => (document.querySelector('.np-head .name') || {}).textContent === n, single.name, { timeout: 5000 });
+        expect(!(await page.$('.np-switch')), `${single.name} on its own shows an instance switcher`);
+        expect(hashOf('node') === single.id, `the hash has node ${hashOf('node')} for ${single.id}`);
+        await page.keyboard.press('ArrowRight');
+        expect((await page.textContent('.np-head .name')) === single.name, 'an arrow moved off a container with no instances');
+      }
       await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('svg.arch g.rset', { timeout: 20000 });
       await page.waitForTimeout(300);
       const clash3 = await overlaps();
       expect(!clash3.length, `boxes overlap with replica cards: ${clash3.join('; ')}`);
-      replicas = `${wantSets.map((x) => `${x.id} ×${x.ids.length}`).join(', ')} in one card each, a filtered instance marks its row, hover tips it, a click opens it`;
+      replicas = `${wantSets.map((x) => `${x.id} ×${x.ids.length}`).join(', ')} in one card each, a filtered instance marks its row, hover tips it, a click on the card opens #1 and on a row that instance, ‹ › chips and arrows switch instance, the open one is kept in the hash`;
     }
 
     await page.setViewportSize({ width: 600, height: 900 });
