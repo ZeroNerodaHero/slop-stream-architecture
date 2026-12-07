@@ -341,6 +341,10 @@
   .arch .inst.im rect.ib { fill: rgb(79 139 255 / .16); stroke: var(--blue); }
   .arch.filtered .rset.fpart .inst:not(.im) { opacity: .4; }
   .arch .inst text.ino { fill: var(--t3); }
+  .arch text.ver, .arch text.mval.ver, .arch tspan.ver { font: 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: var(--t2); }
+  .arch text.ver.vold, .arch tspan.ver.vold { fill: var(--down); font-weight: 700; }
+  .arch text.ver.vimg, .arch tspan.ver.vimg { fill: var(--t3); }
+  .arch .rset.vmixed tspan.mixed { font-weight: 600; }
   .arch .inst.s-bad text.ino { fill: var(--down); } .arch .inst.s-warn text.ino { fill: var(--orange); }
   .arch .divide { stroke: var(--stroke); }
   .arch text.mlab { font-size: 9px; fill: var(--t3); letter-spacing: .05em; }
@@ -2258,6 +2262,34 @@
       return r;
     });
   }
+  const HEX = /^[0-9a-f]{7,40}$/;
+  const versionOf = (n) => {
+    const tag = String(n.image || '').split('/').pop().split(':')[1] || '';
+    if (n.revision) return { sha: n.revision.slice(0, 7), commit: true, tag };
+    if (HEX.test(tag)) return { sha: tag.slice(0, 7), commit: true, tag };
+    return { sha: n.image_id ? n.image_id.slice(0, 7) : '', commit: false, tag };
+  };
+  const serviceKey = (n) => n.role || String(n.service || n.name).replace(REP_NUM, '');
+  function currentVersions(nodes) {
+    const by = new Map();
+    for (const n of nodes) {
+      if (n.outside || n.remote || n.state !== 'running') continue;
+      const v = versionOf(n);
+      if (!v.commit) continue;
+      const k = serviceKey(n);
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push({ sha: v.sha, rel: n.release ? Number(n.release.slice(1)) : null, up: Date.parse(n.up_since) || 0 });
+    }
+    const out = new Map();
+    for (const [k, xs] of by) {
+      const rel = xs.filter((x) => has(x.rel));
+      if (rel.length) { out.set(k, rel.reduce((a, b) => (b.rel > a.rel ? b : a)).sha); continue; }
+      const count = new Map();
+      for (const x of xs) count.set(x.sha, (count.get(x.sha) || 0) + 1);
+      out.set(k, xs.reduce((a, b) => (count.get(b.sha) > count.get(a.sha) || (count.get(b.sha) === count.get(a.sha) && b.up > a.up) ? b : a)).sha);
+    }
+    return out;
+  }
   function setHealth(members, atOf, now) {
     const gs = members.map((n) => dockerHealth(n, atOf(n), now).g);
     const ok = gs.filter((g) => g === 'ok').length;
@@ -2311,6 +2343,19 @@
     for (const g of groups) for (const id of g.members) groupOf.set(id, g);
     const dataById = new Map(data.nodes.map((n) => [n.id, n]));
     const sets = replicaSets(data.nodes);
+    const current = currentVersions(data.nodes);
+    const ver = (n) => {
+      const v = versionOf(n);
+      const cur = v.commit ? current.get(serviceKey(n)) : null;
+      return { ...v, cur, old: !!cur && n.state === 'running' && v.sha !== cur };
+    };
+    const verTip = (n, v) => `${v.commit ? `commit ${v.sha}` : v.sha ? `image ${v.sha}, no commit on it` : 'no image id'}${n.release ? ` (${n.release})` : ''} · ${n.image || 'unknown image'}${v.old ? ` · outdated: ${serviceKey(n)} is on ${v.cur}` : v.cur ? ` · current for ${serviceKey(n)}` : ''}`;
+    const verEl = (n, x, y) => {
+      const v = ver(n);
+      const t = sv('text', { class: `mval ver${v.old ? ' vold' : ''}${v.commit ? '' : ' vimg'}`, x, y }, v.sha || '—');
+      t.append(sv('title', null, verTip(n, v)));
+      return t;
+    };
     const setOf = new Map();
     for (const r of sets) {
       const states = r.members.map((n) => nodeState(n, atOf(n)));
@@ -2424,7 +2469,7 @@
         { label: 'MEM', f: memF, text: `${tightBytes(n.mem_bytes)}${has(memF) ? ` ${pct1(memF * 100)}` : ''}`, title: `memory ${bytes(n.mem_bytes)}${memCap ? ` of ${bytes(memCap)}${n.mem_limit ? ' limit' : ' on the box'}` : ''}` },
         { label: 'NET', f: net / busiest, split: net ? (n.rx_bps || 0) / net : 1, text: `${kbps(n.rx_bps || 0)}/${kbps(n.tx_bps || 0)}`, title: `network ↓ ${bps(n.rx_bps)} · ↑ ${bps(n.tx_bps)}, the meter against the busiest container, ${bps(busiest)}` },
         { label: 'DOCK', h: dh, text: `${dh.word} ${lastAt(dh, n.check)}`.trim(), title: `docker health: ${dh.tip}` },
-        { label: 'API', h: ah, text: `${ah.word} ${lastAt(ah, n.api)}`.trim(), title: `http health: ${ah.tip}` },
+        { label: 'API', h: ah, ver: true, text: `${ah.word === 'no endpoint' ? 'none' : ah.word} ${lastAt(ah, n.api)}`.trim(), title: `http health: ${ah.tip}` },
       ];
     };
     const segColor = (i) => (i < 6 ? COLORS.green : i < 8 ? COLORS.yellow : COLORS.red);
@@ -2645,7 +2690,14 @@
         title.append(sv('tspan', { class: 'xk' }, ` ×${k}`));
         g.append(title);
         const sub = sv('text', { class: 'sub', x: 10, y: 32 });
-        sub.append(sv('tspan', { class: `ht-${n.health.g}` }, n.health.word), sv('tspan', null, ` · ${mode === 'feature' && n.machine ? cut(n.machine, Math.floor((NODEW - 90) / 6.2)) : `${k} instances`}`));
+        const shas = [...new Set(n.members.map((c) => ver(c).sha).filter(Boolean))];
+        sub.append(sv('tspan', { class: `ht-${n.health.g}` }, n.health.word), sv('tspan', null, ' · '));
+        if (shas.length > 1) {
+          const mixed = sv('tspan', { class: 'ht-bad mixed' }, 'mixed versions');
+          mixed.append(sv('title', null, n.members.map((c, i) => `#${n.nums[i]} ${ver(c).sha || '—'}${c.release ? ` (${c.release})` : ''}${ver(c).old ? ' outdated' : ''}`).join(' · ')));
+          sub.append(mixed);
+        } else sub.append(sv('tspan', null, mode === 'feature' && n.machine ? cut(n.machine, Math.floor((NODEW - 90) / 6.2)) : `${k} instances`));
+        if (shas.length > 1) g.classList.add('vmixed');
         g.append(sub);
         if (showChip) g.append(chip(t, NODEW - 6, 7));
         (n.networks || n.members[0].networks || []).forEach((name, i) => {
@@ -2684,7 +2736,8 @@
             r.append(sv('rect', { class: `hd h-${dockerHealth(c, at, now).g}`, x: 30, y: y0 + 3, width: 6, height: 6 }));
             r.append(sv('rect', { class: `hd h-${apiHealth(c, at, now, Date.parse(data.now)).g}`, x: 38, y: y0 + 3, width: 6, height: 6 }));
             const words = c.state === 'running' ? `${pct1(c.cpu_pct)} · ${tightBytes(c.mem_bytes)}` : c.state === 'exited' && has(c.exit_code) ? `exited (${c.exit_code})` : c.state;
-            r.append(sv('text', { class: 'mval', x: 50, y: y0 + 10 }, cut(words, Math.floor((NODEW - 56) / 6))));
+            r.append(verEl(c, 50, y0 + 10));
+            r.append(sv('text', { class: 'mval', x: 96, y: y0 + 10 }, `· ${cut(words, Math.floor((NODEW - 110) / 5.8))}`));
           });
         } else if (sel.rl === 'grid') {
           const COLX = 40, CW = Math.floor((NODEW - COLX - 4) / SET_PER_BLOCK);
@@ -2710,12 +2763,15 @@
                 cg.append(sv('text', { class: `mval ht-${h.g}`, x: x + 11, y: y + 8 }, cut(text, Math.floor((CW - 15) / 5.6))));
               }, tip);
               dotCell(3, v.dock.h, `${SHORT_DOCK[v.dock.h.word] || v.dock.h.word} ${v.dockAge}`.trim(), v.dock.title);
-              dotCell(4, v.api.h, `${v.apiWord === 'no endpoint' ? '—' : v.apiWord} ${v.apiWord === '—' || v.apiWord === 'no endpoint' ? '' : v.apiAge}`.trim(), v.api.title);
+              cell(4, (cg, y) => {
+                cg.append(verEl(c, x, y + 8));
+                cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: x + 46, y: y + 1, width: 7, height: 7 }));
+              }, v.api.title);
             });
           }
         } else {
-          const COL = { cpu: 28, mem: 80, net: 126, dock: 194, api: 230 };
-          for (const [key, x] of Object.entries(COL)) g.append(sv('text', { class: 'mlab', x, y: SET_HEAD + 8 }, key.toUpperCase()));
+          const COL = { cpu: 25, mem: 75, net: 119, dock: 180, api: 200 };
+          for (const [key, x] of Object.entries(COL)) g.append(sv('text', { class: 'mlab', x: key === 'dock' ? x + 3.5 : x, y: SET_HEAD + 8, 'text-anchor': key === 'dock' ? 'middle' : null }, key.toUpperCase()));
           n.members.forEach((c, i) => {
             const y0 = SET_HEAD + 13 + i * SET_ROW.rich;
             const r = inst(c, i, { x: 3, y: y0, width: NODEW - 6, height: SET_ROW.rich });
@@ -2728,13 +2784,16 @@
             });
             barCell(COL.cpu, v.cpu.f, null, v.cpuText, 5, v.cpu.title);
             barCell(COL.mem, v.mem.f, null, v.memText, 4, v.mem.title);
-            barCell(COL.net, v.net.f, v.net.split, v.netText, 9, v.net.title);
+            barCell(COL.net, v.net.f, v.net.split, v.netText, 7, v.net.title);
             const dotCell = (x, h, text, room, tip) => cell(tip, (cg) => {
               cg.append(sv('rect', { class: `hd h-${h.g}`, x, y: y0 + 4.5, width: 7, height: 7 }));
               if (text) cg.append(sv('text', { class: `mval ht-${h.g}`, x: x + 10, y: y0 + 11.5 }, cut(text, room)));
             });
-            dotCell(COL.dock, v.dock.h, v.run ? v.dockAge || SHORT_DOCK[v.dock.h.word] || '' : '', 4, v.dock.title);
-            dotCell(COL.api, v.api.h, v.run && v.api.h.g !== 'none' ? (v.api.h.g === 'ok' ? 'ok' : v.apiWord) : '', 4, v.api.title);
+            dotCell(COL.dock, v.dock.h, '', 0, `${v.dock.title}${v.dockAge ? `, ${v.dockAge} ago` : ''}`);
+            cell(v.api.title, (cg) => {
+              cg.append(verEl(c, COL.api, y0 + 11.5));
+              cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: COL.api + 45, y: y0 + 4.5, width: 7, height: 7 }));
+            });
           });
         }
         g.addEventListener('mouseenter', () => { around(n.id); showSetTip(n, g); });
@@ -2782,8 +2841,10 @@
             row.append(sv('text', { class: 'mlab', x: LEFT, y: y + 8 }, r.label));
             const x0 = LEFT + LAB;
             if (r.h) {
-              row.append(sv('rect', { class: `hd h-${r.h.g}`, x: x0, y: y + 2, width: 7, height: 7 }));
-              row.append(sv('text', { class: `mval ht-${r.h.g}`, x: x0 + 11, y: y + 8 }, r.text));
+              const dx = r.ver ? 46 : 0;
+              if (r.ver) row.append(verEl(n, x0, y + 8));
+              row.append(sv('rect', { class: `hd h-${r.h.g}`, x: x0 + dx, y: y + 2, width: 7, height: 7 }));
+              row.append(sv('text', { class: `mval ht-${r.h.g}`, x: x0 + dx + 11, y: y + 8 }, cut(r.text, Math.floor((NODEW - x0 - dx - 15) / 5.8))));
             } else {
               const lit = !has(r.f) || n.state !== 'running' ? 0 : r.f > 0 ? Math.max(1, Math.min(SEGS, Math.round(r.f * SEGS))) : 0;
               const rxLit = has(r.split) ? Math.round(lit * r.split) : null;
@@ -2806,7 +2867,14 @@
           if (showChip) g.append(chip(t, LEFT - 9, NODEH - 16));
         } else {
           const room = Math.floor((NODEW - 36 - (showChip ? t.length * 6 + 14 : 0)) / 6.2);
-          g.append(sv('text', { class: 'sub', x: 30, y: 32 }, cut(sub, room)));
+          const subEl = sv('text', { class: 'sub', x: 30, y: 32 });
+          if (!n.outside && !n.remote) {
+            const v = ver(n);
+            const vt = sv('tspan', { class: `ver${v.old ? ' vold' : ''}${v.commit ? '' : ' vimg'}` }, v.sha || '—');
+            vt.append(sv('title', null, verTip(n, v)));
+            subEl.append(vt, sv('tspan', null, ` · ${cut(sub, room - 10)}`));
+          } else subEl.textContent = cut(sub, room);
+          g.append(subEl);
           (n.networks || []).forEach((name, i) => {
             g.append(sv('rect', { x: NODEW - 9 - i * 8, y: 6, width: 5, height: 5, fill: netColor.get(name) || COLORS.t3 }));
           });
@@ -2840,6 +2908,10 @@
       const where = [n.machine, tagOf(n)].filter(Boolean).join(' · ');
       const line = n.remote ? `${probeHealth(n.probe, now).tip}${n.box ? ` · box ${boxHealth(n.box, now).tip}` : ''}` : n.outside ? (n.id === '(internet)' ? 'published ports' : 'docker socket') : n.probe ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · probe ${probeHealth(n.probe, now).word}` : n.state === 'running' ? `${dockerHealth(n, at, now).word} · http ${apiHealth(n, at, now, Date.parse(data.now)).word} · cpu ${pct1(n.cpu_pct)} · ${bytes(n.mem_bytes)}` : n.state;
       tipBox.append(el('span', 'muted', where ? `${where} · ${line}` : line));
+      if (!n.outside && !n.remote) {
+        const v = ver(n);
+        tipBox.append(el('span', v.old ? 'ht-bad' : 'muted', ` · ${verTip(n, v)}`));
+      }
       tipBox.hidden = false;
       const wr = wrap.getBoundingClientRect(), gr = g.getBoundingClientRect();
       const x = gr.left - wr.left + wrap.scrollLeft, yb = gr.bottom - wr.top + wrap.scrollTop;
