@@ -155,6 +155,11 @@ async function machineRowAndSidebar(browser, MON) {
   const sideWidth = () => page.evaluate(() => Math.round(document.querySelector('.host > aside.side').getBoundingClientRect().width));
   const chartWidth = () => page.evaluate(() => { const c = document.querySelector('.host .tile canvas'); return c ? c.width : 0; });
   const saved = () => page.evaluate(() => localStorage.getItem('stats.sideWidth'));
+  const cutValues = () => page.evaluate(() => [...document.querySelectorAll('.host .charts > .tile')].filter((tile) => {
+    const v = tile.querySelector('.value');
+    const right = tile.getBoundingClientRect().right;
+    return v && (v.scrollWidth > v.clientWidth + 1 || [...v.querySelectorAll('.vp')].some((p) => p.getBoundingClientRect().right > right + 0.5));
+  }).map((tile) => `${tile.querySelector('.label').textContent}: ${tile.querySelector('.value').textContent}`));
   const drag = async (dx) => {
     const g = await page.$('.host > .grip');
     const b = await g.boundingBox();
@@ -223,6 +228,9 @@ async function machineRowAndSidebar(browser, MON) {
 
     const start = await sideWidth();
     expect(Math.abs(start - 360) <= 1, `the sidebar starts at ${start}px`);
+    const tiles = await page.$$eval('.host .charts > .tile', (ts) => ts.length);
+    const cut1 = await cutValues();
+    expect(!cut1.length, `tile values cut off: ${cut1.join(' | ')}`);
     const wide = await chartWidth();
     await drag(-120);
     const grown = await sideWidth();
@@ -234,6 +242,9 @@ async function machineRowAndSidebar(browser, MON) {
     }
     await drag(-600);
     expect((await sideWidth()) === 600, `the sidebar went past 600px: ${await sideWidth()}`);
+    await page.waitForTimeout(200);
+    const cut2 = await cutValues();
+    expect(!cut2.length, `tile values cut off beside a 600px sidebar: ${cut2.join(' | ')}`);
     await drag(500);
     expect((await sideWidth()) === 180, `the sidebar went under 180px: ${await sideWidth()}`);
     await drag(120);
@@ -259,7 +270,7 @@ async function machineRowAndSidebar(browser, MON) {
     expect(row.h < 120, `the row is ${row.h}px high on a narrow screen`);
     if (names.length >= 3) expect(row.sw > row.cw, `the row does not scroll sideways at 600px: ${JSON.stringify(row)}`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `a row of ${names.length} machine cards above the host view, ${many ? `select ${pick}, browser back and forward, #box= in the url, ${containers}, ` : ''}drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
+    return `a row of ${names.length} machine cards above the host view, ${tiles} tiles with no value cut off beside a 360 or 600px sidebar, ${many ? `select ${pick}, browser back and forward, #box= in the url, ${containers}, ` : ''}drag 360 to ${grown}px, clamped 180 to 600, reload keeps ${kept}px, double-click resets, no grip at 600px wide`;
   } finally {
     await context.close();
   }

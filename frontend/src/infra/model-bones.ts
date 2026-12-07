@@ -1,4 +1,4 @@
-export const NO_HEAD = 'that file has nothing called a head. a model that is not a vrm is known by the names of its bones, and this one has none to turn';
+export const NO_HEAD = 'no head bone found in this model';
 
 export interface BoneNode {
   name: string;

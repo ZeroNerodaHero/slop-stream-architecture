@@ -100,6 +100,7 @@
   .tile .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .tile .label { font-size: 11px; font-weight: 500; color: var(--t3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
   .tile .value { font-size: 12px; color: var(--t1); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .value .vp { white-space: nowrap; }
   .tile canvas { display: block; width: 100%; height: 72px; margin-top: 4px; }
   .tile.wide canvas { height: 160px; }
   .fit .tile canvas { flex: 1 1 0; height: 0; min-height: 24px; }
@@ -160,7 +161,8 @@
   .host .charts > .tile { aspect-ratio: 2 / 1; overflow: hidden; }
   .host .charts > .tile .head { flex-wrap: wrap; row-gap: 0; }
   .host .charts > .tile .label { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; }
+  .host .charts > .tile .value { flex: 1 1 var(--vw, auto); min-width: 0; white-space: normal; text-overflow: clip; }
+  .host .charts > .tile .value.hov { white-space: nowrap; text-overflow: ellipsis; }
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 30%); gap: 10px; }
   .cstack { display: grid; grid-template-rows: auto repeat(5, minmax(0, 1fr)); gap: 8px; min-height: 0; }
   .ctrs td { white-space: nowrap; }
@@ -1061,11 +1063,18 @@
     if (small) return canvas;
     const tile = el('div', 'tile');
     const head = el('div', 'head');
-    const $value = el('span', 'value mono', value);
-    if (value) {
-      $value.title = value;
-      $value.style.setProperty('--vw', `${String(value).length}ch`);
+    const parts = (Array.isArray(value) ? value : [value]).filter((p) => has(p) && p !== '').map(String);
+    const $value = el('span', 'value mono');
+    const rest = () => {
+      $value.classList.remove('hov');
+      $value.style.minHeight = '';
+      $value.replaceChildren(...parts.flatMap((p, i) => [...(i ? [document.createTextNode(' ')] : []), el('span', 'vp', i < parts.length - 1 ? `${p} ·` : p)]));
+    };
+    if (parts.length) {
+      $value.title = parts.join(' · ');
+      $value.style.setProperty('--vw', `${Math.max(...parts.map((p) => p.length + 2))}ch`);
     }
+    rest();
     head.append(el('span', 'label', label), $value);
     tile.append(head, canvas);
     if (lines.length > 1) {
@@ -1090,6 +1099,10 @@
       c.hover = best;
       draw(c);
       if (!box) {
+        if (!$value.classList.contains('hov')) {
+          $value.style.minHeight = `${$value.offsetHeight}px`;
+          $value.classList.add('hov');
+        }
         $value.textContent = `${stamp(t[best], sel.range)} · ${lines.map((l) => `${lines.length > 1 ? l.name + ' ' : ''}${read(l.v[best])}`).join(' · ')}`;
         return;
       }
@@ -1109,7 +1122,7 @@
       box.style.left = `${Math.max(0, left)}px`;
       box.style.top = `${Math.max(0, canvas.offsetTop + 4)}px`;
     });
-    canvas.addEventListener('mouseleave', () => { c.hover = null; draw(c); $value.textContent = value; if (box) box.hidden = true; });
+    canvas.addEventListener('mouseleave', () => { c.hover = null; draw(c); rest(); if (box) box.hidden = true; });
     return tile;
   }
 
@@ -1379,7 +1392,7 @@
     }
     const base = charts.length;
     const tiles = [
-      chart({ label: 'cpu', now, src: s, max: 100, read: pct1, value: `${pct1(H.cpu_pct)} · steal ${pct1(H.steal_pct)} · iowait ${pct1(H.iowait_pct)}`,
+      chart({ label: 'cpu', now, src: s, max: 100, read: pct1, value: [pct1(H.cpu_pct), `steal ${pct1(H.steal_pct)}`, `iowait ${pct1(H.iowait_pct)}`],
         lines: [{ name: 'busy', v: S.cpu_pct, color: COLORS.blue }, { name: 'steal', v: S.steal_pct, color: COLORS.red }, { name: 'iowait', v: S.iowait_pct, color: COLORS.yellow }] }),
       chart({ label: 'load', now, src: s, max: H.cpus || 1, read: num, value: `${num(H.load1)} / ${num(H.load5)} / ${num(H.load15)}`,
         lines: [{ name: 'load1', v: S.load1, color: COLORS.blue }] }),
@@ -1389,14 +1402,14 @@
         lines: [{ name: 'used', v: S.swap_used, color: COLORS.yellow }] }),
       chart({ label: `disk ${disk ? disk.mount : ''}`, now, src: s, max: disk ? disk.total : 0, read: bytes, value: disk ? `${bytes(disk.avail)} free of ${bytes(disk.total)}` : '—',
         lines: [{ name: 'used', v: S.disk_used, color: COLORS.green }] }),
-      chart({ label: `network ${H.net ? H.net.iface : ''}`, now, src: s, read: bps, value: H.net ? `↓ ${bps(H.net.rx_bps)} · ↑ ${bps(H.net.tx_bps)}` : '—',
+      chart({ label: `network ${H.net ? H.net.iface : ''}`, now, src: s, read: bps, value: H.net ? [`↓ ${bps(H.net.rx_bps)}`, `↑ ${bps(H.net.tx_bps)}`] : '—',
         lines: [{ name: 'in', v: S.rx_bps, color: COLORS.green }, { name: 'out', v: S.tx_bps, color: COLORS.blue }] }),
-      chart({ label: 'pressure', now, src: s, max: 5, read: pct1, value: `cpu ${pct1(H.pressure && H.pressure.cpu)} · mem ${pct1(H.pressure && H.pressure.memory)} · io ${pct1(H.pressure && H.pressure.io)}`,
+      chart({ label: 'pressure', now, src: s, max: 5, read: pct1, value: [`cpu ${pct1(H.pressure && H.pressure.cpu)}`, `mem ${pct1(H.pressure && H.pressure.memory)}`, `io ${pct1(H.pressure && H.pressure.io)}`],
         lines: [{ name: 'cpu', v: S.psi_cpu, color: COLORS.blue }, { name: 'memory', v: S.psi_memory, color: COLORS.violet }, { name: 'io', v: S.psi_io, color: COLORS.yellow }] })
     ];
     const L = (latest && latest.link) || null;
     if ((S.net_ms || []).some(has) || L) {
-      tiles.push(chart({ label: 'link to the edge', now, src: s, read: ms, value: L ? `network ${ms(has(L.rtt_ms) ? L.rtt_ms / 2 : null)} each way · server ${ms(L.server_ms)} · data ${ms(L.lag_ms)} old` : '—',
+      tiles.push(chart({ label: 'link to the edge', now, src: s, read: ms, value: L ? [`network ${ms(has(L.rtt_ms) ? L.rtt_ms / 2 : null)} each way`, `server ${ms(L.server_ms)}`, `data ${ms(L.lag_ms)} old`] : '—',
         lines: [{ name: 'network', v: S.net_ms, color: COLORS.blue }, { name: 'server', v: S.server_ms, color: COLORS.green }, { name: 'round trip', v: S.rtt_ms, color: COLORS.violet }] }));
     }
     charts2.append(...tiles);

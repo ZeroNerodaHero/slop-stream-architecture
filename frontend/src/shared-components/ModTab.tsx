@@ -1,6 +1,6 @@
 import { type RemixiconComponentType, RiAddLine, RiForbidLine, RiIndeterminateCircleLine, RiShieldUserLine, RiSubtractLine, RiTimerLine } from '@remixicon/react';
 import { type UseQueryResult, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type Janny, type ModLogRow, type SearchHit, type StreamBans, api, messageOf } from '@/infra/api';
 import type { ChatMode } from '@/infra/atoms/chat-atoms';
@@ -15,7 +15,7 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { WELCOME_TIP, WelcomeEditor } from '@/shared-components/WelcomeEditor';
+import { WelcomeEditor } from '@/shared-components/WelcomeEditor';
 import { Info } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { roveTabs, TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
@@ -227,11 +227,11 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
   );
 }
 
-const LIST_TIPS = {
+const LIST_TIPS: Record<'jannies' | 'banned' | 'timeouts', string | null> = {
   jannies: 'jannies can delete lines, time out and ban. not you, not each other',
-  banned: 'who cannot talk in your chat until you lift the ban. an ip ban also keeps out a guest from the same place for a day',
+  banned: null,
   timeouts: 'who is timed out of your chat right now. add or take off 15 minutes, or clear it'
-} as const;
+};
 type List = keyof typeof LIST_TIPS;
 const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine, timeouts: RiTimerLine };
 const LIST_WORDS: Record<List, string> = { jannies: 'jannies', banned: 'banned', timeouts: 'timed out' };
@@ -304,12 +304,12 @@ function Empty({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-function Card({ id, title, tip, count, children }: { id?: string; title: string; tip: string; count?: number; children: ReactNode }) {
+function Card({ id, title, tip, count, children }: { id?: string; title: string; tip?: string; count?: number; children: ReactNode }) {
   return (
     <section id={id} className="flex h-full min-w-0 flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent md:p-4 md:bubble:bg-background">
       <div className="flex items-center gap-1.5">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-textSecondary">{title}</h3>
-        <Info tip={tip} />
+        {tip && <Info tip={tip} />}
         {count !== undefined && <span className={cn('ml-auto', COUNT)}>{count}</span>}
       </div>
       {children}
@@ -371,7 +371,7 @@ function WelcomeSection() {
   }, []);
 
   return (
-    <Card id="mod-welcome-card" title="welcome message" tip={WELCOME_TIP}>
+    <Card id="mod-welcome-card" title="welcome message">
       <div className="min-w-0">
         <WelcomeEditor id="mod-welcome" previewClassName={INSET} />
       </div>
@@ -460,26 +460,32 @@ function ListsCard({
           {words.map((word) => {
             const on = list === word;
             const Icon = LIST_ICONS[word];
-            return (
-              <Tooltip key={word} content={LIST_TIPS[word]}>
-                <button
-                  id={`mod-lists-tab-${word}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  aria-controls={on ? `mod-lists-panel-${word}` : undefined}
-                  tabIndex={on ? 0 : -1}
-                  onClick={() => {
-                    setList(word);
-                    if (word !== 'jannies') void bans.refetch();
-                  }}
-                  className={cn(TAB, on ? TAB_ON : TAB_OFF, 'flex shrink-0 items-center gap-1.5 whitespace-nowrap')}
-                >
-                  <Icon aria-hidden size={14} className="shrink-0" />
-                  {LIST_WORDS[word]}
-                  {counts[word] !== undefined && <span className={COUNT}>{counts[word]}</span>}
-                </button>
+            const tip = LIST_TIPS[word];
+            const tab = (
+              <button
+                id={`mod-lists-tab-${word}`}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                aria-controls={on ? `mod-lists-panel-${word}` : undefined}
+                tabIndex={on ? 0 : -1}
+                onClick={() => {
+                  setList(word);
+                  if (word !== 'jannies') void bans.refetch();
+                }}
+                className={cn(TAB, on ? TAB_ON : TAB_OFF, 'flex shrink-0 items-center gap-1.5 whitespace-nowrap')}
+              >
+                <Icon aria-hidden size={14} className="shrink-0" />
+                {LIST_WORDS[word]}
+                {counts[word] !== undefined && <span className={COUNT}>{counts[word]}</span>}
+              </button>
+            );
+            return tip ? (
+              <Tooltip key={word} content={tip}>
+                {tab}
               </Tooltip>
+            ) : (
+              <Fragment key={word}>{tab}</Fragment>
             );
           })}
         </div>

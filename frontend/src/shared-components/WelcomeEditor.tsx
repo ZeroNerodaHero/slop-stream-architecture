@@ -18,8 +18,6 @@ import { INPUT } from '@/shared-components/input';
 import { CHECKBOX, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
-export const WELCOME_TIP = 'Eques says it in your chat to each viewer who opens it. only they see it, and it is never sent';
-
 export function WelcomeEditor({ id, previewClassName }: { id: string; previewClassName?: string }) {
   const welcome = useAtomValue(profileWelcomeAtom);
   const draft = useAtomValue(profileWelcomeDraftAtom);
