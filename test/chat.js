@@ -1,4 +1,5 @@
 const { chromium } = require('playwright');
+const { checkCopy } = require('./copy-check');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const ROOM = 'chattest' + Date.now().toString(36).slice(-4);
 const ARGS = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--ignore-certificate-errors', '--autoplay-policy=no-user-gesture-required'];
@@ -51,6 +52,11 @@ async function say(page, text) {
     await say(b, 'hey alice');
     await a.waitForFunction(() => /bob.*hey alice/.test(document.querySelector('#chat-lines').textContent), null, { timeout: 10000 });
     return `${(await lines(a)).length} lines on a`;
+  });
+
+  await step('copy from the ... menu: the words land, copied on the button, a fallback, could not copy, and a mac blur keeps the menu', async () => {
+    await a.mouse.move(1, 1);
+    return checkCopy(a, '#chat-lines', 'hey alice', 'hey alice');
   });
 
   await step('reload keeps the history', async () => {

@@ -20,6 +20,7 @@ interface TooltipProps {
   id?: string;
   className?: string;
   hideOnPress?: boolean;
+  open?: boolean;
   children: ReactNode;
 }
 
@@ -46,7 +47,7 @@ function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>('dialog:modal') ?? document.body;
 }
 
-export function Tooltip({ content, at = 'top', id, className, hideOnPress = false, children }: TooltipProps) {
+export function Tooltip({ content, at = 'top', id, className, hideOnPress = false, open = false, children }: TooltipProps) {
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
   const [hover, setHover] = useState(false);
@@ -54,7 +55,7 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
   const [host, setHost] = useState<HTMLElement | null>(null);
   const press = useRef<'idle' | 'down' | 'after'>('idle');
   const [pressed, setPressed] = useState<'idle' | 'down' | 'after'>('idle');
-  const shown = (hover || focus) && pressed === 'idle' && !!content;
+  const shown = !!content && (open || ((hover || focus) && pressed === 'idle'));
   const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hold = () => {
@@ -80,6 +81,10 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
     },
     []
   );
+
+  useLayoutEffect(() => {
+    if (open && wrapper.current) setHost(hostOf(wrapper.current));
+  }, [open]);
 
   useEffect(() => {
     if (!shown) return;
@@ -151,7 +156,7 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [shown, at]);
+  }, [shown, at, host]);
 
   return (
     <>

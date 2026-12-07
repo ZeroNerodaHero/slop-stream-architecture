@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { codeFree, splitCode, trimBlankLines } from '../src/infra/code-text.ts';
+import { codeFree, splitCode, trimBlankLines, unfence } from '../src/infra/code-text.ts';
 
 test('text without backticks stays whole', () => {
   assert.deepEqual(splitCode('hi there'), ['hi there']);
@@ -79,4 +79,18 @@ test('only blank lines at the edges are trimmed', () => {
   assert.equal(trimBlankLines('  hi  '), 'hi');
   assert.equal(trimBlankLines('\n\n  hi\n'), 'hi');
   assert.equal(trimBlankLines('  if x:\n    go()'), '  if x:\n    go()');
+});
+
+test('copying a code message drops the fences', () => {
+  assert.equal(unfence('```ts\nconst a = 1;\n```'), 'const a = 1;');
+  assert.equal(unfence('look\n```\nline one\nline two\n```\nok'), 'look\nline one\nline two\nok');
+  assert.equal(unfence('run `npm ci` now'), 'run npm ci now');
+  assert.equal(unfence('no code here'), 'no code here');
+  assert.equal(unfence('it`s fine'), 'it`s fine');
+});
+
+test('copying runs the words through the emote names but leaves code as typed', () => {
+  const plain = (words: string) => words.replaceAll(':e1:', 'kek');
+  assert.equal(unfence('hi :e1:', plain), 'hi kek');
+  assert.equal(unfence(':e1:\n```\n:e1:\n```', plain), 'kek\n:e1:');
 });

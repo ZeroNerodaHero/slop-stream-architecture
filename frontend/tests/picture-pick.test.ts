@@ -36,5 +36,5 @@ test('the other picture controls drop their tooltips and keep their names', () =
   assert.match(avatar, /absolute inset-0 overflow-hidden rounded-avatar/);
   const attach = src('shared-components/ChatVoice.tsx');
   assert.match(attach.slice(attach.indexOf('export function AttachMenu'), attach.indexOf('function IconAction')), /tip=\{false\}/);
-  assert.match(src('shared-components/MenuButton.tsx'), /content=\{open \|\| !tip \? null : label\}/);
+  assert.match(src('shared-components/MenuButton.tsx'), /content=\{note \?\? \(open \|\| !tip \? null : label\)\}/);
 });

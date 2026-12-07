@@ -98,3 +98,15 @@ export function trimBlankLines(text: string): string {
   const kept = text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
   return kept.includes('\n') ? kept : kept.trimStart();
 }
+
+export function unfence(text: string, plain: (words: string) => string = (words) => words): string {
+  const parts = splitCode(text);
+  if (!hasCode(parts)) return plain(text);
+  return parts
+    .map((p, i) => {
+      if (typeof p === 'string') return plain(p);
+      if (!p.block) return p.code;
+      return `${i > 0 ? '\n' : ''}${p.code}${i < parts.length - 1 ? '\n' : ''}`;
+    })
+    .join('');
+}
