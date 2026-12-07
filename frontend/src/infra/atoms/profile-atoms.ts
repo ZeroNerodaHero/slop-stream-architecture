@@ -38,7 +38,6 @@ export const profileVerifiedAtom = atom(false);
 export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
 export const profileSocialsStatusAtom = atom('');
 const loadedSocialsAtom = atom(socialsKey(EMPTY_SOCIALS));
-export const profileSocialsDirtyAtom = atom((get) => socialsKey(get(profileSocialsAtom)) !== get(loadedSocialsAtom));
 
 export const profileWelcomeAtom = atom<Welcome | null>(null);
 export const profileWelcomeDraftAtom = atom('');
@@ -269,7 +268,7 @@ export async function saveMySocials(): Promise<boolean> {
       store.set(loadedSocialsAtom, socialsKey(kept));
       if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
     }
-    store.set(profileSocialsStatusAtom, kept.links.length > 0 ? 'saved' : 'cleared');
+    store.set(profileSocialsStatusAtom, '');
     alsoOnWatchPage(name, { socials: kept });
     return true;
   } catch (err) {

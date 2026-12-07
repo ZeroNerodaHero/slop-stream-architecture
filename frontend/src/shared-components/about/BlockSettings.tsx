@@ -482,8 +482,6 @@ export function BlockSettings({
             )}
           </div>
         )}
-        {b.kind === 'socials' && <p className="text-xs text-textTertiary">shows the links from your socials tab.</p>}
-        {b.kind === 'schedule' && <p className="text-xs text-textTertiary">days light up from your last 4 weeks of streams.</p>}
         {busy && (
           <p role="status" className="text-xs text-textTertiary">
             {busy}

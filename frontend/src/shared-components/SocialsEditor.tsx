@@ -9,7 +9,6 @@ import {
   loadMyProfile,
   moveSocial,
   profileSocialsAtom,
-  profileSocialsDirtyAtom,
   profileSocialsStatusAtom,
   removeSocial,
   saveMySocials,
@@ -44,14 +43,14 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 
-const LAYOUT_OPTIONS: readonly { layout: SocialsLayout; label: string; detail: string }[] = [
-  { layout: 'row', label: 'a row', detail: 'the icon and the word side by side, in a line that wraps' },
-  { layout: 'grid', label: 'a grid', detail: 'squares, the icon over the word, as many across as fit' }
+const LAYOUT_OPTIONS: readonly { layout: SocialsLayout; label: string }[] = [
+  { layout: 'row', label: 'a row' },
+  { layout: 'grid', label: 'a grid' }
 ];
-const SIZE_OPTIONS: readonly { size: SocialsSize; label: string; detail: string }[] = [
-  { size: 'small', label: 'small', detail: 'a line of text tall' },
-  { size: 'medium', label: 'medium', detail: 'the usual' },
-  { size: 'large', label: 'large', detail: 'buttons a thumb can hit' }
+const SIZE_OPTIONS: readonly { size: SocialsSize; label: string }[] = [
+  { size: 'small', label: 'small' },
+  { size: 'medium', label: 'medium' },
+  { size: 'large', label: 'large' }
 ];
 const SAMPLE_KINDS: readonly SocialKind[] = ['twitch', 'youtube', 'discord', 'x', 'web'];
 const GROUP_LABEL = 'text-sm font-semibold text-textSecondary';
@@ -156,7 +155,6 @@ interface SocialsEditorProps {
 export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
   const draft = useAtomValue(profileSocialsAtom);
   const status = useAtomValue(profileSocialsStatusAtom);
-  const dirty = useAtomValue(profileSocialsDirtyAtom);
   const [focusRow, setFocusRow] = useState(-1);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
   const full = draft.links.length >= MAX_SOCIALS;
@@ -175,13 +173,10 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
     <div id="socials-editor" className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
       <fieldset disabled={!canEdit} className="m-0 border-0 p-0 disabled:opacity-60">
         <legend className={SECTION_TITLE}>your links</legend>
-        <p className="mt-1 text-textSecondary">
-          pick a place, paste the link. up to {MAX_SOCIALS}. the links above follow as you type; nothing is kept until <span className="font-semibold">save links</span>.
-        </p>
         <div className="mt-4 flex flex-col gap-5">
           {draft.links.length === 0 ? (
             <div className="flex items-center justify-center rounded-card border border-dashed border-secondaryStroke p-4 text-center text-sm text-textTertiary">
-              no links yet. pick a place below and a row appears here.
+              no links yet.
             </div>
           ) : (
             <div className="relative">
@@ -222,14 +217,14 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
             <p className="text-sm text-textTertiary">
               {full
                 ? `${MAX_SOCIALS} at most. remove one first.`
-                : `${draft.links.length} of ${MAX_SOCIALS}. the globe is any other site; a web row takes a place's icon when its link lands there.`}
+                : `${draft.links.length} of ${MAX_SOCIALS}`}
             </p>
           </div>
 
           <fieldset className="m-0 border-0 p-0">
             <legend className={GROUP_LABEL}>how they sit</legend>
             <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {LAYOUT_OPTIONS.map(({ layout, label, detail }) => (
+              {LAYOUT_OPTIONS.map(({ layout, label }) => (
                 <OptionCard
                   key={layout}
                   id={`socials-layout-${layout}`}
@@ -238,7 +233,6 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
                   onChange={() => setSocialsLayout(layout)}
                   picture={<LayoutPreview layout={layout} kinds={kinds} />}
                   label={label}
-                  detail={detail}
                 />
               ))}
             </div>
@@ -247,7 +241,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
           <fieldset className="m-0 border-0 p-0">
             <legend className={GROUP_LABEL}>how big</legend>
             <div role="presentation" className="mt-1.5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {SIZE_OPTIONS.map(({ size, label, detail }) => {
+              {SIZE_OPTIONS.map(({ size, label }) => {
                 const Icon = SOCIAL_ICON[kinds[0] ?? 'twitch'];
                 return (
                   <OptionCard
@@ -262,7 +256,6 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
                       </span>
                     }
                     label={label}
-                    detail={detail}
                   />
                 );
               })}
@@ -278,7 +271,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
         <Button id="socials-done" size="sm" onClick={onDone}>
           done
         </Button>
-        <Status id="socials-status" text={status || (canEdit ? (dirty ? 'changed. save to keep it.' : '') : whyNot)} />
+        <Status id="socials-status" text={status || (canEdit ? '' : whyNot)} />
       </div>
     </div>
   );
