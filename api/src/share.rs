@@ -40,15 +40,17 @@ const SITE_CTA: &str = "join nodentity, no account needed";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const SITE_MARK: &str = "join, no account needed";
 const JOIN_NOW: &str = "join now";
-const GROUP_RENDER: &str = "4";
+const GROUP_RENDER: &str = "5";
 const GREENTEXT: &str = ">inb4 dis ip-grabber";
 const GREENTEXT_INK: &str = "#789922";
-const GREENTEXT_SIZE: f32 = 26.0;
+const GREENTEXT_SIZE: f32 = 29.0;
+const GREENTEXT_HALO: f32 = 6.0;
 const GREENTEXT_X: f32 = PAD + 14.0;
 const HALO: f32 = 3.0;
-const LOGO_SIDE: f32 = 52.0;
-const LOGO_GAP: f32 = 10.0;
+const LOGO_SIDE: f32 = 57.0;
+const LOGO_GAP: f32 = 5.0;
 const ADDRESS_Y: f32 = 88.0;
+const ADDRESS_SIZE: f32 = 33.0;
 const WATCH_MARK: &str = "watch, no account needed";
 const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
@@ -589,7 +591,7 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
          <text x=\"{tx}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"36\" fill=\"#ffffff\" fill-opacity=\"0.72\">{members}</text>\
          <rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" rx=\"{brx}\" fill=\"{accent}\"/>\
          <text x=\"{btx}\" y=\"{bty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{bsize}\" fill=\"{ink}\">{JOIN_NOW}</text>\
-         <image x=\"{lx}\" y=\"52\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" filter=\"url(#halo)\" xlink:href=\"{logo}\"/>\
+         <image x=\"{lx}\" y=\"{ly}\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" filter=\"url(#halo)\" xlink:href=\"{logo}\"/>\
          <text x=\"{gtx}\" y=\"{gty}\" font-family=\"Geist Mono\" font-weight=\"600\" font-size=\"{GREENTEXT_SIZE}\" fill=\"{GREENTEXT_INK}\" stroke=\"#ffffff\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\" paint-order=\"stroke\">{greentext}</text>\
          <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"#ffffff\" fill-opacity=\"0.72\">{address}</text>\
          </svg>",
@@ -605,7 +607,8 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
         address = attr(&address),
         gtx = tag.x,
         gty = tag.y + tag.height / 2.0 + GREENTEXT_SIZE * 0.31,
-        stroke = HALO * 2.0,
+        stroke = GREENTEXT_HALO * 2.0,
+        ly = logo_y(),
         greentext = attr(GREENTEXT),
     )
 }
@@ -621,15 +624,23 @@ pub(crate) struct Boxed {
 pub(crate) fn greentext_box() -> Boxed {
     let width = mono_width(GREENTEXT, GREENTEXT_SIZE);
     let height = GREENTEXT_SIZE * 1.1;
-    let middle = ADDRESS_Y - 30.0 * 0.36;
+    let middle = row_middle();
     Boxed { x: GREENTEXT_X, y: middle - height / 2.0, width, height }
+}
+
+fn row_middle() -> f32 {
+    ADDRESS_Y - ADDRESS_SIZE * 0.36
+}
+
+fn logo_y() -> f32 {
+    row_middle() - LOGO_SIDE / 2.0
 }
 
 pub(crate) fn address_row(slug: &str) -> (String, f32, f32) {
     let right = WIDTH as f32 - PAD;
     let tag = greentext_box();
-    let room = right - (tag.x + tag.width + HALO + 32.0) - (LOGO_SIDE + LOGO_GAP + HALO);
-    let (address, size) = fit(&format!("{DOMAIN}/groups/{slug}"), room, 30.0, 20.0);
+    let room = right - (tag.x + tag.width + GREENTEXT_HALO + 32.0) - (LOGO_SIDE + LOGO_GAP + HALO);
+    let (address, size) = fit(&format!("{DOMAIN}/groups/{slug}"), room, ADDRESS_SIZE, 20.0);
     let lx = right - text_width(&address, size) - LOGO_GAP - LOGO_SIDE;
     (address, size, lx)
 }
@@ -1123,22 +1134,28 @@ mod tests {
         let tag = greentext_box();
         assert_eq!(tag.x, PAD + 14.0);
         let middle = tag.y + tag.height / 2.0;
-        assert!((middle - (ADDRESS_Y - 30.0 * 0.36)).abs() < 0.01);
-        assert!(tag.y + tag.height + HALO < HEIGHT as f32 - PAD - GROUP_ICON as f32 - 100.0);
+        assert!((middle - (ADDRESS_Y - ADDRESS_SIZE * 0.36)).abs() < 0.01);
+        assert!((logo_y() + LOGO_SIDE / 2.0 - middle).abs() < 0.01);
+        assert_eq!((GREENTEXT_SIZE, ADDRESS_SIZE, LOGO_GAP, GREENTEXT_HALO), (29.0, 33.0, 5.0, 6.0));
+        let icon_top = HEIGHT as f32 - PAD - GROUP_ICON as f32;
+        assert!(tag.y + tag.height + GREENTEXT_HALO < icon_top - 100.0);
+        assert!(logo_y() + LOGO_SIDE + HALO < icon_top - 100.0);
         for slug in ["t4t-7236", "a-very-long-group-name-th-1234", &"w".repeat(40)] {
             let (address, size, lx) = address_row(slug);
             let right = WIDTH as f32 - PAD;
             let address_left = right - text_width(&address, size);
-            assert!((address_left - (lx + LOGO_SIDE) - 10.0).abs() < 0.01, "{slug}");
-            assert!(lx - HALO > tag.x + tag.width + HALO + 24.0, "{slug} {lx}");
+            assert!((address_left - (lx + LOGO_SIDE) - LOGO_GAP).abs() < 0.01, "{slug}");
+            assert!(lx - HALO > tag.x + tag.width + GREENTEXT_HALO + 24.0, "{slug} {lx}");
+            assert!(size <= ADDRESS_SIZE);
         }
         let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
         let svg = group_svg(&art);
         let (_, _, lx) = address_row(&art.slug);
-        assert!(svg.contains(&format!("<image x=\"{lx}\" y=\"52\" width=\"52\" height=\"52\" filter=\"url(#halo)\"")));
+        assert_eq!(address_row("t4t-7236").1, ADDRESS_SIZE);
+        assert!(svg.contains(&format!("<image x=\"{lx}\" y=\"{}\" width=\"57\" height=\"57\" filter=\"url(#halo)\"", logo_y())));
         assert!(svg.contains(r#"operator="dilate" radius="3""#));
-        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff" stroke-width="6" stroke-linejoin="round" paint-order="stroke">&gt;inb4 dis ip-grabber</text>"##));
-        assert!(svg.contains(r##"font-family="Geist Mono" font-weight="600" font-size="26""##));
+        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" paint-order="stroke">&gt;inb4 dis ip-grabber</text>"##));
+        assert!(svg.contains(r##"font-family="Geist Mono" font-weight="600" font-size="29""##));
         assert!(!svg.contains(r#"rx="4""#));
         let tree = usvg::Tree::from_str(&svg, options()).unwrap();
         let mut texts = Vec::new();
@@ -1154,16 +1171,23 @@ mod tests {
         let count = |img: &image::RgbImage, x0: f32, y0: f32, x1: f32, y1: f32, rgb: [u8; 3]| {
             (x0 as u32..x1 as u32).flat_map(|x| (y0 as u32..y1 as u32).map(move |y| (x, y))).filter(|&(x, y)| img.get_pixel(x, y).0 == rgb).count()
         };
-        let (gx0, gy0, gx1, gy1) = (tag.x - HALO - 2.0, tag.y - HALO - 2.0, tag.x + tag.width + HALO + 2.0, tag.y + tag.height + HALO + 2.0);
+        let (gx0, gy0, gx1, gy1) = (tag.x - GREENTEXT_HALO - 2.0, tag.y - GREENTEXT_HALO - 2.0, tag.x + tag.width + GREENTEXT_HALO + 2.0, tag.y + tag.height + GREENTEXT_HALO + 2.0);
         let area = ((gx1 - gx0) * (gy1 - gy0)) as usize;
         let white = count(&img, gx0, gy0, gx1, gy1, [0xff; 3]);
         let green = count(&img, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]);
         assert!(green > 200, "{green}");
         assert!(white > 400, "{white}");
-        assert!(white < area / 2, "a white box: {white} of {area}");
-        assert_ne!(img.get_pixel(PAD as u32 + 2, (tag.y + 2.0) as u32).0, [0xff; 3]);
+        assert!(white < area * 3 / 4, "a white box: {white} of {area}");
+        for (x, y) in [(gx0, gy0), (gx1 - 1.0, gy0), (gx0, gy1 - 1.0), (gx1 - 1.0, gy1 - 1.0)] {
+            assert_ne!(img.get_pixel(x as u32, y as u32).0, [0xff; 3], "a white box corner at {x},{y}");
+        }
+        let thin = image::load_from_memory(&rasterize(&svg.replace(r#"stroke-width="12""#, r#"stroke-width="6""#)).unwrap()).unwrap().to_rgb8();
+        let thin_white = count(&thin, gx0, gy0, gx1, gy1, [0xff; 3]);
+        assert!(white as f32 > thin_white as f32 * 1.4, "{white} vs {thin_white}");
+        assert_eq!(count(&thin, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]), green);
         let bare = image::load_from_memory(&rasterize(&svg.replace(" filter=\"url(#halo)\"", "")).unwrap()).unwrap().to_rgb8();
-        let ring = (lx - HALO - 2.0, 52.0 - HALO - 2.0, lx + LOGO_SIDE + HALO + 2.0, 52.0 + LOGO_SIDE + HALO + 2.0);
+        let ly = logo_y();
+        let ring = (lx - HALO - 2.0, ly - HALO - 2.0, lx + LOGO_SIDE + HALO + 2.0, ly + LOGO_SIDE + HALO + 2.0);
         let halo = count(&img, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
         let without = count(&bare, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
         assert!(halo > without + 150, "{halo} vs {without}");
