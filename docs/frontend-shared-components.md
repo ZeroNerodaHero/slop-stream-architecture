@@ -1081,10 +1081,11 @@ Five tabs on one wifi are one. `data-viewers` for the tests.
 
 ## `frontend/src/shared-components/VisibilityToggle.tsx`
 
-`export function VisibilityToggle`: Public or private, as an on/off switch: on is private. A 36x20 track with a lock on its knob
-(open for public, shut for private), tinted blue when private, and the chosen word beside it;
-the track and the word are one click. The make-a-group dialog, the room's manage dialog
-(listing) and the user modal's groups tab all use it.
+`export function VisibilityToggle`: Public or private, as one on/off switch (`role="switch"`, `aria-checked` on for private,
+the id is the second of `ids`). A 104x34 track (112x40 on phone) with the word inside it opposite the knob: a green knob
+with a globe and a light track for public, a lock on a light knob and a dark track for private. The track and knob take
+`rounded-control`, so they follow block, soft and bubble. The knob slides in 150ms; the press is the 0.97 scale. The
+make-a-group dialog and the room's manage dialog (listing) use it.
 
 ## `frontend/src/shared-components/VoiceLevel.tsx`
 

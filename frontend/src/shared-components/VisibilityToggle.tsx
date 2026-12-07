@@ -1,4 +1,4 @@
-import { RiLockLine, RiLockUnlockLine } from '@remixicon/react';
+import { RiGlobalLine, RiLockLine } from '@remixicon/react';
 
 import { cn } from '@/utils/cn';
 
@@ -11,40 +11,34 @@ interface VisibilityToggleProps {
 }
 
 export function VisibilityToggle({ isPublic, onChange, ids, className, disabled }: VisibilityToggleProps) {
-  const Icon = isPublic ? RiLockUnlockLine : RiLockLine;
+  const Icon = isPublic ? RiGlobalLine : RiLockLine;
   return (
-    <span className={cn('relative inline-flex items-center', className)}>
-      <button id={ids[0]} type="button" tabIndex={-1} aria-hidden aria-pressed={isPublic} disabled={disabled} onClick={() => onChange(true)} className="sr-only">
-        public
-      </button>
-      <button
-        id={ids[1]}
-        type="button"
-        role="switch"
-        aria-checked={!isPublic}
-        aria-label="private"
-        disabled={disabled}
-        onClick={() => onChange(!isPublic)}
-        className="flex items-center gap-2 text-sm text-textSecondary hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue disabled:opacity-40 disabled:hover:text-textSecondary"
+    <button
+      id={ids[1]}
+      type="button"
+      role="switch"
+      aria-checked={!isPublic}
+      aria-label="private"
+      disabled={disabled}
+      onClick={() => onChange(!isPublic)}
+      className={cn(
+        'relative h-[34px] w-[104px] shrink-0 rounded-control border text-[13px] font-semibold leading-none transition-[background-color,border-color,transform] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] disabled:opacity-40 disabled:active:scale-100 motion-reduce:transition-none motion-reduce:active:scale-100 max-md:h-10 max-md:w-28',
+        isPublic ? 'border-secondaryStroke bg-background' : 'border-textPrimary bg-textPrimary',
+        className
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'absolute left-[3px] top-[3px] flex h-[26px] w-[26px] items-center justify-center rounded-control transition-transform duration-150 ease-move motion-reduce:transition-none max-md:h-8 max-md:w-8',
+          isPublic ? 'bg-increase text-white' : 'translate-x-[70px] bg-background text-textPrimary max-md:translate-x-[72px]'
+        )}
       >
-        <span
-          aria-hidden
-          className={cn(
-            'relative h-5 w-9 shrink-0 rounded-control border border-primaryStroke transition-colors duration-150',
-            isPublic ? 'bg-background' : 'bg-primaryBlue'
-          )}
-        >
-          <span
-            className={cn(
-              'absolute left-px top-px flex h-4 w-4 items-center justify-center rounded-control transition-transform duration-150',
-              isPublic ? 'bg-textTertiary text-background' : 'translate-x-4 bg-background text-primaryBlue'
-            )}
-          >
-            <Icon size={12} />
-          </span>
-        </span>
-        <span aria-hidden>{isPublic ? 'public' : 'private'}</span>
-      </button>
-    </span>
+        <Icon size={16} />
+      </span>
+      <span aria-hidden className={cn('absolute top-1/2 -translate-y-1/2', isPublic ? 'right-3 text-textPrimary' : 'left-3 text-background')}>
+        {isPublic ? 'public' : 'private'}
+      </span>
+    </button>
   );
 }
