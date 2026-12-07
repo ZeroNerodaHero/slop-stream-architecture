@@ -14,6 +14,8 @@ export {
   emoteIds,
   type EmotePart,
   emoteQueryAt,
+  type EmoteSlot,
+  emoteSlots,
   emoteSrc,
   type GroupEmote,
   isEmoteId,
