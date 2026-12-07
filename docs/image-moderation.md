@@ -273,10 +273,12 @@ Each group has `groups.adult_content` (migration 0015), false by default.
 
 Turning it off, by anyone, hides the sexual pictures already posted (see Hidden). The room's
 members hear it as the `adult` fact (`{adult, locked}`), and `GET /api/groups/:group` says `adult`
-and `adult_locked`. The page's switch is the `adult content` section of the manage dialog's about
-tab (ServerRoom.tsx `AdultSection`), drawn for owners and site admins. When a change is not
-allowed, the `turn on` button is disabled and a line under it says why (locked by a site admin,
-or site admins can only turn it off), and the state reads `off, locked`.
+and `adult_locked`. The page's switch is the `nsfw` row of the manage dialog's about tab
+(ServerRoom.tsx `PrivacySection`, under `server privacy`), drawn for owners and site admins, with
+an info button whose tooltip says what it does. When a change is not allowed, the switch is
+disabled and a line under it says why (locked by a site admin, or site admins can only turn it
+off). While it is on, the `server privacy` toggle shows private and is disabled; turning it off
+shows the stored `public` again (`group-privacy.ts`).
 
 While it is on:
 
