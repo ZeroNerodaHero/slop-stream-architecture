@@ -544,7 +544,10 @@ export function WatchPage() {
           id="about-edit"
           size="sm"
           aria-label="edit about"
-          className="-mb-px self-stretch px-2 py-0"
+          className={cn(
+            'shrink-0 self-start p-0 bubble:-mb-px',
+            theater ? 'size-8 bubble:size-[calc(2rem+2px)]' : 'size-[calc(1.25em+0.75rem)] text-[length:inherit] bubble:size-[calc(1.25em+0.75rem+2px)]'
+          )}
           onClick={() => setAboutEditing(true)}
         >
           <RiPencilLine size={16} aria-hidden />
