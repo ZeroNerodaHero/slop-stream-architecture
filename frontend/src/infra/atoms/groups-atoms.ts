@@ -44,9 +44,24 @@ export const groupColorsAtom = atom((get) => {
   return colors;
 });
 
-function recolor(name: string, color: string) {
-  const paint = <T extends { name: string; color: string }>(list: T[]): T[] =>
-    list.some((g) => g.name === name && g.color !== color) ? list.map((g) => (g.name === name ? { ...g, color } : g)) : list;
+export const groupInksAtom = atom((get) => {
+  const inks = new Map<string, string | null>();
+  const heard = (name: string, ink: string | null | undefined) => {
+    if (ink !== undefined) inks.set(name, ink);
+  };
+  for (const group of get(groupsAtom)) heard(group.name, group.text_color);
+  for (const server of get(publicServersAtom) ?? []) heard(server.name, server.text_color);
+  for (const server of get(myServersAtom) ?? []) heard(server.name, server.text_color);
+  const room = get(roomAtom);
+  if (room) heard(room.name, room.text_color);
+  return inks;
+});
+
+function recolor(name: string, color: string, textColor: string | null) {
+  const paint = <T extends { name: string; color: string; text_color?: string | null }>(list: T[]): T[] =>
+    list.some((g) => g.name === name && (g.color !== color || (g.text_color ?? null) !== textColor))
+      ? list.map((g) => (g.name === name ? { ...g, color, text_color: textColor } : g))
+      : list;
   store.set(groupsAtom, paint(store.get(groupsAtom)));
   const mine = store.get(myServersAtom);
   if (mine) store.set(myServersAtom, paint(mine));
@@ -76,12 +91,12 @@ export async function setGroupFavorite(name: string, favorite: boolean): Promise
   }
 }
 
-let roomColor: { name: string; color: string } | null = null;
+let roomColor: { name: string; color: string; ink: string | null } | null = null;
 store.sub(roomAtom, () => {
   const room = store.get(roomAtom);
   const was = roomColor;
-  roomColor = room ? { name: room.name, color: room.color } : null;
-  if (room && was?.name === room.name && was.color !== room.color && room.color) recolor(room.name, room.color);
+  roomColor = room ? { name: room.name, color: room.color, ink: room.text_color ?? null } : null;
+  if (room && roomColor && was?.name === room.name && (was.color !== room.color || was.ink !== roomColor.ink) && room.color) recolor(room.name, room.color, roomColor.ink);
 });
 
 let askingServers: Promise<void> | null = null;

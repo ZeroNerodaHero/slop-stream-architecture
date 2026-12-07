@@ -429,7 +429,7 @@ function apply(change: GroupChange): void {
       store.set(roomAtom, { ...room, about: change.about });
       return;
     case 'color':
-      store.set(roomAtom, { ...room, color: change.color });
+      store.set(roomAtom, { ...room, color: change.color, text_color: change.text_color === undefined ? room.text_color : change.text_color });
       return;
     case 'access':
       store.set(roomAtom, { ...room, public: change.public });

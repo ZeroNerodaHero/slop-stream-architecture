@@ -276,6 +276,7 @@ pub(crate) struct GroupCard {
     pub(crate) title: Option<String>,
     pub(crate) tag: Option<i32>,
     pub(crate) color: String,
+    pub(crate) text_color: Option<String>,
     pub(crate) about: String,
     pub(crate) members: i64,
     pub(crate) icon: Option<i64>,
@@ -308,9 +309,14 @@ impl GroupCard {
         }
     }
 
+    fn ink(&self) -> Option<[u8; 3]> {
+        self.text_color.as_deref().and_then(hex_color).map(|c| rgb_of(&c))
+    }
+
     fn version(&self) -> String {
         let (members, icon, banner, accent) = (self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
-        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &members, &icon, &banner])
+        let ink = self.ink().map_or_else(|| "auto".to_owned(), css);
+        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &ink, &members, &icon, &banner])
     }
 }
 
@@ -393,8 +399,8 @@ pub(crate) fn route_of(path: &str) -> Route {
 
 async fn load_group(db: &PgPool, name: &str) -> Result<Option<GroupCard>, sqlx::Error> {
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, Option<String>, Option<i32>, String, String, i64, Option<i64>, Option<i64>, bool, bool)> = sqlx::query_as(
-        "SELECT g.name, g.title, g.tag, g.color, g.about,
+    let row: Option<(String, Option<String>, Option<i32>, String, Option<String>, String, i64, Option<i64>, Option<i64>, bool, bool)> = sqlx::query_as(
+        "SELECT g.name, g.title, g.tag, g.color, g.text_color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 (EXTRACT(EPOCH FROM g.banner_at))::bigint,
@@ -404,7 +410,7 @@ async fn load_group(db: &PgPool, name: &str) -> Result<Option<GroupCard>, sqlx::
     .bind(name)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(name, title, tag, color, about, members, icon, banner, public, adult)| GroupCard { name, title, tag, color, about, members, icon, banner, public, adult }))
+    Ok(row.map(|(name, title, tag, color, text_color, about, members, icon, banner, public, adult)| GroupCard { name, title, tag, color, text_color, about, members, icon, banner, public, adult }))
 }
 
 fn head_out(head: &Head, cache: &'static str) -> Response {
@@ -526,6 +532,7 @@ fn pill(x: f32, words: &str, fill: &str, fill_opacity: f32) -> (String, f32) {
 pub(crate) struct GroupArt {
     pub(crate) background: Option<Vec<u8>>,
     pub(crate) accent: [u8; 3],
+    pub(crate) ink: Option<[u8; 3]>,
     pub(crate) icon: Option<Vec<u8>>,
     pub(crate) slug: String,
     pub(crate) name: String,
@@ -567,7 +574,8 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
     let (bh, bsize) = (76.0, 34.0);
     let bw = text_width(JOIN_NOW, bsize) + 80.0;
     let (bx, by) = (right - bw, h - PAD - bh);
-    let ink = css(ink_on(art.accent));
+    let ink = css(art.ink.unwrap_or_else(|| ink_on(art.accent)));
+    let words = css(art.ink.unwrap_or([0xff; 3]));
     let (members, _) = fit(&art.members, bx - 32.0 - tx, 36.0, 36.0);
     let tag = greentext_box();
     let (address, asize, lx) = address_row(&art.slug);
@@ -587,13 +595,13 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
          <rect y=\"200\" width=\"{w}\" height=\"430\" fill=\"url(#fade)\"/>\
          {icon}\
          <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.92\" stroke-width=\"5\"/>\
-         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
-         <text x=\"{tx}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"36\" fill=\"#ffffff\" fill-opacity=\"0.72\">{members}</text>\
+         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"{words}\">{name}</text>\
+         <text x=\"{tx}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"36\" fill=\"{words}\" fill-opacity=\"0.72\">{members}</text>\
          <rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" rx=\"{brx}\" fill=\"{accent}\"/>\
          <text x=\"{btx}\" y=\"{bty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{bsize}\" fill=\"{ink}\">{JOIN_NOW}</text>\
          <image x=\"{lx}\" y=\"{ly}\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" filter=\"url(#halo)\" xlink:href=\"{logo}\"/>\
          <text x=\"{gtx}\" y=\"{gty}\" font-family=\"Geist Mono\" font-weight=\"600\" font-size=\"{GREENTEXT_SIZE}\" fill=\"{GREENTEXT_INK}\" stroke=\"#ffffff\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\" paint-order=\"stroke\">{greentext}</text>\
-         <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"#ffffff\" fill-opacity=\"0.72\">{address}</text>\
+         <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"{words}\" fill-opacity=\"0.72\">{address}</text>\
          </svg>",
         base = css(SITE_FILL),
         rr = r - 2.5,
@@ -829,7 +837,7 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let art = GroupArt { background, accent: accent_of(&card.color), icon, slug: name, name: card.title(), members: card.members_words() };
+    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, slug: name, name: card.title(), members: card.members_words() };
     draw(key, move || render_group(&art)).await
 }
 
@@ -881,6 +889,7 @@ mod tests {
             title: Some("t4t".into()),
             tag: Some(7236),
             color: "#E91E63".into(),
+            text_color: None,
             about: String::new(),
             members: 12,
             icon: None,
@@ -1108,8 +1117,45 @@ mod tests {
     }
 
     #[test]
+    fn the_text_color_is_in_the_image_hash_but_not_the_head() {
+        let mut g = group(true);
+        let auto = group_head("https://x", Some(&g));
+        g.text_color = Some("#000000".into());
+        let black = group_head("https://x", Some(&g));
+        assert_ne!(black.image, auto.image);
+        assert_eq!((black.og_title.as_str(), black.description.as_str(), black.theme.as_deref()), (auto.og_title.as_str(), auto.description.as_str(), auto.theme.as_deref()));
+        g.text_color = Some("#FFEB3B".into());
+        let yellow = group_head("https://x", Some(&g)).image;
+        assert_ne!(yellow, black.image);
+        g.text_color = Some("#ffeb3b".into());
+        assert_eq!(group_head("https://x", Some(&g)).image, yellow);
+        g.text_color = Some("nope".into());
+        assert_eq!(group_head("https://x", Some(&g)).image, auto.image);
+        assert_eq!(g.ink(), None);
+    }
+
+    #[test]
+    fn the_text_color_paints_the_card_words_and_button_but_not_the_greentext() {
+        let art = GroupArt { background: None, accent: rgb_of("#5865f2"), ink: None, icon: None, slug: "t4t-7236".into(), name: "t4t".into(), members: "1 member".into() };
+        let auto = group_svg(&art);
+        assert!(auto.contains(r##"fill="#ffffff">t4t</text>"##));
+        assert!(auto.contains(r##"fill="#ffffff">join now</text>"##));
+        let yellow = GroupArt { accent: rgb_of("#ffeb3b"), ..art };
+        assert!(group_svg(&yellow).contains(r##"fill="#000000">join now</text>"##));
+        assert!(group_svg(&yellow).contains(r##"fill="#ffffff">t4t</text>"##));
+        let inked = GroupArt { ink: Some(rgb_of("#ffeb3b")), ..yellow };
+        let svg = group_svg(&inked);
+        assert!(svg.contains(r##"fill="#ffeb3b">t4t</text>"##));
+        assert!(svg.contains(r##"fill="#ffeb3b" fill-opacity="0.72">1 member</text>"##));
+        assert!(svg.contains(r##"fill="#ffeb3b">join now</text>"##));
+        assert!(svg.contains(r##"fill="#ffeb3b" fill-opacity="0.72">nodentity.xyz/groups/t4t-7236</text>"##));
+        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff""##));
+        assert!(render_group(&inked).is_ok());
+    }
+
+    #[test]
     fn a_group_card_is_a_1200_by_630_png_with_its_slug_and_button() {
-        let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "t4t-7236".into(), name: "<t4t> & co".into(), members: "1 member".into() };
+        let art = GroupArt { background: None, accent: SITE_ACCENT, ink: None, icon: None, slug: "t4t-7236".into(), name: "<t4t> & co".into(), members: "1 member".into() };
         let svg = group_svg(&art);
         assert!(svg.contains("nodentity.xyz/groups/t4t-7236"));
         assert!(svg.contains(">join now<"));
@@ -1148,7 +1194,7 @@ mod tests {
             assert!(lx - HALO > tag.x + tag.width + GREENTEXT_HALO + 24.0, "{slug} {lx}");
             assert!(size <= ADDRESS_SIZE);
         }
-        let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
+        let art = GroupArt { background: None, accent: SITE_ACCENT, ink: None, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
         let svg = group_svg(&art);
         let (_, _, lx) = address_row(&art.slug);
         assert_eq!(address_row("t4t-7236").1, ADDRESS_SIZE);
