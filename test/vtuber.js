@@ -340,7 +340,7 @@ function glb(json) {
     const before = await trackOf(pub, '#preview');
     const cube = glb({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: 'Cube' }] });
     await pub.setInputFiles('#model-file', { name: 'cube.glb', mimeType: 'model/gltf-binary', buffer: cube });
-    await pub.waitForFunction(() => /nothing called a head/.test(document.querySelector('#model-status')?.textContent || ''), null, { timeout: 5000 });
+    await pub.waitForFunction(() => /no head bone found/.test(document.querySelector('#model-status')?.textContent || ''), null, { timeout: 5000 });
     const first = (await pub.textContent('#model-status')).trim();
     await pub.setInputFiles('#model-file', PUPPET.loose);
     await pub.waitForFunction(() => /pictures in other files/.test(document.querySelector('#model-status')?.textContent || ''), null, { timeout: 5000 });

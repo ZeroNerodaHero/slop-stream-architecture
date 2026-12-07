@@ -237,7 +237,7 @@ function RigBody({ place }: { place: Place }) {
   const compact = narrow && !tall;
   const note =
     sharing && picture
-      ? "only you see this. your camera's picture is hidden while you share a screen: a share of this page would send it."
+      ? "camera hidden while sharing a screen"
       : "only you see this. your camera's picture is not sent.";
   return (
     <div ref={rootRef} data-compact={compact || undefined} className="flex flex-col">

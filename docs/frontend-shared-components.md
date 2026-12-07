@@ -1109,7 +1109,6 @@ while the slider is dragged.
 
 ## `frontend/src/shared-components/WelcomeEditor.tsx`
 
-`export const WELCOME_TIP`: What the welcome is, by its title in both places.
 
 `export function WelcomeEditor`: My chat welcome (welcome-atoms.ts), the editor: the bot Eques says it at the top of my chat to
 whoever opens it, on their screen alone. The switch saves at once, with the words as saved; the
