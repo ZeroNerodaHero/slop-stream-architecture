@@ -82,13 +82,14 @@ Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included 
 When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
 even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
 
-The cards are 1200x630 PNGs drawn by resvg with Geist Bold (`api/src/share/`, OFL). Watch and site
+The cards are 1200x630 PNGs drawn by resvg with Geist Bold and Geist Mono SemiBold (`api/src/share/`, both OFL). Watch and site
 cards: banner or color fill, a dark fade, the icon or the generated face at 160 px, the name,
 `nodentity.xyz` top right and the invite line bottom right. Group cards (`group_svg`): the banner or
 the dark base, tinted with the group color (the site accent `#4f8bff` when it has none), the icon or
 face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
 black text, whichever contrasts more (always at least 4.5:1), and the logo plus
-`nodentity.xyz/groups/<slug>` top right. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
+`nodentity.xyz/groups/<slug>` top right, with the `>inb4 dis ip-grabber` greentext (Geist Mono
+SemiBold, `#789922` on white) top left on the same line; the address shrinks before it reaches it. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
 group card changes so Discord refetches. At most two draw at once, each api keeps
 96 for 10 min, `?v=` changes when the group or profile changes, and `/api/og/*.png` is limited to
 30 a minute per address (`share-card` in `ratelimit.rs`).

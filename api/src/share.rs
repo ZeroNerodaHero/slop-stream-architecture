@@ -21,6 +21,7 @@ use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("share/GeistMono-SemiBold.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
 const LOGO: &[u8] = include_bytes!("share/logo.png");
 const FACE_SIDE: u32 = 128;
@@ -39,7 +40,12 @@ const SITE_CTA: &str = "join nodentity, no account needed";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const SITE_MARK: &str = "join, no account needed";
 const JOIN_NOW: &str = "join now";
-const GROUP_RENDER: &str = "2";
+const GROUP_RENDER: &str = "3";
+const GREENTEXT: &str = ">inb4 dis ip-grabber";
+const GREENTEXT_INK: &str = "#789922";
+const GREENTEXT_SIZE: f32 = 26.0;
+const GREENTEXT_PAD: (f32, f32) = (14.0, 8.0);
+const ADDRESS_Y: f32 = 88.0;
 const WATCH_MARK: &str = "watch, no account needed";
 const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
@@ -441,8 +447,20 @@ fn font() -> &'static ttf_parser::Face<'static> {
     FONT.get_or_init(|| ttf_parser::Face::parse(GEIST_BOLD, 0).expect("geist bold parses"))
 }
 
+fn mono() -> &'static ttf_parser::Face<'static> {
+    static MONO: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    MONO.get_or_init(|| ttf_parser::Face::parse(GEIST_MONO, 0).expect("geist mono parses"))
+}
+
+pub(crate) fn mono_width(text: &str, size: f32) -> f32 {
+    width_in(mono(), text, size)
+}
+
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
-    let f = font();
+    width_in(font(), text, size)
+}
+
+fn width_in(f: &ttf_parser::Face<'static>, text: &str, size: f32) -> f32 {
     let upem = f32::from(f.units_per_em());
     let units: f32 = text.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).map(f32::from).unwrap_or(upem * 0.55)).sum();
     units * size / upem
@@ -546,7 +564,8 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
     let (bx, by) = (right - bw, h - PAD - bh);
     let ink = css(ink_on(art.accent));
     let (members, _) = fit(&art.members, bx - 32.0 - tx, 36.0, 36.0);
-    let (address, asize) = fit(&format!("{DOMAIN}/groups/{}", art.slug), w - 2.0 * PAD - 66.0, 30.0, 20.0);
+    let tag = greentext_box();
+    let (address, asize) = fit(&format!("{DOMAIN}/groups/{}", art.slug), right - (tag.x + tag.width + 32.0) - 66.0, 30.0, 20.0);
     let logo_side = 52.0;
     let lx = right - text_width(&address, asize) - 14.0 - logo_side;
     let logo = format!("data:image/png;base64,{}", STANDARD.encode(LOGO));
@@ -569,7 +588,9 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
          <rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" rx=\"{brx}\" fill=\"{accent}\"/>\
          <text x=\"{btx}\" y=\"{bty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{bsize}\" fill=\"{ink}\">{JOIN_NOW}</text>\
          <image x=\"{lx}\" y=\"52\" width=\"{logo_side}\" height=\"{logo_side}\" xlink:href=\"{logo}\"/>\
-         <text x=\"{right}\" y=\"88\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"#ffffff\" fill-opacity=\"0.72\">{address}</text>\
+         <rect x=\"{gx}\" y=\"{gy}\" width=\"{gw}\" height=\"{gh}\" rx=\"4\" fill=\"#ffffff\"/>\
+         <text x=\"{gtx}\" y=\"{gty}\" font-family=\"Geist Mono\" font-weight=\"600\" font-size=\"{GREENTEXT_SIZE}\" fill=\"{GREENTEXT_INK}\">{greentext}</text>\
+         <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"#ffffff\" fill-opacity=\"0.72\">{address}</text>\
          </svg>",
         base = css(SITE_FILL),
         rr = r - 2.5,
@@ -581,7 +602,29 @@ pub(crate) fn group_svg(art: &GroupArt) -> String {
         btx = bx + bw / 2.0,
         bty = by + bh / 2.0 + bsize * 0.36,
         address = attr(&address),
+        gx = tag.x,
+        gy = tag.y,
+        gw = tag.width,
+        gh = tag.height,
+        gtx = tag.x + GREENTEXT_PAD.0,
+        gty = tag.y + GREENTEXT_PAD.1 + GREENTEXT_SIZE * 0.86,
+        greentext = attr(GREENTEXT),
     )
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Boxed {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+pub(crate) fn greentext_box() -> Boxed {
+    let width = mono_width(GREENTEXT, GREENTEXT_SIZE) + 2.0 * GREENTEXT_PAD.0;
+    let height = GREENTEXT_SIZE * 1.1 + 2.0 * GREENTEXT_PAD.1;
+    let middle = ADDRESS_Y - 30.0 * 0.36;
+    Boxed { x: PAD, y: middle - height / 2.0, width, height }
 }
 
 pub(crate) fn svg_of(art: &Art) -> String {
@@ -656,6 +699,7 @@ fn options() -> &'static usvg::Options<'static> {
     OPTIONS.get_or_init(|| {
         let mut opt = usvg::Options { font_family: "Geist".to_owned(), ..usvg::Options::default() };
         opt.fontdb_mut().load_font_data(GEIST_BOLD.to_vec());
+        opt.fontdb_mut().load_font_data(GEIST_MONO.to_vec());
         opt
     })
 }
@@ -1060,6 +1104,61 @@ mod tests {
         assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
         let broken = GroupArt { background: Some(b"nope".to_vec()), icon: Some(vec![0xff, 0xd8]), ..art };
         assert!(render_group(&broken).is_ok());
+    }
+
+    #[test]
+    fn the_group_card_wears_the_greentext_top_left() {
+        let query = usvg::fontdb::Query { families: &[usvg::fontdb::Family::Name("Geist Mono")], weight: usvg::fontdb::Weight(600), ..Default::default() };
+        let id = options().fontdb.query(&query).expect("geist mono 600 is loaded");
+        let face = options().fontdb.face(id).unwrap();
+        assert_eq!(face.weight, usvg::fontdb::Weight(600));
+        assert!(face.families.iter().any(|(f, _)| f == "Geist Mono"));
+        let tag = greentext_box();
+        assert_eq!(tag.x, PAD);
+        let middle = tag.y + tag.height / 2.0;
+        assert!((middle - (ADDRESS_Y - 30.0 * 0.36)).abs() < 0.01);
+        assert!(tag.y + tag.height < HEIGHT as f32 - PAD - GROUP_ICON as f32 - 100.0);
+        let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
+        let svg = group_svg(&art);
+        assert!(svg.contains(">&gt;inb4 dis ip-grabber</text>"));
+        assert!(svg.contains(r##"font-family="Geist Mono" font-weight="600" font-size="26" fill="#789922""##));
+        assert!(svg.contains(r##"rx="4" fill="#ffffff""##));
+        let address = svg.split("text-anchor=\"end\"").nth(1).and_then(|t| t.split('>').nth(1)).and_then(|t| t.split('<').next()).unwrap().to_owned();
+        let size: f32 = svg.split("text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"").nth(1).and_then(|t| t.split('"').next()).unwrap().parse().unwrap();
+        let address_left = WIDTH as f32 - PAD - text_width(&address, size) - 14.0 - 52.0;
+        assert!(address_left > tag.x + tag.width, "{address_left}");
+        let tree = usvg::Tree::from_str(&svg, options()).unwrap();
+        let mut texts = Vec::new();
+        collect_text(tree.root(), &mut texts);
+        let greentext = texts.iter().find(|t| t.0.contains("inb4")).expect("greentext laid out");
+        assert!(!greentext.1.is_empty());
+        assert!(greentext.1.iter().all(|f| *f == id), "greentext fell back from geist mono");
+        let name = texts.iter().find(|t| t.0 == "t4t").expect("name laid out");
+        assert!(name.1.iter().all(|f| *f != id));
+        let png = render_group(&art).expect("renders");
+        let img = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
+        let inside = img.get_pixel((tag.x + 4.0) as u32, (tag.y + 4.0) as u32).0;
+        assert_eq!(inside, [0xff, 0xff, 0xff]);
+        let green = (tag.x as u32..(tag.x + tag.width) as u32)
+            .flat_map(|x| (tag.y as u32..(tag.y + tag.height) as u32).map(move |y| (x, y)))
+            .filter(|&(x, y)| img.get_pixel(x, y).0 == [0x78, 0x99, 0x22])
+            .count();
+        assert!(green > 200, "{green}");
+    }
+
+    fn collect_text(group: &usvg::Group, out: &mut Vec<(String, Vec<usvg::fontdb::ID>)>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(g) => collect_text(g, out),
+                usvg::Node::Text(t) => {
+                    let fonts = t.layouted().iter().flat_map(|s| s.positioned_glyphs.iter().map(|g| g.font)).collect();
+                    let words = t.chunks().iter().map(|c| c.text().to_owned()).collect::<String>();
+                    out.push((words, fonts));
+                }
+                _ => {}
+            }
+        }
     }
 
     #[test]
