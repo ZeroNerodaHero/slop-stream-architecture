@@ -1206,7 +1206,7 @@ const dropAll = async (ctx, names) => {
     expect(!(await q.$('#room-private')), 'the header still has the public/private switch');
     await q.click('#group-manage-open');
     await q.waitForSelector('#group-manage[open] #manage-tab-about[aria-selected="true"]', { timeout: 5000 });
-    await q.waitForSelector('#manage-panel-about #room-public[aria-pressed="true"]', { timeout: 5000 });
+    await q.waitForSelector('#manage-panel-about #room-private[aria-checked="false"]', { timeout: 5000 });
     expect(await q.$('#manage-panel-about #manage-icon-pick'), 'about has no picture pick for the owner');
     expect(await q.$('#manage-panel-about #manage-banner-pick'), 'about has no banner pick for the owner');
     await q.click('#room-private');
