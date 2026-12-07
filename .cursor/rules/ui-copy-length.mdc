@@ -1,0 +1,25 @@
+---
+description: User-facing UI text is 8 words or fewer; the UI shows and doesn't explain
+alwaysApply: true
+---
+
+# Short copy
+
+Billy's rule: every piece of user-facing UI text is 8 words or fewer. That covers labels, descriptions, helper text, empty states, placeholders, aria labels and tooltips.
+
+- Anything longer needs Billy's explicit approval first. Ask, don't add it.
+- The UI shows and doesn't explain. No explainer sentences under headers or controls.
+- No confirmation text after actions.
+- Keep it short and lowercase.
+
+Bad, an explainer under a header:
+
+```tsx
+<Section title="bans" description="a banned name is out, and cannot join again until it is unbanned.">
+```
+
+Good, the empty state alone:
+
+```tsx
+<p className="text-textTertiary">nobody is banned.</p>
+```
