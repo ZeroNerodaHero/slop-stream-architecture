@@ -70,23 +70,26 @@ Caddy (`share_head` in `frontend/Caddyfile.edge`) asks itself for `/api/og/head/
 without cookies to nginx (cached 5 min, `s-maxage=300`) and on to the api (`api/src/share.rs`). The
 api answers the `<title>`, description, Open Graph and Twitter tags:
 
-- `/groups/<name>`: the group's title, its about (or `<n> members`) plus `· see it on nodentity, no
-  account needed`, theme-color, and `/api/og/groups/<name>.png?v=<hash>`. A private, adult, bot or
+- `/groups/<name>`: `join <title>` (`join <title> · nodentity` in `<title>`), the about cut to 150
+  (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.png?v=<hash>`. With no
+  title the name loses its `-<tag>` suffix. A private, adult, bot or
   missing group gets the site card, word for word, so nothing about it leaks.
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
   the live thumbnail when live, else `/api/og/watch/<name>.png`.
 - anything else: the site card, `/api/og/site.png`.
 
-Joining a group needs an account (`POST /api/groups/<g>/join` answers 401 signed out), seeing one
-does not, so group cards say `see it`, not `join`.
-
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.
 When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
 even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
 
-The cards are 1200x630 PNGs drawn by resvg with Geist Bold (`api/src/share/`, OFL): banner or color
-fill, a dark fade, the icon or the generated face at 160 px, the name, the `#tag` pill and members,
-`nodentity.xyz` top right and the invite line bottom right. At most two draw at once, each api keeps
+The cards are 1200x630 PNGs drawn by resvg with Geist Bold (`api/src/share/`, OFL). Watch and site
+cards: banner or color fill, a dark fade, the icon or the generated face at 160 px, the name,
+`nodentity.xyz` top right and the invite line bottom right. Group cards (`group_svg`): the banner or
+the dark base, tinted with the group color (the site accent `#4f8bff` when it has none), the icon or
+face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
+black text, whichever contrasts more (always at least 4.5:1), and the logo plus
+`nodentity.xyz/groups/<slug>` top right. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
+group card changes so Discord refetches. At most two draw at once, each api keeps
 96 for 10 min, `?v=` changes when the group or profile changes, and `/api/og/*.png` is limited to
 30 a minute per address (`share-card` in `ratelimit.rs`).
 
@@ -145,7 +148,11 @@ cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`
-(fleet, agent, video, voice, caddy, nginx; nothing touches the node). The monitor is
+(fleet, agent, video, voice, caddy, nginx). The one thing it hands the node is the pages: the
+node's api serves the `/watch/*` html from its own copy, so whenever the edge publishes pages it also
+runs `sudo ./scripts/slop-node --pages <tag>` over `ssh thinkpad` (`NODE_PAGES_SSH`, `NODE_PAGES_DIR`
+in `.env` move it). That recreates only the one-shot pages container at that tag, saves nothing and
+rolls nothing; if ssh fails the deploy warns with the command to run. The monitor is
 `./scripts/deploy.sh stats`. On the node, from the edge:
 
 ```
