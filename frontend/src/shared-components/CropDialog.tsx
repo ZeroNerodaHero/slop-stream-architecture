@@ -6,15 +6,11 @@ import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
 import {
   aspectOf,
-  assetType,
   centredRect,
   cornerRect,
-  formatWord,
-  keepsFile,
   maxZoom,
   movedRect,
   nextTurn,
-  outputSize,
   pictureFor,
   type Rect,
   rotatedCrop,
@@ -36,8 +32,11 @@ const ARROWS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], 
 const STEP = 1.1;
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const ZOOM_KEYS: Record<string, number> = { ArrowRight: 1 / STEP, ArrowUp: 1 / STEP, ArrowLeft: STEP, ArrowDown: STEP, PageUp: 1 / STEP ** 3, PageDown: STEP ** 3 };
-const ZOOM_BUTTON =
-  'h-7 w-7 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary';
+const CONTROL_HEIGHT = 'h-7 max-md:h-11';
+const ZOOM_BUTTON = cn(
+  CONTROL_HEIGHT,
+  'w-7 shrink-0 px-0 py-0 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary'
+);
 function cutOut(x: number, y: number, w: number, h: number): string {
   const [l, t, r, b] = [`${x}px`, `${y}px`, `${x + w}px`, `${y + h}px`];
   return `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
@@ -287,20 +286,10 @@ function CropBox({ request }: { request: CropRequest }) {
     if (pressedBackdrop.current && e.target === e.currentTarget) close();
   };
 
-  let goes = '';
   let zoom = 1;
   let zoomMost = 1;
   if (size && rect) {
     const { width, height } = size;
-    const out = outputSize(spec, rect, width, height);
-    const whole = keepsFile(spec, file, rect, width, height, turns);
-    goes = spec.stored
-      ? `goes up as a ${spec.stored.width}×${spec.stored.height} ${formatWord(spec.stored.type)}`
-      : spec.size
-        ? `goes up as a ${out.width}×${out.height} ${formatWord(spec.type ?? 'image/jpeg')}`
-        : whole
-          ? `goes up as it is: ${out.width}×${out.height}${file.type ? ` ${formatWord(file.type)}` : ''}`
-          : `goes up cut to ${out.width}×${out.height} ${formatWord(assetType(file))}`;
     zoom = Math.min(zoomOf(rect, width, height), maxZoom(width, height, aspect));
     zoomMost = maxZoom(width, height, aspect);
   }
@@ -314,7 +303,6 @@ function CropBox({ request }: { request: CropRequest }) {
       id="crop"
       data-sheet=""
       aria-labelledby="crop-title"
-      aria-describedby="crop-hint"
       onPointerDown={onBackdropDown}
       onClick={onBackdropClick}
       onClose={() => answerCrop(id, answer.current)}
@@ -327,9 +315,6 @@ function CropBox({ request }: { request: CropRequest }) {
       <h2 id="crop-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
         {spec.title}
       </h2>
-      <p id="crop-hint" className="mt-2 text-sm text-textSecondary">
-        {spec.where}. drag the box to move it, pull a corner or use the slider to scale it, turn it a quarter at a time. what is inside goes up.
-      </p>
 
       <div
         ref={stageRef}
@@ -410,7 +395,7 @@ function CropBox({ request }: { request: CropRequest }) {
             if (factor !== undefined) scaleBy(factor);
             else zoomTo(e.key === 'Home' ? 1 : zoomMost);
           }}
-          className="flex-1"
+          className={cn('flex-1', CONTROL_HEIGHT)}
         />
         <Tooltip content="zoom out">
           <Button id="crop-zoom-out" size="sm" aria-label="zoom out" aria-disabled={atFit} onClick={() => !atFit && scaleBy(STEP)} className={ZOOM_BUTTON}>
@@ -428,12 +413,9 @@ function CropBox({ request }: { request: CropRequest }) {
           </Button>
         </Tooltip>
       </div>
-      <p id="crop-size" className="mt-1 min-h-4 text-xs text-textTertiary" aria-live="polite">
-        {goes}
-      </p>
 
       {named && (
-        <div className="mt-3 flex flex-col gap-1">
+        <div className="mt-4 flex flex-col gap-1">
           <label htmlFor="crop-name" className="text-sm font-semibold">
             name
           </label>
@@ -452,14 +434,10 @@ function CropBox({ request }: { request: CropRequest }) {
               maxLength={32}
               autoComplete="off"
               spellCheck={false}
-              aria-describedby="crop-name-hint"
               className={cn(INPUT, 'w-auto min-w-0 flex-1')}
             />
             <span aria-hidden>:</span>
           </div>
-          <p id="crop-name-hint" className="text-xs text-textTertiary">
-            {named.rule}
-          </p>
         </div>
       )}
 
