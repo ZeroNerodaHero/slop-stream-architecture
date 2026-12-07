@@ -1099,6 +1099,23 @@ class Node:
         print(f"relay: public ip {self.state.get('RELAY_PUBLIC_IP')} matches RELAY_PUBLIC_IP")
         return 0
 
+    def publish_pages(self, tag):
+        tag = tag or self.tag
+        if not TAG_RE.match(tag):
+            sys.exit(f"bad --pages tag '{tag}'")
+        r = self.compose(self.chosen(), "up", "-d", "--no-deps", "--no-build", "--force-recreate", "pages", env={"TAG": tag})
+        if r.returncode != 0:
+            sys.exit(f"publishing the pages failed. the image is {self.images}stream-pages:{tag}: 'manifest unknown' means that tag isn't pushed")
+        if self.dry:
+            return
+        name = f"pages-{self.name}"
+        code = subprocess.run(["docker", "wait", name], text=True, capture_output=True).stdout.strip()
+        last = subprocess.run(["docker", "logs", "--tail", "1", name], text=True, capture_output=True)
+        line = (last.stdout + last.stderr).strip()
+        if code != "0":
+            sys.exit(f"publishing the pages failed (exit {code or '?'}): {line}")
+        print(f"pages {tag} published for the api's /watch pages. {line}".strip())
+
     def stop_all(self):
         self.stop(self.chosen(), off=True)
         for s in self.chosen():
@@ -1532,6 +1549,7 @@ def main():
     p.add_argument("--refresh-secrets", action="store_true", help="fetch every picked service's variables again")
     p.add_argument("--images", help="registry prefix, e.g. ghcr.io/zeronerodahero/. saved for next time, auto goes back to the git remote")
     p.add_argument("--tag", help="image tag to run. saved for next time, auto follows the hub's tag (this checkout's when the hub doesn't say)")
+    p.add_argument("--pages", nargs="?", const="", metavar="TAG", help="publish only the pages at TAG (this machine's tag if not given) for the html the api serves. touches no other service and saves nothing")
     p.add_argument("--relay-via-hub", nargs="?", const="auto", metavar="HUB_PUBLIC_IP", help="the relay's media goes through the hub (no router port forward, the default). the hub's public ipv4 comes from HUB_ENDPOINT unless given. saved for next time")
     p.add_argument("--relay-direct", action="store_true", help="the relay's media comes straight in through a router port forward (--relay-public-ip, --relay-bind-ip). saved for next time")
     p.add_argument("--relay-public-ip", help="direct: the public ipv4 streamers reach the relay on (the router's), auto asks the internet. saved for next time")
@@ -1594,6 +1612,8 @@ def main():
         sys.exit(node.check_ip())
     if a.stop_all:
         node.stop_all()
+    elif a.pages is not None:
+        node.publish_pages(a.pages)
     elif a.status:
         print("\n".join(node.status_lines()))
     elif a.services is not None:

@@ -726,6 +726,23 @@ redeploy_frontend() {
   local code; code="$(wait_one_shot pages)"
   "${DOCKER[@]}" compose logs --no-log-prefix --tail 1 pages 2>/dev/null || true
   [ "$code" = 0 ] || swap_failed pages "publishing the pages failed (pages exit code: $code)"
+  node_pages
+}
+
+node_pages() {
+  is_edge || return 0
+  if [ "$BUILD_MODE" = 1 ] || [ -z "${TAG:-}" ]; then
+    note "the node's /watch pages stay as they are: a local build has no tag it can pull"
+    return 0
+  fi
+  local to dir
+  to="$(env_file_value NODE_PAGES_SSH)"; to="${to:-thinkpad}"
+  dir="$(env_file_value NODE_PAGES_DIR)"; dir="${dir:-STREAM/slop-stream-architecture}"
+  say "publishing pages $TAG on $to too, for the /watch html its api serves"
+  if ssh -o BatchMode=yes -o ConnectTimeout=10 "$to" "cd $dir && sudo git pull --ff-only -q && sudo ./scripts/slop-node --pages $TAG"; then
+    return 0
+  fi
+  warn "$to still has its old pages, so /watch serves an old bundle until: ssh $to 'cd $dir && sudo ./scripts/slop-node --pages $TAG'"
 }
 
 cf_purge_call() {
