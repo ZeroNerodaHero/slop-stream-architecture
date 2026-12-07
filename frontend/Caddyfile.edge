@@ -342,6 +342,17 @@ https://relay.nodentity.xyz {
 }
 
 http://:8081 {
+	@voice_api {
+		path /api/voice/redeem /api/voice/beat
+		not header X-Forwarded-For *
+		not header X-Forwarded-Proto *
+	}
+	handle @voice_api {
+		reverse_proxy api:4000 {
+			header_up -X-Forwarded-For
+		}
+	}
+
 	handle /api/streams {
 		reverse_proxy home:4100 {
 			import real_ip
