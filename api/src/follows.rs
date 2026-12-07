@@ -364,7 +364,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/following", get(following))
         .route("/api/search", get(search))
         .route("/api/people", get(people))
-        .route("/api/recent", get(recent))
+        .route("/api/recent", get(recent).layer(axum::middleware::from_fn(crate::media::anon_public)))
 }
 
 #[cfg(test)]

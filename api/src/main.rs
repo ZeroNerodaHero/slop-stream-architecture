@@ -911,7 +911,7 @@ fn router(state: AppState) -> Router {
         .merge(janny::routes())
         .merge(analytics::routes())
         .route("/api/health", get(health))
-        .route("/api/streamers/{name}", get(get_streamer).put(put_streamer))
+        .route("/api/streamers/{name}", get(get_streamer).layer(axum::middleware::from_fn(crate::media::anon_public)).put(put_streamer))
         .route("/api/streamers/{name}/sessions", get(list_sessions).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::SESSIONS_CACHE))))
         .route("/api/streams/{name}/go-live", post(go_live))
         .route("/api/streams/{name}/attached", post(attached))

@@ -34,6 +34,7 @@ YES=no
 DRY=no
 MENU=yes
 TUNNEL_ONLY=no
+KEEP_OLD=""
 SECRETS_FOR=""
 PRIMARY_ACTION=""
 PRIMARY_KIND=""
@@ -95,6 +96,9 @@ options for --invite, --list and --revoke (how your computer reaches the hub as 
 options for --join:
   --no-menu                              don't open the node manager afterwards
   --tunnel-only                          only the tunnel: don't install docker or open the node manager
+  --keep-old IFACE                       already paired with an old hub: keep that tunnel up as IFACE (no sudo
+                                         left to it), move its files to $NODE_DIR/old-<date>, and join the new hub.
+                                         the old hub is not told
 USAGE
 }
 
@@ -125,6 +129,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=yes ;;
     --no-menu) MENU=no ;;
     --tunnel-only) TUNNEL_ONLY=yes; MENU=no ;;
+    --keep-old) KEEP_OLD="${2:?--keep-old needs an interface name like wg-gcp}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; die "unknown option $1" ;;
   esac
@@ -653,7 +658,10 @@ do_join() {
   [[ $HUB_SSH_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "the token has a bad user"
   [[ $host_key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || die "the token has a bad host key"
   [ -n "$key" ] || die "the token has no key"
-  if as_root test -f "$NODE_DIR/pair.env"; then die "this machine is already paired. run --unpair first"; fi
+  if as_root test -f "$NODE_DIR/pair.env"; then
+    [ -n "$KEEP_OLD" ] || die "this machine is already paired. run --unpair first, or --keep-old wg-gcp to keep the old tunnel beside the new one"
+    [ "$DRY" = yes ] || keep_old_pairing
+  fi
   install_deps
   say "joining the fleet as $NAME through $ENDPOINT"
   if [ "$DRY" = yes ]; then say "dry run: nothing changed"; return 0; fi
@@ -699,6 +707,42 @@ do_join() {
     exec "$ROOT/scripts/slop-node"
   fi
   note "see and manage this machine: sudo ./scripts/slop-node"
+}
+
+keep_old_pairing() {
+  [ "$OS" = linux ] || die "--keep-old is for linux nodes"
+  [[ $KEEP_OLD =~ ^wg-[a-z0-9-]{1,12}$ ]] || die "--keep-old needs an interface name like wg-gcp"
+  [ "$KEEP_OLD" != "$WG_IFACE" ] || die "--keep-old must differ from $WG_IFACE"
+  local conf old_conf old_dir old_hub f tmp
+  conf="$(wg_conf_path)"
+  old_conf="$(dirname "$conf")/$KEEP_OLD.conf"
+  as_root test -f "$conf" || die "no $conf to keep"
+  as_root test -e "$old_conf" && die "$old_conf already exists"
+  old_hub="$(as_root cat "$NODE_DIR/pair.env" | awk -F= '$1 == "HUB_IP" { print $2; exit }')"
+  in_fleet_net "$old_hub" || die "the old pair.env has no usable HUB_IP"
+  say "keeping the old tunnel to $old_hub as $KEEP_OLD"
+  tmp="$(mktemp)"
+  as_root cat "$conf" | grep -v -e '--sport 8189' > "$tmp"
+  as_root install -m 0600 "$tmp" "$old_conf"
+  rm -f "$tmp"
+  old_dir="$NODE_DIR/old-$(date +%Y%m%d-%H%M%S)"
+  as_root install -d -m 0700 "$old_dir"
+  for f in pair.env node_secret ops_token wg.key hub_ssh hub_ssh.pub known_hosts secrets node.env wanted replicas.json; do
+    if as_root test -e "$NODE_DIR/$f"; then as_root mv "$NODE_DIR/$f" "$old_dir/"; fi
+  done
+  if [ -d /run/systemd/system ] && have systemctl; then
+    as_root systemctl disable --now "wg-quick@$WG_IFACE" >/dev/null 2>&1 || true
+    as_root rm -f "$conf"
+    as_root systemctl enable --now "wg-quick@$KEEP_OLD" >/dev/null 2>&1 || warn "could not start wg-quick@$KEEP_OLD: sudo systemctl status wg-quick@$KEEP_OLD"
+  else
+    as_root wg-quick down "$conf" >/dev/null 2>&1 || true
+    as_root rm -f "$conf"
+    as_root wg-quick up "$old_conf" || warn "could not bring up $KEEP_OLD"
+  fi
+  if have ufw && as_root ufw status 2>/dev/null | grep -q '^Status: active'; then
+    as_root ufw allow in on "$KEEP_OLD" from "$old_hub" comment slop-fleet-old >/dev/null || warn "ufw would not take: sudo ufw allow in on $KEEP_OLD from $old_hub"
+  fi
+  note "old files in $old_dir. drop the old tunnel later: sudo systemctl disable --now wg-quick@$KEEP_OLD"
 }
 
 do_list() {
