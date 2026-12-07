@@ -26,7 +26,7 @@ import {
 import { api, messageOf, type LiveStream, type Recent, type Server } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
-import { enterHome, homeErrorAtom, homeGroups, homeNowAtom, homeStreamsAtom, homeViewersAtom, leaveHome } from '@/infra/atoms/home-atoms';
+import { enterHome, homeErrorAtom, homeGroups, homeNowAtom, homeStreamsAtom, homeViewersAtom, leaveHome, shareOfAtom } from '@/infra/atoms/home-atoms';
 import { Face as PersonFace } from '@/shared-components/Face';
 import { GroupSquare } from '@/shared-components/GroupSquare';
 import { buttonClassName } from '@/shared-components/Button';
@@ -427,7 +427,7 @@ function MosaicTile({
   onEnter: (pointer: string) => void;
   onLeave: () => void;
 }) {
-  const { stream, rank, share, size } = tile;
+  const { stream, rank, size } = tile;
   const lead = size === 'lead' || size === 'solo';
   const hovered = useHovered(stream.name);
   return (
@@ -500,17 +500,22 @@ function MosaicTile({
             </span>
           </span>
         )}
-        {!wall && (
-          <span
-            id={`share-${stream.name}`}
-            data-share={share.toFixed(3)}
-            aria-hidden
-            className="pointer-events-none absolute bottom-0 left-0 z-20 h-1 bg-increase"
-            style={{ width: `${(share * 100).toFixed(1)}%` }}
-          />
-        )}
+        {!wall && <ShareBar name={stream.name} />}
       </article>
     </li>
+  );
+}
+
+function ShareBar({ name }: { name: string }) {
+  const share = useAtomValue(shareOfAtom(name));
+  return (
+    <span
+      id={`share-${name}`}
+      data-share={share.toFixed(3)}
+      aria-hidden
+      className="pointer-events-none absolute bottom-0 left-0 z-20 h-1 bg-increase"
+      style={{ width: `${(share * 100).toFixed(1)}%` }}
+    />
   );
 }
 
@@ -545,12 +550,11 @@ function ActiveStats({ list }: { list: LiveStream[] }) {
 }
 
 function Mosaic({ live, wall = false }: { live: Live; wall?: boolean }) {
-  const { list, cardHover } = live;
-  const viewers = useAtomValue(homeViewersAtom);
+  const { list, ranked, cardHover } = live;
   const tiles = useMemo(() => {
-    const viewersOf = (name: string) => viewers.get(name) ?? null;
-    return wall ? wallTiles(list ?? [], viewersOf, HOME_WALL) : mosaic(list ?? [], viewersOf);
-  }, [list, viewers, wall]);
+    const inOrder = () => null;
+    return wall ? wallTiles(ranked ?? [], inOrder, HOME_WALL) : mosaic(ranked ?? [], inOrder);
+  }, [ranked, wall]);
   const fresh = useMemo(() => (wall ? [] : justStarted(list ?? [])), [list, wall]);
   return (
     <LiveState live={live} skeleton={<MosaicSkeleton wall={wall} />}>
