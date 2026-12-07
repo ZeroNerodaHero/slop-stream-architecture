@@ -52,6 +52,7 @@ load, per action), not a measurement.
 | ✅ | `POST /api/streamers/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
 | ✅ | `GET /api/following`, `/api/people`, `/api/recent` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/search` | People search (typed into) | 180 / IP | same **+ 600** | IP; account / IP | 1 min | medium (per keystroke pause) |
+| ✅ | `GET /api/names/{name}` | Is a name free (sign-up name step, typed into) | none | **60** (search tier) | account / IP | 1 min | medium (per keystroke pause) |
 | ✅ | `GET /api/explore`, `GET /api/groups` | Browse / my groups | none | **600** | account / IP | 1 min | medium |
 | ✅ | `POST /api/groups` | Create group | owner cap (2 groups) only | **120** + cap | account | 1 min | rare |
 | ✅ | `GET /api/groups/{group}`, `/messages`, `/members`, `/roles`, `/bans`, `/icon`, `/banner` | Read a group room (`/members` and `/messages` also in pages: `?limit=&after=` / `?channel=&before=`, one request per page scrolled to) | none | **600** | account / IP | 1 min | high (room page) |
@@ -91,7 +92,7 @@ load, per action), not a measurement.
 | ✅ | `GET /api/errors` | Read error reports | admin / ops token only | **600** | account / IP | 1 min | rare (admin) |
 | ✅ | `GET /api/streams` (home service) | Live list for the home page | none | **300 / IP** | IP | 1 min | high (every home load) |
 | ✅ | `GET /chat/{name}`, `GET /chat/{server}/{channel}` (WebSocket) | Open a chat room socket | 8 sockets / IP / room; lines: 2/60 s anon, 3/10 s logged in, 3 at once then 1/s for a test stream's own grant in its own room (the dummy box, `chat.md`); reactions (login only): 10 at once, then 1/s | same **+ 60 opens / IP** | IP | 1 min | medium (per watch/room page) |
-| ✅ | `GET /chat/{name}/before`, `/by/{speaker}`, `/around/{id}` (+ `{server}/{channel}` forms) | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
+| ✅ | `GET /chat/{name}/before`, `/around/{id}` (+ `{server}/{channel}` forms) | Chat history | none | **300 / IP** | IP | 1 min | medium (scrollback) |
 | ✅ | `GET /chat/{name}/search`, `/chat/{server}/{channel}/search` | Search chat history | none | **60 / IP** | IP | 1 min | low |
 | ✅ | `GET /events` (WebSocket) | Presence & push socket | none | **60 opens / IP** and **20 open at once / IP** | IP | 1 min | medium (one per browser, reconnects) |
 | ✅ | events socket `watch` / `unwatch` frames | Subscribe to names/topics | none | **1000 watched at once / socket**, **2000 frames / socket** | socket | 1 min | high on page load (sidebar follows) |

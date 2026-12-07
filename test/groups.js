@@ -1100,7 +1100,7 @@ const dropAll = async (ctx, names) => {
     const speaker = await q.getAttribute(name, 'data-from');
     await q.click(name);
     await q.waitForSelector(`#profile-popup[open][data-name="${speaker}"]`, { timeout: 10000 });
-    await q.waitForSelector('#profile-popup-lines', { timeout: 5000 });
+    expect(!(await q.$('#profile-popup-lines')), 'the popup still has their messages');
     await q.click('#profile-popup-close');
     await q.waitForSelector('#profile-popup', { state: 'detached', timeout: 5000 });
     await q.click(row);
@@ -1206,7 +1206,7 @@ const dropAll = async (ctx, names) => {
     expect(!(await q.$('#room-private')), 'the header still has the public/private switch');
     await q.click('#group-manage-open');
     await q.waitForSelector('#group-manage[open] #manage-tab-about[aria-selected="true"]', { timeout: 5000 });
-    await q.waitForSelector('#manage-panel-about #room-public[aria-pressed="true"]', { timeout: 5000 });
+    await q.waitForSelector('#manage-panel-about #room-private[aria-checked="false"]', { timeout: 5000 });
     expect(await q.$('#manage-panel-about #manage-icon-pick'), 'about has no picture pick for the owner');
     expect(await q.$('#manage-panel-about #manage-banner-pick'), 'about has no banner pick for the owner');
     await q.click('#room-private');

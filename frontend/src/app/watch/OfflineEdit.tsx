@@ -12,7 +12,6 @@ import { store } from '@/infra/store';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -178,26 +177,24 @@ export function OfflineEdit({
   return (
     <>
       <div className={cn('absolute right-2 top-2', className)}>
-        <Tooltip content={open ? null : 'edit offline screen'}>
-          <button
-            ref={button}
-            id="offline-edit"
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            aria-controls={open ? 'offline-edit-panel' : undefined}
-            onClick={toggle}
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-control border border-white/15 bg-black/70 px-3 text-sm font-semibold text-white opacity-0 transition-[opacity,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100',
-              'focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-              'group-hover/offline:opacity-100 group-focus-within/offline:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
-              open && 'opacity-100'
-            )}
-          >
-            <RiPencilLine aria-hidden size={14} />
-            edit
-          </button>
-        </Tooltip>
+        <button
+          ref={button}
+          id="offline-edit"
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? 'offline-edit-panel' : undefined}
+          onClick={toggle}
+          className={cn(
+            'inline-flex h-8 items-center gap-1.5 rounded-control border border-white/15 bg-black/70 px-3 text-sm font-semibold text-white opacity-0 transition-[opacity,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100',
+            'focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+            'group-hover/offline:opacity-100 group-focus-within/offline:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
+            open && 'opacity-100'
+          )}
+        >
+          <RiPencilLine aria-hidden size={14} />
+          edit
+        </button>
       </div>
       {open &&
         createPortal(

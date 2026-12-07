@@ -1,13 +1,14 @@
 import react from '@vitejs/plugin-react';
 import autoprefixer from 'autoprefixer';
 import { transform as minifyCss } from 'lightningcss';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { defineConfig, loadEnv, type Plugin, type ResolvedConfig } from 'vite';
 
+import { shareShell } from './scripts/share-shell.ts';
 import tailwindConfig from './tailwind.config';
 
 const techDocs = (dir: string): Plugin => ({
@@ -204,6 +205,17 @@ const versionFile = (build: string): Plugin => ({
   }
 });
 
+const shareShellFile = (): Plugin => ({
+  name: 'share-shell',
+  apply: 'build',
+  enforce: 'post',
+  writeBundle(options) {
+    const dir = options.dir;
+    if (!dir) return;
+    writeFileSync(join(dir, 'og-shell.html'), shareShell(readFileSync(join(dir, 'index.html'), 'utf8')));
+  }
+});
+
 export default defineConfig(({ mode }) => {
   const build = process.env.BUILD || 'dev';
   const here = fileURLToPath(new URL('.', import.meta.url));
@@ -241,6 +253,7 @@ export default defineConfig(({ mode }) => {
       ]),
       deferStylesheet(join(here, 'src', 'app', 'globals.css'), '^/$'),
       versionFile(build),
+      shareShellFile(),
       showDocs && techDocs(docsDir)
     ],
     define: {

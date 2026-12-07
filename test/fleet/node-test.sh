@@ -58,6 +58,7 @@ case " $* " in
   *" config --no-interpolate "*) cat "$FAKE_CONFIG" ;;
   *" ps --all "*) for s in ${FAKE_PS:-}; do printf '{"Service":"%s","Name":"%s","State":"running","Health":"healthy"}\n' "$s" "$(cname "$s")"; done ;;
   *" logs "*) echo "log line from the fake" ;;
+  *" wait "*) echo "${FAKE_WAIT:-0}" ;;
 esac
 exit 0
 SH
@@ -698,6 +699,20 @@ else
   echo "  skip (no docker compose here)"
 fi
 
+echo "== --pages publishes the pages alone"
+: > "$T/docker.log"
+check "--pages v9 works" node --pages v9
+check "one up of pages alone, recreated so it copies again" grep -q 'up -d --no-deps --no-build --force-recreate pages$' "$T/docker.log"
+is_eq "at the tag asked for" "$(awk -F= '$1 == "TAG" { print $2 }' "$T/env")" "v9"
+check "and waits for it" grep -q '^wait pages-node9$' "$T/docker.log"
+refuse "nothing else is started" sh -c "grep ' up ' '$T/docker.log' | grep -qv ' pages$'"
+refuse "and the tag isn't saved" grep -q '^TAG=v9' "$T/node/node.env"
+refuse "a copy that fails says so" env FAKE_WAIT=1 python3 -B "$ROOT/scripts/fleet/node.py" --pages v9
+refuse "a bad tag is refused" node --pages 'v9;x'
+: > "$T/docker.log"
+check "--pages alone uses this machine's tag" node --pages
+is_eq "which is the saved one" "$(awk -F= '$1 == "TAG" { print $2 }' "$T/env")" "$want_tag"
+
 echo "== scripts"
 check "scripts/slop-node is executable" test -x "$ROOT/scripts/slop-node"
 check "and opens node.py" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '--tag'"
@@ -707,7 +722,7 @@ check "and whether the hub forwards the relay's udp to it" grep -q "printf 'name
 check "and the hub's image tag and build" grep -q "printf 'hub_tag=%s.nhub_build=%s" "$ROOT/scripts/fleet/hub.sh"
 check "pair.sh has --check" sh -c "'$ROOT/scripts/pair.sh' --help | grep -q -- '--check'"
 check "slop-node --help offers --relay-via-hub" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '--relay-via-hub'"
-for flag in --replicas --roll --no-roll --force; do
+for flag in --replicas --roll --no-roll --force --pages; do
   check "slop-node --help documents $flag" sh -c "'$ROOT/scripts/slop-node' --help | grep -q -- '$flag '"
 done
 check "pair.sh no longer asks apt for docker-compose-v2 alone" sh -c "! grep -q 'missing+=(docker-compose-v2)' '$ROOT/scripts/pair.sh'"

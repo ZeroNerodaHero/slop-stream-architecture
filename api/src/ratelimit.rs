@@ -34,6 +34,7 @@ const fn rule(tier: &'static str, max: i64, window_secs: i64, key: Key) -> Rule 
 
 pub(crate) const HEALTH: Rule = rule("health", 60, 60, Key::Ip);
 pub(crate) const PAGE: Rule = rule("page", 120, 60, Key::Ip);
+pub(crate) const SHARE_CARD: Rule = rule("share-card", 30, 60, Key::Ip);
 pub(crate) const READ: Rule = rule("read", 600, 60, Key::Who);
 pub(crate) const SEARCH: Rule = rule("search", 60, 60, Key::Who);
 pub(crate) const WRITE: Rule = rule("write", 120, 60, Key::Who);
@@ -60,7 +61,8 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     let read = method == Method::GET || method == Method::HEAD;
     match path {
         "/api/health" => HEALTH,
-        "/watch/" | "/watch/{*rest}" => PAGE,
+        "/watch/" | "/watch/{*rest}" | "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
+        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/watch/{file}" => SHARE_CARD,
         "/api/streams/{name}/go-live" => GO_LIVE,
         "/api/streams/{name}/attached" | "/api/streams/{name}/viewers" | "/api/streams/{name}/heartbeat" | "/api/streams/{name}/stop" => STREAM,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
@@ -69,6 +71,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/oauth/{provider}/start" | "/api/oauth/{provider}/callback" | "/api/oauth/{provider}/unlink" => OAUTH,
         "/api/auth/{platform}/start" | "/api/auth/{platform}/callback" => OAUTH,
         "/api/oauth/signup" | "/api/oauth/handoff" if !read => OAUTH,
+        "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
         _ if read => READ,
         "/api/chat-videos" => VIDEO_UPLOAD,
@@ -385,6 +388,7 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/errors"), REPORT);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
+        assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
         assert_eq!(api_rule(&get, "/api/search"), READ);
         assert_eq!(api_rule(&put, "/api/streamers/{name}/avatar"), UPLOAD);
         assert_eq!(api_rule(&del, "/api/streamers/{name}/avatar"), WRITE);

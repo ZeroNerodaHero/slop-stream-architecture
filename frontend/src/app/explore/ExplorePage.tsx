@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowRightLine, RiHashtag, RiStarFill, RiVolumeUpLine } from '@remixicon/react';
+import { RiAddLine, RiArrowRightLine, RiGroupLine, RiHashtag, RiSortAsc, RiSortDesc, RiStarFill, RiVolumeUpLine, type RemixiconComponentType } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -16,18 +16,20 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
-import { INPUT_BUTTON } from '@/shared-components/input';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
 const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
 const SUB_COUNT = 'font-normal text-textTertiary';
+const SORT_ICON: Record<GroupSort, RemixiconComponentType> = { members: RiGroupLine, recent: RiSortDesc, oldest: RiSortAsc };
+const SORT_BUTTON = 'h-8 w-8 shrink-0 p-0 text-textSecondary hover:text-textPrimary max-md:h-10 max-md:w-10';
 const GROUP_ROW = '[&>li]:w-[168px] max-md:[&>li]:w-[136px]';
 const LIVE_ROW = '[&>li]:w-[300px] max-md:[&>li]:w-[260px]';
 const SQUARES_GUESS = 6;
@@ -145,20 +147,25 @@ export function ExplorePage() {
           onClear={() => setText('')}
           maxLength={100}
           autoComplete="off"
-          className="flex-1 basis-60"
+          className="flex-1 basis-60 max-md:basis-0"
         />
-        <div role="group" aria-label="sort groups" className="flex shrink-0 gap-1.5 max-md:w-full max-md:overflow-x-auto">
-          {GROUP_SORTS.map((option) => (
-            <Button
-              key={option.id}
-              id={`groups-sort-${option.id}`}
-              aria-pressed={sort === option.id}
-              className={cn(INPUT_BUTTON, 'shrink-0 whitespace-nowrap max-md:flex-auto max-md:px-2 max-md:text-sm', sort === option.id && 'border-primaryBlue text-primaryBlue')}
-              onClick={() => setSort(option.id)}
-            >
-              {option.label}
-            </Button>
-          ))}
+        <div role="group" aria-label="sort groups" className="flex shrink-0 gap-1">
+          {GROUP_SORTS.map((option) => {
+            const Icon = SORT_ICON[option.id];
+            return (
+              <Tooltip key={option.id} content={option.label}>
+                <Button
+                  id={`groups-sort-${option.id}`}
+                  aria-label={option.label}
+                  aria-pressed={sort === option.id}
+                  className={cn(SORT_BUTTON, sort === option.id && 'border-primaryBlue text-primaryBlue hover:text-primaryBlue')}
+                  onClick={() => setSort(option.id)}
+                >
+                  <Icon aria-hidden size={16} />
+                </Button>
+              </Tooltip>
+            );
+          })}
         </div>
       </div>
       {making !== null && <MakeGroupDialog initialName={making} onClose={() => setMaking(null)} />}

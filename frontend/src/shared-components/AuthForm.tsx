@@ -1,8 +1,11 @@
 import { RiCheckLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { type AuthMode, authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, signup } from '@/infra/atoms/auth-atoms';
+import { api } from '@/infra/api';
+import { authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, register } from '@/infra/atoms/auth-atoms';
+import { authenticate, intentOf, submitLabel } from '@/infra/auth-intent';
+import { checkNames, type NameAnswer, nameStateOf } from '@/infra/name-check';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button } from '@/shared-components/Button';
@@ -13,35 +16,76 @@ import { BUTTON } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 interface AuthFormProps {
-  mode: AuthMode;
-  onMode: (mode: AuthMode) => void;
   onDone: () => void;
 }
 
-const LABEL = 'text-sm font-semibold text-textSecondary';
+const FIELD = 'px-3 py-2.5';
 
-export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
+export function AuthForm({ onDone }: AuthFormProps) {
   const me = useAtomValue(meAtom);
   const busy = useAtomValue(authBusyAtom);
   const error = useAtomValue(authErrorAtom);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const signingUp = mode === 'signup';
-  const checks = signingUp ? passwordChecks(password) : null;
-  const unmet = checks !== null && !passwordOk(checks);
+  const [answer, setAnswer] = useState<NameAnswer | null>(null);
+  const [raced, setRaced] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const checker = useRef<ReturnType<typeof checkNames> | null>(null);
+  const waiting = useRef<((token: string | undefined) => void) | null>(null);
   const human = useTurnstile('auth-turnstile');
+  const intent = intentOf(nameStateOf(name, answer, raced));
+  const checks = intent === 'signup' ? passwordChecks(password) : null;
+  const unmet = checks !== null && !passwordOk(checks);
 
   useEffect(() => {
     clearAuthError();
+    const c = checkNames((n) => api.nameFree(n).then((r) => r.free), setAnswer);
+    checker.current = c;
+    return () => c.stop();
   }, []);
+
+  useEffect(() => {
+    checker.current?.typed(name);
+  }, [name]);
+
+  useEffect(() => {
+    if (!human.ready || !waiting.current) return;
+    const resolve = waiting.current;
+    waiting.current = null;
+    resolve(human.token);
+  }, [human.ready, human.token, round]);
+
+  function freshToken(): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      waiting.current = resolve;
+      setRound((r) => r + 1);
+    });
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (unmet || !human.ready) return;
-    const ok = await (signingUp ? signup(name, password, human.token) : login(name, password, human.token));
-    human.spent();
-    if (ok) {
+    if (busy || unmet || !human.ready) return;
+    const token = human.token;
+    const spend = () => human.spent();
+    const outcome = await authenticate(intent, {
+      free: () =>
+        api
+          .nameFree(name)
+          .then((r) => {
+            setAnswer({ name, free: r.free });
+            return r.free;
+          })
+          .catch(() => false),
+      login: () => login(name, password, token).finally(spend),
+      register: () => register(name, password, token).finally(spend),
+      loginAgain: async () => {
+        setRaced(name);
+        return login(name, password, await freshToken()).finally(spend);
+      },
+      passwordOk: intent === 'signup' || passwordOk(passwordChecks(password))
+    });
+    if (outcome.done) {
       identityChanged('login');
       onDone();
     }
@@ -61,65 +105,68 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="mt-3 flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <label htmlFor="auth-name" className={LABEL}>
-          username
-        </label>
-        <input
-          id="auth-name"
-          name="username"
-          value={name}
-          onChange={(e) =>
-            setName(
-              e.target.value
-                .toLowerCase()
-                .replace(/[^a-z0-9_-]/g, '')
-                .slice(0, 32)
-            )
-          }
-          placeholder="username"
-          autoComplete="username"
-          autoCapitalize="off"
-          spellCheck={false}
-          maxLength={32}
-          required
-          aria-describedby="auth-name-hint"
-          className={INPUT}
-        />
-        <p id="auth-name-hint" className="text-sm text-textTertiary">
-          a-z 0-9 _ -
-        </p>
-      </div>
+    <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-3">
+      <OAuthButtons />
+      <input
+        id="auth-name"
+        name="username"
+        aria-label="username"
+        value={name}
+        onChange={(e) => {
+          setName(
+            e.target.value
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]/g, '')
+              .slice(0, 32)
+          );
+          clearAuthError();
+        }}
+        placeholder="username"
+        autoComplete="username"
+        autoCapitalize="off"
+        spellCheck={false}
+        maxLength={32}
+        required
+        className={cn(INPUT, FIELD)}
+      />
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="auth-password" className={LABEL}>
-          password
-        </label>
         <div className="relative">
           <input
             id="auth-password"
             name="password"
+            aria-label="password"
+            placeholder="password"
             type={show ? 'text' : 'password'}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete={signingUp ? 'new-password' : 'current-password'}
-            minLength={signingUp ? 8 : undefined}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearAuthError();
+            }}
+            autoComplete={intent === 'signup' ? 'new-password' : 'current-password'}
+            minLength={intent === 'signup' ? 8 : undefined}
             maxLength={128}
             required
-            aria-invalid={password && unmet ? true : undefined}
-            aria-describedby={checks ? 'auth-password-rules' : undefined}
-            className={cn(INPUT, 'pr-16')}
+            aria-invalid={(password && unmet) || error ? true : undefined}
+            aria-describedby={cn(checks && 'auth-password-rules', error && 'auth-error') || undefined}
+            className={cn(INPUT, FIELD, 'pr-16', error && 'border-decrease focus:border-decrease')}
           />
-          <button
-            id="auth-show"
-            type="button"
-            onClick={() => setShow((s) => !s)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-textSecondary underline-offset-2 hover:underline"
-          >
-            {show ? 'hide' : 'show'}
-          </button>
+          {password && (
+            <button
+              id="auth-show"
+              type="button"
+              onClick={() => setShow((s) => !s)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-textSecondary underline-offset-2 hover:underline"
+            >
+              {show ? 'hide' : 'show'}
+            </button>
+          )}
         </div>
+        {error && (
+          <p id="auth-error" role="alert" className="text-sm text-decrease">
+            {error}
+          </p>
+        )}
         {checks && (
           <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
             <Rule ok={checks.length}>8–128 characters</Rule>
@@ -129,30 +176,19 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
         )}
       </div>
 
-      {human.widget}
-
-      <div className="grid grid-cols-2 gap-2">
-        <Button id="auth-submit" type="submit" variant="primary" className={BUTTON} disabled={busy || !name || !password || unmet || !human.ready}>
-          {signingUp ? 'make the account' : 'log in'}
-        </Button>
+      <div className="flex flex-col">
+        {human.widget}
         <Button
-          id="auth-switch"
-          className={BUTTON}
-          onClick={() => {
-            clearAuthError();
-            onMode(signingUp ? 'login' : 'signup');
-          }}
+          id="auth-submit"
+          type="submit"
+          variant="primary"
+          data-intent={intent ?? 'continue'}
+          className={cn(BUTTON, 'w-full')}
+          disabled={busy || !name || !password || unmet || !human.ready}
         >
-          {signingUp ? 'have one? log in' : 'new here? sign up'}
+          {submitLabel(intent)}
         </Button>
       </div>
-
-      {error && (
-        <p id="auth-error" role="alert" className="text-base text-decrease">
-          {error}
-        </p>
-      )}
-      <OAuthButtons />
     </form>
   );
 }

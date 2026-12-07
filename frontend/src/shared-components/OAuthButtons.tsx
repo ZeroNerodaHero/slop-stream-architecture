@@ -5,7 +5,7 @@ import { type CSSProperties, useEffect } from 'react';
 import type { OAuthProvider } from '@/infra/api';
 import { loadOAuthProviders, oauthProvidersAtom, oauthStartUrl } from '@/infra/atoms/auth-atoms';
 import { cancelDesktopLogin, desktopLoginAtom, startDesktopLogin } from '@/infra/desktop/login';
-import { providerLabel, rememberReturn } from '@/infra/oauth';
+import { rememberReturn } from '@/infra/oauth';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { cn } from '@/utils/cn';
@@ -43,28 +43,16 @@ export function ProviderIcon({ provider, size = 18 }: { provider: OAuthProvider;
 
 const DESKTOP = inTauri();
 
-function tileClass(branded: boolean) {
-  return cn(
-    'flex w-full min-w-0 items-center justify-center gap-2 rounded-control border border-primaryStroke px-3 py-2 text-base font-semibold focus-visible:outline-none',
-    branded ? 'hover:border-[var(--brand)] focus-visible:border-[var(--brand)]' : 'text-textPrimary hover:border-primaryBlue focus-visible:border-primaryBlue'
-  );
-}
+const ROW =
+  'flex h-10 w-full min-w-0 flex-row items-center justify-center gap-2 whitespace-nowrap rounded-control border border-[var(--brand)] bg-[var(--brand)] px-2 text-sm font-semibold leading-none text-[var(--brand-on)] transition-[background-color,border-color,transform] duration-100 hover:border-[var(--brand-hover)] hover:bg-[var(--brand-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-11';
 
-function TileFace({ provider }: { provider: OAuthProvider }) {
-  const color = PROVIDER_COLOR[provider];
+function RowFace({ provider }: { provider: OAuthProvider }) {
   return (
     <>
-      <span className="flex shrink-0" style={color && { color: color.brand }}>
-        <ProviderIcon provider={provider} />
-      </span>
-      <span className="truncate">{providerLabel(provider)}</span>
+      <ProviderIcon provider={provider} size={16} />
+      <span>{provider}</span>
     </>
   );
-}
-
-function tileStyle(provider: OAuthProvider) {
-  const color = PROVIDER_COLOR[provider];
-  return color && ({ '--brand': color.brand, color: color.text } as CSSProperties);
 }
 
 function DesktopWait() {
@@ -100,22 +88,26 @@ export function OAuthButtons() {
 
   if (!providers?.length) return null;
   return (
-    <div className="flex flex-col gap-2" aria-label="log in with another account">
-      <p className="text-sm text-textTertiary">or continue with</p>
+    <div className="flex flex-col gap-3" aria-label="log in with another account">
       <div className={cn('grid gap-2', providers.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
         {providers.map((p) =>
           DESKTOP ? (
-            <button key={p} id={`oauth-${p}`} type="button" onClick={() => void startDesktopLogin(p)} style={tileStyle(p)} className={tileClass(!!PROVIDER_COLOR[p])}>
-              <TileFace provider={p} />
+            <button key={p} id={`oauth-${p}`} type="button" onClick={() => void startDesktopLogin(p)} style={providerBrandStyle(p)} className={ROW}>
+              <RowFace provider={p} />
             </button>
           ) : (
-            <a key={p} id={`oauth-${p}`} href={oauthStartUrl(p)} onClick={() => rememberReturn(false)} style={tileStyle(p)} className={tileClass(!!PROVIDER_COLOR[p])}>
-              <TileFace provider={p} />
+            <a key={p} id={`oauth-${p}`} href={oauthStartUrl(p)} onClick={() => rememberReturn(false)} style={providerBrandStyle(p)} className={ROW}>
+              <RowFace provider={p} />
             </a>
           )
         )}
       </div>
       {DESKTOP && <DesktopWait />}
+      <div id="oauth-or" className="flex items-center gap-3 text-sm text-textTertiary">
+        <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+        or
+        <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+      </div>
     </div>
   );
 }

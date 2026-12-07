@@ -26,6 +26,7 @@ export function MenuButton({
   menuId,
   boxed = false,
   hideOnPress = false,
+  tip = true,
   buttonAttrs,
   menuAttrs
 }: {
@@ -37,6 +38,7 @@ export function MenuButton({
   menuId?: string;
   boxed?: boolean;
   hideOnPress?: boolean;
+  tip?: boolean;
   buttonAttrs?: DataAttrs;
   menuAttrs?: DataAttrs;
 }) {
@@ -92,7 +94,7 @@ export function MenuButton({
   if (items.length === 0) return null;
   return (
     <>
-      <Tooltip content={open ? null : label} hideOnPress={hideOnPress}>
+      <Tooltip content={open || !tip ? null : label} hideOnPress={hideOnPress}>
         <button
           ref={button}
           id={id}

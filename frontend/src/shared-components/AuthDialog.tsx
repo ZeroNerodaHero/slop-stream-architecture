@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useLayoutEffect, useRef } from 'react';
 
-import { type AuthMode, authDialogAtom, closeAuthDialog, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { type AuthMode, authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
 import { AuthForm } from '@/shared-components/AuthForm';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -72,10 +72,10 @@ function AuthBox({ mode }: { mode: AuthMode }) {
           </Tooltip>
         </div>
         <h2 id="auth-title" className="border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
-          {mode === 'signup' ? 'sign up' : 'log in'}
+          nodentity
         </h2>
       </div>
-      <AuthForm mode={mode} onMode={openAuthDialog} onDone={close} />
+      <AuthForm onDone={close} />
     </dialog>
   );
 }

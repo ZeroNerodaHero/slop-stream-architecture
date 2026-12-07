@@ -18,14 +18,14 @@ import { createPortal } from 'react-dom';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { type GroupBadge, type Owner } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { BOT_GROUP, type ChatLine, type ChatRoom, chatRoomFor, chatSpeakerAtom, isBotLine, MAX_CHAT_IMAGES, nickAtom, nickIsValidAtom, setNick } from '@/infra/atoms/chat-atoms';
 import { followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
-import { blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
+import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
@@ -154,25 +154,23 @@ function useRoleColors(room: ChatRoom): (name: string) => string | undefined {
   return (name) => (ours ? colors.get(name) : undefined);
 }
 
-function useSpeakerPress(line: ChatLine, room: ChatRoom) {
+function useSpeakerPress(line: ChatLine) {
   const popup = useAtomValue(profilePopupEnabledAtom);
   const press = (name: HTMLElement) => {
-    if (popup && name.ownerDocument === document)
+    if (name.ownerDocument === document)
       openProfilePopup({
         name: line.from,
         verified: line.verified,
         oauth_verified: line.oauth_verified,
-        avatar: line.avatar,
-        lines: line.verified ? room.key : undefined
+        avatar: line.avatar
       });
-    else if (line.verified) void room.showSpeaker(line.from);
   };
-  return { popup, pressable: line.verified || (popup && line.streamer), press };
+  return { popup, pressable: popup && (line.verified || line.streamer), press };
 }
 
 function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   const peek = usePeek(PEEK_MS);
-  const { popup, pressable, press } = useSpeakerPress(line, room);
+  const { popup, pressable, press } = useSpeakerPress(line);
   const someone = line.verified || line.streamer;
   const watched = someone
     ? {
@@ -229,8 +227,8 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   );
 }
 
-function SpeakerFace({ line, room }: { line: ChatLine; room: ChatRoom }) {
-  const { pressable, press } = useSpeakerPress(line, room);
+function SpeakerFace({ line }: { line: ChatLine }) {
+  const { pressable, press } = useSpeakerPress(line);
   const face = <Face name={line.from} version={line.avatar} className="h-8 w-8 text-sm" />;
   if (!pressable) return face;
   return (
@@ -591,7 +589,7 @@ const ChatRow = memo(function ChatRow({
           </span>
         </>
       }
-      face={<SpeakerFace line={line} room={room} />}
+      face={<SpeakerFace line={line} />}
       words={
         line.text || line.pending === 'failed' ? (
           <>
@@ -1327,7 +1325,16 @@ export function ChatPanel({
       <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
         {blocked && !held && (
           <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
-            {blocked}
+            {blocked === ACCOUNTS_ONLY ? (
+              <>
+                {ACCOUNTS_ONLY.replace(/log in$/, '')}
+                <button id="chat-blocked-login" type="button" onClick={() => openAuthDialog('login')} className="text-primaryBlue underline-offset-2 hover:underline">
+                  log in
+                </button>
+              </>
+            ) : (
+              blocked
+            )}
           </p>
         )}
         {held ? (
