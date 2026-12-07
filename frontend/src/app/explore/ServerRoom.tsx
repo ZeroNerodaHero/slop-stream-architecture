@@ -1619,18 +1619,9 @@ function ChannelDialog({
     >
       <SheetGrab onDismiss={close} />
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-        <div>
-          <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
-            {editing ? `edit ${voice ? '' : '#'}${editing.name}` : voice ? 'add a voice channel' : 'add a channel'}
-          </h2>
-          <p className="mt-2 text-sm text-textSecondary">
-            {editing
-              ? 'a new name, a new line about it, or both. everyone in the server sees the change at once.'
-              : voice
-                ? 'a name, and a line about it if you like. it shows in the voice panel, and a click there joins it.'
-                : 'a name, and a line about it if you like. it goes under the last channel; manage moves it.'}
-          </p>
-        </div>
+        <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+          {editing ? `edit ${voice ? '' : '#'}${editing.name}` : voice ? 'add a voice channel' : 'add a channel'}
+        </h2>
         <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
           <div className="relative">
             <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary">
@@ -2434,7 +2425,7 @@ function ColorSection({ server, room, run }: ManageProps) {
   const color = draft.base === saved ? draft.color : saved;
   const changed = color.toLowerCase() !== saved.toLowerCase();
   return (
-    <Section id="manage-color" title="color" description="the group's square, banner and badge, wherever they show.">
+    <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
         <GroupMark id="manage-color-mark" name={server} color={color} icon={room.icon} className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg" />
         <Badge group={{ name: server, badge: room.badge, color }} preview size="md" />
@@ -2459,7 +2450,7 @@ function AboutSection({ server, room, run }: ManageProps) {
   const [draft, setDraft] = useState({ base: room.about, text: room.about });
   const about = draft.base === room.about ? draft.text : room.about;
   return (
-    <Section title="about" description="the line under the name, for anyone who opens the group. up to 200 characters.">
+    <Section title="about">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -2486,7 +2477,7 @@ function AboutSection({ server, room, run }: ManageProps) {
 function ListingSection({ server, room, run }: ManageProps) {
   const isPublic = room.public !== false;
   return (
-    <Section title="listing" description="public is on the lists for anyone. private is off them: someone with the address can still open it and join.">
+    <Section title="listing">
       <VisibilityToggle isPublic={isPublic} ids={['room-public', 'room-private']} onChange={(next) => void run(() => api.setGroupPublic(server, next))} />
     </Section>
   );
@@ -2538,7 +2529,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
   const permsOf = (id: string) => room.roles.find((role) => role.id === id)?.perms ?? NO_PERMS;
 
   return (
-    <Section title="members" description="who is in, owners first.">
+    <Section title="members">
       {room.perms.appearance && room.member_order !== undefined && (
         <p className="flex flex-wrap items-center gap-2">
           <span className="text-textTertiary">then by</span>
@@ -2707,7 +2698,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   }, [ticking]);
 
   return (
-    <Section title="timeouts" description="who cannot say anything in the group's channels right now, the soonest to end first.">
+    <Section title="timeouts">
       {list === null ? (
         <p className="text-textTertiary">{failed ? "couldn't load the timeouts." : 'loading…'}</p>
       ) : running.length === 0 ? (
@@ -2765,7 +2756,7 @@ function BansSection({ server, room, run }: ManageProps) {
   const [reason, setReason] = useState('');
   const bans = room.bans ?? [];
   return (
-    <Section title="bans" description="a banned name is out, and cannot join again until it is unbanned.">
+    <Section title="bans">
       <form
         className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center"
         onSubmit={(e) => {
@@ -3336,9 +3327,6 @@ function RolesSection({ server, room, run }: ManageProps) {
                     <PowerTile key={power.key} power={power} id={`owner-role-perm-${power.key}`} on locked className={TILE_SPAN[i]} />
                   ))}
                 </div>
-                <p className="text-xs text-textTertiary">
-                  an owner has every power and sees every channel. only the name changes here; who owns the group is the members tab.
-                </p>
                 <div className="flex items-center justify-end gap-1.5">
                   <Button id="owner-role-cancel" size="sm" onClick={() => setOwnerDraft(null)}>
                     cancel

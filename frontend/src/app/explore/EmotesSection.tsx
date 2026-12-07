@@ -92,11 +92,7 @@ export function EmotesSection({ server }: { server: string }) {
   const full = count >= max;
 
   return (
-    <Section
-      id="manage-emotes"
-      title="emotes"
-      description={`pictures anyone in the group can put in a line or react with, as :name:. png, jpeg or webp; it is cut square and made ${EMOTE_PICTURE.size?.width}px.`}
-    >
+    <Section id="manage-emotes" title="emotes">
       <div className="flex flex-wrap items-center gap-3">
         <input
           ref={fileRef}
