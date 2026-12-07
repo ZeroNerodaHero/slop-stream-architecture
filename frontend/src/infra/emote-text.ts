@@ -16,6 +16,14 @@ export const EMOTE_NAME_RULE = '2 to 32 of a-z 0-9 _';
 export const MAX_EMOTES = 50;
 export const MAX_ONLY_EMOTES = 27;
 
+export type EmoteSlot = { kind: 'emote'; emote: GroupEmote } | { kind: 'add' } | { kind: 'empty' };
+
+export function emoteSlots(emotes: readonly GroupEmote[], max: number, canAdd: boolean): EmoteSlot[] {
+  const filled: EmoteSlot[] = emotes.slice(0, max).map((emote) => ({ kind: 'emote', emote }));
+  const open = Math.max(0, max - filled.length);
+  return [...filled, ...Array.from({ length: open }, (_, i): EmoteSlot => (i === 0 && canAdd ? { kind: 'add' } : { kind: 'empty' }))];
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /<:([a-z0-9_]{2,32}):([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})>/g;
 
