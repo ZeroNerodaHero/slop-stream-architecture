@@ -1,4 +1,5 @@
 const { chromium, request } = require('playwright');
+const { checkCopy } = require('./copy-check');
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const RUN = Date.now().toString(36).slice(-5);
 const ANN = 'ann' + RUN;
@@ -239,6 +240,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     expect(last.from === ANN && last.text === 'yes, hi', `ben's thread ends with ${JSON.stringify(last)}`);
     expect((await annPage.inputValue('#friend-chat-text')) === '', 'the box empties after a send');
     return `line ${pushed.id} pushed, ${last.id} sent`;
+  });
+
+  await step('copy from the ... menu: the words and a code line without its fences, copied on the button, a fallback, could not copy, and a mac blur keeps the menu', async () => {
+    const code = await body(await ben.post(`/api/dm/${ANN}`, { data: { text: 'try\n```js\nlet x = 1;\n```' } }));
+    await annPage.waitForSelector(`#friend-chat-log p[data-id="${code.id}"]`, { timeout: 10000 });
+    const words = await checkCopy(annPage, '#friend-chat-log', 'are you there', 'are you there');
+    const fenced = await checkCopy(annPage, '#friend-chat-log', 'let x = 1;', 'try\nlet x = 1;');
+    return `${words}, ${fenced}`;
   });
 
   await step('search in the window: the glass left of the ×, no presence word; the box with its filter words; a hit pages back to its line', async () => {

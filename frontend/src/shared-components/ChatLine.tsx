@@ -12,6 +12,8 @@ import {
 
 import type { ChatStyle } from '@/infra/atoms/settings-atoms';
 import { bubbleCorners, type Nook, nookOf } from '@/infra/bubble-run';
+import { unfence } from '@/infra/code-text';
+import { copyText } from '@/infra/copy-text';
 import { plainEmotes } from '@/infra/emotes';
 import { Face } from '@/shared-components/Face';
 import { MediaFlush } from '@/shared-components/media-context';
@@ -235,9 +237,11 @@ function BarButton({ label, onClick, disabled, id, children }: { label: string; 
 
 export type LineMenuItem = MenuItem;
 
-function MoreMenu({ items }: { items: LineMenuItem[] }) {
+const COPIED_MS = 1200;
+
+function MoreMenu({ items, note }: { items: LineMenuItem[]; note: string | null }) {
   return (
-    <MenuButton label="more" items={items} className={BAR_BUTTON} buttonAttrs={{ 'data-line-action': 'more' }} menuAttrs={{ 'data-line-menu': true }}>
+    <MenuButton label="more" items={items} note={note} className={BAR_BUTTON} buttonAttrs={{ 'data-line-action': 'more' }} menuAttrs={{ 'data-line-menu': true }}>
       <RiMoreFill aria-hidden size={16} />
     </MenuButton>
   );
@@ -264,8 +268,21 @@ export function LineActions({
   onDelete?: () => void;
   menu?: LineMenuItem[];
 }) {
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), COPIED_MS);
+    return () => clearTimeout(t);
+  }, [note]);
   const items: LineMenuItem[] = [];
-  if (text) items.push({ key: 'copy', label: 'copy text', onPick: () => void navigator.clipboard?.writeText(plainEmotes(text)).catch(() => undefined) });
+  if (text)
+    items.push({
+      key: 'copy',
+      label: 'copy text',
+      onPick: () => {
+        void copyText(unfence(text, plainEmotes)).then((ok) => setNote(ok ? 'copied' : 'could not copy'));
+      }
+    });
   if (onDelete) items.push({ key: 'delete', label: 'delete', confirm: 'sure?', danger: true, onPick: onDelete });
   items.push(...menu);
   return (
@@ -285,7 +302,7 @@ export function LineActions({
         </BarButton>
       )}
       {extra}
-      <MoreMenu items={items} />
+      <MoreMenu items={items} note={note} />
     </>
   );
 }

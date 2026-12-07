@@ -27,6 +27,7 @@ export function MenuButton({
   boxed = false,
   hideOnPress = false,
   tip = true,
+  note = null,
   buttonAttrs,
   menuAttrs
 }: {
@@ -39,6 +40,7 @@ export function MenuButton({
   boxed?: boolean;
   hideOnPress?: boolean;
   tip?: boolean;
+  note?: string | null;
   buttonAttrs?: DataAttrs;
   menuAttrs?: DataAttrs;
 }) {
@@ -68,11 +70,17 @@ export function MenuButton({
       if (e.target instanceof Node && (menu.current?.contains(e.target) || button.current?.contains(e.target))) return;
       setOpen(false);
     };
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      setOpen(false);
+    };
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
     return () => {
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
     };
   }, [open, boxed]);
 
@@ -94,7 +102,7 @@ export function MenuButton({
   if (items.length === 0) return null;
   return (
     <>
-      <Tooltip content={open || !tip ? null : label} hideOnPress={hideOnPress}>
+      <Tooltip content={note ?? (open || !tip ? null : label)} open={!!note} hideOnPress={hideOnPress}>
         <button
           ref={button}
           id={id}
@@ -143,6 +151,7 @@ export function MenuButton({
                   id={item.id}
                   data-pick={item.key}
                   data-armed={armed === item.key || undefined}
+                  onMouseDown={(e) => e.preventDefault()}
                   className={cn(
                     'flex w-full items-center gap-2 text-left focus-visible:outline-none max-md:min-h-11',
                     boxed
@@ -157,6 +166,7 @@ export function MenuButton({
                     }
                     setOpen(false);
                     item.onPick();
+                    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
                   }}
                 >
                   {item.icon}
