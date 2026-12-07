@@ -75,7 +75,7 @@ const THUMB = 'flex h-7 w-12 shrink-0 items-center justify-center rounded-contro
 const ROW_ON = 'border-primaryBlue bg-backgroundTertiary text-textPrimary';
 const ROW_OFF = 'border-transparent text-textSecondary hover:bg-backgroundTertiary/60 hover:text-textPrimary';
 const MENU_ITEM =
-  'flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:bg-backgroundTertiary focus-visible:text-textPrimary focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-textSecondary';
+  'flex w-full items-center gap-2 rounded-control px-3 py-2 text-left text-sm text-textSecondary transition-colors duration-150 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:bg-backgroundTertiary focus-visible:text-textPrimary focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-textSecondary';
 
 function Thumb({ id, streamAtom }: { id: string; streamAtom: Atom<MediaStream | null> }) {
   const ref = useRef<HTMLVideoElement | null>(null);
@@ -154,7 +154,7 @@ function AddMenu({ onModel }: { onModel: () => void }) {
             role="menu"
             aria-label="add a source"
             style={place ?? { left: 0, top: 0, visibility: 'hidden' }}
-            className="fixed z-[70] w-56 overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-textPrimary"
+            className="fixed z-[70] w-56 overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-textPrimary soft:px-1 bubble:px-1"
           >
             {!hasCamera && (
               <button

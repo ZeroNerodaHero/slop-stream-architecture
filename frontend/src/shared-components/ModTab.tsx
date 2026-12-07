@@ -196,7 +196,7 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
           role="listbox"
           aria-label="people found"
           onMouseDown={(e) => e.preventDefault()}
-          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-panel border border-primaryStroke bg-backgroundSecondary py-1"
+          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 soft:px-1 bubble:px-1"
         >
           {hits.length === 0 ? (
             <li className="px-3 py-1.5 text-sm text-textTertiary">{found.settled ? 'nobody found' : 'searching'}</li>
@@ -210,7 +210,7 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
                 data-name={hit.name}
                 onMouseMove={() => i !== at && setActive(i)}
                 onClick={() => pick(hit)}
-                className={cn('flex cursor-pointer items-center gap-2 px-2 py-1', i === at ? 'bg-primaryBlue/10' : 'hover:bg-backgroundTertiary')}
+                className={cn('flex cursor-pointer items-center gap-2 rounded-control px-2 py-1', i === at ? 'bg-primaryBlue/10' : 'hover:bg-backgroundTertiary')}
               >
                 <span className="relative block shrink-0">
                   <Face name={hit.name} version={hit.avatar} className="h-8 w-8 text-sm max-md:h-10 max-md:w-10 max-md:text-lg" />

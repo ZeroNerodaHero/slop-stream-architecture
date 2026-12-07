@@ -140,7 +140,7 @@ export function MenuButton({
             }}
             className={cn(
               'fixed left-0 top-0 z-[70] flex min-w-32 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm',
-              boxed ? 'gap-1 p-1' : 'py-1'
+              boxed ? 'gap-1 p-1' : 'py-1 soft:px-1 bubble:px-1'
             )}
           >
             {items.map((item) => (
@@ -156,7 +156,7 @@ export function MenuButton({
                     'flex w-full items-center gap-2 text-left focus-visible:outline-none max-md:min-h-11',
                     boxed
                       ? 'rounded-control border border-primaryStroke bg-background px-3 py-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue'
-                      : 'px-3 py-1 hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20',
+                      : 'rounded-control px-3 py-1 hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20',
                     item.danger ? 'text-decrease' : 'text-textPrimary'
                   )}
                   onClick={() => {

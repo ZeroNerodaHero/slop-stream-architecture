@@ -525,6 +525,8 @@ interface DmRowProps {
 
 const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, onReply, onJump }: DmRowProps) {
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
+  const mascot = line.kind === 'mascot' && isMascot(line.mascot) ? line.mascot : null;
+  const text = mascot ? '' : line.text;
   return (
     <ChatLineShape
       shape={shape}
@@ -543,7 +545,9 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
       }
       faced
       words={
-        line.text ? (
+        mascot ? (
+          <MascotWords line={line} kind={mascot} me={me} />
+        ) : text ? (
           <span className="whitespace-pre-wrap">
             <LinkedText text={line.text} mentions={line.mentions} />
           </span>
@@ -558,11 +562,11 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         ) : undefined
       }
       pictures={
-        line.audio || line.text || line.embed ? (
+        line.audio || text || line.embed ? (
           <>
             {line.audio && <ChatAudioPlayer audio={line.audio} />}
-            <ChatEmbeds text={line.text} />
-            <LinkEmbed embed={line.embed} text={line.text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
+            <ChatEmbeds text={text} />
+            <LinkEmbed embed={line.embed} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
           </>
         ) : undefined
       }
@@ -572,7 +576,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
           reactions={line.reactions}
           me={me}
           onReply={() => onReply(line)}
-          text={line.text}
+          text={text}
           onDelete={mine ? () => void deleteDm(peer, line) : undefined}
         />
       }
@@ -627,29 +631,12 @@ function WaveHello({ name }: { name: string }) {
   );
 }
 
-function MascotLine({ line, kind, me, shape }: { line: DmLine; kind: MascotKind; me: string | null | undefined; shape: ChatStyle }) {
-  const mine = line.from === me;
+function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: string | null | undefined }) {
   const color = useMascotColor(line.from);
-  const right = mine && shape === 'bubbles';
   return (
-    <div
-      role="img"
-      aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`}
-      data-id={line.id}
-      data-mine={mine || undefined}
-      data-mascot={line.mascot}
-      className={cn('flex flex-col gap-0.5 px-1 py-1', right ? 'items-end' : 'items-start')}
-    >
-      <Mascot kind={kind} color={color} size={64} />
-      <span className="flex items-baseline gap-1.5 text-[11px] text-textTertiary">
-        {shape !== 'bubbles' && <span className="font-semibold">{mine ? 'you' : line.from}</span>}
-        <Tooltip content={stamp(line.at)}>
-          <time dateTime={new Date(line.at).toISOString()} className="tabular-nums">
-            {clock(line.at)}
-          </time>
-        </Tooltip>
-      </span>
-    </div>
+    <span role="img" aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`} data-mascot={kind} className="inline-block align-top">
+      <Mascot kind={kind} color={color} size="3.5em" />
+    </span>
   );
 }
 
@@ -1192,7 +1179,6 @@ export function FriendChat() {
                   const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call);
                   const next = lines[i + 1];
                   if (line.call) return <CallLine key={line.id} line={line} />;
-                  if (line.kind === 'mascot' && isMascot(line.mascot)) return <MascotLine key={line.id} line={line} kind={line.mascot} me={me} shape={shape} />;
                   return (
                     <DmRow
                       key={line.id}

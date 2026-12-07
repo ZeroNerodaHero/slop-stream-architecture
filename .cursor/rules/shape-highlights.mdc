@@ -1,0 +1,25 @@
+---
+description: Hover, focus and selected highlights follow the shape setting
+alwaysApply: true
+---
+
+# Highlights follow the shape
+
+The site has three shapes: block, soft and bubble. Every radius comes from a token (`rounded-control`, `rounded-card`, `rounded-panel`, `rounded-avatar`), so block is square, soft is rounded and bubble is round. A hover, focus or selected highlight is drawn on an element with one of those tokens, never on a bare box, `rounded-none` or a fixed px radius. An overlay that covers a shaped parent uses `rounded-[inherit]`.
+
+Focus is a border or a solid outline, never the browser ring:
+
+- boxed controls: `border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none`
+- everything else: `focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue`, always with the bare `outline` class
+
+Rows in floating menus and pickers get `rounded-control`, and the panel gets `soft:px-1 bubble:px-1` so the rows sit inside it.
+
+`frontend/scripts/shape-audit.mjs` fails `npm run lint` and `npm run build` on a highlight without a shape token, a hardcoded radius on a highlight, or an outline colour or width with no outline style. Things that stay square in every shape are listed in its `SQUARE` table with the reason.
+
+```tsx
+// ❌ BAD
+<button className="h-8 w-8 hover:bg-backgroundTertiary focus-visible:outline-primaryBlue">
+
+// ✅ GOOD
+<button className="h-8 w-8 rounded-control border border-transparent hover:bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none">
+```

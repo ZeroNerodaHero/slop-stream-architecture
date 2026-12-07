@@ -494,7 +494,7 @@ function HoverMenu({
               if (to instanceof Node && (menu.current?.contains(to) || plus.current === to)) return;
               close();
             }}
-            className="fixed left-0 top-0 z-[70] flex min-w-32 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-sm"
+            className="fixed left-0 top-0 z-[70] flex min-w-32 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-sm soft:px-1 bubble:px-1"
           >
             <li role="none" className="px-3 pb-1 pt-0.5 text-xs text-textTertiary">
               {label}
@@ -506,7 +506,7 @@ function HoverMenu({
                   type="button"
                   data-pick={item.key}
                   className={cn(
-                    'flex w-full items-center px-3 py-1 text-left hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20 focus-visible:outline-none',
+                    'flex w-full items-center rounded-control px-3 py-1 text-left hover:bg-primaryStroke/20 focus-visible:bg-primaryStroke/20 focus-visible:outline-none',
                     item.color ? 'font-semibold' : 'text-textPrimary'
                   )}
                   style={item.color ? { color: item.color } : undefined}

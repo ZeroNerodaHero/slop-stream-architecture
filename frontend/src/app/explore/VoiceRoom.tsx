@@ -262,7 +262,7 @@ export function Tile({
       aria-label={mini ? what : (label ?? (focused ? `back to everyone` : `focus ${what}`))}
       aria-pressed={mini ? undefined : focused}
       onClick={onClick}
-      className="absolute inset-0 z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+      className="absolute inset-0 z-10 rounded-[inherit] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
     />
   );
   return (
