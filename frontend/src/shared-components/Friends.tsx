@@ -39,11 +39,11 @@ import { FIELD_TAP } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UnreadBadge } from '@/shared-components/UnreadBadge';
 import { cn } from '@/utils/cn';
-import { HERE } from '@/infra/here';
 import { unreadLabel } from '@/infra/unread';
 
 const PEEK_MS = 200;
-const ICON_BUTTON = 'shrink-0 rounded-control border border-transparent p-0.5 bubble:p-px text-textTertiary hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
+const ICON_BUTTON =
+  'shrink-0 rounded-control border border-transparent p-0.5 bubble:p-px text-textTertiary hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
 const NOTE = 'px-3 py-3 text-sm text-textSecondary';
 const COLUMN = 'px-[calc(0.75rem-1px)] max-md:px-[calc(1.25rem-1px)]';
 
@@ -238,7 +238,10 @@ function Chat({ id, person }: { id: string; person: Person }) {
       >
         <RiChat3Line aria-hidden size={16} />
         {unread > 0 && (
-          <span aria-hidden className="absolute -right-1.5 -top-1.5 rounded-control bg-background px-px soft:min-w-3 soft:text-center bubble:min-w-3 bubble:text-center text-xs font-semibold leading-none tabular-nums text-primaryBlue">
+          <span
+            aria-hidden
+            className="absolute -right-1.5 -top-1.5 rounded-control bg-background px-px soft:min-w-3 soft:text-center bubble:min-w-3 bubble:text-center text-xs font-semibold leading-none tabular-nums text-primaryBlue"
+          >
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -533,17 +536,7 @@ function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }
                 side={side}
               />
             )}
-            <Head
-              icon={icon}
-              word={word}
-              count={held}
-              listId={id}
-              kind={block.kind}
-              open={open}
-              side={side}
-              below={gaps[`head-${i}`] ?? MIN_GAP}
-              folded={folded}
-            />
+            <Head icon={icon} word={word} count={held} listId={id} kind={block.kind} open={open} side={side} below={gaps[`head-${i}`] ?? MIN_GAP} folded={folded} />
             <ul id={id} aria-label={word} inert={folded ? true : undefined} className={LIST} style={{ height: count * pitch, gap }}>
               {block.kind === 'groups'
                 ? block.servers.map((server) => (
@@ -683,7 +676,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
         </p>
       );
     } else if (!me || choices.some((c) => c.on && c.list !== 'groups')) {
-      words = <p className={NOTE}>nobody yet. find someone above.{!me && ` who you follow is kept in ${HERE}.`}</p>;
+      words = <p className={NOTE}>nobody yet</p>;
     } else {
       words = (
         <p className={NOTE}>
@@ -699,7 +692,10 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   return (
     <div id="friends" role="region" aria-label="following and groups" className="flex min-h-0 flex-1 flex-col">
       <div ref={stack} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])} style={{ paddingTop: (spacing.gaps.top ?? MIN_GAP) + TOP_EXTRA_PX, paddingBottom: spacing.gaps.search }}>
+        <div
+          className={cn('shrink-0 transition-[padding]', SLIDE, INSET[side])}
+          style={{ paddingTop: (spacing.gaps.top ?? MIN_GAP) + TOP_EXTRA_PX, paddingBottom: spacing.gaps.search }}
+        >
           <div className={cn('relative', open ? 'w-full' : FACE_COLUMN_W, mirrored && 'ml-auto', FIELD_TAP)}>
             <SearchInput
               id="friends-search"
