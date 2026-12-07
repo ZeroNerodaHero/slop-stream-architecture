@@ -12,10 +12,10 @@ import { api, type LiveStream } from '@/infra/api';
 import { homeNowAtom, homeStreamsAtom, homeViewersAtom, viewersOfAtom } from '@/infra/atoms/home-atoms';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { store } from '@/infra/store';
-import { Avatar } from '@/shared-components/Avatar';
 import { Badge } from '@/shared-components/Badge';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { buttonClassName } from '@/shared-components/Button';
+import { Face as PersonFace } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { ViewerCount } from '@/shared-components/ViewerCount';
@@ -210,18 +210,7 @@ export function StreamPicture({ stream, eager = false, playing }: { stream: Live
 }
 
 export function Face({ stream, className }: { stream: LiveStream; className?: string }) {
-  if (stream.avatar !== null) return <Avatar name={stream.name} version={stream.avatar} className={cn('mr-0 h-9 w-9 shrink-0', className)} />;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'flex h-9 w-9 shrink-0 items-center justify-center rounded-avatar border border-primaryStroke bg-backgroundTertiary text-base font-semibold uppercase text-textSecondary',
-        className
-      )}
-    >
-      {stream.name[0]}
-    </span>
-  );
+  return <PersonFace name={stream.name} version={stream.avatar} className={cn('h-9 w-9', className)} />;
 }
 
 function Marks({ stream }: { stream: LiveStream }) {

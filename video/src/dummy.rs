@@ -36,7 +36,6 @@ const GIF_SECONDS: u32 = 20;
 const RETRY: Duration = Duration::from_secs(5);
 const REFUSED_RETRY: Duration = Duration::from_secs(60);
 const SECRET_HEADER: &str = "X-Dummy-Password";
-const AVATAR_SIDE: u32 = 256;
 
 const GIFS_PER_STREAM: usize = 3;
 const CORNERS: [(bool, bool); 4] = [(false, false), (true, true), (true, false), (false, true)];
@@ -52,7 +51,6 @@ const CLOCK: &str = r"%{pts\:gmtime\:0\:%H\\\:%M\\\:%S}";
 #[derive(Clone)]
 struct Config {
     names: Vec<String>,
-    prefix: String,
     password: Option<String>,
     video_ws_url: String,
     api_url: Option<String>,
@@ -222,7 +220,6 @@ pub async fn run() -> anyhow::Result<()> {
 
     let cfg = Config {
         names,
-        prefix,
         password,
         video_ws_url: std::env::var("VIDEO_WS_URL").unwrap_or_else(|_| "ws://video:7880/ws".into()),
         api_url: std::env::var("API_URL").ok().filter(|u| !u.is_empty()).map(|u| u.trim_end_matches('/').to_owned()),
@@ -389,7 +386,7 @@ async fn publish_once(i: usize, name: &str, cfg: &Config, http: &reqwest::Client
     let mut owner: Option<Grant> = None;
     if let Some(api) = &cfg.api_url {
         let secret = cfg.password.as_deref().unwrap_or("");
-        dress(i, name, cfg, http, api, secret).await;
+        dress(i, name, http, api, secret).await;
         let res = http
             .post(format!("{api}/api/streams/{name}/go-live"))
             .header(SECRET_HEADER, secret)
@@ -437,7 +434,7 @@ async fn publish_once(i: usize, name: &str, cfg: &Config, http: &reqwest::Client
     result
 }
 
-async fn dress(i: usize, name: &str, cfg: &Config, http: &reqwest::Client, api: &str, secret: &str) {
+async fn dress(i: usize, name: &str, http: &reqwest::Client, api: &str, secret: &str) {
     let profile: Option<serde_json::Value> = match http.get(format!("{api}/api/streamers/{name}")).send().await {
         Ok(res) if res.status().is_success() => res.json().await.ok(),
         _ => None,
@@ -451,11 +448,6 @@ async fn dress(i: usize, name: &str, cfg: &Config, http: &reqwest::Client, api: 
             .json(&serde_json::json!({ "bio": bio }))
             .send()
             .await;
-    }
-    if profile.as_ref().is_some_and(|v| v.get("avatar").is_some_and(serde_json::Value::is_null)) {
-        if let Err(e) = put_avatar(i, name, cfg, http, api, secret).await {
-            log::warn!("{name}: avatar: {e:#}");
-        }
     }
     match about_page_empty(http, api, name).await {
         Ok(true) => {
@@ -489,48 +481,6 @@ async fn put_about_page(i: usize, name: &str, http: &reqwest::Client, api: &str,
         return Err(anyhow!("{} {}", res.status(), res.text().await.unwrap_or_default()));
     }
     log::info!("{name}: about page written");
-    Ok(())
-}
-
-fn avatar_letter(name: &str, prefix: &str) -> char {
-    let word = name.strip_prefix(prefix).filter(|w| !w.is_empty()).unwrap_or(name);
-    word.chars().find(char::is_ascii_alphanumeric).map_or('x', |c| c.to_ascii_uppercase())
-}
-
-async fn avatar_jpeg(i: usize, name: &str, cfg: &Config) -> anyhow::Result<Vec<u8>> {
-    let filter = format!(
-        "drawtext=fontfile={font}:text='{letter}':fontcolor=white:fontsize=150:x=(w-text_w)/2:y=(h-text_h)/2,format=yuvj420p",
-        font = cfg.font,
-        letter = avatar_letter(name, &cfg.prefix)
-    );
-    let out = Command::new("nice")
-        .args(["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"])
-        .args(["-f", "lavfi", "-i", &format!("color=c={}:s={AVATAR_SIDE}x{AVATAR_SIDE}", COLORS[i % COLORS.len()])])
-        .args(["-vf", &filter, "-frames:v", "1", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .context("start ffmpeg")?;
-    if !out.status.success() || !out.stdout.starts_with(&[0xff, 0xd8]) {
-        return Err(anyhow!("ffmpeg made no jpeg ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    Ok(out.stdout)
-}
-
-async fn put_avatar(i: usize, name: &str, cfg: &Config, http: &reqwest::Client, api: &str, secret: &str) -> anyhow::Result<()> {
-    let jpeg = avatar_jpeg(i, name, cfg).await?;
-    let res = http
-        .put(format!("{api}/api/streamers/{name}/avatar"))
-        .header(SECRET_HEADER, secret)
-        .header(reqwest::header::CONTENT_TYPE, "image/jpeg")
-        .body(jpeg)
-        .send()
-        .await?;
-    if !res.status().is_success() {
-        return Err(anyhow!("{} {}", res.status(), res.text().await.unwrap_or_default()));
-    }
-    log::info!("{name}: avatar written");
     Ok(())
 }
 
@@ -884,15 +834,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_avatar_letter_is_the_words_first() {
-        assert_eq!(avatar_letter("dummy-mango", "dummy-"), 'M');
-        assert_eq!(avatar_letter("dummy-_zephyr2", "dummy-"), 'Z');
-        assert_eq!(avatar_letter("tester", "dummy-"), 'T');
-        assert_eq!(avatar_letter("dummy-", "dummy-"), 'D');
-        assert_eq!(avatar_letter("__", "dummy-"), 'x');
-    }
-
-    #[test]
     fn the_about_page_says_it_is_fake_and_varies() {
         let pages: Vec<String> = (0..6).map(|i| about_html(i, "dummy-mango")).collect();
         for page in &pages {
@@ -993,7 +934,6 @@ mod tests {
     fn config(text: Option<&str>, size: &str, count: usize) -> Config {
         Config {
             names: stream_names(count, "dummy-", ""),
-            prefix: "dummy-".into(),
             password: None,
             video_ws_url: String::new(),
             api_url: None,
