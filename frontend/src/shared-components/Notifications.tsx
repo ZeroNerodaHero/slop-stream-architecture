@@ -359,8 +359,7 @@ function NotificationsList() {
 
       {!me ? (
         <p id="notifications-nobody" className="px-4 py-4 text-sm text-textSecondary">
-          notifications are for accounts: someone you follow going live, a new follower, a friend&apos;s line, a line in a group you are in, someone mentioning you, here
-          and on your phone.{' '}
+          notifications are for accounts.{' '}
           <button
             type="button"
             onClick={() => {
@@ -387,8 +386,7 @@ function NotificationsList() {
         </Skeleton>
       ) : list.length === 0 ? (
         <p id="notifications-empty" className="px-4 py-4 text-sm text-textSecondary">
-          nothing yet. when someone you follow goes live, someone follows you, a friend writes, someone writes in a group you are in, or someone mentions you, it shows
-          up here.
+          nothing yet.
         </p>
       ) : (
         <>

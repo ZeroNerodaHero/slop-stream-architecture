@@ -66,7 +66,6 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
   const item = room.channels?.find((c) => c.name === channel);
   const people: Member[] = room.voice?.[channel] ?? [];
   const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
-  const elsewhere = call.phase !== 'idle' && !(call.server === room.name && call.channel === channel);
 
   const join = () => {
     if (!me) return openAuthDialog('login');
@@ -95,7 +94,6 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
         ) : (
           <p className="text-sm text-textTertiary">nobody is in here yet.</p>
         )}
-        {elsewhere && <p className="text-xs text-textTertiary">you are in {call.server === room.name ? call.channel : 'another server'}: joining moves you here.</p>}
         <Button id="voice-room-join" variant="primary" className="max-md:min-h-11" onClick={join}>
           {me ? 'join voice' : 'log in to join voice'}
         </Button>
