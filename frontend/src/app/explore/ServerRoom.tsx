@@ -1647,13 +1647,13 @@ function ChannelDialog({
           <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
             {editing ? `edit ${voice ? '' : '#'}${editing.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
-          <p className="mt-2 text-sm text-textSecondary">
-            {editing
-              ? 'a new name, a new line about it, or both. everyone in the server sees the change at once.'
-              : voice
-                ? 'a name, and a line about it if you like. it shows in the voice panel, and a click there joins it.'
+          {(editing || !voice) && (
+            <p className="mt-2 text-sm text-textSecondary">
+              {editing
+                ? 'a new name, a new line about it, or both. everyone in the server sees the change at once.'
                 : 'a name, and a line about it if you like. it goes under the last channel; manage moves it.'}
-          </p>
+            </p>
+          )}
         </div>
         <Field id={`${id}-name`} label="name" hint={fault || 'letters, digits, _ and -. up to 32.'}>
           <div className="relative">
@@ -2817,7 +2817,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
         <ConfirmDialog
           id={`transfer-owner-${handing}-confirm`}
           title={`transfer ownership to ${handing}?`}
-          message={`${handing} becomes the ${ownerRoleOf(room)} of the group, and you stop being one. you keep your roles and stay in the group. only they can hand it back.`}
+          message={`you stop being ${ownerRoleOf(room)}. only they can undo.`}
           yes="yes, transfer"
           onYes={() => {
             const name = handing;

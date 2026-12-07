@@ -342,7 +342,7 @@ function CropBox({ request }: { request: CropRequest }) {
               id="crop-box"
               role="button"
               tabIndex={0}
-              aria-label="the part that goes up. drag to move, pull a corner to scale, arrow keys nudge, + and - scale"
+              aria-label="crop area"
               style={{ left: rect.x * k, top: rect.y * k, width: rect.w * k, height: rect.h * k }}
               onPointerDown={(e) => press(e, 'move')}
               onKeyDown={keys}
