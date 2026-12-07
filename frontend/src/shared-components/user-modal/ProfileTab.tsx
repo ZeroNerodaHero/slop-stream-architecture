@@ -233,7 +233,7 @@ export function ProfileTab() {
             aria-label="change picture"
             aria-haspopup="dialog"
             onClick={() => setPicking(true)}
-            className="group/avatar relative flex shrink-0 transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
+            className="group/avatar relative flex shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
             <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">

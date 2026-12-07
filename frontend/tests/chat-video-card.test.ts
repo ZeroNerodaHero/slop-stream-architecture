@@ -92,7 +92,8 @@ test('media with no words or embeds is a bordered frame with no fill and no capt
   assert.ok(line.includes("!lone && 'bubble:border-0'"));
   assert.ok(line.includes("lone ? 'border-primaryStroke' : mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary'"));
   assert.ok(line.includes('{lone && named && '), 'the name sits above the frame');
-  for (const src of [panel, friend]) assert.ok(src.includes('line.audio || line.text || line.embed ? ('), 'no empty caption for bare media');
+  assert.ok(panel.includes('line.audio || line.text || line.embed ? ('), 'no empty caption for bare media');
+  assert.ok(friend.includes('line.audio || text || line.embed ? ('), 'no empty caption for bare media');
 });
 
 test('own bubbles are a solid fill with white text and white links', () => {

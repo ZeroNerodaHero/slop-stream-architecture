@@ -15,3 +15,4 @@ frontend/inochi/pkg/
 __pycache__/
 .replicas.json
 .roll.json
+admin/web/dist/

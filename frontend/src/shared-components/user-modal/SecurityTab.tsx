@@ -192,7 +192,7 @@ function PasswordHint({ id, text, bad }: { id: string; text: string; bad: boolea
 
   return (
     <Tooltip content={cut ? text : null} className="max-w-72 whitespace-normal">
-      <p ref={line} id={id} tabIndex={cut ? 0 : undefined} className={cn('ml-auto min-w-0 truncate text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}>
+      <p ref={line} id={id} tabIndex={cut ? 0 : undefined} className={cn('ml-auto min-w-0 truncate rounded-control text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}>
         {text}
       </p>
     </Tooltip>
@@ -274,7 +274,7 @@ function LinkedLogins() {
                     <span className={CHIP}>
                       <LinkedPicture provider={p} src={on.avatar} />
                       <Tooltip content={`since ${new Date(on.linked_at).toLocaleDateString()}`}>
-                        <span id={`sec-linked-name-${p}`} tabIndex={0} className={`min-w-0 max-w-[180px] truncate ${FOCUS}`}>
+                        <span id={`sec-linked-name-${p}`} tabIndex={0} className={`min-w-0 max-w-[180px] truncate rounded-control ${FOCUS}`}>
                           {on.name || 'linked'}
                         </span>
                       </Tooltip>

@@ -40,7 +40,7 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
   const words: Record<Ask, { title: string; message: string; yes: string }> = {
     delete: { title: `delete ${line.from}'s line?`, message: 'it goes for everyone, for good. a copy stays in the mod log.', yes: 'yes, delete' },
     timeout: { title: `time out ${line.from}?`, message: 'no lines or reactions from them in this chat for 10 minutes.', yes: 'yes, time out' },
-    ban: { title: `ban ${line.from}?`, message: 'no lines or reactions from them in this chat until the ban is lifted (the mod tab).', yes: 'yes, ban' }
+    ban: { title: `ban ${line.from}?`, message: 'they cannot chat until unbanned', yes: 'yes, ban' }
   };
   const button = (what: Ask, label: string, icon: ReactNode) => (
     <Tooltip content={label}>

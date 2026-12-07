@@ -20,7 +20,7 @@ the default suite is listed in `scripts/test.sh`: e2e, dup, chat, guest-ban (`SH
 
 `live-modules.js` is not in the default suite and needs no server stack: it loads the go live page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173), answers every api call locally, makes one panel throw (sound, then the rail's thumbnail) and checks that only that panel shows its reload panel, the rest and the preview's video stay, and `reload panel` brings it back.
 
-`about-drag.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with an empty about, opens the editor and drags a block from the add list straight onto the empty page, then drags another onto the first, on desktop and phone sizes.
+`about-drag.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with an empty about, opens the editor and drags a block from the add list straight onto the empty page, then drags another onto the first, at a wide and a narrow size.
 
 `chat-jitter.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173), fills the chat with fake lines in every chat view on desktop and phone sizes, and checks frame by frame that typing one line never moves the chat, that new lines stay stuck to the bottom with no bounce, and that a scrolled-up chat does not move when lines arrive.
 

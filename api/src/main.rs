@@ -1,4 +1,5 @@
 mod about_blocks;
+mod admin_site;
 mod about_md;
 mod about_page;
 mod agent;
@@ -885,6 +886,7 @@ async fn watch(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult
 fn router(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
+        .merge(admin_site::routes())
         .merge(oauth::routes())
         .merge(destinations::routes())
         .merge(relay::routes())
