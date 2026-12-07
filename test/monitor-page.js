@@ -420,6 +420,23 @@ async function architectureEveryMachine(browser, MON) {
       tree = `fleet over ${machineHeads.length} machines, ${host.name} folds and unfolds, by feature ${fheads.length} groups from the url with each container's machine`;
     }
 
+    const shaOf = (n) => (n.revision || (/^[0-9a-f]{7,40}$/.test(String(n.image || '').split('/').pop().split(':')[1] || '') ? String(n.image).split(':').pop() : '')).slice(0, 7);
+    const keyOf = (n) => n.role || String(n.service || n.name).replace(/-([2-8])$/, '');
+    const runs = containers.filter((n) => n.state === 'running' && shaOf(n));
+    const newest = new Map();
+    for (const n of runs) {
+      const rel = n.release ? Number(n.release.slice(1)) : -1;
+      const had = newest.get(keyOf(n));
+      if (!had || rel > had.rel) newest.set(keyOf(n), { rel, sha: shaOf(n) });
+    }
+    const wantOld = runs.filter((n) => n.release && runs.some((m) => keyOf(m) === keyOf(n) && m.release) && shaOf(n) !== newest.get(keyOf(n)).sha).map((n) => n.id).sort();
+    const vers = await page.evaluate(() => ({
+      shown: [...document.querySelectorAll('svg.arch .ver')].map((t) => (t.closest('g.inst[data-id]') || t.closest('g.node[data-id]')).dataset.id),
+      old: [...document.querySelectorAll('svg.arch .ver.vold')].map((t) => (t.closest('g.inst[data-id]') || t.closest('g.node[data-id]')).dataset.id).sort(),
+    }));
+    expect(containers.every((n) => vers.shown.includes(n.id)), `no version on ${containers.filter((n) => !vers.shown.includes(n.id)).map((n) => n.id).join(', ')}`);
+    if (runs.some((n) => n.release)) expect(vers.old.join(',') === wantOld.join(','), `outdated in red ${vers.old.join(',') || 'none'}, want ${wantOld.join(',') || 'none'}`);
+
     let replicas = 'no replicas to collapse';
     if (wantSets.length) {
       const r = wantSets[0], second = r.ids[1];
@@ -453,7 +470,7 @@ async function architectureEveryMachine(browser, MON) {
     const h = await page.evaluate(() => document.querySelector('.arch-wrap').getBoundingClientRect().height);
     expect(h > 300, `the graph is ${h}px high on a narrow screen`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${replicas}; ${Math.round(h)}px of graph at 600px wide`;
+    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${replicas}; a version on all ${containers.length}, ${vers.old.length} outdated in red; ${Math.round(h)}px of graph at 600px wide`;
   } finally {
     await context.close();
   }
