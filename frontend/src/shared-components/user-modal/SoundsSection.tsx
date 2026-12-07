@@ -15,11 +15,13 @@ import {
 import { BELLS, type SoundChoice, type SoundEvent } from '@/infra/sound-logic';
 import { checkCustomFile, previewSound } from '@/infra/sounds';
 import { Button } from '@/shared-components/Button';
+import { CONTROL_HEIGHT } from '@/shared-components/input';
 import { Select, type SelectOption } from '@/shared-components/Select';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { HERE } from '@/infra/here';
+import { cn } from '@/utils/cn';
 
 const EVENTS: readonly { event: SoundEvent; label: string; id: string }[] = [
   { event: 'notification', label: 'notifications', id: 'notification' },
@@ -99,7 +101,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
               setNote('');
               setSoundChoice(event, next);
             }}
-            className="w-40 min-w-0 self-stretch py-0 max-md:flex-1"
+            className={cn('w-40 min-w-0 py-0 max-md:flex-1', CONTROL_HEIGHT)}
           />
           <Tooltip content="preview">
             <Button
@@ -108,7 +110,7 @@ function SoundRow({ event, label, id }: { event: SoundEvent; label: string; id: 
               aria-label="preview"
               disabled={silent || volume === 0}
               onClick={() => previewSound(event, volume)}
-              className="max-md:min-w-11"
+              className={cn('py-0 max-md:min-w-11', CONTROL_HEIGHT)}
             >
               <RiPlayLine aria-hidden size={16} />
             </Button>
