@@ -80,7 +80,15 @@ export function GroupSharePreview({
         <span
           data-share="about"
           className="absolute block truncate font-medium"
-          style={{ left: shareUnit(S.inset), right: shareUnit(S.inset), top: shareUnit(S.aboutTop), fontSize: shareUnit(S.aboutSize), lineHeight: S.aboutLine, color: ink, opacity: S.metaOpacity }}
+          style={{
+            left: shareUnit(S.inset),
+            right: shareUnit(S.inset),
+            top: shareUnit(S.aboutTop),
+            fontSize: shareUnit(S.aboutSize),
+            lineHeight: S.aboutLine,
+            color: ink,
+            opacity: S.metaOpacity
+          }}
         >
           {words}
         </span>

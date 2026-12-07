@@ -1074,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn the_button_ink_meets_aa() {
+    fn the_auto_ink_meets_aa() {
         for hex in ["#5865f2", "#e91e63", "#ffeb3b", "#00e5ff", "#000000", "#ffffff", "#777777", "#4f8bff", "#22c55e"] {
             let fill = rgb_of(hex);
             let ink = ink_on(fill);
