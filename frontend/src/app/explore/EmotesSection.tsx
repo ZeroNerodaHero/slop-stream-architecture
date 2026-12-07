@@ -115,7 +115,6 @@ export function EmotesSection({ server }: { server: string }) {
     setError('');
     const saved = await cropNamedPicture(file, EMOTE_PICTURE, {
       initial: nameFromFile(file),
-      rule: `${EMOTE_NAME_RULE}. it is typed as :name: in the chat`,
       clean: cleanEmoteName,
       fault: (name) => nameFault(name, list),
       save: async (picture, name) => {

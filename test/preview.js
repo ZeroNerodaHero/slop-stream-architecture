@@ -171,7 +171,7 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
       return { r, g, b };
     }, buf.toString('base64'));
 
-  await step('the profile tab as the name: the picture and the line are there; a wide png lands as a 1920x1080 jpeg under 1 mb', async () => {
+  await step('the profile tab as the name: the picture and the line are there; a wide png lands as a 1920x1080 jpeg under 1 mb, the crop dialog says nothing', async () => {
     const p = await fresh();
     profile = p;
     await p.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
@@ -201,8 +201,8 @@ const hasCard = (html) => /<div id="root">\s*<main/.test(html);
     PNG = Buffer.from(png.split(',')[1], 'base64');
     await p.setInputFiles('#profile-offline-file', { name: 'banner.png', mimeType: 'image/png', buffer: PNG });
     await p.waitForSelector('#crop[open] #crop-box', { timeout: 10000 });
-    const goes = ((await p.textContent('#crop-size')) || '').trim();
-    expect(goes === 'goes up as a 1920×1080 jpeg', `the dialog says "${goes}"`);
+    const said = await p.evaluate(() => ['#crop-size', '#crop-hint'].filter((s) => document.querySelector(s)));
+    expect(said.length === 0, `the dialog still explains: ${said.join(', ')}`);
     await p.click('#crop-use');
     await p.waitForFunction(() => document.querySelector('#profile-offline-status')?.textContent === 'saved', null, { timeout: 15000 });
     const me = await (await anon.get(`/api/streamers/${NAME}`)).json();

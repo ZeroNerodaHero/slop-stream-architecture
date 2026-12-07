@@ -6,7 +6,6 @@ import { store } from '@/infra/store';
 
 export interface NamedCrop {
   initial: string;
-  rule: string;
   clean: (raw: string) => string;
   fault: (name: string) => string | null;
   save: (picture: Blob, name: string) => Promise<void>;
