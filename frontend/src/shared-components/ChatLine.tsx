@@ -12,6 +12,7 @@ import {
 
 import type { ChatStyle } from '@/infra/atoms/settings-atoms';
 import { bubbleCorners, type Nook, nookOf } from '@/infra/bubble-run';
+import { faceShown } from '@/infra/chat-face';
 import { unfence } from '@/infra/code-text';
 import { copyText } from '@/infra/copy-text';
 import { plainEmotes } from '@/infra/emotes';
@@ -363,6 +364,7 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
     <span data-reply-quote className="flex min-w-0 items-stretch text-xs leading-4">
       <span
         aria-hidden
+        data-reply-tie
         className={cn('ml-4 mt-2 shrink-0 border-l-2 border-t-2 border-primaryStroke soft:rounded-tl-[6px] bubble:rounded-tl-[8px]', shape === 'blocks' ? 'w-6' : 'w-5')}
       />
       <span className="ml-1 flex min-w-0 pb-0.5">{inner}</span>
@@ -467,26 +469,40 @@ export function ChatLineShape({
       {corner}
     </p>
   );
-  const over = (row: string, children: ReactNode) =>
+  const overLog = (top: ReactNode, row: string, children: ReactNode) =>
     quote ? (
       <>
-        {quote}
+        {top}
         <span className={row}>{children}</span>
       </>
     ) : (
       children
     );
+  const over = (row: string, children: ReactNode) => overLog(quote, row, children);
   if (shape === 'log') {
     const row = 'flex items-baseline gap-2';
+    const shown = faceShown(shape, faced, first, mine);
+    const tied =
+      quote && shown ? (
+        <span className="flex gap-2">
+          <span aria-hidden className="invisible shrink-0 text-xs tabular-nums">
+            {clock(at)}
+          </span>
+          <span className="flex min-w-0 flex-1 [&_[data-reply-tie]]:ml-[7px] [&_[data-reply-tie]]:w-3">{quote}</span>
+        </span>
+      ) : (
+        quote
+      );
     return p(
       cn('leading-snug', quote ? 'flex flex-col' : row),
-      over(
+      overLog(
+        tied,
         row,
         <>
           <Stamp at={at}>
             <span className="shrink-0 text-xs tabular-nums text-textTertiary">{clock(at)}</span>
           </Stamp>
-          {faced && <span className="shrink-0 self-start">{face}</span>}
+          {shown && <span className="-mr-0.5 mt-0.5 flex shrink-0 self-start">{face}</span>}
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="mr-1.5">{who}</span>
             {words}
@@ -508,7 +524,7 @@ export function ChatLineShape({
       over(
         row,
         <>
-          {head ? <span className={cn(GUTTER, 'mt-0.5')}>{face}</span> : <GutterClock at={at} shown={bucket} className="pt-0.5" />}
+          {faceShown(shape, faced, head, mine) ? <span className={cn(GUTTER, 'mt-0.5')}>{face}</span> : <GutterClock at={at} shown={bucket} className="pt-0.5" />}
           <span className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
             {head && (
               <span className="flex items-baseline gap-2">
@@ -597,8 +613,8 @@ export function ChatLineShape({
   return p(
     cn('flex gap-2 leading-tight', bucket && !bare && 'mt-1 first:mt-0', bucket && !bare && !first && 'bubble:mt-0'),
     <>
-      {faced && first ? (
-        <span className={cn(GUTTER, 'mt-0.5')}>{face}</span>
+      {faceShown(shape, faced, first, mine) ? (
+        <span className={cn(GUTTER, 'flex items-start')}>{face}</span>
       ) : (
         <GutterClock at={at} shown={bucket} className={cn('pt-[5px]', !first && 'bubble:opacity-0 bubble:group-hover/line:opacity-100')} />
       )}

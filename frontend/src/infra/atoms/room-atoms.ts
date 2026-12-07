@@ -8,6 +8,7 @@ import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
+import { memberOrder, sortMembers } from '@/infra/member-list';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
 
@@ -255,20 +256,6 @@ async function loadLines(): Promise<void> {
     if (mine !== attempt) return;
     serverChat(server).seedChannels({});
   }
-}
-
-function memberOrder(order: string | undefined): (a: GroupMember, b: GroupMember) => number {
-  const by = order === 'newest' || order === 'oldest' ? order : 'name';
-  return (a, b) => {
-    if (a.owner !== b.owner) return a.owner ? -1 : 1;
-    if (by === 'newest') return (b.joined ?? 0) - (a.joined ?? 0) || a.name.localeCompare(b.name);
-    if (by === 'oldest') return (a.joined ?? 0) - (b.joined ?? 0) || a.name.localeCompare(b.name);
-    return a.name.localeCompare(b.name);
-  };
-}
-
-function sortMembers(list: GroupMember[], order: string | undefined): GroupMember[] {
-  return [...list].sort(memberOrder(order));
 }
 
 let rosterAsk = 0;

@@ -24,6 +24,7 @@ import { followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { FACE_SIZE } from '@/infra/chat-face';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
 import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
@@ -228,9 +229,9 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   );
 }
 
-function SpeakerFace({ line }: { line: ChatLine }) {
+function SpeakerFace({ line, shape }: { line: ChatLine; shape: ChatStyle }) {
   const { pressable, press } = useSpeakerPress(line);
-  const face = <Face name={line.from} version={line.avatar} className="h-8 w-8 text-sm" />;
+  const face = <Face name={line.from} version={line.avatar} className={FACE_SIZE[shape]} />;
   if (!pressable) return face;
   return (
     <span aria-hidden data-face-from={line.from} onClick={(e) => press(e.currentTarget)} className="flex cursor-pointer">
@@ -590,7 +591,8 @@ const ChatRow = memo(function ChatRow({
           </span>
         </>
       }
-      face={<SpeakerFace line={line} />}
+      face={<SpeakerFace line={line} shape={shape} />}
+      faced
       words={
         line.text || line.pending === 'failed' ? (
           <>

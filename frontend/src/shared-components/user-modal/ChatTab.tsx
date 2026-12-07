@@ -161,6 +161,10 @@ function PreviewClock({ shown = true }: { shown?: boolean }) {
   return <span className={cn('h-1 w-4 shrink-0', shown && 'bg-textTertiary')} />;
 }
 
+function PreviewDot({ mine }: { mine: boolean }) {
+  return <GeneratedAvatar name={mine ? 'bob' : 'ann'} className="h-2.5 w-2.5" />;
+}
+
 function PreviewName({ mine }: { mine: boolean }) {
   return <span className={cn('h-1.5 w-8 shrink-0', mine ? 'bg-primaryBlue' : 'bg-textSecondary')} />;
 }
@@ -171,7 +175,7 @@ function StylePreview({ style }: { style: ChatStyle }) {
       <span aria-hidden className="flex h-24 min-w-0 flex-1 flex-col justify-center gap-1.5 overflow-hidden rounded-card border border-primaryStroke bg-background px-3">
         {PREVIEW_LINES.map(({ mine, words }, i) => (
           <span key={i} className="flex items-center gap-1.5">
-            <PreviewClock shown={PREVIEW_LINES[i - 1]?.mine !== mine} />
+            {!mine && PREVIEW_LINES[i - 1]?.mine !== mine ? <PreviewDot mine={mine} /> : <PreviewClock shown={PREVIEW_LINES[i - 1]?.mine !== mine} />}
             <span className={cn('flex min-w-0 flex-1', mine ? 'justify-end' : 'justify-start')}>
               <span
                 className={cn(
@@ -216,6 +220,7 @@ function StylePreview({ style }: { style: ChatStyle }) {
       {PREVIEW_LINES.map(({ mine, words }, i) => (
         <span key={i} className="flex items-center gap-1.5">
           <PreviewClock />
+          <PreviewDot mine={mine} />
           <PreviewName mine={mine} />
           <span className={cn('h-1.5 bg-textTertiary', words)} />
         </span>
