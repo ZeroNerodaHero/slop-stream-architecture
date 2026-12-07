@@ -66,6 +66,7 @@ services:
       DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${CORE_IP:?set CORE_IP to the data node's tunnel address}:5432/stream
       REDIS_URL: redis://${CORE_IP:?}:6379/0
       MAINT_FLAG: /maint/down
+      FLEET_SCALE_REALTIME: "1"
     volumes:
       - maint:/maint
     depends_on: !reset {}

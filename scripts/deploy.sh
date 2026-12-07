@@ -1397,9 +1397,10 @@ record_release() {
     note "no release to record: no v<n> tag reaches HEAD (the action makes one per push to main it builds). /api/health says \"version\": null"
     return 0
   fi
-  local commit out
+  local commit out svc=api
   commit="$(git rev-parse HEAD 2>/dev/null || true)"
-  if out="$("${DOCKER[@]}" compose exec -T -e RUST_LOG=warn api api release "$RELEASE" "$commit" 2>&1)"; then
+  if is_edge; then svc=fleet; fi
+  if out="$("${DOCKER[@]}" compose exec -T -e RUST_LOG=warn "$svc" api release "$RELEASE" "$commit" 2>&1)"; then
     note "release $RELEASE recorded: what /api/health says under \"version\""
   else
     warn "could not record release $RELEASE (${out:-no output}). /api/health keeps the one before. an api image older than the deploys table?"

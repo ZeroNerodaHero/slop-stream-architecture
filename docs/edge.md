@@ -22,7 +22,7 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /wat
 - `fleet/edge.yml`: the edge overlay. `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml:fleet/edge.yml`.
   database, redis, s3, api, chat, events, home and dummy are in the inactive `core` profile, fleet
   reads the node's postgres and redis at `CORE_IP`, video and voice reach the api through caddy's
-  internal `:8081`.
+  internal `:8081`. `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
   `fleet/edge.yml`.
 - `frontend/edge-cache.conf`: nginx in front of caddy `:8081` for signed-out reads.
@@ -31,6 +31,8 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /wat
   apps use the local `database`, `redis` and `s3`, and postgres and redis are published on the
   node's tunnel address for the edge's fleet.
 - `scripts/backup-pull.sh`: the edge pulls a backup from the node every night.
+- `scripts/node-host.sh`: once on the node. lid close and sleep do nothing, and docker keeps its
+  data in `/home/docker` (`/var` is 22 GB, `/home` 833 GB).
 
 ## edge cache
 
@@ -80,13 +82,20 @@ machine that pushes isn't pulled; one that stops pushing for 45 s is pulled agai
 
 ```
 ssh debian@40.160.95.7
-ssh thinkpad            # eve@10.66.7.2 over the tunnel, key ~/.ssh/thinkpad_ed25519
+ssh thinkpad            # eve@10.66.7.2 over the tunnel
 ```
+
+`~/.ssh/config` on the edge has `Host thinkpad` (`HostName 10.66.7.2`, `User eve`,
+`IdentityFile ~/.ssh/id_ed25519`). The key is in eve's `~/.ssh/authorized_keys` with
+`from="10.66.7.1"`, so it only works from the edge over the tunnel. eve runs `sudo` without a password
+only for `git`, `docker`, `systemctl` and `~/STREAM/slop-stream-architecture/scripts/*`. The node's
+firewall lets only `10.66.7.1` open connections to `10.66.7.2`. The old GCP tunnel is still up on
+the node as `wg-gcp` until GCP is gone: `sudo systemctl disable --now wg-quick@wg-gcp`.
 
 ## backups
 
-`crontab -l` on the edge (user `debian`): `17 3 * * * ~/slop-stream-architecture/scripts/backup-pull.sh`
-pulls `stream.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
+`slop-backup.timer` on the edge (03:17 America/Chicago, `systemctl list-timers slop-backup.timer`)
+runs `scripts/backup-pull.sh` as `debian`. It pulls `stream.dump`, `debug.dump` (pg_dump `-Fc`) and `s3.tar.gz` into `/srv/backups/<date>`, keeps
 14 days, `/srv/backups/latest` is the newest. Restore on a fresh node:
 
 ```
@@ -97,9 +106,27 @@ cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`
-(fleet, agent, video, voice, caddy, nginx; nothing touches the node). On the node:
-`ssh thinkpad`, then `cd ~/STREAM/slop-stream-architecture && git pull && sudo ./scripts/slop-node --start`
-(it follows the edge's image tag).
+(fleet, agent, video, voice, caddy, nginx; nothing touches the node). The monitor is
+`./scripts/deploy.sh stats`. On the node, from the edge:
+
+```
+ssh thinkpad
+cd ~/STREAM/slop-stream-architecture
+sudo git pull --ff-only
+sudo ./scripts/slop-node --allow-primary --start        # add --tag <tag> to pin one
+```
+
+It keeps the saved choice: api ×3, chat, events, home, relay (via the edge, udp 8189), dummy ×1,
+database, redis, s3. The first start was:
+
+```
+sudo ./scripts/slop-node --services api,chat,events,home,relay,dummy,database,redis,s3 \
+  --allow-primary --relay-via-hub 40.160.95.7 --dummy-streams 1 --replicas api=3 --start
+```
+
+The edge's hub released the three primary locks to the node first
+(`sudo slop-fleet-hub primary release database|redis|s3 hub`) and forwards the relay
+(`sudo slop-fleet-hub relay-forward eve-thinkpad-t490`).
 
 ## firewall (edge)
 
