@@ -40,6 +40,7 @@ mod monitor;
 mod monitor_gate;
 mod notify;
 mod og;
+mod share;
 mod oauth;
 mod pictures;
 mod pins;
@@ -890,6 +891,7 @@ fn router(state: AppState) -> Router {
         .merge(multichat::routes())
         .merge(turnstile::routes())
         .merge(profile::routes())
+        .merge(share::routes())
         .merge(about_page::routes())
         .merge(about_blocks::routes())
         .merge(groups::routes())

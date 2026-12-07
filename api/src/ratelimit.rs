@@ -34,6 +34,7 @@ const fn rule(tier: &'static str, max: i64, window_secs: i64, key: Key) -> Rule 
 
 pub(crate) const HEALTH: Rule = rule("health", 60, 60, Key::Ip);
 pub(crate) const PAGE: Rule = rule("page", 120, 60, Key::Ip);
+pub(crate) const SHARE_CARD: Rule = rule("share-card", 30, 60, Key::Ip);
 pub(crate) const READ: Rule = rule("read", 600, 60, Key::Who);
 pub(crate) const SEARCH: Rule = rule("search", 60, 60, Key::Who);
 pub(crate) const WRITE: Rule = rule("write", 120, 60, Key::Who);
@@ -60,7 +61,8 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
     let read = method == Method::GET || method == Method::HEAD;
     match path {
         "/api/health" => HEALTH,
-        "/watch/" | "/watch/{*rest}" => PAGE,
+        "/watch/" | "/watch/{*rest}" | "/api/og/head/" | "/api/og/head/{*rest}" => PAGE,
+        "/api/og/site.png" | "/api/og/groups/{file}" | "/api/og/watch/{file}" => SHARE_CARD,
         "/api/streams/{name}/go-live" => GO_LIVE,
         "/api/streams/{name}/attached" | "/api/streams/{name}/viewers" | "/api/streams/{name}/heartbeat" | "/api/streams/{name}/stop" => STREAM,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
