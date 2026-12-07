@@ -166,6 +166,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
     <dialog
       ref={dialogRef}
       id="profile-popup"
+      data-card-beside=""
       data-name={name}
       data-presence={presence}
       data-sheet={mobile ? '' : undefined}
@@ -199,7 +200,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
             {presence && <Word presence={presence} className="font-normal" />}
           </h2>
           <div id="profile-popup-meta" className="mt-1 flex flex-wrap items-center gap-2 text-sm text-textSecondary">
-            {card?.badge && <Badge group={card.badge} className="min-w-0" />}
+            {card?.badge && <Badge group={card.badge} card className="min-w-0" />}
             {typeof card?.followers === 'number' && (
               <span id="profile-popup-followers">
                 {card.followers} {card.followers === 1 ? 'follower' : 'followers'}

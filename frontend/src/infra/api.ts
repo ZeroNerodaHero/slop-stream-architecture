@@ -213,6 +213,7 @@ export interface GroupBadge {
   about?: string | null;
   members?: number | null;
   banner?: number | null;
+  title?: string | null;
 }
 
 export interface Group extends GroupBadge {

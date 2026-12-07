@@ -21,7 +21,9 @@ use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("share/GeistMono-SemiBold.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
+const LOGO: &[u8] = include_bytes!("share/logo.png");
 const FACE_SIDE: u32 = 128;
 const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
 const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
@@ -35,10 +37,20 @@ pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
 const SITE_LEAD: &str = "live streams, groups and chat";
 const SITE_CTA: &str = "join nodentity, no account needed";
-const GROUP_CTA: &str = "see it on nodentity, no account needed";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const SITE_MARK: &str = "join, no account needed";
-const GROUP_MARK: &str = "see it, no account needed";
+const JOIN_NOW: &str = "join now";
+const GROUP_RENDER: &str = "5";
+const GREENTEXT: &str = ">inb4 dis ip-grabber";
+const GREENTEXT_INK: &str = "#789922";
+const GREENTEXT_SIZE: f32 = 29.0;
+const GREENTEXT_HALO: f32 = 6.0;
+const GREENTEXT_X: f32 = PAD + 14.0;
+const HALO: f32 = 3.0;
+const LOGO_SIDE: f32 = 57.0;
+const LOGO_GAP: f32 = 5.0;
+const ADDRESS_Y: f32 = 88.0;
+const ADDRESS_SIZE: f32 = 33.0;
 const WATCH_MARK: &str = "watch, no account needed";
 const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
@@ -47,6 +59,8 @@ pub(crate) const WIDTH: u32 = 1200;
 pub(crate) const HEIGHT: u32 = 630;
 const PAD: f32 = 64.0;
 const ICON: u32 = 160;
+const GROUP_ICON: u32 = 208;
+const SITE_ACCENT: [u8; 3] = [0x4f, 0x8b, 0xff];
 const SITE_FILL: [u8; 3] = [0x14, 0x14, 0x1a];
 const LIVE_RED: &str = "#e5484d";
 const HEAD_CACHE: &str = "public, max-age=0, s-maxage=300, stale-while-revalidate=60";
@@ -133,6 +147,28 @@ fn rgb_of(hex: &str) -> [u8; 3] {
     let hex = hex.trim_start_matches('#');
     let at = |i: usize| hex.get(i..i + 2).and_then(|p| u8::from_str_radix(p, 16).ok()).unwrap_or(0);
     [at(0), at(2), at(4)]
+}
+
+fn luminance(rgb: [u8; 3]) -> f64 {
+    let lin = rgb.map(|c| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+
+pub(crate) fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+pub(crate) fn ink_on(fill: [u8; 3]) -> [u8; 3] {
+    let (white, black) = ([0xff; 3], [0x00; 3]);
+    if contrast(fill, white) >= contrast(fill, black) { white } else { black }
+}
+
+pub(crate) fn accent_of(color: &str) -> [u8; 3] {
+    hex_color(color).map(|c| rgb_of(&c)).unwrap_or(SITE_ACCENT)
 }
 
 fn css(rgb: [u8; 3]) -> String {
@@ -254,11 +290,14 @@ impl GroupCard {
     }
 
     fn title(&self) -> String {
-        self.title.as_deref().map(flat).filter(|t| !t.is_empty()).unwrap_or_else(|| self.name.clone())
-    }
-
-    fn tag(&self) -> Option<String> {
-        self.tag.map(|t| format!("#{t:04}"))
+        if let Some(title) = self.title.as_deref().map(flat).filter(|t| !t.is_empty()) {
+            return title;
+        }
+        self.tag
+            .and_then(|t| self.name.strip_suffix(&format!("-{t:04}")))
+            .filter(|head| !head.is_empty())
+            .unwrap_or(&self.name)
+            .to_owned()
     }
 
     fn members_words(&self) -> String {
@@ -270,8 +309,8 @@ impl GroupCard {
     }
 
     fn version(&self) -> String {
-        let (tag, members, icon, banner) = (self.tag().unwrap_or_default(), self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner));
-        fingerprint(&["group", &self.name, &self.title(), &tag, &self.color, &members, &icon, &banner])
+        let (members, icon, banner, accent) = (self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
+        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &members, &icon, &banner])
     }
 }
 
@@ -283,9 +322,9 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
     let about = flat(&card.about);
     let lead = if about.is_empty() { card.members_words() } else { about };
     Head {
-        title: format!("{title} · {SITE}"),
-        og_title: title,
-        description: invite(&lead, GROUP_CTA),
+        title: format!("join {title} · {SITE}"),
+        og_title: format!("join {title}"),
+        description: clip(&lead, ABOUT_MAX),
         url: format!("{origin}/groups/{}", card.name),
         image: format!("{origin}/api/og/groups/{}.png?v={}", card.name, card.version()),
         sized: true,
@@ -413,8 +452,20 @@ fn font() -> &'static ttf_parser::Face<'static> {
     FONT.get_or_init(|| ttf_parser::Face::parse(GEIST_BOLD, 0).expect("geist bold parses"))
 }
 
+fn mono() -> &'static ttf_parser::Face<'static> {
+    static MONO: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    MONO.get_or_init(|| ttf_parser::Face::parse(GEIST_MONO, 0).expect("geist mono parses"))
+}
+
+pub(crate) fn mono_width(text: &str, size: f32) -> f32 {
+    width_in(mono(), text, size)
+}
+
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
-    let f = font();
+    width_in(font(), text, size)
+}
+
+fn width_in(f: &ttf_parser::Face<'static>, text: &str, size: f32) -> f32 {
     let upem = f32::from(f.units_per_em());
     let units: f32 = text.chars().map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).map(f32::from).unwrap_or(upem * 0.55)).sum();
     units * size / upem
@@ -470,6 +521,128 @@ fn pill(x: f32, words: &str, fill: &str, fill_opacity: f32) -> (String, f32) {
         attr(words)
     );
     (svg, width)
+}
+
+pub(crate) struct GroupArt {
+    pub(crate) background: Option<Vec<u8>>,
+    pub(crate) accent: [u8; 3],
+    pub(crate) icon: Option<Vec<u8>>,
+    pub(crate) slug: String,
+    pub(crate) name: String,
+    pub(crate) members: String,
+}
+
+pub(crate) fn group_svg(art: &GroupArt) -> String {
+    let w = WIDTH as f32;
+    let h = HEIGHT as f32;
+    let right = w - PAD;
+    let accent = css(art.accent);
+    let background = art
+        .background
+        .as_deref()
+        .and_then(decode)
+        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
+        .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
+        .map(|uri| {
+            format!(
+                "<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>\
+                 <rect width=\"{w}\" height=\"{h}\" fill=\"{accent}\" fill-opacity=\"0.3\"/>"
+            )
+        })
+        .unwrap_or_default();
+    let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
+        Some(img) => (data_uri(&img.resize_to_fill(GROUP_ICON, GROUP_ICON, FilterType::Lanczos3), ImageFormat::Png), false),
+        None => (data_uri(&DynamicImage::ImageRgba8(face(&art.slug)), ImageFormat::Png), true),
+    };
+    let side = GROUP_ICON as f32;
+    let (ix, iy) = (PAD, h - PAD - side);
+    let r = side / 2.0;
+    let (cx, cy) = (ix + r, iy + r);
+    let rendering = if pixelated { " image-rendering=\"optimizeSpeed\"" } else { "" };
+    let icon = icon_uri
+        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{side}\" height=\"{side}\" clip-path=\"url(#round)\"{rendering} xlink:href=\"{uri}\"/>"))
+        .unwrap_or_default();
+    let tx = ix + side + 40.0;
+    let (name, size) = fit(&art.name, right - tx, 96.0, 52.0);
+    let (bh, bsize) = (76.0, 34.0);
+    let bw = text_width(JOIN_NOW, bsize) + 80.0;
+    let (bx, by) = (right - bw, h - PAD - bh);
+    let ink = css(ink_on(art.accent));
+    let (members, _) = fit(&art.members, bx - 32.0 - tx, 36.0, 36.0);
+    let tag = greentext_box();
+    let (address, asize, lx) = address_row(&art.slug);
+    let logo = format!("data:image/png;base64,{}", STANDARD.encode(LOGO));
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
+         <defs>\
+         <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.88\"/></linearGradient>\
+         <linearGradient id=\"top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.45\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
+         <clipPath id=\"round\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\"/></clipPath>\
+         <filter id=\"halo\" x=\"-25%\" y=\"-25%\" width=\"150%\" height=\"150%\"><feMorphology in=\"SourceAlpha\" operator=\"dilate\" radius=\"{HALO}\" result=\"grown\"/><feFlood flood-color=\"#ffffff\"/><feComposite in2=\"grown\" operator=\"in\" result=\"ring\"/><feMerge><feMergeNode in=\"ring\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter>\
+         </defs>\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{base}\"/>\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{accent}\" fill-opacity=\"0.62\"/>\
+         {background}\
+         <rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#top)\"/>\
+         <rect y=\"200\" width=\"{w}\" height=\"430\" fill=\"url(#fade)\"/>\
+         {icon}\
+         <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.92\" stroke-width=\"5\"/>\
+         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
+         <text x=\"{tx}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"36\" fill=\"#ffffff\" fill-opacity=\"0.72\">{members}</text>\
+         <rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" rx=\"{brx}\" fill=\"{accent}\"/>\
+         <text x=\"{btx}\" y=\"{bty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{bsize}\" fill=\"{ink}\">{JOIN_NOW}</text>\
+         <image x=\"{lx}\" y=\"{ly}\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" filter=\"url(#halo)\" xlink:href=\"{logo}\"/>\
+         <text x=\"{gtx}\" y=\"{gty}\" font-family=\"Geist Mono\" font-weight=\"600\" font-size=\"{GREENTEXT_SIZE}\" fill=\"{GREENTEXT_INK}\" stroke=\"#ffffff\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\" paint-order=\"stroke\">{greentext}</text>\
+         <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"#ffffff\" fill-opacity=\"0.72\">{address}</text>\
+         </svg>",
+        base = css(SITE_FILL),
+        rr = r - 2.5,
+        name = attr(&name),
+        name_y = cy + 8.0,
+        members_y = cy + 62.0,
+        members = attr(&members),
+        brx = bh / 2.0,
+        btx = bx + bw / 2.0,
+        bty = by + bh / 2.0 + bsize * 0.36,
+        address = attr(&address),
+        gtx = tag.x,
+        gty = tag.y + tag.height / 2.0 + GREENTEXT_SIZE * 0.31,
+        stroke = GREENTEXT_HALO * 2.0,
+        ly = logo_y(),
+        greentext = attr(GREENTEXT),
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Boxed {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+pub(crate) fn greentext_box() -> Boxed {
+    let width = mono_width(GREENTEXT, GREENTEXT_SIZE);
+    let height = GREENTEXT_SIZE * 1.1;
+    let middle = row_middle();
+    Boxed { x: GREENTEXT_X, y: middle - height / 2.0, width, height }
+}
+
+fn row_middle() -> f32 {
+    ADDRESS_Y - ADDRESS_SIZE * 0.36
+}
+
+fn logo_y() -> f32 {
+    row_middle() - LOGO_SIDE / 2.0
+}
+
+pub(crate) fn address_row(slug: &str) -> (String, f32, f32) {
+    let right = WIDTH as f32 - PAD;
+    let tag = greentext_box();
+    let room = right - (tag.x + tag.width + GREENTEXT_HALO + 32.0) - (LOGO_SIDE + LOGO_GAP + HALO);
+    let (address, size) = fit(&format!("{DOMAIN}/groups/{slug}"), room, ADDRESS_SIZE, 20.0);
+    let lx = right - text_width(&address, size) - LOGO_GAP - LOGO_SIDE;
+    (address, size, lx)
 }
 
 pub(crate) fn svg_of(art: &Art) -> String {
@@ -544,12 +717,21 @@ fn options() -> &'static usvg::Options<'static> {
     OPTIONS.get_or_init(|| {
         let mut opt = usvg::Options { font_family: "Geist".to_owned(), ..usvg::Options::default() };
         opt.fontdb_mut().load_font_data(GEIST_BOLD.to_vec());
+        opt.fontdb_mut().load_font_data(GEIST_MONO.to_vec());
         opt
     })
 }
 
 pub(crate) fn render(art: &Art) -> Result<Vec<u8>, String> {
-    let tree = usvg::Tree::from_str(&svg_of(art), options()).map_err(|e| e.to_string())?;
+    rasterize(&svg_of(art))
+}
+
+pub(crate) fn render_group(art: &GroupArt) -> Result<Vec<u8>, String> {
+    rasterize(&group_svg(art))
+}
+
+fn rasterize(svg: &str) -> Result<Vec<u8>, String> {
+    let tree = usvg::Tree::from_str(svg, options()).map_err(|e| e.to_string())?;
     let mut pixmap = tiny_skia::Pixmap::new(WIDTH, HEIGHT).ok_or("no pixmap")?;
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
     let rgba = RgbaImage::from_raw(WIDTH, HEIGHT, pixmap.take_demultiplied()).ok_or("bad pixmap")?;
@@ -591,7 +773,10 @@ fn busy() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, [(header::CACHE_CONTROL, NO_STORE), (header::RETRY_AFTER, "5")], "busy").into_response()
 }
 
-async fn draw(key: String, art: Art) -> Response {
+async fn draw<F>(key: String, make: F) -> Response
+where
+    F: FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+{
     if let Some(png) = recall(&key) {
         return png_out(&png);
     }
@@ -601,7 +786,7 @@ async fn draw(key: String, art: Art) -> Response {
     if let Some(png) = recall(&key) {
         return png_out(&png);
     }
-    match tokio::task::spawn_blocking(move || render(&art)).await {
+    match tokio::task::spawn_blocking(make).await {
         Ok(Ok(png)) => {
             let png = Arc::new(png);
             keep(key, png.clone());
@@ -620,7 +805,7 @@ pub(crate) fn site_art() -> Art {
 }
 
 async fn site_image() -> Response {
-    draw(format!("site:{}", fingerprint(&[])), site_art()).await
+    draw(format!("site:{}", fingerprint(&[])), || render(&site_art())).await
 }
 
 fn png_name(file: &str) -> Option<String> {
@@ -644,9 +829,8 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let fill = hex_color(&card.color).map(|c| rgb_of(&c)).unwrap_or(SITE_FILL);
-    let art = Art { background, fill, icon, face: name.clone(), name: card.title(), tag: card.tag(), live: false, line: Some(card.members_words()), mark: GROUP_MARK };
-    draw(key, art).await
+    let art = GroupArt { background, accent: accent_of(&card.color), icon, slug: name, name: card.title(), members: card.members_words() };
+    draw(key, move || render_group(&art)).await
 }
 
 async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Response {
@@ -671,7 +855,7 @@ async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
     let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
     let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live, line: None, mark: WATCH_MARK };
-    draw(key, art).await
+    draw(key, move || render(&art)).await
 }
 
 async fn site_png() -> Response {
@@ -710,10 +894,12 @@ mod tests {
     fn a_public_group_gets_its_own_card() {
         let head = group_head("https://nodentity.xyz", Some(&group(true)));
         let html = head.html();
-        assert!(html.contains("<title>t4t · nodentity</title>"));
-        assert!(html.contains(r#"<meta property="og:title" content="t4t">"#));
-        assert!(html.contains(r#"<meta property="og:description" content="12 members · see it on nodentity, no account needed">"#));
-        assert!(html.contains(r#"<meta name="twitter:description" content="12 members · see it on nodentity, no account needed">"#));
+        assert!(html.contains("<title>join t4t · nodentity</title>"));
+        assert!(html.contains(r#"<meta property="og:title" content="join t4t">"#));
+        assert!(html.contains(r#"<meta name="twitter:title" content="join t4t">"#));
+        assert!(html.contains(r#"<meta property="og:description" content="12 members">"#));
+        assert!(html.contains(r#"<meta name="twitter:description" content="12 members">"#));
+        assert!(!html.contains("no account needed"));
         assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/groups/t4t-7236">"#));
         assert!(html.contains(r#"<link rel="canonical" href="https://nodentity.xyz/groups/t4t-7236">"#));
         assert!(html.contains(r#"<meta property="og:site_name" content="nodentity">"#));
@@ -730,15 +916,17 @@ mod tests {
         let mut g = group(true);
         g.about = "a  place\nfor ".repeat(80);
         let head = group_head("https://x", Some(&g));
-        assert!(head.description.chars().count() <= DESCRIPTION_MAX);
-        assert!(head.description.ends_with(" · see it on nodentity, no account needed"));
+        assert!(head.description.chars().count() <= ABOUT_MAX);
         assert!(head.description.starts_with("a place for a place"));
-        assert!(head.description.contains('…'));
+        assert!(head.description.ends_with('…'));
         g.about = "short about".into();
-        assert_eq!(group_head("https://x", Some(&g)).description, "short about · see it on nodentity, no account needed");
-        g.members = 1;
+        assert_eq!(group_head("https://x", Some(&g)).description, "short about");
         g.about = " ".into();
-        assert_eq!(group_head("https://x", Some(&g)).description, "1 member · see it on nodentity, no account needed");
+        assert_eq!(group_head("https://x", Some(&g)).description, "12 members");
+        g.members = 1;
+        assert_eq!(group_head("https://x", Some(&g)).description, "1 member");
+        g.members = 0;
+        assert_eq!(group_head("https://x", Some(&g)).description, "0 members");
     }
 
     #[test]
@@ -877,6 +1065,146 @@ mod tests {
         let img = image::load_from_memory(&png).unwrap();
         assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
         assert!(svg_of(&art).contains("&lt;t4t&gt; &amp; &quot;friends&quot;"));
+    }
+
+    #[test]
+    fn a_group_without_a_title_drops_its_tag_suffix() {
+        let mut g = group(true);
+        g.title = None;
+        assert_eq!(group_head("https://x", Some(&g)).og_title, "join t4t");
+        g.title = Some("  ".into());
+        assert_eq!(group_head("https://x", Some(&g)).title, "join t4t · nodentity");
+        g.tag = None;
+        assert_eq!(group_head("https://x", Some(&g)).og_title, "join t4t-7236");
+        g.name = "lofi-beat".into();
+        g.tag = Some(7236);
+        assert_eq!(group_head("https://x", Some(&g)).og_title, "join lofi-beat");
+    }
+
+    #[test]
+    fn the_button_ink_meets_aa() {
+        for hex in ["#5865f2", "#e91e63", "#ffeb3b", "#00e5ff", "#000000", "#ffffff", "#777777", "#4f8bff", "#22c55e"] {
+            let fill = rgb_of(hex);
+            let ink = ink_on(fill);
+            assert!(contrast(fill, ink) >= 4.5, "{hex}");
+            let other = if ink == [0xff; 3] { [0x00; 3] } else { [0xff; 3] };
+            assert!(contrast(fill, ink) >= contrast(fill, other), "{hex}");
+        }
+        assert_eq!(ink_on(rgb_of("#ffeb3b")), [0x00; 3]);
+        assert_eq!(ink_on(rgb_of("#5865f2")), [0xff; 3]);
+        assert!((contrast([0xff; 3], [0x00; 3]) - 21.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_group_without_a_color_takes_the_site_accent() {
+        assert_eq!(accent_of(""), SITE_ACCENT);
+        assert_eq!(accent_of("blue"), SITE_ACCENT);
+        assert_eq!(accent_of("#5865F2"), [0x58, 0x65, 0xf2]);
+        let mut g = group(true);
+        let colored = group_head("https://x", Some(&g)).image;
+        g.color = String::new();
+        assert_ne!(group_head("https://x", Some(&g)).image, colored);
+        assert_eq!(group_head("https://x", Some(&g)).theme, None);
+    }
+
+    #[test]
+    fn a_group_card_is_a_1200_by_630_png_with_its_slug_and_button() {
+        let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "t4t-7236".into(), name: "<t4t> & co".into(), members: "1 member".into() };
+        let svg = group_svg(&art);
+        assert!(svg.contains("nodentity.xyz/groups/t4t-7236"));
+        assert!(svg.contains(">join now<"));
+        assert!(svg.contains(">1 member<"));
+        assert!(svg.contains("&lt;t4t&gt; &amp; co"));
+        assert!(!svg.contains("#7236"));
+        assert!(!svg.contains("no account needed"));
+        let png = render_group(&art).expect("renders");
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
+        let broken = GroupArt { background: Some(b"nope".to_vec()), icon: Some(vec![0xff, 0xd8]), ..art };
+        assert!(render_group(&broken).is_ok());
+    }
+
+    #[test]
+    fn the_group_card_wears_the_greentext_top_left() {
+        let query = usvg::fontdb::Query { families: &[usvg::fontdb::Family::Name("Geist Mono")], weight: usvg::fontdb::Weight(600), ..Default::default() };
+        let id = options().fontdb.query(&query).expect("geist mono 600 is loaded");
+        let face = options().fontdb.face(id).unwrap();
+        assert_eq!(face.weight, usvg::fontdb::Weight(600));
+        assert!(face.families.iter().any(|(f, _)| f == "Geist Mono"));
+        let tag = greentext_box();
+        assert_eq!(tag.x, PAD + 14.0);
+        let middle = tag.y + tag.height / 2.0;
+        assert!((middle - (ADDRESS_Y - ADDRESS_SIZE * 0.36)).abs() < 0.01);
+        assert!((logo_y() + LOGO_SIDE / 2.0 - middle).abs() < 0.01);
+        assert_eq!((GREENTEXT_SIZE, ADDRESS_SIZE, LOGO_GAP, GREENTEXT_HALO), (29.0, 33.0, 5.0, 6.0));
+        let icon_top = HEIGHT as f32 - PAD - GROUP_ICON as f32;
+        assert!(tag.y + tag.height + GREENTEXT_HALO < icon_top - 100.0);
+        assert!(logo_y() + LOGO_SIDE + HALO < icon_top - 100.0);
+        for slug in ["t4t-7236", "a-very-long-group-name-th-1234", &"w".repeat(40)] {
+            let (address, size, lx) = address_row(slug);
+            let right = WIDTH as f32 - PAD;
+            let address_left = right - text_width(&address, size);
+            assert!((address_left - (lx + LOGO_SIDE) - LOGO_GAP).abs() < 0.01, "{slug}");
+            assert!(lx - HALO > tag.x + tag.width + GREENTEXT_HALO + 24.0, "{slug} {lx}");
+            assert!(size <= ADDRESS_SIZE);
+        }
+        let art = GroupArt { background: None, accent: SITE_ACCENT, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
+        let svg = group_svg(&art);
+        let (_, _, lx) = address_row(&art.slug);
+        assert_eq!(address_row("t4t-7236").1, ADDRESS_SIZE);
+        assert!(svg.contains(&format!("<image x=\"{lx}\" y=\"{}\" width=\"57\" height=\"57\" filter=\"url(#halo)\"", logo_y())));
+        assert!(svg.contains(r#"operator="dilate" radius="3""#));
+        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" paint-order="stroke">&gt;inb4 dis ip-grabber</text>"##));
+        assert!(svg.contains(r##"font-family="Geist Mono" font-weight="600" font-size="29""##));
+        assert!(!svg.contains(r#"rx="4""#));
+        let tree = usvg::Tree::from_str(&svg, options()).unwrap();
+        let mut texts = Vec::new();
+        collect_text(tree.root(), &mut texts);
+        let greentext = texts.iter().find(|t| t.0.contains("inb4")).expect("greentext laid out");
+        assert!(!greentext.1.is_empty());
+        assert!(greentext.1.iter().all(|f| *f == id), "greentext fell back from geist mono");
+        let name = texts.iter().find(|t| t.0 == "t4t").expect("name laid out");
+        assert!(name.1.iter().all(|f| *f != id));
+        let png = render_group(&art).expect("renders");
+        let img = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
+        let count = |img: &image::RgbImage, x0: f32, y0: f32, x1: f32, y1: f32, rgb: [u8; 3]| {
+            (x0 as u32..x1 as u32).flat_map(|x| (y0 as u32..y1 as u32).map(move |y| (x, y))).filter(|&(x, y)| img.get_pixel(x, y).0 == rgb).count()
+        };
+        let (gx0, gy0, gx1, gy1) = (tag.x - GREENTEXT_HALO - 2.0, tag.y - GREENTEXT_HALO - 2.0, tag.x + tag.width + GREENTEXT_HALO + 2.0, tag.y + tag.height + GREENTEXT_HALO + 2.0);
+        let area = ((gx1 - gx0) * (gy1 - gy0)) as usize;
+        let white = count(&img, gx0, gy0, gx1, gy1, [0xff; 3]);
+        let green = count(&img, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]);
+        assert!(green > 200, "{green}");
+        assert!(white > 400, "{white}");
+        assert!(white < area * 3 / 4, "a white box: {white} of {area}");
+        for (x, y) in [(gx0, gy0), (gx1 - 1.0, gy0), (gx0, gy1 - 1.0), (gx1 - 1.0, gy1 - 1.0)] {
+            assert_ne!(img.get_pixel(x as u32, y as u32).0, [0xff; 3], "a white box corner at {x},{y}");
+        }
+        let thin = image::load_from_memory(&rasterize(&svg.replace(r#"stroke-width="12""#, r#"stroke-width="6""#)).unwrap()).unwrap().to_rgb8();
+        let thin_white = count(&thin, gx0, gy0, gx1, gy1, [0xff; 3]);
+        assert!(white as f32 > thin_white as f32 * 1.4, "{white} vs {thin_white}");
+        assert_eq!(count(&thin, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]), green);
+        let bare = image::load_from_memory(&rasterize(&svg.replace(" filter=\"url(#halo)\"", "")).unwrap()).unwrap().to_rgb8();
+        let ly = logo_y();
+        let ring = (lx - HALO - 2.0, ly - HALO - 2.0, lx + LOGO_SIDE + HALO + 2.0, ly + LOGO_SIDE + HALO + 2.0);
+        let halo = count(&img, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
+        let without = count(&bare, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
+        assert!(halo > without + 150, "{halo} vs {without}");
+    }
+
+    fn collect_text(group: &usvg::Group, out: &mut Vec<(String, Vec<usvg::fontdb::ID>)>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(g) => collect_text(g, out),
+                usvg::Node::Text(t) => {
+                    let fonts = t.layouted().iter().flat_map(|s| s.positioned_glyphs.iter().map(|g| g.font)).collect();
+                    let words = t.chunks().iter().map(|c| c.text().to_owned()).collect::<String>();
+                    out.push((words, fonts));
+                }
+                _ => {}
+            }
+        }
     }
 
     #[test]

@@ -2481,9 +2481,12 @@ function AboutSection({ server, room, run }: ManageProps) {
 function ListingSection({ server, room, run }: ManageProps) {
   const isPublic = room.public !== false;
   return (
-    <Section title="listing">
+    <section id="manage-privacy" className="flex items-center justify-between gap-4 py-6 first:pt-0 last:pb-0">
+      <label htmlFor="room-private" className="text-sm font-semibold text-textPrimary">
+        server privacy
+      </label>
       <VisibilityToggle isPublic={isPublic} ids={['room-public', 'room-private']} onChange={(next) => void run(() => api.setGroupPublic(server, next))} />
-    </Section>
+    </section>
   );
 }
 
