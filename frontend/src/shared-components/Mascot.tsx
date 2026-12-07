@@ -48,7 +48,7 @@ function useOffscreen<T extends Element>(on: boolean) {
   return [ref, on && off] as const;
 }
 
-export function Mascot({ kind, color, size = 64, still = false, className }: { kind: MascotKind; color: string; size?: number; still?: boolean; className?: string }) {
+export function Mascot({ kind, color, size = 64, still = false, className }: { kind: MascotKind; color: string; size?: number | string; still?: boolean; className?: string }) {
   const [ref, off] = useOffscreen<SVGSVGElement>(!still);
   const art = MOOD_ART[kind];
   return (
