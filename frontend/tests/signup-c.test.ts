@@ -68,7 +68,8 @@ test('the name step has no explainer copy and claims with one button', () => {
 
 test('the login dialog puts the providers first, filled with their brand', () => {
   const form = src('shared-components/AuthForm.tsx');
-  assert.ok(form.indexOf('<OAuthButtons big />') < form.indexOf('id="auth-name"'));
+  assert.ok(form.includes('<OAuthButtons />'));
+  assert.ok(form.indexOf('<OAuthButtons />') < form.indexOf('id="auth-name"'));
   const buttons = src('shared-components/OAuthButtons.tsx');
   assert.ok(buttons.includes('bg-[var(--brand)]'));
   assert.ok(buttons.includes('text-[var(--brand-on)]'));

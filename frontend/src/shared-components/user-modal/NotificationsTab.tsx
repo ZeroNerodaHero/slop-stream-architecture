@@ -2,7 +2,7 @@ import { RiAtLine, RiBroadcastLine, RiChat3Line, RiHashtag, RiUserFollowLine } f
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect } from 'react';
 
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import {
   clearNotifySettingsNote,
   loadNotifications,
@@ -11,7 +11,6 @@ import {
   notifySettingsNoteAtom,
   setNotifySetting
 } from '@/infra/atoms/notification-atoms';
-import { pickTab } from '@/infra/atoms/user-modal-atoms';
 import type { NotificationKind } from '@/infra/frames';
 import { Button } from '@/shared-components/Button';
 import { CHECKBOX, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
@@ -60,7 +59,7 @@ export function NotificationsTab() {
   if (!me) {
     return (
       <div id="notify-nobody">
-        <Button size="sm" variant="outline" onClick={() => pickTab('security')}>
+        <Button size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
           log in for notifications
         </Button>
       </div>

@@ -1,8 +1,11 @@
 import { RiCheckLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { type AuthMode, authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, signup } from '@/infra/atoms/auth-atoms';
+import { api } from '@/infra/api';
+import { authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, register } from '@/infra/atoms/auth-atoms';
+import { authenticate, intentOf, submitLabel } from '@/infra/auth-intent';
+import { checkNames, type NameAnswer, nameStateOf } from '@/infra/name-check';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button } from '@/shared-components/Button';
@@ -13,35 +16,76 @@ import { BUTTON } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 interface AuthFormProps {
-  mode: AuthMode;
-  onMode: (mode: AuthMode) => void;
   onDone: () => void;
 }
 
 const FIELD = 'px-3 py-2.5';
 
-export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
+export function AuthForm({ onDone }: AuthFormProps) {
   const me = useAtomValue(meAtom);
   const busy = useAtomValue(authBusyAtom);
   const error = useAtomValue(authErrorAtom);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const signingUp = mode === 'signup';
-  const checks = signingUp ? passwordChecks(password) : null;
-  const unmet = checks !== null && !passwordOk(checks);
+  const [answer, setAnswer] = useState<NameAnswer | null>(null);
+  const [raced, setRaced] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  const checker = useRef<ReturnType<typeof checkNames> | null>(null);
+  const waiting = useRef<((token: string | undefined) => void) | null>(null);
   const human = useTurnstile('auth-turnstile');
+  const intent = intentOf(nameStateOf(name, answer, raced));
+  const checks = intent === 'signup' ? passwordChecks(password) : null;
+  const unmet = checks !== null && !passwordOk(checks);
 
   useEffect(() => {
     clearAuthError();
+    const c = checkNames((n) => api.nameFree(n).then((r) => r.free), setAnswer);
+    checker.current = c;
+    return () => c.stop();
   }, []);
+
+  useEffect(() => {
+    checker.current?.typed(name);
+  }, [name]);
+
+  useEffect(() => {
+    if (!human.ready || !waiting.current) return;
+    const resolve = waiting.current;
+    waiting.current = null;
+    resolve(human.token);
+  }, [human.ready, human.token, round]);
+
+  function freshToken(): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      waiting.current = resolve;
+      setRound((r) => r + 1);
+    });
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (unmet || !human.ready) return;
-    const ok = await (signingUp ? signup(name, password, human.token) : login(name, password, human.token));
-    human.spent();
-    if (ok) {
+    if (busy || unmet || !human.ready) return;
+    const token = human.token;
+    const spend = () => human.spent();
+    const outcome = await authenticate(intent, {
+      free: () =>
+        api
+          .nameFree(name)
+          .then((r) => {
+            setAnswer({ name, free: r.free });
+            return r.free;
+          })
+          .catch(() => false),
+      login: () => login(name, password, token).finally(spend),
+      register: () => register(name, password, token).finally(spend),
+      loginAgain: async () => {
+        setRaced(name);
+        return login(name, password, await freshToken()).finally(spend);
+      },
+      passwordOk: intent === 'signup' || passwordOk(passwordChecks(password))
+    });
+    if (outcome.done) {
       identityChanged('login');
       onDone();
     }
@@ -62,20 +106,21 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
 
   return (
     <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-3">
-      <OAuthButtons big />
+      <OAuthButtons />
       <input
         id="auth-name"
         name="username"
         aria-label="username"
         value={name}
-        onChange={(e) =>
+        onChange={(e) => {
           setName(
             e.target.value
               .toLowerCase()
               .replace(/[^a-z0-9_-]/g, '')
               .slice(0, 32)
-          )
-        }
+          );
+          clearAuthError();
+        }}
         placeholder="username"
         autoComplete="username"
         autoCapitalize="off"
@@ -94,14 +139,17 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
             placeholder="password"
             type={show ? 'text' : 'password'}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete={signingUp ? 'new-password' : 'current-password'}
-            minLength={signingUp ? 8 : undefined}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              clearAuthError();
+            }}
+            autoComplete={intent === 'signup' ? 'new-password' : 'current-password'}
+            minLength={intent === 'signup' ? 8 : undefined}
             maxLength={128}
             required
-            aria-invalid={password && unmet ? true : undefined}
-            aria-describedby={checks ? 'auth-password-rules' : undefined}
-            className={cn(INPUT, FIELD, 'pr-16')}
+            aria-invalid={(password && unmet) || error ? true : undefined}
+            aria-describedby={cn(checks && 'auth-password-rules', error && 'auth-error') || undefined}
+            className={cn(INPUT, FIELD, 'pr-16', error && 'border-decrease focus:border-decrease')}
           />
           {password && (
             <button
@@ -114,6 +162,11 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
             </button>
           )}
         </div>
+        {error && (
+          <p id="auth-error" role="alert" className="text-sm text-decrease">
+            {error}
+          </p>
+        )}
         {checks && (
           <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
             <Rule ok={checks.length}>8–128 characters</Rule>
@@ -125,26 +178,15 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
 
       <div className="flex flex-col">
         {human.widget}
-        <Button id="auth-submit" type="submit" variant="primary" className={cn(BUTTON, 'w-full')} disabled={busy || !name || !password || unmet || !human.ready}>
-          {signingUp ? 'sign up' : 'log in'}
-        </Button>
-      </div>
-
-      {error && (
-        <p id="auth-error" role="alert" className="text-base text-decrease">
-          {error}
-        </p>
-      )}
-      <div className="flex justify-end">
         <Button
-          id="auth-switch"
-          size="sm"
-          onClick={() => {
-            clearAuthError();
-            onMode(signingUp ? 'login' : 'signup');
-          }}
+          id="auth-submit"
+          type="submit"
+          variant="primary"
+          data-intent={intent ?? 'continue'}
+          className={cn(BUTTON, 'w-full')}
+          disabled={busy || !name || !password || unmet || !human.ready}
         >
-          {signingUp ? 'log in' : 'sign up'}
+          {submitLabel(intent)}
         </Button>
       </div>
     </form>

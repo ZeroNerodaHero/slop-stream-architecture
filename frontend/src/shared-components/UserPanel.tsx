@@ -239,12 +239,12 @@ export function UserPanel() {
   const wide = friendsOpen || mobile;
   const myPage = isValidName(myName) ? `/watch/${myName}` : null;
   const guestDrawer = mobile && !me;
-  const youLabel = guestDrawer ? 'you: pick a name' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
-  const youTitle = guestDrawer ? 'pick a name' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
+  const youLabel = !me ? 'you: pick a name' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
+  const youTitle = !me ? 'pick a name' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
   const face = (
     <>
       <Face name={me ?? nick} version={avatar} className={RAIL_FACE} />
-      {!guestDrawer && <PresenceSquare id="my-presence" status={presence} className="border-background" />}
+      {me && <PresenceSquare id="my-presence" status={presence} className="border-background" />}
     </>
   );
   const authButtons = (

@@ -11,7 +11,7 @@ the api's own limits (rate-limits.md), not instead of them.
 - **pages**: `frontend/src/shared-components/Turnstile.tsx`. Asks `GET /api/config/turnstile`
   (`{enabled, siteKey}`, never the secret) once per page load. Off: draws nothing, loads no
   script, the forms work as before. On: loads Cloudflare's script once, renders the widget in the
-  log in / sign up dialog (`AuthForm.tsx`), the security tab's form (`SecurityTab.tsx`) and the
+  log in / sign up dialog (`AuthForm.tsx`) and the
   name pick (`OAuthPage.tsx`), and keeps the submit disabled until it has a token. The token goes
   in the body as `turnstile_token`; it is single-use, so the widget resets after every submit.
 - **Not gated**: `GET /api/oauth/{provider}/start` and `/callback`. They are redirects the browser
