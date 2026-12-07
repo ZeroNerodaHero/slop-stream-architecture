@@ -2814,7 +2814,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   }, [ticking]);
 
   return (
-    <Section title="timeouts" description="who cannot say anything in the group's channels right now, the soonest to end first.">
+    <div className="flex flex-col gap-3">
       {list === null ? (
         <p className="text-textTertiary">{failed ? "couldn't load the timeouts." : 'loading…'}</p>
       ) : running.length === 0 ? (
@@ -2863,7 +2863,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
           })}
         </ul>
       )}
-    </Section>
+    </div>
   );
 }
 
@@ -2872,7 +2872,7 @@ function BansSection({ server, room, run }: ManageProps) {
   const [reason, setReason] = useState('');
   const bans = room.bans ?? [];
   return (
-    <Section title="bans" description="a banned name is out, and cannot join again until it is unbanned.">
+    <div className="flex flex-col gap-3">
       <form
         className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center"
         onSubmit={(e) => {
@@ -2915,7 +2915,7 @@ function BansSection({ server, room, run }: ManageProps) {
           ))}
         </ul>
       )}
-    </Section>
+    </div>
   );
 }
 
@@ -3254,8 +3254,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }
 
   return (
-    <>
-      <Section title="text channels" description={`${textNames.length} of ${CHANNEL_CAP}`}>
+    <div className="[&>section]:py-4">
+      <Section title="text channels" count={`${textNames.length} / ${CHANNEL_CAP}`}>
         <div className="relative">
           <ul id="manage-channels" {...textReorder.list} className="flex flex-col gap-1">
             {textReorder.order.map((name) => row(name, textReorder))}
@@ -3274,7 +3274,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
             </Button>
           ))}
       </Section>
-      <Section title="voice channels" description={`${voiceNames.length} of ${VOICE_CHANNEL_CAP}`}>
+      <Section title="voice channels" count={`${voiceNames.length} / ${VOICE_CHANNEL_CAP}`}>
         <div className="relative">
           <ul id="manage-voice-channels" {...voiceReorder.list} className="flex flex-col gap-1">
             {voiceReorder.order.map((name) => row(name, voiceReorder))}
@@ -3314,7 +3314,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           />
         )}
       </Section>
-    </>
+    </div>
   );
 }
 
@@ -3648,7 +3648,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   }
 
   return (
-    <Section title="roles" description={`${room.roles.length} of ${ROLE_CAP}`}>
+    <Section title="roles" count={`${room.roles.length} / ${ROLE_CAP}`}>
       <ul id="group-roles" className="flex flex-col gap-1">
         <li data-role={ownerRole} data-owner className="rounded-card border border-primaryStroke">
           {room.owner ? (
