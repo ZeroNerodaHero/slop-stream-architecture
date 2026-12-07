@@ -35,8 +35,7 @@ const BOW: &str = "#c8143a";
 
 pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
-const SITE_LEAD: &str = "live streams, groups and chat";
-const SITE_CTA: &str = "join nodentity, no account needed";
+const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const SITE_MARK: &str = "join, no account needed";
 const JOIN_NOW: &str = "join now";
@@ -262,7 +261,7 @@ pub(crate) fn site_head(origin: &str) -> Head {
     Head {
         title: SITE.to_owned(),
         og_title: SITE.to_owned(),
-        description: invite(SITE_LEAD, SITE_CTA),
+        description: SITE_DESCRIPTION.to_owned(),
         url: format!("{origin}/"),
         image: format!("{origin}/api/og/site.png?v={}", fingerprint(&[])),
         sized: true,
@@ -961,7 +960,8 @@ mod tests {
     #[test]
     fn the_site_card_invites() {
         let head = site_head("https://nodentity.xyz");
-        assert_eq!(head.description, "live streams, groups and chat · join nodentity, no account needed");
+        assert_eq!(head.description, "A less-than-anonymous modern day Mongolian basket weaving forum.");
+        assert!(head.html().contains(r#"<meta name="description" content="A less-than-anonymous modern day Mongolian basket weaving forum.">"#));
         let html = head.html();
         assert!(html.contains("<title>nodentity</title>"));
         assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/">"#));

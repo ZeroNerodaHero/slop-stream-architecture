@@ -227,7 +227,7 @@ export function setHideBots(hide: boolean) {
 
 export type ChatStyle = 'log' | 'bubbles' | 'blocks';
 
-export const CHAT_STYLES: readonly ChatStyle[] = ['log', 'bubbles', 'blocks'];
+export const CHAT_STYLES: readonly ChatStyle[] = ['blocks', 'bubbles', 'log'];
 
 const storedChatStyleAtom = atomWithStorage<string>('settings.chatStyle', 'bubbles', undefined, { getOnInit: true });
 export const chatStyleAtom = atom((get) => {
