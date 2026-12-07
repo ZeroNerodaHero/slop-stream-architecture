@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
+import { Button } from '@/shared-components/Button';
 import { useNarrow } from '@/shared-components/about/AboutGrid';
 import { AboutEditor } from '@/shared-components/about/AboutEditor';
 import { PageView } from '@/shared-components/about/PageView';
@@ -20,7 +21,9 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
   const [draft, setDraft] = useState<AboutPage | null>(null);
-  const [status, setStatus] = useState('');
+  const [draftError, setDraftError] = useState('');
+  const [draftTries, setDraftTries] = useState(0);
+  const [pending, setPending] = useState(false);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const phone = useNarrow(frame);
 
@@ -40,41 +43,93 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
   }, [name, tries]);
 
   useEffect(() => {
+    if (!edit || editing) return;
+    let live = true;
+    api
+      .aboutDraft(name)
+      .then((d) => {
+        if (live) setPending(Boolean(d.changed));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [edit, editing, name]);
+
+  useEffect(() => {
     if (!editing) return;
     let live = true;
     api
       .aboutDraft(name)
       .then((d) => {
         if (!live) return;
-        setStatus('');
+        setDraftError('');
         setDraft(d);
       })
       .catch((err: unknown) => {
-        if (!live) return;
-        setStatus(err instanceof Error ? err.message : 'could not open the editor');
-        onEditing?.(false);
+        if (live) setDraftError(err instanceof Error && err.message ? err.message : 'could not open the editor');
       });
     return () => {
       live = false;
     };
-  }, [editing, name, onEditing]);
+  }, [editing, name, draftTries]);
 
   if (failed) {
     return (
-      <p id={box} data-failed className="text-textSecondary">
-        could not load the page.{' '}
-        <button
+      <div id={box} data-failed className="flex items-center gap-2">
+        <span className="text-textSecondary">could not load the page.</span>
+        <Button
           id="about-retry"
-          type="button"
-          className="text-primaryBlue hover:underline"
+          size="sm"
           onClick={() => {
             setFailed(false);
             setTries((n) => n + 1);
           }}
         >
           try again
-        </button>
-      </p>
+        </Button>
+      </div>
+    );
+  }
+
+  if (editing && draftError) {
+    return (
+      <section id={box} aria-label={`edit about ${name}`}>
+        <div id="about-editor-error" className="flex flex-wrap items-center gap-2 rounded-card border border-primaryStroke p-3">
+          <span role="alert" className="min-w-0 flex-1 truncate text-sm text-textSecondary">
+            {draftError}
+          </span>
+          <Button
+            id="about-editor-retry"
+            size="sm"
+            onClick={() => {
+              setDraftError('');
+              setDraftTries((n) => n + 1);
+            }}
+          >
+            retry
+          </Button>
+          <Button id="about-editor-close" size="sm" onClick={() => onEditing?.(false)}>
+            close
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (editing && (!draft || !page)) {
+    return (
+      <section id={box} aria-label={`edit about ${name}`} aria-busy="true">
+        <div id="about-editor-loading" className="flex flex-col gap-3">
+          <div className="flex gap-2">
+            <span className="h-7 w-32 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+            <span className="ml-auto h-7 w-20 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+          </div>
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="block h-20 rounded-card bg-backgroundTertiary motion-safe:animate-pulse" />
+          ))}
+        </div>
+      </section>
     );
   }
 
@@ -87,8 +142,10 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
           name={name}
           start={draft}
           meta={page}
-          onClose={(live) => {
+          live={page.blocks}
+          onClose={(live, left) => {
             setDraft(null);
+            setPending(left);
             onEditing?.(false);
             if (live) setPage({ ...live, changed: undefined });
           }}
@@ -98,10 +155,13 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
   }
 
   const shown = page.blocks.filter((b) => !isBlank(b, page.socials.links.length));
-  const statusLine = status && (
-    <span role="status" className="text-sm text-textTertiary">
-      {status}
-    </span>
+  const draftBar = edit && pending && (
+    <div id="about-draft-bar" className="flex items-center gap-2 rounded-card border border-primaryStroke px-3 py-2">
+      <span className="min-w-0 flex-1 truncate text-sm text-textSecondary">draft not published</span>
+      <Button id="about-draft-edit" size="sm" onClick={() => onEditing?.(true)}>
+        edit
+      </Button>
+    </div>
   );
 
   if (shown.length === 0) {
@@ -114,18 +174,18 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
     }
     return (
       <div ref={setFrame} id={box} data-empty className="flex flex-col gap-3">
+        {draftBar}
         <p className="text-sm text-textSecondary">nothing on your about yet.</p>
-        {statusLine}
       </div>
     );
   }
 
   return (
     <div ref={setFrame} className="flex flex-col gap-3">
+      {draftBar}
       <section id={box} aria-label={`about ${name}`}>
         <PageView blocks={page.blocks} meta={page} name={name} phone={phone} id={box} />
       </section>
-      {edit && statusLine}
     </div>
   );
 }
