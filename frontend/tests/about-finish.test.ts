@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { AboutPage } from "../src/infra/about-blocks.ts";
-import { finish, finishWord } from "../src/infra/about-finish.ts";
+import { finish, finishWord, NOT_SAVED } from "../src/infra/about-finish.ts";
 
 const page = (n: number) => ({ blocks: [], n }) as unknown as AboutPage;
 
@@ -93,4 +93,21 @@ test("without changes it flushes and closes without publishing", async () => {
   });
   assert.deepEqual(order, ["flush"]);
   assert.deepEqual(out, { close: true, live: prior });
+});
+
+test("a failed draft save never publishes the stale server copy", async () => {
+  let published = 0;
+  const out = await finish({
+    flush: async () => {
+      throw new Error(NOT_SAVED);
+    },
+    changed: () => true,
+    publish: async () => {
+      published += 1;
+      return page(4);
+    },
+    live: null,
+  });
+  assert.equal(published, 0);
+  assert.deepEqual(out, { close: false, status: NOT_SAVED });
 });

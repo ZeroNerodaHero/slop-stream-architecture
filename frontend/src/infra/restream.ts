@@ -501,7 +501,7 @@ export function directWanted(): boolean {
 async function begin(r: Running) {
   const handled = directWanted() ? await connectDirect(r).catch((err: unknown) => directFailed(r, messageOf(err))) : false;
   if (handled || running !== r) return;
-  if (r.note) say('starting', `${r.note}, so it tries the relay`);
+  if (r.note) say('starting', `${r.note}, using the relay`);
   void connect(r).catch((err: unknown) => later(r, messageOf(err)));
 }
 
@@ -525,7 +525,7 @@ async function connectDirect(r: Running): Promise<boolean> {
   const config = await direct.directVideoConfig(shape);
   if (running !== r) return true;
   if (!config) {
-    r.note = `${HERE} cannot encode h.264 and aac here (it needs macOS with Safari 26 or newer, or the latest app)`;
+    r.note = 'no h.264 encoder here';
     return false;
   }
   let grant: DirectGrant;

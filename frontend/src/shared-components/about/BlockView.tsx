@@ -141,8 +141,9 @@ function Shell({ b, name, children, pad = true }: { b: AboutBlock; name: string;
 
 function Heading({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean }) {
   const banner = b.fill === 'accent' || b.fill === 'image';
+  const art = banner && !phone && !b.accent && !b.from && !b.to && b.fill === 'accent';
   const body = (
-    <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5')}>
+    <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24')}>
       <Face name={name} version={meta.avatar} className="size-14 shrink-0 rounded-avatar text-xl" />
       <div className={cn('min-w-0', ALIGN[b.align])}>
         <h2
@@ -156,7 +157,7 @@ function Heading({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: 
   );
   return (
     <Shell b={b} name={name} pad={!banner}>
-      {banner && !phone && !b.accent && !b.from && !b.to && b.fill === 'accent' && <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
+      {art && <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
           <circle cx="20" cy="20" r="20" fill="#f3e3a3" />
         </svg>}
       {b.href ? (
@@ -575,6 +576,12 @@ export function BlockView({ b, name, meta, edit = false, phone = false }: { b: A
     case 'quote':
       return <Quote b={b} name={name} />;
     case 'divider':
-      return <Divider b={b} />;
+      return edit ? (
+        <div className="flex min-h-6 flex-col justify-center">
+          <Divider b={b} />
+        </div>
+      ) : (
+        <Divider b={b} />
+      );
   }
 }
