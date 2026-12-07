@@ -43,6 +43,16 @@ ensure_db_password() {
   fi
 }
 
+ensure_login() {
+  local key
+  for key in ADMIN_LOGIN_USER ADMIN_LOGIN_PASSWORD; do
+    if ! grep -qE "^$key=" "$ENV_FILE"; then
+      printf '%s=test\n' "$key" >> "$ENV_FILE"
+      say "set $key in $ENV_FILE to the under-construction default (docs/admin.md)"
+    fi
+  done
+}
+
 ensure_role() {
   local pw
   pw="$(env_value ADMIN_DB_PASSWORD)"
@@ -88,6 +98,7 @@ deploy() {
   local ip
   ip="$(bind_ip)"
   ensure_db_password
+  ensure_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
   ADMIN_BIND="$ip" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
