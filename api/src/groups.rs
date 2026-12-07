@@ -45,18 +45,21 @@ pub(crate) struct Badge {
     pub(crate) members: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) banner: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
 }
 
-type BadgeRow = (String, String, String, Option<i64>, String, i64, Option<i64>);
+type BadgeRow = (String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>);
 
 const BADGE_COLUMNS: &str = "g.name, g.badge, g.color, (EXTRACT(EPOCH FROM g.icon_at))::bigint, g.about,
         (SELECT count(*) FROM memberships c WHERE c.group_name = g.name),
-        (EXTRACT(EPOCH FROM g.banner_at))::bigint";
+        (EXTRACT(EPOCH FROM g.banner_at))::bigint, g.title";
 
 impl From<BadgeRow> for Badge {
-    fn from((name, badge, color, icon, about, members, banner): BadgeRow) -> Self {
+    fn from((name, badge, color, icon, about, members, banner, title): BadgeRow) -> Self {
         let about = Some(about).filter(|a| !a.is_empty());
-        Badge { name, badge, color, icon, about, members: Some(members), banner }
+        let title = title.filter(|t| !t.is_empty());
+        Badge { name, badge, color, icon, about, members: Some(members), banner, title }
     }
 }
 
@@ -83,7 +86,7 @@ pub(crate) async fn badge_of(db: &PgPool, name: &str) -> Result<Option<Badge>, s
 }
 
 pub(crate) async fn badges_by_name(db: &PgPool, names: &[String]) -> Result<HashMap<String, Badge>, sqlx::Error> {
-    let rows: Vec<(String, String, String, String, Option<i64>, String, i64, Option<i64>)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, String, String, String, Option<i64>, String, i64, Option<i64>, Option<String>)> = sqlx::query_as(&format!(
         "SELECT DISTINCT ON (st.name) st.name, {BADGE_COLUMNS} FROM streamers st
          JOIN memberships m ON m.user_id = st.id
          JOIN groups g ON g.name = m.group_name
@@ -95,7 +98,7 @@ pub(crate) async fn badges_by_name(db: &PgPool, names: &[String]) -> Result<Hash
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(who, name, badge, color, icon, about, members, banner)| (who, Badge::from((name, badge, color, icon, about, members, banner))))
+        .map(|(who, name, badge, color, icon, about, members, banner, title)| (who, Badge::from((name, badge, color, icon, about, members, banner, title))))
         .collect())
 }
 
@@ -1668,11 +1671,11 @@ mod tests {
 
     #[test]
     fn a_badge_serialises_plainly() {
-        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None };
+        let b = Badge { name: "bot".into(), badge: "BOT".into(), color: "#5865f2".into(), icon: None, about: None, members: None, banner: None, title: None };
         let text = serde_json::to_string(&vec![b.clone()]).unwrap();
         assert_eq!(text, r##"[{"name":"bot","badge":"BOT","color":"#5865f2"}]"##);
         assert_eq!(serde_json::from_str::<Vec<Badge>>(&text).unwrap(), vec![b]);
-        let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None };
+        let vip = Badge { name: "vip".into(), badge: "VIP".into(), color: "#ff00aa".into(), icon: Some(1_700_000_000), about: None, members: None, banner: None, title: None };
         let text = serde_json::to_string(&vip).unwrap();
         assert_eq!(text, r##"{"name":"vip","badge":"VIP","color":"#ff00aa","icon":1700000000}"##);
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), vip);
@@ -1680,7 +1683,12 @@ mod tests {
         let text = serde_json::to_string(&card).unwrap();
         assert_eq!(text, r##"{"name":"vip","badge":"VIP","color":"#ff00aa","icon":1700000000,"about":"the vips","members":12,"banner":1700000001}"##);
         assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), card);
-        let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None);
+        let row: BadgeRow = ("x".into(), "X".into(), "#000000".into(), None, String::new(), 3, None, Some(String::new()));
         assert_eq!(Badge::from(row).about, None);
+        assert_eq!(Badge::from(("t4t-7236".into(), "T4T".into(), "#000000".into(), None, String::new(), 1, None, None)).title, None);
+        let titled = Badge { title: Some("t4t".into()), ..card };
+        let text = serde_json::to_string(&titled).unwrap();
+        assert!(text.ends_with(r##""banner":1700000001,"title":"t4t"}"##));
+        assert_eq!(serde_json::from_str::<Badge>(&text).unwrap(), titled);
     }
 }
