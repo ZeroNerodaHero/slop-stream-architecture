@@ -183,15 +183,11 @@ function FilePick({
 
 export function BlockSettings({
   block: b,
-  index,
-  count,
   name,
   onPatch,
   upload
 }: {
   block: AboutBlock;
-  index: number;
-  count: number;
   name: string;
   onPatch: (part: Partial<AboutBlock>) => void;
   upload: Upload;
@@ -224,12 +220,7 @@ export function BlockSettings({
 
   return (
     <div id="about-settings" className="flex flex-col gap-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-bold text-textPrimary">{kindWord(b.kind)}</h3>
-        <span className="text-xs text-textTertiary">
-          block {index + 1} of {count}
-        </span>
-      </div>
+      <h3 className="text-sm font-bold text-textPrimary">{kindWord(b.kind)}</h3>
       <Row label="width">
         <div className="flex items-center gap-2">
           <Segmented
@@ -482,8 +473,6 @@ export function BlockSettings({
             )}
           </div>
         )}
-        {b.kind === 'socials' && <p className="text-xs text-textTertiary">shows the links from your socials tab.</p>}
-        {b.kind === 'schedule' && <p className="text-xs text-textTertiary">days light up from your last 4 weeks of streams.</p>}
         {busy && (
           <p role="status" className="text-xs text-textTertiary">
             {busy}

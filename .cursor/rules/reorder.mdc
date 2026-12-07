@@ -40,4 +40,4 @@ const reorder = useReorder({ keys, name: (key) => labelOf(key), onMove: (key, to
 </div>
 ```
 
-The about page's cells within a row (left and right, a grid) are not a vertical list and keep their move left/right buttons.
+The about editor's canvas cells (a grid, not a vertical list) move by dragging the cell itself, with a lifted copy under the pointer; its layers list is the handle-and-keyboard way. No move buttons there either.

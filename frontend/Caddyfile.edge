@@ -86,6 +86,23 @@ https://stats.nodentity.xyz {
 	}
 }
 
+https://admin.nodentity.xyz {
+	tls /certs/cert.pem /certs/key.pem
+	log
+	encode zstd gzip
+
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+
+	reverse_proxy {$ADMIN_UPSTREAM:10.66.7.2:4600} {
+		import real_ip
+	}
+}
+
 https://relay.nodentity.xyz {
 	tls /certs/cert.pem /certs/key.pem
 	log
