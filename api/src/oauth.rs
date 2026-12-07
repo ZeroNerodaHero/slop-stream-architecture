@@ -988,6 +988,11 @@ async fn signup_info(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
     Ok(Json(json!({ "provider": n.provider, "suggested": n.suggested })))
 }
 
+async fn name_check(State(s): State<AppState>, Path(raw): Path<String>) -> ApiResult {
+    let name = raw.trim().to_lowercase();
+    Ok(Json(json!({ "free": auth::name_free(&s.db, &name, &s.dummy_prefix).await? })))
+}
+
 #[derive(Deserialize)]
 struct Pick {
     name: String,
@@ -1067,6 +1072,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/oauth/providers", get(providers).layer(axum::middleware::map_response(crate::media::public_cache(crate::media::PROVIDERS_CACHE))))
         .route("/api/oauth/identities", get(identities))
         .route("/api/oauth/signup", get(signup_info).post(signup_finish))
+        .route("/api/names/{name}", get(name_check))
         .route("/api/oauth/handoff", post(handoff))
         .route("/api/oauth/{provider}/start", get(start))
         .route("/api/oauth/{provider}/callback", get(callback))
