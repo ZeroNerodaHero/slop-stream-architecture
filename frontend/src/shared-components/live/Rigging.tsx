@@ -238,7 +238,7 @@ function RigBody({ place }: { place: Place }) {
   const note =
     sharing && picture
       ? "camera hidden while sharing a screen"
-      : "only you see this. your camera's picture is not sent.";
+      : "only you see this. it isn't sent.";
   return (
     <div ref={rootRef} data-compact={compact || undefined} className="flex flex-col">
       <div className={cn('flex flex-wrap items-start gap-x-3 px-3 pb-1.5 pt-2', compact ? 'gap-y-1.5' : 'gap-y-2')}>

@@ -9,8 +9,8 @@ export interface FbxInfo {
 
 const MAGIC = 'Kaydara FBX Binary  \0';
 const OLDEST = 7000;
-const BROKEN = 'that fbx does not read: it is cut short, or not an fbx inside';
-const tooOld = (version: number) => `that fbx is too old a kind (${(version / 1000).toFixed(1)}). this page reads fbx 7 and up`;
+const BROKEN = 'that fbx is broken or not an fbx';
+const tooOld = (version: number) => `fbx ${(version / 1000).toFixed(1)} is too old. needs 7+`;
 const isBoneKind = (kind: string) => kind === 'LimbNode' || kind === 'Root';
 
 const isBinary = (file: ArrayBuffer) => file.byteLength >= 27 && String.fromCharCode(...new Uint8Array(file, 0, MAGIC.length)) === MAGIC;

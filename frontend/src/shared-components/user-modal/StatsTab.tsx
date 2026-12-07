@@ -95,7 +95,7 @@ function MyStats() {
 
   return (
     <div className="divide-y divide-primaryStroke">
-      <Block title="range" tip="every stream started in the range, together. follows count every follow in the range, live or not.">
+      <Block title="range">
         <div role="group" aria-label="range" className="mb-3 flex gap-2">
           {RANGES.map((d) => (
             <Button key={d} id={`stats-days-${d}`} size="sm" aria-pressed={days === d} onClick={() => pickDays(d)} className={cn(days === d && CHIP_ON)}>

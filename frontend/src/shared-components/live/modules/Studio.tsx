@@ -111,7 +111,7 @@ export function LiveViewers() {
 function CopyLink({ id = 'copy' }: { id?: string }) {
   const watchUrl = useAtomValue(watchUrlAtom);
   const publishing = useAtomValue(isPublishingAtom);
-  const words = watchUrl ? 'copy watch link' : publishing ? 'the watch link is on its way' : 'the watch link is here once you are live';
+  const words = watchUrl ? 'copy watch link' : publishing ? 'the watch link is on its way' : "the watch link comes once you're live";
   return (
     <Tooltip content={words}>
       <button id={id} type="button" aria-label="copy watch link" disabled={!watchUrl} onClick={copyWatchUrl} className={cn(FOLD_BUTTON, 'disabled:opacity-40')}>
@@ -151,7 +151,7 @@ function RoundStart() {
 function CopyButton({ id }: { id: string }) {
   const watchUrl = useAtomValue(watchUrlAtom);
   const publishing = useAtomValue(isPublishingAtom);
-  const words = publishing ? 'the watch link is on its way' : 'the watch link is here once you are live';
+  const words = publishing ? 'the watch link is on its way' : "the watch link comes once you're live";
   return (
     <Tooltip content={watchUrl ?? words}>
       <Button id={id} size="sm" className="w-full gap-1.5" disabled={!watchUrl} data-watch-url={watchUrl ?? undefined} onClick={copyWatchUrl}>

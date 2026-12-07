@@ -20,10 +20,10 @@ test("without the relay only the desktop app with direct on can send", () => {
 test("nothing set up says only slop gets the stream", () => {
   assert.match(
     restreamBlock(false, false, true, true) ?? "",
-    /only slop gets your stream/,
+    /only slop gets it/,
   );
   assert.match(
     restreamBlock(false, false, false, false) ?? "",
-    /only slop gets your stream/,
+    /only slop gets it/,
   );
 });

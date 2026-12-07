@@ -22,7 +22,6 @@ import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOWERS_
 import type { ChatSourceLine } from '@/infra/chat-source';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
-import { HERE } from '@/infra/here';
 
 export interface ChatLine {
   id: string;
@@ -151,7 +150,7 @@ const NOTICE_WORDS: Record<string, string> = {
   cooldown: 'your role has a cooldown between lines',
   'channel cooldown': 'this channel has a cooldown between lines',
   'timed out': 'you are timed out here',
-  'no such line': 'that line is gone, so the reply was not sent',
+  'no such line': 'that line is gone, reply not sent',
   'you are banned from this chat': 'you are banned from this chat',
   ...MODE_WORDS
 };
@@ -159,7 +158,7 @@ const REACT_WORDS: Record<string, string> = {
   'no such line': 'that line is gone',
   'timed out': 'you are timed out here',
   'you are banned from this chat': 'you are banned from this chat',
-  'too many reactions': 'that line has as many reactions as it holds',
+  'too many reactions': 'that line is full of reactions',
   ...MODE_WORDS
 };
 const FLASH_MS = 1600;
@@ -192,7 +191,7 @@ interface RtHold {
   synced: boolean;
 }
 
-const EVICTED_WORDS = `too many chats are open in ${HERE}, close one to bring this back`;
+const EVICTED_WORDS = 'too many chats open. close one';
 
 export function isValidNick(nick: string): boolean {
   return NICK_RE.test(nick.trim());

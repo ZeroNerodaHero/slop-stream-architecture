@@ -367,7 +367,7 @@ function StreamDestinations() {
   }
 
   return (
-    <Block id="sec-destinations" title="stream destinations" tip="the switch in the live rail pauses one; disconnect drops its keys">
+    <Block id="sec-destinations" title="stream destinations">
       <ul className="flex flex-col">
         {data.destinations.map((d) => {
           const Icon = DESTINATION_ICONS[d.platform];

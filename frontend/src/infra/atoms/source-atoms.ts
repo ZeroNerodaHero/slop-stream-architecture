@@ -119,7 +119,7 @@ async function openVoice(sound: SoundSource): Promise<Voice | null> {
     blob = undefined;
   }
   if (!blob) {
-    store.set(soundStatusAtom, `that sound is gone from ${HERE}. remove it and add it again`);
+    store.set(soundStatusAtom, `that sound is gone. add it again`);
     return null;
   }
   if (typeof AudioContext === 'undefined') {

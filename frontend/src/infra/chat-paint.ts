@@ -108,15 +108,15 @@ const listOf = (picks: readonly ChatPick[]) => {
 export function blockedWhy(pick: ChatPick, data: ChatSources | undefined): string | null {
   if (pick === 'slop' || !data) return null;
   const mode = data.external_chat ?? null;
-  if (mode === 'off' || mode === 'studio') return `platform chat is studio only, so ${pick} stays off the stream`;
+  if (mode === 'off' || mode === 'studio') return `${pick} chat is studio only`;
   return platformsOf(data.sources).includes(pick) ? null : `${pick} is not connected`;
 }
 
 export function chatNote(picks: readonly ChatPick[], data: ChatSources | undefined): string {
-  if (picks.length === 0) return 'every platform is off, so no chat goes on the stream';
+  if (picks.length === 0) return 'every platform is off';
   const shown = onStream(picks, burnablePlatforms(platformsOf(data?.sources), data?.external_chat));
   const held = picks.filter((p) => !shown.includes(p));
-  const out = shown.length > 0 ? `${listOf(shown)} lines go on the stream` : 'nothing you picked can go on the stream right now';
+  const out = shown.length > 0 ? `${listOf(shown)} lines go on the stream` : 'nothing goes on the stream';
   if (held.length === 0) return out;
   return `${out}. ${listOf(held)} ${held.length > 1 ? 'stay' : 'stays'} off`;
 }

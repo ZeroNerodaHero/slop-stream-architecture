@@ -157,7 +157,6 @@ export async function changePassword(old: string, next: string): Promise<boolean
   try {
     await api.changePassword(old, next);
     store.set(hasPasswordAtom, true);
-    store.set(passwordStatusAtom, 'changed. every other login of this account is out');
     return true;
   } catch (err) {
     store.set(passwordStatusAtom, `not changed: ${messageOf(err)}`);

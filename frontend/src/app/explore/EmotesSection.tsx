@@ -300,7 +300,7 @@ export function EmotesSection({ server }: { server: string }) {
         <ConfirmDialog
           id="emote-delete-confirm"
           title={`delete :${deleting.name}:?`}
-          message="the lines that used it show its :name: from now on, and its reactions go."
+          message="old lines show :name:, reactions go."
           yes="delete"
           onYes={() => {
             const emote = deleting;

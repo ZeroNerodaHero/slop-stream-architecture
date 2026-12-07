@@ -64,7 +64,7 @@ export function DockPanel({ tab, place, count, title, aside, children }: DockPan
     >
       <h2 className={HEAD}>
         {editing && (
-          <Tooltip content="drag to move. arrows move it, shift and arrows size it" hideOnPress>
+          <Tooltip content="drag to move" hideOnPress>
             <button
               id={`${id}-grip`}
               type="button"

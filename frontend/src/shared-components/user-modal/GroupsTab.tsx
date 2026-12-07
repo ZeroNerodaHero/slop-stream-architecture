@@ -59,7 +59,7 @@ export function GroupsTab() {
 
   return (
     <div className="divide-y divide-primaryStroke">
-      <Block title="groups" tip={mobile ? 'tap one to wear its badge. leave from the group page' : 'click one to wear its badge in chat'}>
+      <Block title="groups" tip={mobile ? 'tap one to wear its badge' : 'click one to wear its badge in chat'}>
         {loaded === undefined && (
           <Skeleton id="group-list-loading" className={GRID}>
             {Array.from({ length: 4 }, (_, i) => (
@@ -152,7 +152,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
         <ConfirmDialog
           id={`group-leave-${group.name}-confirm`}
           title={`leave ${words.title}?`}
-          message={group.members <= 1 ? 'you are the last one in it: it goes with you.' : 'its badge comes off your name. you can join again from its page.'}
+          message={group.members <= 1 ? "you're the last one: it gets deleted." : 'your badge goes. rejoin from its page.'}
           yes={group.members <= 1 ? 'yes, leave and delete' : 'yes, leave'}
           onYes={() => {
             setLeaving(false);

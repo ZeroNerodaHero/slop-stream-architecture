@@ -3,7 +3,7 @@ import { RiVerifiedBadgeFill } from '@remixicon/react';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-export const OAUTH_MARK_WORDS = 'verified: a Google or Discord login is linked to this account';
+export const OAUTH_MARK_WORDS = 'verified: google or discord linked';
 
 export function OAuthMark({ className, size = 16, id }: { className?: string; size?: number; id?: string }) {
   return (

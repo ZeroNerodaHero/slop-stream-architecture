@@ -26,7 +26,7 @@ test('the nsfw switch says why when it cannot turn on', () => {
   assert.equal(nsfwLock({ adult: false, owner: true }), null);
   assert.equal(nsfwLock({ adult: true, owner: false }), null);
   assert.equal(nsfwLock({ adult: false, owner: false }), 'site admins can only turn adult content off');
-  assert.equal(nsfwLock({ adult: false, owner: true, adult_locked: true }), 'a site admin turned adult content off here, so it stays off');
+  assert.equal(nsfwLock({ adult: false, owner: true, adult_locked: true }), 'a site admin locked adult content off');
 });
 
 test('the tip text is exact', () => {

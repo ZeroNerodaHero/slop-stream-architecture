@@ -236,7 +236,7 @@ function Containers({ machine, onShell }: { machine: string; onShell: (c: FleetC
         <ConfirmDialog
           id="fleet-confirm"
           title={`${pending.what} ${pending.c.name} on ${machine}?`}
-          message={pending.what === 'stop' ? 'it stays stopped until you start it again.' : 'it stops for a few seconds and comes back.'}
+          message={pending.what === 'stop' ? 'it stays stopped until you start it again.' : 'it restarts in a few seconds.'}
           yes={pending.what}
           stayOpen
           busy={busy}

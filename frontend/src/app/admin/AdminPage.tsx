@@ -221,11 +221,11 @@ function SiteJannies() {
 function notice(err: unknown): string {
   switch (statusOf(err)) {
     case 401:
-      return 'admins only. log in as a name in ADMIN_NAMES.';
+      return 'admins only. log in as an ADMIN_NAMES name.';
     case 404:
-      return 'this box has no admin. put ADMIN_NAMES=yourname in .env, then ./scripts/deploy.sh api.';
+      return 'set ADMIN_NAMES in .env, then deploy api.';
     case 503:
-      return 'the api has no debug database right now. see docker compose logs api.';
+      return 'no debug database. see docker compose logs api';
     default:
       return `cannot load the errors: ${messageOf(err)}`;
   }

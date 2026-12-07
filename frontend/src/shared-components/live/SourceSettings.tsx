@@ -1,4 +1,4 @@
-import { RiMusic2Line, RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
+import { RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
@@ -8,7 +8,6 @@ import {
   fitSourceTo,
   hasCameraAtom,
   hasMicAtom,
-  isPublishingAtom,
   modelAtom,
   refreshFaceCameras,
   screenStreamAtom,
@@ -71,8 +70,8 @@ export function useSourceFacts(source: Source) {
             : !hasMic
               ? `no mic: the ${worn ? 'model' : 'camera'} is all there is`
               : worn
-                ? 'take the model off: mic only, your avatar stands in'
-                : 'turn the camera off: mic only, your avatar stands in';
+                ? 'take the model off, your avatar stands in'
+                : 'turn the camera off, your avatar stands in';
   const removeLabel = source.kind === 'screen' ? 'stop sharing' : worn ? 'take the model off' : source.kind === 'camera' ? 'turn the camera off' : 'remove';
   return { worn, fill, canRemove, removeWords, removeLabel };
 }
@@ -304,11 +303,9 @@ function VisualSettings({ source, place, head, onModel }: { source: Source; plac
                 </Button>
               )}
               {sections.includes('fitCamera') && hasCamera && (
-                <Tooltip content="the same box as the camera, just over it (a border)">
-                  <Button id="source-detail-fit-camera" size="sm" onClick={() => fitSourceTo(source.id, 'cam')}>
-                    fit camera
-                  </Button>
-                </Tooltip>
+                <Button id="source-detail-fit-camera" size="sm" onClick={() => fitSourceTo(source.id, 'cam')}>
+                  fit camera
+                </Button>
               )}
             </div>
           )}
@@ -342,7 +339,6 @@ function VisualSettings({ source, place, head, onModel }: { source: Source; plac
 
 function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead | null }) {
   const playing = useAtomValue(soundPlayingAtom)[sound.id] ?? false;
-  const publishing = useAtomValue(isPublishingAtom);
   const status = useAtomValue(soundStatusAtom);
   const percent = Math.round(sound.volume * 100);
   return (
@@ -365,7 +361,7 @@ function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead |
             loop
           </Button>
         </Tooltip>
-        <Tooltip content={sound.hear ? 'you hear it here too. click to send it to the stream only' : 'only the stream gets it. click to hear it here too'}>
+        <Tooltip content={sound.hear ? 'you hear it too' : 'only the stream hears it'}>
           <Button id="sound-hear" size="sm" aria-pressed={sound.hear} className={cn(sound.hear && PRESSED)} onClick={() => setSoundHear(sound.id, !sound.hear)}>
             hear it
           </Button>
@@ -379,10 +375,6 @@ function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead |
         format={() => `${percent}%`}
         onChange={(volume) => setSoundVolume(sound.id, volume)}
       />
-      <p id="sound-note" className="flex items-center gap-1.5 text-xs text-textTertiary">
-        <RiMusic2Line aria-hidden size={12} className="shrink-0" />
-        {publishing ? 'it plays into the stream, with its own fader under sound' : 'it goes into the stream once you are live'}
-      </p>
       {status && (
         <p id="sound-status" className="text-xs text-decrease" aria-live="polite">
           {status}

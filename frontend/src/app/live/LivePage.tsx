@@ -405,7 +405,7 @@ function GridStage({ hosts, shown, editing }: { hosts: Hosts; shown: TileId[]; e
                 >
                   {editing && (
                     <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-primaryStroke pl-3 pr-1 text-xs font-semibold uppercase tracking-wider text-textSecondary">
-                      <Tooltip content="drag to move. arrows move it, shift and arrows size it" hideOnPress>
+                      <Tooltip content="drag to move" hideOnPress>
                         <button
                           id="live-preview-grip"
                           type="button"

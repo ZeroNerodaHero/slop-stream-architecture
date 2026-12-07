@@ -373,7 +373,7 @@ function Divider({ value, min, max, above, below, onMove, pitch, gap, open, side
   const drag = useRef<{ y: number; from: number } | null>(null);
   const draggable = min < max;
   return (
-    <Tooltip content={draggable ? 'drag: a row more for one list, one fewer for the other' : null}>
+    <Tooltip content={draggable ? 'drag to resize the lists' : null}>
       <div
         role="separator"
         aria-orientation="horizontal"

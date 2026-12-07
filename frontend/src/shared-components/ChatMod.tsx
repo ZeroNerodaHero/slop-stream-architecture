@@ -38,8 +38,8 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
     }
   };
   const words: Record<Ask, { title: string; message: string; yes: string }> = {
-    delete: { title: `delete ${line.from}'s line?`, message: 'it goes for everyone, for good. a copy stays in the mod log.', yes: 'yes, delete' },
-    timeout: { title: `time out ${line.from}?`, message: 'no lines or reactions from them in this chat for 10 minutes.', yes: 'yes, time out' },
+    delete: { title: `delete ${line.from}'s line?`, message: 'gone for everyone; mod log keeps a copy.', yes: 'yes, delete' },
+    timeout: { title: `time out ${line.from}?`, message: "they can't chat for 10 minutes.", yes: 'yes, time out' },
     ban: { title: `ban ${line.from}?`, message: 'they cannot chat until unbanned', yes: 'yes, ban' }
   };
   const button = (what: Ask, label: string, icon: ReactNode) => (

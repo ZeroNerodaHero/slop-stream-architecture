@@ -30,18 +30,18 @@ export interface Filter {
 }
 
 const SEARCH_FILTERS: readonly Filter[] = [
-  { key: 'from', icon: RiUserLine, title: 'lines said under a name, and by that account under any name' },
-  { key: 'has', icon: RiAttachment2, title: 'lines with a picture, a video or a link' },
+  { key: 'from', icon: RiUserLine, title: 'lines from a name' },
+  { key: 'has', icon: RiAttachment2, title: 'lines with a picture, video or link' },
   { key: 'before', icon: RiCalendarLine, title: 'lines said before a day (utc)' },
-  { key: 'after', icon: RiCalendarLine, title: 'lines said after a day (utc), the day itself out' }
+  { key: 'after', icon: RiCalendarLine, title: 'lines after a day (utc)' }
 ];
 
-const CHANNEL_FILTER: Filter = { key: 'channel', icon: RiHashtag, title: 'lines in one channel of the group. without it, every channel you see is searched' };
+const CHANNEL_FILTER: Filter = { key: 'channel', icon: RiHashtag, title: 'lines in one channel' };
 
 type HasKind = 'image' | 'video' | 'link';
 const HAS: Record<HasKind, { icon: RemixiconComponentType; title: string }> = {
   image: { icon: RiImageLine, title: 'has an image' },
-  video: { icon: RiVideoLine, title: 'has a video: an uploaded one, youtube, twitch, a clip, an mp4' },
+  video: { icon: RiVideoLine, title: 'has a video' },
   link: { icon: RiLink, title: 'has a link' }
 };
 const HAS_KINDS = Object.keys(HAS) as HasKind[];

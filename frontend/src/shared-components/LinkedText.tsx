@@ -20,7 +20,7 @@ const BRACKETS: readonly (readonly [open: string, close: string])[] = [
   ['<', '>']
 ];
 const LINK = 'text-primaryBlue underline-offset-2 hover:underline';
-export const TALK_FROM = 'this link was put in the chat by whoever said the line, not by this site.';
+export const TALK_FROM = 'a chatter posted this link.';
 
 type Part = string | { text: string; href: string };
 

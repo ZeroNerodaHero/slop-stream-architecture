@@ -168,7 +168,7 @@ export function VoiceTab() {
       <InputProcessing />
       <InputMode held={held} />
 
-      <Block title="video" tip="the camera a voice call shows when you turn it on">
+      <Block title="video">
         <CameraPreview deviceId={camera}>
           <CameraList id="voice-camera" value={shownOf(camera, devices.cameras)} options={optionsOf(devices.cameras)} onChange={setVoiceCamera} />
         </CameraPreview>
@@ -250,18 +250,16 @@ function InputProcessing() {
           checked={isolation}
           onChange={setVoiceIsolation}
         />
-        {isolation && failed && <Status id="voice-isolation-note" text={`voice isolation could not start in ${HERE}: the built in noise suppression is used`} quiet />}
+        {isolation && failed && <Status id="voice-isolation-note" text="voice isolation failed, using built-in suppression" quiet />}
         <Toggle
           id="voice-echo"
           label="echo cancellation"
-          tip="takes out what your speakers play, so the others do not hear themselves"
           checked={echo}
           onChange={setVoiceEchoCancellation}
         />
         <Toggle
           id="voice-auto-gain"
           label="auto gain"
-          tip="evens out your volume: louder when you are quiet or far from the mic"
           checked={autoGain}
           onChange={setVoiceAutoGain}
         />

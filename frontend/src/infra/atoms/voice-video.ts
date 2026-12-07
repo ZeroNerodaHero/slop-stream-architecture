@@ -108,7 +108,7 @@ function offer(): Promise<void> {
       if (wire !== w) return;
       await w.pc.setRemoteDescription({ type: 'answer', sdp });
     } catch {
-      if (wire === w) w.fail('video could not be set up: the voice server did not answer');
+      if (wire === w) w.fail('video failed: no answer from the voice server');
     }
   });
   return chain;

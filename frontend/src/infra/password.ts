@@ -33,7 +33,7 @@ export function newPasswordProblem(raw: string): string | null {
     const length = countOf(raw);
     return length < MIN ? `at least ${MIN} characters (${length} so far)` : `at most ${MAX} characters`;
   }
-  if (!number && !symbol) return 'add a number and a symbol, like 7 and !';
+  if (!number && !symbol) return 'add a number and a symbol';
   if (!number) return 'add a number';
   if (!symbol) return 'add a symbol, like ! or #';
   return null;
