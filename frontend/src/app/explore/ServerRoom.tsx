@@ -7,6 +7,7 @@ import {
   RiCloseLine,
   RiDeleteBinLine,
   RiEmotionLine,
+  RiEyeOffLine,
   RiForbidLine,
   RiGlobalLine,
   RiGroupLine,
@@ -23,6 +24,7 @@ import {
   RiPushpinLine,
   RiRefreshLine,
   RiSettings3Line,
+  RiShieldCheckLine,
   RiShieldStarLine,
   RiTimeLine,
   RiTimerLine,
@@ -143,7 +145,7 @@ import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
-import { Switch } from '@/shared-components/Switch';
+import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
 import { Field, SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -2523,6 +2525,9 @@ function AboutSection({ server, room, run }: ManageProps) {
   );
 }
 
+const NSFW_ON = { text: 'nsfw', Icon: RiEyeOffLine };
+const NSFW_OFF = { text: 'no nsfw', Icon: RiShieldCheckLine };
+
 function PrivacySection({ server, room, run }: ManageProps) {
   const privacy = privacyToggle(room);
   const nsfw = room.adult === true;
@@ -2556,12 +2561,13 @@ function PrivacySection({ server, room, run }: ManageProps) {
                   lift lock
                 </Button>
               )}
-              <Switch
+              <LabeledSwitch
                 id="group-adult"
                 label="nsfw"
                 checked={nsfw}
+                on={NSFW_ON}
+                off={NSFW_OFF}
                 disabled={why !== null}
-                className="active:scale-[0.97] disabled:active:scale-100 motion-reduce:active:scale-100"
                 onChange={(next) => void run(() => api.setGroupAdult(server, next))}
               />
             </span>
