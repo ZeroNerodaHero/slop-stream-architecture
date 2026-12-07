@@ -45,7 +45,7 @@ export function Badge({ group: carried, src, card, preview, bare, size = 'sm', i
   if (bare) return pill;
   if (!card) return <Tooltip content={`in the group ${groupTitle(group)}`}>{pill}</Tooltip>;
   return (
-    <Tooltip content={<GroupCard group={group} icon={icon} />} beside className="w-[340px] whitespace-normal p-0 text-sm font-normal">
+    <Tooltip content={<GroupCard group={group} icon={icon} />} beside className="w-[340px] max-w-[calc(100vw-16px)] whitespace-normal p-0 text-sm font-normal">
       {pill}
     </Tooltip>
   );

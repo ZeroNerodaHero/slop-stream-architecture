@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { placeCard } from '@/shared-components/group-card';
+import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
 
 export type TooltipAt = 'top' | 'bottom' | 'left' | 'right';
@@ -140,11 +140,9 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
       if (beside) {
-        const chat = wrapper.current?.closest<HTMLElement>('[data-chat-panel]') ?? null;
-        const line = chat && wrapper.current?.closest<HTMLElement>('p');
-        const spot = placeCard({ badge: box, row: line && chat.contains(line) ? line.getBoundingClientRect() : box, panel: chat?.getBoundingClientRect() ?? null, h, vw, vh });
-        const width = spot.width === null ? '' : `${spot.width}px`;
-        if (el.style.width !== width) el.style.width = width;
+        const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
+        const line = side && wrapper.current?.closest<HTMLElement>('p');
+        const spot = placeCard({ badge: box, row: line && side.contains(line) ? line.getBoundingClientRect() : box, panel: side?.getBoundingClientRect() ?? null, h, vw, vh });
         el.style.left = `${spot.left}px`;
         el.style.top = `${spot.top}px`;
         return;
