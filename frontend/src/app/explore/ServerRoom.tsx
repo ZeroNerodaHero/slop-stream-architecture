@@ -1118,7 +1118,7 @@ export function ServerPage() {
 
   const groupHead = (
     <>
-      <div className={cn('relative mb-16', TOP_VIEW)}>
+      <div className={cn('relative', mobile ? 'mb-14' : 'mb-16', TOP_VIEW)}>
         <div id="group-banner" className="group/banner relative h-36 overflow-hidden rounded-panel border border-primaryStroke" style={{ backgroundColor: color }}>
           {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />}
           {canPicture && (
@@ -1148,33 +1148,33 @@ export function ServerPage() {
           </div>
         </div>
       </div>
-      <div className={cn('flex flex-wrap items-start justify-between gap-3 pl-4', mobile ? 'pr-3' : 'mb-7')}>
-        <div className="min-w-0">
-          <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold">
-            {words.title}
-            {words.tag && <span className="text-base font-normal text-textTertiary">#{words.tag}</span>}
+      <div className={cn('flex justify-between pl-4', mobile ? 'flex-nowrap items-center gap-2 pr-3' : 'mb-7 flex-wrap items-start gap-3')}>
+        <div className={cn('min-w-0', mobile && 'flex-1')}>
+          <h2 className={cn('flex flex-wrap items-center gap-2 text-xl font-semibold', mobile && 'min-w-0 gap-y-0.5')}>
+            {mobile ? <span className="min-w-0 max-w-full truncate">{words.title}</span> : words.title}
+            {words.tag && <span className={cn('text-base font-normal text-textTertiary', mobile && 'shrink-0')}>#{words.tag}</span>}
             {room.owner && <OwnerMark name={ownerRoleOf(room)} size={18} />}
-            {room.public === false && <span className="rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary">private</span>}
+            {room.public === false && <span className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary', mobile && 'shrink-0')}>private</span>}
             <Tooltip content={membersWords}>
-              <span id="group-members-count" role="img" aria-label={membersWords} className="flex items-center gap-1 text-sm font-normal text-textTertiary">
+              <span id="group-members-count" role="img" aria-label={membersWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {room.members}
                 <RiGroupLine aria-hidden size={16} />
               </span>
             </Tooltip>
             <Tooltip content={liveWords}>
-              <span id="group-live-count" role="img" aria-label={liveWords} className="flex items-center gap-1 text-sm font-normal text-textTertiary">
+              <span id="group-live-count" role="img" aria-label={liveWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {live.length}
                 <RiLiveLine aria-hidden size={16} />
               </span>
             </Tooltip>
           </h2>
-          {room.about && (
+          {!mobile && room.about && (
             <p id="group-about-line" className="mt-2 max-w-xl text-textSecondary">
               {room.about}
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn('flex items-center gap-2', mobile ? 'shrink-0' : 'flex-wrap')}>
           {mine && me && (
             <FavoriteButton
               id="group-favorite"
@@ -1222,6 +1222,11 @@ export function ServerPage() {
           )}
         </div>
       </div>
+      {mobile && room.about && (
+        <p id="group-about-line" className="-mt-1 px-4 text-textSecondary">
+          {room.about}
+        </p>
+      )}
       {actionError && <p className={cn('text-sm text-decrease', mobile ? 'px-4' : 'mb-4')}>{actionError}</p>}
       {mine && leaving && (
         <ConfirmDialog
@@ -1387,9 +1392,9 @@ export function ServerPage() {
             <SwipeDrawer id="group-drawer" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
               {() => (
                 <>
-                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pb-3">
+                  <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-3">
                     {groupHead}
-                    <div className="mx-3 flex flex-col gap-6 rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 bubble:border-transparent">
+                    <div className="mx-3 mt-1 flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary px-3 py-2.5 bubble:border-transparent">
                       {channelList}
                       {liveList}
                     </div>
@@ -1966,7 +1971,7 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
         aria-label="members"
         className={cn(
           'flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent',
-          flat ? 'mx-3 gap-3 p-4' : cn('gap-2 p-2', ROSTER_HEIGHT, STACKED_SNAP, fill && ROSTER_FILL),
+          flat ? 'mx-3 gap-2 px-3 py-2.5' : cn('gap-2 p-2', ROSTER_HEIGHT, STACKED_SNAP, fill && ROSTER_FILL),
           folded && 'lg:hidden'
         )}
       >
