@@ -464,7 +464,7 @@ export function SearchSuggestions({ search, id, className }: { search: ChatSearc
       id={id}
       role="listbox"
       aria-label="what the filter could be"
-      className={cn('absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-sm', className)}
+      className={cn('absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-panel border border-primaryStroke bg-backgroundSecondary py-1 text-sm soft:px-1 bubble:px-1', className)}
     >
       {search.suggestions.map((suggestion, i) => {
         const HasIcon = suggestion.key === 'has' ? HAS[suggestion.value as HasKind]?.icon : undefined;
@@ -477,7 +477,7 @@ export function SearchSuggestions({ search, id, className }: { search: ChatSearc
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => search.pick(i)}
               className={cn(
-                'flex w-full items-center gap-2 px-2 py-1 text-left',
+                'flex w-full items-center gap-2 rounded-control px-2 py-1 text-left',
                 i === search.active ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textPrimary hover:bg-backgroundTertiary'
               )}
             >
