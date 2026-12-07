@@ -175,6 +175,7 @@ pub(crate) async fn publish_dm<C: AsyncCommands>(
     reply: Option<&serde_json::Value>,
     mentions: &[String],
     call: Option<&serde_json::Value>,
+    mascot: Option<&str>,
 ) {
     let mut fields = vec![
         ("type", "dm".to_owned()),
@@ -202,6 +203,9 @@ pub(crate) async fn publish_dm<C: AsyncCommands>(
     }
     if let Some(call) = call {
         fields.push(("call", call.to_string()));
+    }
+    if let Some(mascot) = mascot {
+        fields.push(("mascot", mascot.to_owned()));
     }
     publish(r, &fields).await;
 }

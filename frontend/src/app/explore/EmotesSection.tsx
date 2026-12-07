@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
-import { EMOTE_NAME, EMOTE_NAME_RULE, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES } from '@/infra/emotes';
+import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -43,6 +43,10 @@ export function EmotesSection({ server }: { server: string }) {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<GroupEmote | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const gridRef = useRef<HTMLUListElement | null>(null);
+  const pickedRef = useRef<HTMLDivElement | null>(null);
+  const [fit, setFit] = useState(0);
+  const loaded = emotes !== null;
 
   async function load() {
     try {
@@ -72,6 +76,29 @@ export function EmotesSection({ server }: { server: string }) {
       gone = true;
     };
   }, [server]);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const panel = grid.closest<HTMLElement>('[role="tabpanel"]') ?? grid.parentElement;
+    if (!panel) return;
+    const measure = () => {
+      const bottom = panel.getBoundingClientRect().top + panel.clientTop + panel.clientHeight - parseFloat(getComputedStyle(panel).paddingBottom);
+      const top = grid.getBoundingClientRect().top + panel.scrollTop;
+      const row = pickedRef.current;
+      const below = row ? row.getBoundingClientRect().height + parseFloat(getComputedStyle(grid.parentElement ?? grid).rowGap || '0') : 0;
+      setFit(rowsThatFit(bottom - top - below, grid.clientWidth, parseFloat(getComputedStyle(grid).rowGap || '0')));
+    };
+    const watch = new ResizeObserver(measure);
+    watch.observe(panel);
+    watch.observe(grid);
+    if (pickedRef.current) watch.observe(pickedRef.current);
+    return () => watch.disconnect();
+  }, [picked, loaded]);
+
+  useEffect(() => {
+    if (picked) pickedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [picked]);
 
   async function act(work: () => Promise<unknown>) {
     setError('');
@@ -107,7 +134,9 @@ export function EmotesSection({ server }: { server: string }) {
     setUploading(false);
   }
 
-  const slots = emoteSlots(emotes ?? [], max, manage && emotes !== null);
+  const canAdd = manage && emotes !== null;
+  const rows = emoteRows(emotes?.length ?? 0, max, canAdd, fit);
+  const slots = emoteSlots(emotes ?? [], max, canAdd, rows);
   const selected = emotes?.find((e) => e.id === picked) ?? null;
   const hasAdd = slots.some((slot) => slot.kind === 'add');
   const editing = selected && renaming?.id === selected.id ? renaming : null;
@@ -130,7 +159,13 @@ export function EmotesSection({ server }: { server: string }) {
       <p id="emote-error" aria-live="polite" className={cn('text-sm text-decrease', (hasAdd || !error) && 'sr-only')}>
         {error}
       </p>
-      <ul id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full max-w-[272px] grid-cols-5 gap-2 sm:max-w-[552px] sm:grid-cols-10">
+      <ul
+        ref={gridRef}
+        id="emote-grid"
+        aria-label="emotes"
+        aria-busy={emotes === null || uploading}
+        className="grid w-full grid-cols-5 gap-2.5"
+      >
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
@@ -151,7 +186,7 @@ export function EmotesSection({ server }: { server: string }) {
                     className={cn(
                       SLOT,
                       PRESS,
-                      'bg-backgroundSecondary p-1 hover:border-primaryBlue focus-visible:border-primaryBlue',
+                      'bg-backgroundSecondary p-2 hover:border-primaryBlue focus-visible:border-primaryBlue',
                       on ? 'border-primaryBlue' : 'border-primaryStroke'
                     )}
                   >
@@ -184,7 +219,7 @@ export function EmotesSection({ server }: { server: string }) {
                           : 'border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:text-primaryBlue'
                     )}
                   >
-                    {uploading ? <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" /> : <RiAddLine aria-hidden size={20} />}
+                    {uploading ? <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" /> : <RiAddLine aria-hidden size={22} />}
                   </button>
                 </Tooltip>
               </li>
@@ -198,7 +233,7 @@ export function EmotesSection({ server }: { server: string }) {
         })}
       </ul>
       {selected && manage && (
-        <div id="emote-picked" data-emote={selected.name} className="flex max-w-[552px] flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2">
+        <div ref={pickedRef} id="emote-picked" data-emote={selected.name} className="flex w-full flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2">
           <img src={emoteSrc(selected.id)} alt="" className="h-8 w-8 shrink-0 object-contain" />
           {editing ? (
             <form

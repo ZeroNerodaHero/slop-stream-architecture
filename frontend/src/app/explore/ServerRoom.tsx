@@ -7,6 +7,7 @@ import {
   RiCloseLine,
   RiDeleteBinLine,
   RiEmotionLine,
+  RiEyeOffLine,
   RiForbidLine,
   RiGlobalLine,
   RiGroupLine,
@@ -23,6 +24,7 @@ import {
   RiPushpinLine,
   RiRefreshLine,
   RiSettings3Line,
+  RiShieldCheckLine,
   RiShieldStarLine,
   RiTimeLine,
   RiTimerLine,
@@ -143,7 +145,7 @@ import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
-import { Switch } from '@/shared-components/Switch';
+import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
 import { Field, SECTION_TITLE, Section } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -174,6 +176,8 @@ const TOP_VIEW = 'snap-start scroll-mt-6';
 
 const ICON_BUTTON =
   'flex h-7 w-7 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-control border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40';
+
+const DRAWER_ICON = 'max-md:h-6 max-md:w-6 relative before:absolute before:inset-x-0 before:-inset-y-2.5';
 
 const BELL_HIDDEN = 'opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/channel:opacity-100 [@media(hover:none)]:opacity-100';
 
@@ -1113,10 +1117,14 @@ export function ServerPage() {
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
   const liveWords = live.length === 1 ? '1 streaming now' : `${live.length} streaming now`;
   const pinnedHere = new Set(room.pins?.[channel] ?? []);
+  const cluster = [mine && me ? 'favorite' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
+  const drawerIcon = (item: string) =>
+    mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
+  const iconSize = mobile ? 18 : 16;
 
   const groupHead = (
     <>
-      <div className={cn('relative mb-16', TOP_VIEW)}>
+      <div className={cn('relative', mobile ? 'mb-14' : 'mb-16', TOP_VIEW)}>
         <div id="group-banner" className="group/banner relative h-36 overflow-hidden rounded-panel border border-primaryStroke" style={{ backgroundColor: color }}>
           {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />}
           {canPicture && (
@@ -1146,39 +1154,40 @@ export function ServerPage() {
           </div>
         </div>
       </div>
-      <div className={cn('flex flex-wrap items-start justify-between gap-3 pl-4', mobile ? 'pr-3' : 'mb-7')}>
-        <div className="min-w-0">
-          <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold">
-            {words.title}
-            {words.tag && <span className="text-base font-normal text-textTertiary">#{words.tag}</span>}
+      <div className={cn('flex justify-between pl-4', mobile ? 'flex-nowrap items-center gap-2 pr-3' : 'mb-7 flex-wrap items-start gap-3')}>
+        <div className={cn('min-w-0', mobile && 'flex-1')}>
+          <h2 className={cn('flex flex-wrap items-center gap-2 text-xl font-semibold', mobile && 'min-w-0 gap-y-0.5')}>
+            {mobile ? <span className="min-w-0 max-w-full truncate">{words.title}</span> : words.title}
+            {words.tag && <span className={cn('text-base font-normal text-textTertiary', mobile && 'shrink-0')}>#{words.tag}</span>}
             {room.owner && <OwnerMark name={ownerRoleOf(room)} size={18} />}
-            {room.public === false && <span className="rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary">private</span>}
+            {room.public === false && <span className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary', mobile && 'shrink-0')}>private</span>}
             <Tooltip content={membersWords}>
-              <span id="group-members-count" role="img" aria-label={membersWords} className="flex items-center gap-1 text-sm font-normal text-textTertiary">
+              <span id="group-members-count" role="img" aria-label={membersWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {room.members}
                 <RiGroupLine aria-hidden size={16} />
               </span>
             </Tooltip>
             <Tooltip content={liveWords}>
-              <span id="group-live-count" role="img" aria-label={liveWords} className="flex items-center gap-1 text-sm font-normal text-textTertiary">
+              <span id="group-live-count" role="img" aria-label={liveWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {live.length}
                 <RiLiveLine aria-hidden size={16} />
               </span>
             </Tooltip>
           </h2>
-          {room.about && (
+          {!mobile && room.about && (
             <p id="group-about-line" className="mt-2 max-w-xl text-textSecondary">
               {room.about}
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn('flex items-center', mobile ? 'shrink-0 gap-0' : 'flex-wrap gap-2')}>
           {mine && me && (
             <FavoriteButton
               id="group-favorite"
               group={server}
               favorite={!!room.favorite}
-              className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary')}
+              size={iconSize}
+              className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary', drawerIcon('favorite'))}
             />
           )}
           {canManage && (
@@ -1187,10 +1196,10 @@ export function ServerPage() {
                 id="group-manage-open"
                 type="button"
                 aria-label="manage"
-                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary')}
+                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('manage'))}
                 onClick={() => setManaging(true)}
               >
-                <RiSettings3Line aria-hidden size={16} />
+                <RiSettings3Line aria-hidden size={iconSize} />
               </button>
             </Tooltip>
           )}
@@ -1210,16 +1219,21 @@ export function ServerPage() {
                 id="room-leave"
                 type="button"
                 aria-label={lastMember ? 'leave and delete' : 'leave'}
-                className={cn(ICON_BUTTON, 'text-decrease hover:border-decrease')}
+                className={cn(ICON_BUTTON, 'text-decrease hover:border-decrease', drawerIcon('leave'))}
                 disabled={busy}
                 onClick={() => setLeaving(true)}
               >
-                <RiLogoutBoxRLine aria-hidden size={16} />
+                <RiLogoutBoxRLine aria-hidden size={iconSize} />
               </button>
             </Tooltip>
           )}
         </div>
       </div>
+      {mobile && room.about && (
+        <p id="group-about-line" className="-mt-1 px-4 text-textSecondary">
+          {room.about}
+        </p>
+      )}
       {actionError && <p className={cn('text-sm text-decrease', mobile ? 'px-4' : 'mb-4')}>{actionError}</p>}
       {mine && leaving && (
         <ConfirmDialog
@@ -1385,9 +1399,9 @@ export function ServerPage() {
             <SwipeDrawer id="group-drawer" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
               {() => (
                 <>
-                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pb-3">
+                  <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-3">
                     {groupHead}
-                    <div className="mx-3 flex flex-col gap-6 rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 bubble:border-transparent">
+                    <div className="mx-3 mt-1 flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary px-3 py-2.5 bubble:border-transparent">
                       {channelList}
                       {liveList}
                     </div>
@@ -1964,7 +1978,7 @@ function Roster({ room, flat = false, fill = false }: { room: GroupRoom; flat?: 
         aria-label="members"
         className={cn(
           'flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent',
-          flat ? 'mx-3 gap-3 p-4' : cn('gap-2 p-2', ROSTER_HEIGHT, STACKED_SNAP, fill && ROSTER_FILL),
+          flat ? 'mx-3 gap-2 px-3 py-2.5' : cn('gap-2 p-2', ROSTER_HEIGHT, STACKED_SNAP, fill && ROSTER_FILL),
           folded && 'lg:hidden'
         )}
       >
@@ -2523,6 +2537,9 @@ function AboutSection({ server, room, run }: ManageProps) {
   );
 }
 
+const NSFW_ON = { text: 'nsfw', Icon: RiEyeOffLine };
+const NSFW_OFF = { text: 'no nsfw', Icon: RiShieldCheckLine };
+
 function PrivacySection({ server, room, run }: ManageProps) {
   const privacy = privacyToggle(room);
   const nsfw = room.adult === true;
@@ -2556,12 +2573,13 @@ function PrivacySection({ server, room, run }: ManageProps) {
                   lift lock
                 </Button>
               )}
-              <Switch
+              <LabeledSwitch
                 id="group-adult"
                 label="nsfw"
                 checked={nsfw}
+                on={NSFW_ON}
+                off={NSFW_OFF}
                 disabled={why !== null}
-                className="active:scale-[0.97] disabled:active:scale-100 motion-reduce:active:scale-100"
                 onChange={(next) => void run(() => api.setGroupAdult(server, next))}
               />
             </span>

@@ -18,10 +18,27 @@ export const MAX_ONLY_EMOTES = 27;
 
 export type EmoteSlot = { kind: 'emote'; emote: GroupEmote } | { kind: 'add' } | { kind: 'empty' };
 
-export function emoteSlots(emotes: readonly GroupEmote[], max: number, canAdd: boolean): EmoteSlot[] {
-  const filled: EmoteSlot[] = emotes.slice(0, max).map((emote) => ({ kind: 'emote', emote }));
-  const open = Math.max(0, max - filled.length);
-  return [...filled, ...Array.from({ length: open }, (_, i): EmoteSlot => (i === 0 && canAdd ? { kind: 'add' } : { kind: 'empty' }))];
+export const EMOTE_COLUMNS = 5;
+
+export function rowsThatFit(height: number, width: number, gap: number, columns = EMOTE_COLUMNS): number {
+  if (!(height > 0) || !(width > 0)) return 0;
+  const side = (width - gap * (columns - 1)) / columns;
+  if (!(side > 0)) return 0;
+  return Math.max(0, Math.floor((height + gap) / (side + gap)));
+}
+
+export function emoteRows(count: number, max: number, canAdd: boolean, fit: number, columns = EMOTE_COLUMNS): number {
+  const most = Math.ceil(max / columns);
+  const shown = Math.min(count, max) + (canAdd && count < max ? 1 : 0);
+  return Math.min(most, Math.max(1, fit, Math.ceil(shown / columns)));
+}
+
+export function emoteSlots(emotes: readonly GroupEmote[], max: number, canAdd: boolean, rows = Math.ceil(max / EMOTE_COLUMNS), columns = EMOTE_COLUMNS): EmoteSlot[] {
+  const total = Math.min(max, rows * columns);
+  const filled: EmoteSlot[] = emotes.slice(0, total).map((emote) => ({ kind: 'emote', emote }));
+  const open = Math.max(0, total - filled.length);
+  const add = canAdd && emotes.length < max;
+  return [...filled, ...Array.from({ length: open }, (_, i): EmoteSlot => (i === 0 && add ? { kind: 'add' } : { kind: 'empty' }))];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
