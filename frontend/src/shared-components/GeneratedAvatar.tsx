@@ -3,8 +3,8 @@ import { cn } from '@/utils/cn';
 import { AVATAR_SIZE } from './avatar-data';
 import { faceHash, faceKey, paintFace } from '@/infra/generated-face';
 
-export function colorOf(name: string): string {
-  return `oklch(0.55 0.14 ${faceHash(name) % 360})`;
+export function colorOf(name: string, lightness = 0.55): string {
+  return `oklch(${lightness} 0.14 ${faceHash(name) % 360})`;
 }
 
 interface GeneratedAvatarProps {

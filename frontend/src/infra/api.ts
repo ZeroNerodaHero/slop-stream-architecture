@@ -6,6 +6,7 @@ import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
 import type { Emote, GroupEmote } from '@/infra/emotes';
 import type { LinkEmbed } from '@/infra/link-embed';
+import type { Mascot } from '@/infra/mascot';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
 import type { Socials } from '@/infra/socials';
@@ -69,6 +70,8 @@ export interface DmLine {
   reactions?: Reaction[];
   call?: CallMark | null;
   embed?: LinkEmbed | null;
+  kind?: 'mascot';
+  mascot?: string;
 }
 
 export interface DmCallAnswer {
@@ -887,6 +890,8 @@ export const api = {
       ...(video === null ? {} : { video }),
       ...(audio === null ? {} : { audio })
     }),
+  waveDm: (name: string, mascot: Mascot = 'wave') =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }),
   reactDm: (name: string, id: number, emoji: string, on: boolean) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),

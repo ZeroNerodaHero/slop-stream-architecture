@@ -206,6 +206,10 @@ enum Out {
         mentions: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         call: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kind: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mascot: Option<String>,
     },
     #[serde(rename = "dm_react")]
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
@@ -813,7 +817,9 @@ impl Gateway {
                 let reply: Option<Value> = entry.get::<String>("reply").and_then(|r| serde_json::from_str(&r).ok());
                 let mentions = crate::mentions::from_field(entry.get("mentions"));
                 let call: Option<Value> = entry.get::<String>("call").and_then(|c| serde_json::from_str(&c).ok());
-                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, video, audio, reply, mentions, call }).await;
+                let mascot: Option<String> = entry.get("mascot").filter(|m: &String| !m.is_empty());
+                let kind = mascot.as_ref().map(|_| crate::dms::MASCOT_KIND);
+                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, video, audio, reply, mentions, call, kind, mascot }).await;
             }
             "dm_react" => {
                 let (Some(from), Some(id), Some(emoji)): (Option<String>, Option<i64>, Option<String>) = (entry.get("from"), entry.get("id"), entry.get("emoji")) else { return };

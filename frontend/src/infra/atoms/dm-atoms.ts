@@ -12,6 +12,7 @@ import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
+import { MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -190,7 +191,7 @@ function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
   store.set(dmThreadsAtom, { ...threads, [name]: next(threads[name]) });
 }
 
-function lineOf(line: Omit<DmLine, 'images' | 'call' | 'embed'> & { images?: unknown; call?: unknown; embed?: unknown }): DmLine {
+function lineOf(line: Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot'> & { images?: unknown; call?: unknown; embed?: unknown; kind?: unknown; mascot?: unknown }): DmLine {
   const images = Array.isArray(line.images) ? line.images.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
   const reply = line.reply && typeof line.reply === 'object' && typeof line.reply.id === 'number' ? line.reply : null;
   const video = videoOf(line.video);
@@ -198,10 +199,11 @@ function lineOf(line: Omit<DmLine, 'images' | 'call' | 'embed'> & { images?: unk
   const mentions = Array.isArray(line.mentions) ? line.mentions.filter((m): m is string => typeof m === 'string') : [];
   const call = callMarkOf(line.call);
   const embed = linkEmbedOf(line.embed);
+  const mascot = mascotOf(line.kind, line.mascot);
   const base = {
     id: line.id,
     from: line.from,
-    text: line.text,
+    text: mascot && !line.text ? MASCOT_WORDS : line.text,
     at: line.at,
     images,
     reply,
@@ -209,7 +211,8 @@ function lineOf(line: Omit<DmLine, 'images' | 'call' | 'embed'> & { images?: unk
     ...(audio ? { audio } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
     ...(call ? { call } : {}),
-    ...(embed ? { embed } : {})
+    ...(embed ? { embed } : {}),
+    ...mascot
   };
   return 'reactions' in line ? { ...base, reactions: reactionsOf(line.reactions) } : base;
 }
@@ -262,6 +265,18 @@ export async function loadOlderDm(name: string): Promise<boolean> {
 
 function append(name: string, line: DmLine) {
   setThread(name, (prev) => ({ lines: merge(prev?.lines ?? [], [line]), loaded: prev?.loaded ?? false, start: prev?.start ?? false }));
+}
+
+export async function waveDm(name: string): Promise<string | null> {
+  try {
+    const line = await api.waveDm(name);
+    append(name, lineOf(line));
+    return null;
+  } catch (err) {
+    const error = messageOf(err);
+    showDmNotice(error);
+    return error;
+  }
 }
 
 export async function sendDm(
@@ -483,7 +498,7 @@ function retarget(fromId: string, peer: string) {
   if (results?.name === old) store.set(dmResultsAtom, { ...results, name: peer });
 }
 
-function arrived(frame: { id: number; from: string; to: string; text: string; at: number; from_id?: string; images?: string[]; video?: ChatVideo; audio?: ChatAudio; mentions?: string[]; call?: unknown }) {
+function arrived(frame: { id: number; from: string; to: string; text: string; at: number; from_id?: string; images?: string[]; video?: ChatVideo; audio?: ChatAudio; mentions?: string[]; call?: unknown; kind?: unknown; mascot?: unknown }) {
   const me = store.get(meAtom);
   if (!me || (frame.from !== me && frame.to !== me)) return;
   const peer = frame.from === me ? frame.to : frame.from;

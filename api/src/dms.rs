@@ -23,6 +23,36 @@ const RATE_PER_MINUTE: i64 = 60;
 const RATE_WINDOW_SECS: i64 = 60;
 
 pub(crate) const NOT_FRIENDS: &str = "not friends. a chat is with someone you follow who follows you back";
+pub(crate) const MASCOT_KIND: &str = "mascot";
+const NO_SUCH_KIND: &str = "no such kind of message";
+const NO_SUCH_MASCOT: &str = "no such mascot";
+const MASCOT_ALONE: &str = "a mascot goes alone, with no words or media";
+const MASCOT_FIRST: &str = "a wave only starts a chat";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mascot {
+    Wave,
+}
+
+impl Mascot {
+    const ALL: [Mascot; 1] = [Mascot::Wave];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Mascot::Wave => "wave",
+        }
+    }
+
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Mascot::Wave => "waved",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<Mascot> {
+        Self::ALL.into_iter().find(|m| m.name() == raw)
+    }
+}
 
 fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
@@ -60,6 +90,7 @@ struct LineRow {
     quote_audio: Option<String>,
     call: Option<Value>,
     embed: Option<Value>,
+    mascot: Option<String>,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
@@ -84,6 +115,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
             quote_audio: row.try_get(15)?,
             call: row.try_get(16)?,
             embed: row.try_get(17)?,
+            mascot: row.try_get(18)?,
         })
     }
 }
@@ -92,14 +124,14 @@ const LINE_SELECT: &str = concat!(
     "SELECT d.id, f.name, d.text, (EXTRACT(EPOCH FROM d.sent_at) * 1000)::bigint, d.image,
                 d.reply_to, qf.name, left(q.text, 120), (EXTRACT(EPOCH FROM qf.avatar_at))::bigint, q.image, ",
     reactions::dm_reactions_sql!(),
-    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END
+    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot
          FROM dms d JOIN streamers f ON f.id = d.from_id
          LEFT JOIN dms q ON q.id = d.reply_to
              AND LEAST(q.from_id, q.to_id) = LEAST(d.from_id, d.to_id) AND GREATEST(q.from_id, q.to_id) = GREATEST(d.from_id, d.to_id)
          LEFT JOIN streamers qf ON qf.id = q.from_id"
 );
 
-fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed }: &LineRow) -> Value {
+fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot }: &LineRow) -> Value {
     let reply = reply_to.map(|reply_to| match quote_from {
         Some(quote_from) => quote_json(&(reply_to, quote_from.clone(), quote_text.clone().unwrap_or_default(), *quote_avatar, quote_image.clone(), quote_video.clone(), quote_audio.clone())),
         None => json!({ "id": reply_to, "gone": true }),
@@ -120,7 +152,15 @@ fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_te
     if let Some(embed) = crate::unfurl::from_row(embed.clone(), false) {
         line["embed"] = json!(embed);
     }
+    mascot_onto(&mut line, mascot.as_deref());
     line
+}
+
+fn mascot_onto(line: &mut Value, mascot: Option<&str>) {
+    if let Some(mascot) = mascot {
+        line["kind"] = json!(MASCOT_KIND);
+        line["mascot"] = json!(mascot);
+    }
 }
 
 type QuoteRow = (i64, String, String, Option<i64>, Option<String>, Option<String>, Option<String>);
@@ -280,11 +320,76 @@ struct TextBody {
     audio: Option<String>,
     #[serde(default)]
     reply: Option<i64>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    mascot: Option<String>,
+}
+
+fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
+    match body.kind.as_deref() {
+        None | Some("text") if body.mascot.is_none() => Ok(None),
+        None | Some("text") => Err(NO_SUCH_KIND),
+        Some(MASCOT_KIND) => {
+            let mascot = body.mascot.as_deref().and_then(Mascot::parse).ok_or(NO_SUCH_MASCOT)?;
+            let alone = body.text.trim().is_empty() && body.image.is_none() && body.images.is_empty() && body.video.is_none() && body.audio.is_none() && body.reply.is_none();
+            if alone {
+                Ok(Some(mascot))
+            } else {
+                Err(MASCOT_ALONE)
+            }
+        }
+        Some(_) => Err(NO_SUCH_KIND),
+    }
+}
+
+async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Result<Option<(i64, i64)>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text, $2::text) || GREATEST($1::text, $2::text), 0))")
+        .bind(from)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "INSERT INTO dms (from_id, to_id, text, mascot)
+         SELECT $1, $2, $3, $4
+         WHERE NOT EXISTS (SELECT 1 FROM dms WHERE LEAST(from_id, to_id) = LEAST($1, $2) AND GREATEST(from_id, to_id) = GREATEST($1, $2))
+         RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(mascot.words())
+    .bind(mascot.name())
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let other = peer(&s.db, me, name).await?;
+    if !follows::friends(&s.db, me.id, other.id).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
+    }
+    crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
+    let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
+    let text = mascot.words();
+    mark_read(&s.db, me.id, other.id, id).await?;
+    notify::messaged(s, &other, me, text).await;
+    let mut r = s.redis.clone();
+    presence::publish_dm(&mut r, &me.name, &other.name, id, text, &[], (None, None), at, &me.id.to_string(), None, &[], None, Some(mascot.name())).await;
+    log::info!("{}: dm to {} (a {} mascot)", me.name, other.name, mascot.name());
+    let mut line = json!({ "id": id, "from": me.name, "to": other.name, "text": text, "at": at, "images": [], "reply": null });
+    mascot_onto(&mut line, Some(mascot.name()));
+    Ok((StatusCode::CREATED, Json(line)))
 }
 
 async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<TextBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    if let Some(mascot) = asked_mascot(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))? {
+        return send_mascot(&s, &me, name, mascot).await;
+    }
     let text = clean_lines(&body.text);
     let images = picture_ids(body.image, body.images).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
     let video = video_id(body.video).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
@@ -342,7 +447,7 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     mark_read(&s.db, me.id, other.id, id).await?;
     notify::messaged(&s, &other, &me, &text).await;
     let mut r = s.redis.clone();
-    presence::publish_dm(&mut r, &me.name, &other.name, id, &text, &images, (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None).await;
+    presence::publish_dm(&mut r, &me.name, &other.name, id, &text, &images, (video.as_ref(), audio.as_ref()), at, &me.id.to_string(), reply.as_ref(), &mentions, None, None).await;
     if let Some(url) = crate::unfurl::wanted(&text) {
         crate::unfurl::enqueue(&mut r, &crate::unfurl::Job::Dm { id, from: me.id, to: other.id, url, at: crate::unfurl::now_ms() }).await;
     }
@@ -399,7 +504,7 @@ pub(crate) async fn call_line(s: &AppState, caller: &Account, callee: &Account, 
     .await?;
     mark_read(&s.db, caller.id, callee.id, id).await?;
     let mut r = s.redis.clone();
-    presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, &[], (None, None), at, &caller.id.to_string(), None, &[], Some(call)).await;
+    presence::publish_dm(&mut r, &caller.name, &callee.name, id, text, &[], (None, None), at, &caller.id.to_string(), None, &[], Some(call), None).await;
     Ok(())
 }
 
@@ -598,7 +703,7 @@ async fn read(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     Ok(StatusCode::NO_CONTENT)
 }
 
-type ThreadRow = (Uuid, String, bool, Option<i64>, String, String, i64, String, String, i64, i64, Option<String>, Option<String>, Vec<String>, Option<String>);
+type ThreadRow = (Uuid, String, bool, Option<i64>, String, String, i64, String, String, i64, i64, Option<String>, Option<String>, Vec<String>, Option<String>, Option<String>);
 
 async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
@@ -613,7 +718,7 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 (SELECT count(*) FROM dms u
                   WHERE u.from_id = m.peer_id AND u.to_id = $1
                     AND u.id > COALESCE((SELECT r.last_read_id FROM dm_reads r WHERE r.reader_id = $1 AND r.peer_id = m.peer_id), 0)),
-                d.image, d.video, d.mentions, d.audio
+                d.image, d.video, d.mentions, d.audio, d.mascot
          FROM mine m
          JOIN streamers s ON s.id = m.peer_id
          JOIN dms d ON d.id = m.last_id
@@ -627,12 +732,13 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     .await?;
     let people: Vec<_> = rows.iter().map(|r| follows::choice(&r.1, &r.5)).collect();
     let words = follows::words(&s, &people).await?;
-    let out = rows.iter().map(|(peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio)| {
+    let out = rows.iter().map(|(peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio, mascot)| {
         let (live, word) = words.get(name).copied().unwrap_or((false, Presence::Offline));
         let mut last = json!({ "id": id, "from": from, "text": text, "at": at, "images": split_pictures(image.clone()), "video": Video::parse(video.as_deref()), "audio": Audio::parse(audio.as_deref()) });
         if !mentions.is_empty() {
             last["mentions"] = json!(mentions);
         }
+        mascot_onto(&mut last, mascot.as_deref());
         json!({
             "id": peer.to_string(),
             "name": name, "verified": verified, "avatar": avatar, "bio": bio, "live": live, "presence": word,
@@ -762,6 +868,57 @@ mod tests {
         assert_eq!(again.status(), StatusCode::NOT_FOUND);
 
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id, stranger.id]).execute(&pool).await.unwrap();
+    }
+
+    fn body(v: Value) -> TextBody {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn only_a_known_mascot_sent_alone_is_a_mascot_line() {
+        assert_eq!(asked_mascot(&body(json!({ "text": "hi" }))), Ok(None));
+        assert_eq!(asked_mascot(&body(json!({ "kind": "text", "text": "hi" }))), Ok(None));
+        assert_eq!(asked_mascot(&body(json!({ "kind": "mascot", "mascot": "wave" }))), Ok(Some(Mascot::Wave)));
+        for mascot in ["heart", "angry", "cry", "Wave", "wave ", ""] {
+            assert_eq!(asked_mascot(&body(json!({ "kind": "mascot", "mascot": mascot }))), Err(NO_SUCH_MASCOT), "{mascot:?} is not a mascot yet");
+        }
+        assert_eq!(asked_mascot(&body(json!({ "kind": "mascot" }))), Err(NO_SUCH_MASCOT));
+        assert_eq!(asked_mascot(&body(json!({ "kind": "sticker", "mascot": "wave" }))), Err(NO_SUCH_KIND));
+        assert_eq!(asked_mascot(&body(json!({ "text": "hi", "mascot": "wave" }))), Err(NO_SUCH_KIND));
+        for extra in [json!({ "text": "hi" }), json!({ "images": ["x"] }), json!({ "image": "x" }), json!({ "video": "v" }), json!({ "audio": "a" }), json!({ "reply": 1 })] {
+            let mut asked = json!({ "kind": "mascot", "mascot": "wave" });
+            for (k, v) in extra.as_object().unwrap() {
+                asked[k] = v.clone();
+            }
+            assert_eq!(asked_mascot(&body(asked)), Err(MASCOT_ALONE), "{extra}");
+        }
+        assert_eq!(Mascot::Wave.words(), "waved");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_wave_only_starts_an_empty_chat() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("mw{}-", std::process::id());
+        let a = row(&pool, &format!("{p}a"), Some("h")).await;
+        let b = row(&pool, &format!("{p}b"), Some("h")).await;
+        let c = row(&pool, &format!("{p}c"), Some("h")).await;
+        let (waved, _) = insert_mascot(&pool, a, b, Mascot::Wave).await.unwrap().expect("a wave starts an empty chat");
+        assert!(insert_mascot(&pool, b, a, Mascot::Wave).await.unwrap().is_none(), "no wave back once the chat has a line");
+        assert!(insert_mascot(&pool, a, b, Mascot::Wave).await.unwrap().is_none(), "no second wave");
+        insert(&pool, a, c, "hi", None, None, (None, None), &[]).await.unwrap();
+        assert!(insert_mascot(&pool, c, a, Mascot::Wave).await.unwrap().is_none(), "no wave after words");
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM dms WHERE mascot IS NOT NULL AND (from_id = ANY($1) OR to_id = ANY($1))").bind(vec![a, b, c]).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 1);
+        let sql = format!("{LINE_SELECT} WHERE d.id = $1");
+        let said: LineRow = sqlx::query_as(&sql).bind(waved).fetch_one(&pool).await.unwrap();
+        let line = line_json(&said);
+        assert_eq!(line["kind"], "mascot");
+        assert_eq!(line["mascot"], "wave");
+        assert_eq!(line["text"], "waved", "an older client shows the words");
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![a, b, c]).execute(&pool).await.unwrap();
     }
 
 }
