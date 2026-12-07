@@ -433,7 +433,13 @@ async function architectureEveryMachine(browser, MON) {
     const vers = await page.evaluate(() => ({
       shown: [...document.querySelectorAll('svg.arch .ver')].map((t) => (t.closest('g.inst[data-id]') || t.closest('g.node[data-id]')).dataset.id),
       old: [...document.querySelectorAll('svg.arch .ver.vold')].map((t) => (t.closest('g.inst[data-id]') || t.closest('g.node[data-id]')).dataset.id).sort(),
+      dotAfter: [...document.querySelectorAll('svg.arch .ver')].filter((t) => {
+        const v = t.getBoundingClientRect();
+        const box = t.closest('g.inst[data-id]') || t.closest('g.node[data-id]');
+        return ![...box.querySelectorAll('rect.hd')].some((d) => { const r = d.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (v.top + v.bottom) / 2) < 5 && r.right <= v.left && v.left - r.right < 8; });
+      }).map((t) => (t.closest('g.inst[data-id]') || t.closest('g.node[data-id]')).dataset.id),
     }));
+    expect(!vers.dotAfter.length, `no status dot just before the version on ${vers.dotAfter.join(', ')}`);
     expect(containers.every((n) => vers.shown.includes(n.id)), `no version on ${containers.filter((n) => !vers.shown.includes(n.id)).map((n) => n.id).join(', ')}`);
     if (runs.some((n) => n.release)) expect(vers.old.join(',') === wantOld.join(','), `outdated in red ${vers.old.join(',') || 'none'}, want ${wantOld.join(',') || 'none'}`);
 
@@ -468,7 +474,7 @@ async function architectureEveryMachine(browser, MON) {
     const h = await page.evaluate(() => document.querySelector('.arch-wrap').getBoundingClientRect().height);
     expect(h > 300, `the graph is ${h}px high on a narrow screen`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${replicas}; a version on all ${containers.length}, ${vers.old.length} outdated in red; ${Math.round(h)}px of graph at 600px wide`;
+    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${replicas}; a version after its status dot on all ${containers.length}, ${vers.old.length} outdated in red; ${Math.round(h)}px of graph at 600px wide`;
   } finally {
     await context.close();
   }

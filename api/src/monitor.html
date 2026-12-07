@@ -2755,8 +2755,8 @@
               cg.append(sv('rect', { class: `hd h-${v.dock.h.g}`, x: COL.dock, y: y0 + 4.5, width: 7, height: 7 }));
             });
             cell(v.api.title, (cg) => {
-              cg.append(verEl(c, COL.api, y0 + 11.5));
-              cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: COL.api + 45, y: y0 + 4.5, width: 7, height: 7 }));
+              cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: COL.api, y: y0 + 4.5, width: 7, height: 7 }));
+              cg.append(verEl(c, COL.api + 10, y0 + 11.5));
             });
           });
         }
@@ -2786,7 +2786,7 @@
           g.append(sv('rect', { class: 'st', x: 10, y: 10, width: 7, height: 7 }));
         } else if (!wide) {
           g.append(sv('rect', { class: `hd h-${dockerHealth(n, at, now).g}`, x: 10, y: 10, width: 6, height: 6 }));
-          g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 18, y: 10, width: 6, height: 6 }));
+          g.append(sv('rect', { class: `hd h-${apiHealth(n, at, now, Date.parse(data.now)).g}`, x: 18, y: 25, width: 6, height: 6 }));
         }
         const netCount = (n.networks || []).length;
         const onMachine = mode === 'feature' && n.machine;
@@ -2806,8 +2806,8 @@
             const x0 = LEFT + LAB;
             if (r.h) {
               const dx = r.ver ? 46 : 0;
-              if (r.ver) row.append(verEl(n, x0, y + 8));
-              row.append(sv('rect', { class: `hd h-${r.h.g}`, x: x0 + dx, y: y + 2, width: 7, height: 7 }));
+              row.append(sv('rect', { class: `hd h-${r.h.g}`, x: x0, y: y + 2, width: 7, height: 7 }));
+              if (r.ver) row.append(verEl(n, x0 + 11, y + 8));
               row.append(sv('text', { class: `mval ht-${r.h.g}`, x: x0 + dx + 11, y: y + 8 }, cut(r.text, Math.floor((NODEW - x0 - dx - 15) / 5.8))));
             } else {
               const lit = !has(r.f) || n.state !== 'running' ? 0 : r.f > 0 ? Math.max(1, Math.min(SEGS, Math.round(r.f * SEGS))) : 0;
