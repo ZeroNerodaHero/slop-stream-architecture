@@ -58,7 +58,7 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
     const saved = await api.setPresence(name, choice);
     store.set(presenceChoiceAtom, saved.status);
     store.set(myPresenceAtom, saved.presence);
-    store.set(presenceChoiceNoteAtom, 'saved');
+    store.set(presenceChoiceNoteAtom, '');
   } catch (err) {
     store.set(presenceChoiceAtom, before);
     store.set(presenceChoiceNoteAtom, `not saved: ${messageOf(err)}`);

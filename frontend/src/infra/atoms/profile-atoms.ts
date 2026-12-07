@@ -151,7 +151,7 @@ export async function saveMyAvatar(picture: Blob): Promise<boolean> {
     const saved = await api.saveAvatar(name, picture);
     store.set(profileAvatarAtom, saved.avatar);
     store.set(profileCustomAvatarAtom, saved.avatar);
-    store.set(profileAvatarStatusAtom, 'saved');
+    store.set(profileAvatarStatusAtom, '');
     refaceLines(name, saved.avatar);
     return true;
   } catch (err) {
@@ -168,7 +168,7 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
     const now = await api.useAvatar(name, pick);
     store.set(profileAvatarAtom, now.avatar);
     store.set(profileCustomAvatarAtom, now.custom_avatar);
-    store.set(profileAvatarStatusAtom, 'saved');
+    store.set(profileAvatarStatusAtom, '');
     refaceLines(name, now.avatar);
     return true;
   } catch (err) {

@@ -129,7 +129,7 @@ function MyStats() {
       {stats && !stats.last && (
         <Block title="streams">
           <p id="stats-empty" className="rounded-card border border-dashed border-secondaryStroke px-4 py-8 text-center text-sm text-textTertiary">
-            no streams yet. go live with this account and its numbers show up here.
+            no streams yet.
           </p>
         </Block>
       )}
@@ -139,7 +139,7 @@ function MyStats() {
       {stats && stats.last && (
         <Block title={`streams, last ${days} days`}>
           {stats.streams.length === 0 ? (
-            <p className="text-sm text-textTertiary">none in this range. the graph above is your last stream.</p>
+            <p className="text-sm text-textTertiary">none in this range.</p>
           ) : (
             <ul id="stats-streams" className="flex flex-col gap-1">
               {stats.streams.map((row) => (
@@ -229,7 +229,7 @@ export function ViewerGraph({ points }: { points: [number, number][] }) {
   if (points.length === 0)
     return (
       <p id="stats-graph-empty" className="rounded-card border border-dashed border-secondaryStroke px-4 py-8 text-center text-sm text-textTertiary">
-        no samples yet: the count is written once a minute while you are live.
+        no samples yet.
       </p>
     );
   const t0 = points[0]![0];
