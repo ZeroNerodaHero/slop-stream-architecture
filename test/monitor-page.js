@@ -456,13 +456,11 @@ async function architectureEveryMachine(browser, MON) {
       const pinnedRow = await page.$eval(row, (x) => x.classList.contains('ipin'));
       const pinnedCard = await page.$eval(`svg.arch g.rset[data-id="${r.id}"]`, (x) => x.classList.contains('pinned'));
       expect(pinnedRow && pinnedCard, 'the clicked row and its card are not marked pinned');
-      for (const rep of ['grid', 'rows']) {
-        await page.goto(`${MON}/#tab=containers&view=arch&rep=${rep}`, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('svg.arch g.rset', { timeout: 20000 });
-        await page.waitForTimeout(300);
-        const clash3 = await overlaps();
-        expect(!clash3.length, `boxes overlap with rep=${rep}: ${clash3.join('; ')}`);
-      }
+      await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('svg.arch g.rset', { timeout: 20000 });
+      await page.waitForTimeout(300);
+      const clash3 = await overlaps();
+      expect(!clash3.length, `boxes overlap with replica cards: ${clash3.join('; ')}`);
       replicas = `${wantSets.map((x) => `${x.id} ×${x.ids.length}`).join(', ')} in one card each, a filtered instance marks its row, hover tips it, a click opens it`;
     }
 

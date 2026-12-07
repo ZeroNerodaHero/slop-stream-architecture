@@ -651,7 +651,7 @@
   const cardId = (r) => `${r.dir}|${cardKey(r)}`;
   const kindLabel = (k) => KIND_LABEL[k] || k;
 
-  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] }, ag: 'machine', fold: [], rl: 'rows' };
+  const sel = { box: null, range: '1h', tab: 'host', cview: 'machines', ctr: null, cq: '', af: { m: [], t: [], c: [] }, ag: 'machine', fold: [] };
   const views = {
     endpoints: { name: 'endpoints', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
     calls: { name: 'calls', q: '', pick: new Set(), errs: '', sort: DEFAULT_SORT, dir: -1, open: null, detail: null, ui: null },
@@ -773,7 +773,6 @@
       sel.af = { m: csv('am'), t: csv('at').filter((t) => TAG_COLOR[t]), c: csv('ac') };
       sel.ag = p.get('group') === 'feature' ? 'feature' : 'machine';
       sel.fold = csv('fold');
-      sel.rl = p.get('rep') === 'grid' ? 'grid' : 'rows';
     }
     const v = views[tab];
     if (v) {
@@ -805,7 +804,6 @@
       if (sel.af.c.length) p.set('ac', sel.af.c.join(','));
       if (sel.ag !== 'machine') p.set('group', sel.ag);
       if (sel.fold.length) p.set('fold', sel.fold.join(','));
-      if (sel.rl !== 'rows') p.set('rep', sel.rl);
     }
     const v = views[sel.tab];
     if (v) {
@@ -2006,7 +2004,7 @@
     }
     const fbar = archFilterBar();
     fbar.update(data);
-    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}|${sel.ag}|${sel.fold.join(',')}|${sel.rl}`;
+    const key = `${data.at}|${data.nodes.length}|${data.edges.length}|${JSON.stringify(list(data.machines).map((m) => [m.name, statusWord(m)]))}|${sel.ag}|${sel.fold.join(',')}`;
     const built = archBuilt.get(K);
     if (built && built.key === key) {
       built.error.textContent = (A && A.error) || '';
@@ -2296,8 +2294,8 @@
     if (gs.every((g) => g === 'none')) return { g: 'none', word: 'no check' };
     return { g: ok === gs.length ? 'ok' : gs.some((g) => g === 'bad' || g === 'off') ? 'bad' : 'warn', word: `${ok}/${gs.length} healthy` };
   }
-  const SET_HEAD = 40, SET_ROW = { compact: 14, rich: 16 }, SET_BLOCK = 83, SET_PER_BLOCK = 3;
-  const setHeight = (m, rl, k) => (m === 'compact' ? SET_HEAD + k * SET_ROW.compact + 4 : rl === 'grid' ? SET_HEAD + Math.ceil(k / SET_PER_BLOCK) * SET_BLOCK + 2 : SET_HEAD + 14 + k * SET_ROW.rich + 4);
+  const SET_HEAD = 40, SET_ROW = { compact: 14, rich: 16 };
+  const setHeight = (m, k) => (m === 'compact' ? SET_HEAD + k * SET_ROW.compact + 4 : SET_HEAD + 14 + k * SET_ROW.rich + 4);
   const shortRate = (v) => (!has(v) || v < 1000 ? `${Math.round(v || 0)}` : v < 1e6 ? `${Math.round(v / 1e3)}k` : `${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)}M`);
   const shortBytes = (v) => (!has(v) ? '—' : v < 1024 ** 2 ? `${Math.round(v / 1024)}K` : v < 1024 ** 3 ? `${Math.round(v / 1024 ** 2)}M` : `${(v / 1024 ** 3).toFixed(1)}G`);
 
@@ -2375,7 +2373,7 @@
     const rank = (n) => ((n.set ? n.s : nodeState(n, atOf(n))) === 'done' ? 1 : 0);
     const order = (a, b) => rank(a) - rank(b) || (mode === 'feature' ? machineRank(a) - machineRank(b) : tagRank(a) - tagRank(b)) || (a.tier || 0) - (b.tier || 0) || a.name.localeCompare(b.name);
     const sorted = new Map(groups.map((g) => [g.key, g.items.map((id) => dataById.get(id)).sort(order)]));
-    const heightOf = (m, n) => (n.set ? setHeight(m, sel.rl, n.members.length) : SIZES[m].NODEH);
+    const heightOf = (m, n) => (n.set ? setHeight(m, n.members.length) : SIZES[m].NODEH);
     const slots = (m, n) => Math.ceil((heightOf(m, n) + GAPY) / (SIZES[m].NODEH + GAPY));
     const biggestOf = (m) => Math.max(1, ...groups.map((g) => (folded(g) ? 0 : sorted.get(g.key).reduce((a, n) => a + slots(m, n), 0))));
     const fleetGroups = groups.filter((g) => g.kind !== 'outside');
@@ -2664,15 +2662,13 @@
       };
       const instCells = (c) => {
         const [cpu, mem, net, dock, api] = stack(c);
-        const at = atOf(c);
         const age = (x) => (x && list(x.runs)[0] ? shortAge(agoSecs(now, list(x.runs)[0].at)) : '');
         return {
           cpu, mem, net, dock, api, run: c.state === 'running',
           cpuText: cpu.text, memText: shortBytes(c.mem_bytes), netText: `${shortRate(c.rx_bps)}/${shortRate(c.tx_bps)}`,
-          dockAge: age(c.check), apiWord: api.h.g === 'none' ? '—' : api.h.word, apiAge: age(c.api), at,
+          dockAge: age(c.check),
         };
       };
-      const SHORT_DOCK = { healthy: 'ok', unhealthy: 'bad', starting: 'start', 'no check': 'none' };
       const drawSet = (n) => {
         const k = n.members.length;
         const t = tagOf(n.members[0]);
@@ -2739,36 +2735,6 @@
             r.append(verEl(c, 50, y0 + 10));
             r.append(sv('text', { class: 'mval', x: 96, y: y0 + 10 }, `· ${cut(words, Math.floor((NODEW - 110) / 5.8))}`));
           });
-        } else if (sel.rl === 'grid') {
-          const COLX = 40, CW = Math.floor((NODEW - COLX - 4) / SET_PER_BLOCK);
-          for (let b = 0; b * SET_PER_BLOCK < k; b++) {
-            const yb = SET_HEAD + b * SET_BLOCK;
-            ['CPU', 'MEM', 'NET', 'DOCK', 'API'].forEach((label, j) => g.append(sv('text', { class: 'mlab', x: 10, y: yb + 24 + j * 13 }, label)));
-            n.members.slice(b * SET_PER_BLOCK, (b + 1) * SET_PER_BLOCK).forEach((c, jj) => {
-              const i = b * SET_PER_BLOCK + jj;
-              const x = COLX + jj * CW;
-              const r = inst(c, i, { x: x - 4, y: yb, width: CW - 2, height: SET_BLOCK - 4 });
-              const v = instCells(c);
-              r.append(sv('text', { class: 'mval ino', x, y: yb + 11 }, `#${n.nums[i]}`));
-              const cell = (j, fn, tip) => { const cg = sv('g', { class: 'meter' }); cg.append(sv('title', null, tip)); fn(cg, yb + 16 + j * 13); r.append(cg); };
-              const barCell = (j, x0, f, split, text, tip) => cell(j, (cg, y) => {
-                meter(cg, x0, y + 1, f, split, v.run, 5, 3);
-                cg.append(sv('text', { class: 'mval', x: x0 + 23, y: y + 8 }, v.run ? cut(text, Math.floor((CW - 27) / 5.6)) : '—'));
-              }, tip);
-              barCell(0, x, v.cpu.f, null, v.cpuText, v.cpu.title);
-              barCell(1, x, v.mem.f, null, v.memText, v.mem.title);
-              barCell(2, x, v.net.f, v.net.split, v.netText, v.net.title);
-              const dotCell = (j, h, text, tip) => cell(j, (cg, y) => {
-                cg.append(sv('rect', { class: `hd h-${h.g}`, x, y: y + 1, width: 7, height: 7 }));
-                cg.append(sv('text', { class: `mval ht-${h.g}`, x: x + 11, y: y + 8 }, cut(text, Math.floor((CW - 15) / 5.6))));
-              }, tip);
-              dotCell(3, v.dock.h, `${SHORT_DOCK[v.dock.h.word] || v.dock.h.word} ${v.dockAge}`.trim(), v.dock.title);
-              cell(4, (cg, y) => {
-                cg.append(verEl(c, x, y + 8));
-                cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: x + 46, y: y + 1, width: 7, height: 7 }));
-              }, v.api.title);
-            });
-          }
         } else {
           const COL = { cpu: 25, mem: 75, net: 119, dock: 180, api: 200 };
           for (const [key, x] of Object.entries(COL)) g.append(sv('text', { class: 'mlab', x: key === 'dock' ? x + 3.5 : x, y: SET_HEAD + 8, 'text-anchor': key === 'dock' ? 'middle' : null }, key.toUpperCase()));
@@ -2785,11 +2751,9 @@
             barCell(COL.cpu, v.cpu.f, null, v.cpuText, 5, v.cpu.title);
             barCell(COL.mem, v.mem.f, null, v.memText, 4, v.mem.title);
             barCell(COL.net, v.net.f, v.net.split, v.netText, 7, v.net.title);
-            const dotCell = (x, h, text, room, tip) => cell(tip, (cg) => {
-              cg.append(sv('rect', { class: `hd h-${h.g}`, x, y: y0 + 4.5, width: 7, height: 7 }));
-              if (text) cg.append(sv('text', { class: `mval ht-${h.g}`, x: x + 10, y: y0 + 11.5 }, cut(text, room)));
+            cell(`${v.dock.title}${v.dockAge ? `, ${v.dockAge} ago` : ''}`, (cg) => {
+              cg.append(sv('rect', { class: `hd h-${v.dock.h.g}`, x: COL.dock, y: y0 + 4.5, width: 7, height: 7 }));
             });
-            dotCell(COL.dock, v.dock.h, '', 0, `${v.dock.title}${v.dockAge ? `, ${v.dockAge} ago` : ''}`);
             cell(v.api.title, (cg) => {
               cg.append(verEl(c, COL.api, y0 + 11.5));
               cg.append(sv('rect', { class: `hd h-${v.api.h.g}`, x: COL.api + 45, y: y0 + 4.5, width: 7, height: 7 }));
