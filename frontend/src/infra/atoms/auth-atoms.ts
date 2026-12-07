@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
+import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
 import { store } from '@/infra/store';
 
 export const meAtom = atom<string | null | undefined>(undefined);
@@ -92,6 +92,23 @@ export function login(name: string, password: string, turnstileToken?: string): 
 
 export function signup(name: string, password: string, turnstileToken?: string): Promise<boolean> {
   return attempt(() => api.signup(name.trim().toLowerCase(), password, turnstileToken));
+}
+
+export async function register(name: string, password: string, turnstileToken?: string): Promise<'ok' | 'taken' | 'failed'> {
+  store.set(authBusyAtom, true);
+  store.set(authErrorAtom, '');
+  try {
+    const r = await api.signup(name.trim().toLowerCase(), password, turnstileToken);
+    store.set(meAtom, r.name);
+    void fillMeInfo();
+    return 'ok';
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) return 'taken';
+    store.set(authErrorAtom, messageOf(err));
+    return 'failed';
+  } finally {
+    store.set(authBusyAtom, false);
+  }
 }
 
 export async function logout(): Promise<void> {
