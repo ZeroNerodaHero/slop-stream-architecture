@@ -43,7 +43,7 @@ function decibels(level: number): string {
   return db > -0.05 ? '0 dB' : `${db.toFixed(0)} dB`;
 }
 
-const CLIP_TIP = 'too loud: it clips, and the limiter is holding it down';
+const CLIP_TIP = 'too loud, clipping';
 
 function Meter({ id, label, muted, clip }: { id: string; label: string; muted: boolean; clip?: boolean }) {
   const off = useRef(muted);

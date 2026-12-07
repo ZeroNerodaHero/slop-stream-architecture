@@ -68,8 +68,7 @@ function Rename({ me }: { me: string }) {
   const bad = /[^a-z0-9_-]/.test(wanted);
   const changed = !locked && !bad && isValidName(wanted) && wanted !== me;
   const ready = changed && !busy && (!hasPassword || password.length >= 8);
-  const cooldown =
-    left === null ? `${RENAME_DAYS} day cooldown on name changes` : `${RENAME_DAYS} day cooldown on name changes, ${left} ${left === 1 ? 'day' : 'days'} left`;
+  const cooldown = left === null ? `${RENAME_DAYS} day name cooldown` : `${RENAME_DAYS} day name cooldown, ${left} ${left === 1 ? 'day' : 'days'} left`;
   const error = bad ? 'only a-z 0-9 _ -' : status;
 
   function reset() {

@@ -10,8 +10,8 @@ export function voiceFailWords(error: string): string {
   const said = error.toLowerCase();
   if (said.includes('bad offer')) return "the voice server couldn't set up your call.";
   if (said.includes('room full')) return 'this channel is full.';
-  if (said.includes('no audio path')) return 'your network is blocking voice (udp). try another wifi or turn off your vpn.';
-  if (said.includes('too many voice peers')) return 'too many people on your network are already in voice.';
+  if (said.includes('no audio path')) return 'your network blocks voice. try another wifi';
+  if (said.includes('too many voice peers')) return 'your network has too many in voice.';
   if (said.includes('unreachable')) return "the voice server didn't answer.";
   if (said.includes('notallowederror') || said.includes('permission')) return 'your browser blocked the mic.';
   return 'something went wrong.';

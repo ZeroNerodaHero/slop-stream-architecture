@@ -27,7 +27,6 @@ import { LoadBar, readerWords } from '@/shared-components/live/ModelLoading';
 import { Select } from '@/shared-components/Select';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
-import { HERE } from '@/infra/here';
 import { isSeeThrough, NO_BACKING, WIRE_BACKING } from '@/infra/model-backing';
 
 const READING: Record<FaceReading, { said: string; more: string }> = {
@@ -35,20 +34,20 @@ const READING: Record<FaceReading, { said: string; more: string }> = {
   starting: { said: '', more: 'getting ready to read your face' },
   on: { said: '', more: 'reading your face' },
   lost: { said: 'no face', more: ' in view. the model moves on its own' },
-  off: { said: 'no face reader', more: ': it did not load. the model moves on its own' },
-  'no-camera': { said: 'no camera', more: ' to read your face. the model moves on its own' },
+  off: { said: 'no face reader', more: ': it did not load' },
+  'no-camera': { said: 'no camera', more: ' to read your face' },
   'camera-blocked': { said: 'camera blocked', more: '. the model moves on its own' }
 };
 type Tone = 'on' | 'wait' | 'bad';
 const LIGHT: Record<Tone, string> = { on: 'bg-increase', wait: 'bg-textTertiary motion-safe:animate-pulse', bad: 'bg-decrease' };
-const HIDDEN_TAB = `in ${HERE} the model stops moving while this tab is hidden`;
+const HIDDEN_TAB = `a hidden tab stops the model here`;
 const WELL = cn(ICON_BUTTON, 'cursor-pointer gap-0.5');
 const CHECKS = 'repeating-conic-gradient(rgb(var(--text-tertiary)) 0% 25%, transparent 0% 50%) 0 0 / 4px 4px';
 const PART: Record<RigPart, string> = { eyes: 'eyes', blink: 'blinks', mouth: 'mouth', brows: 'brows', smile: 'smile' };
 
 function rigWords(rig: RigInfo): string {
-  if (rig.kind === 'none') return `this model has no face to move: only its head ${rig.parts.includes('eyes') ? 'and eyes turn' : 'turns'}`;
-  if (rig.kind === 'arkit') return 'a perfect sync model: your whole face moves it';
+  if (rig.kind === 'none') return `only the head ${rig.parts.includes('eyes') ? 'and eyes turn' : 'turns'}`;
+  if (rig.kind === 'arkit') return 'perfect sync: your whole face moves it';
   const parts = ['head', ...rig.parts.map((part) => PART[part])];
   return `your face moves its ${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
@@ -146,7 +145,7 @@ export function ModelControls({ onChange }: { onChange: () => void }) {
           </button>
         </Tooltip>
         {hasMoods && (
-          <Tooltip content={expressions ? 'your brows and smile move it. click to turn them off' : 'your brows and smile are off. click to turn them on'}>
+          <Tooltip content={expressions ? 'brows and smile on' : 'brows and smile off'}>
             <button
               id="face-expressions"
               type="button"

@@ -181,7 +181,7 @@ export function setVoiceDeaf(deaf: boolean): void {
 
 function noMic(err: unknown): string {
   const name = (err as { name?: string } | null)?.name || 'Error';
-  return `no microphone (${name}): allow it in the browser to talk`;
+  return `no microphone (${name}): allow it to talk`;
 }
 
 export async function joinVoice(server: string, channel: string, me: string): Promise<void> {
@@ -229,7 +229,7 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
   const audios: HTMLAudioElement[] = [];
   const heard: Heard[] = [];
   live = { pc, ws: null, audios, heard, ctx: null, timer: null, deadline: null, sample: null };
-  live.deadline = setTimeout(() => fail(mine, 'voice timed out: no answer from the voice server'), ANSWER_MS);
+  live.deadline = setTimeout(() => fail(mine, 'voice timed out: no answer'), ANSWER_MS);
   void refreshVoiceDevices();
   applyMic();
   syncPtt();
@@ -303,9 +303,9 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
 }
 
 function closedWord(call: VoiceCall, code: number): string {
-  if (call.phase !== 'connected') return code === 1006 ? 'voice is unreachable: the voice server did not answer' : `voice is unreachable (${code})`;
-  if (!call.linked) return code === 1006 ? 'voice dropped before the audio connected: the connection to the voice server broke' : `voice dropped before the audio connected (${code})`;
-  return code === 1006 ? 'voice dropped: the connection to the voice server broke' : `voice dropped: the voice server closed the call (${code})`;
+  if (call.phase !== 'connected') return code === 1006 ? 'voice is unreachable: no answer' : `voice is unreachable (${code})`;
+  if (!call.linked) return code === 1006 ? 'voice dropped before audio connected' : `voice dropped before the audio connected (${code})`;
+  return code === 1006 ? 'voice dropped: connection broke' : `voice dropped: server closed the call (${code})`;
 }
 
 async function readLevels(mine: number, me: string): Promise<void> {

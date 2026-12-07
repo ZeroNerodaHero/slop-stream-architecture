@@ -284,8 +284,8 @@ test('the settings note and the locked toggles follow the mode and the picks', (
   assert.equal(chatNote(['slop', 'twitch', 'kick'], everyone), 'site, twitch and kick lines go on the stream');
   assert.equal(chatNote(['slop', 'kick'], everyone), 'site and kick lines go on the stream');
   assert.equal(chatNote(['slop', 'twitch', 'kick'], studio), 'site lines go on the stream. twitch and kick stay off');
-  assert.equal(chatNote(['twitch'], studio), 'nothing you picked can go on the stream right now. twitch stays off');
-  assert.equal(chatNote([], everyone), 'every platform is off, so no chat goes on the stream');
+  assert.equal(chatNote(['twitch'], studio), 'nothing goes on the stream. twitch stays off');
+  assert.equal(chatNote([], everyone), 'every platform is off');
   assert.equal(chatNote(['slop', 'kick'], { sources: ['twitch'], external_chat: 'everyone' }), 'site lines go on the stream. kick stays off');
   assert.equal(blockedWhy('slop', studio), null);
   assert.equal(blockedWhy('twitch', everyone), null);

@@ -56,7 +56,7 @@ export const canEditProfileAtom = atom((get) => {
 export const whyNotEditAtom = atom((get) => {
   const name = get(myNameAtom);
   if (!isValidName(name)) return 'pick a name first.';
-  if (get(profileVerifiedAtom) && get(meAtom) !== name) return 'that name has an account. log in as it to change these.';
+  if (get(profileVerifiedAtom) && get(meAtom) !== name) return 'log in as that name to edit.';
   return '';
 });
 
@@ -256,7 +256,7 @@ export async function saveMySocials(): Promise<boolean> {
   for (const [i, link] of draft.links.entries()) {
     const url = socialHref(link.url);
     if (!url) {
-      store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a web address`);
+      store.set(profileSocialsStatusAtom, `not saved: link ${i + 1} is not a url`);
       return false;
     }
     links.push({ kind: link.kind, url, label: link.label.trim() });

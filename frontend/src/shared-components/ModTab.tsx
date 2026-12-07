@@ -228,7 +228,7 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
 }
 
 const LIST_TIPS: Record<'jannies' | 'banned' | 'timeouts', string | null> = {
-  jannies: 'jannies can delete lines, time out and ban. not you, not each other',
+  jannies: null,
   banned: null,
   timeouts: null
 };
@@ -283,7 +283,6 @@ function clearOf(name: string, row: TimedRow): Promise<unknown> {
 const STEP_BUTTON = 'w-8 shrink-0 px-0 max-md:min-w-11';
 
 const COUNT = 'text-sm tabular-nums text-textTertiary';
-const LOG_TIP = 'what you and your jannies did in your chat, newest first';
 
 const PICKED = 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue';
 
@@ -342,7 +341,6 @@ const MODE_OPTIONS: readonly SegmentedOption<ChatMode>[] = [
   { value: 'accounts', label: 'accounts only' },
   { value: 'followers', label: 'followers only' }
 ];
-const MODE_TIP = 'who may talk in your chat. you and your jannies always can';
 
 function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run: Run }) {
   const mode = useQuery({ queryKey: ['chat-mode', name], queryFn: () => api.chatMode(name), retry: false });
@@ -355,7 +353,7 @@ function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run
     void run(() => api.setChatMode(name, next), `chat is ${label} now`).then(() => setPicked(null));
   };
   return (
-    <Card id="mod-chat-mode" title="chat mode" tip={MODE_TIP}>
+    <Card id="mod-chat-mode" title="chat mode">
       {mode.isError ? (
         <p className="text-sm text-decrease">{messageOf(mode.error)}</p>
       ) : (
@@ -619,7 +617,7 @@ function ListsCard({
         <ConfirmDialog
           id="mod-lift"
           title={asking.lift === 'ban' ? `unban ${asking.name}?` : `end ${asking.name}'s timeout?`}
-          message={asking.lift === 'ban' ? 'they can talk in this chat again.' : 'they can talk in this chat again right away.'}
+          message={asking.lift === 'ban' ? 'they can talk in this chat again.' : 'they can talk again right away.'}
           yes={asking.lift === 'ban' ? 'yes, unban' : 'yes, end it'}
           onYes={() => {
             const row = asking;
@@ -692,7 +690,7 @@ export function ModTab({ name }: { name: string }) {
         </p>
       )}
 
-      <Card id="mod-log-card" title="mod log" tip={LOG_TIP} count={log.data ? rows.length : undefined}>
+      <Card id="mod-log-card" title="mod log" count={log.data ? rows.length : undefined}>
         <div id="mod-log-filters" role="group" aria-label="show" className="flex flex-wrap gap-2">
           {FILTERS.map(chip)}
         </div>

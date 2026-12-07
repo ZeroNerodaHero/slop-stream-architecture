@@ -38,7 +38,7 @@ const PLACES: readonly { id: string; name: string; href: string; file: string; a
     name: 'vroid hub',
     href: 'https://hub.vroid.com/en',
     file: '.vrm',
-    about: 'characters made in vroid studio. each says who may wear it',
+    about: 'vroid studio characters',
     icon: '/model-sites/vroid-hub.png'
   },
   { id: 'booth', name: 'booth', href: 'https://booth.pm/en', file: '.vrm', about: 'a market of avatars, many of them free', icon: '/model-sites/booth.png' },
@@ -47,7 +47,7 @@ const PLACES: readonly { id: string; name: string; href: string; file: string; a
     name: 'open source avatars',
     href: 'https://www.opensourceavatars.com/',
     file: '.vrm',
-    about: 'over 300, most of them free for any use',
+    about: '300+ avatars, most free to use',
     icon: '/model-sites/osa.png'
   },
   {
@@ -55,7 +55,7 @@ const PLACES: readonly { id: string; name: string; href: string; file: string; a
     name: 'sketchfab',
     href: 'https://sketchfab.com/',
     file: '.glb',
-    about: 'characters under creative commons licences. download one as glb',
+    about: 'creative commons characters, as glb',
     icon: '/model-sites/sketchfab.png'
   },
   {
@@ -63,7 +63,7 @@ const PLACES: readonly { id: string; name: string; href: string; file: string; a
     name: 'mixamo',
     href: 'https://www.mixamo.com/',
     file: '.fbx',
-    about: 'free characters with a skeleton. most have no face to move, so only the head turns',
+    about: 'free rigged characters, head only',
     icon: '/model-sites/mixamo.png'
   },
   {

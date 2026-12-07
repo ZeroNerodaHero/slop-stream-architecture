@@ -172,7 +172,7 @@ function InspectorPanel() {
           value={filter}
           onChange={(e) => setInspectorFilter(e.target.value)}
           placeholder="filter"
-          aria-label="filter: a word in the frame, its type, its socket…"
+          aria-label="filter frames"
           autoComplete="off"
           spellCheck={false}
           className="min-w-[160px] flex-1 rounded-control border border-primaryStroke bg-background px-2 py-1 text-sm text-textPrimary placeholder:text-textTertiary"
@@ -207,7 +207,7 @@ function InspectorPanel() {
       >
         {rows.length === 0 && (
           <li id="inspector-notice" className="py-2 font-sans text-textTertiary">
-            {count === 0 ? 'nothing yet. the frames show up here as they come.' : 'nothing matches the filter.'}
+            {count === 0 ? 'no frames yet.' : 'nothing matches the filter.'}
           </li>
         )}
         {rows.map((e, i) => {

@@ -10,7 +10,7 @@ import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { DESKTOP_TOKEN } from '@/infra/desktop/login';
 import { checkNames, mayClaim, type NameAnswer, nameStateOf, type NameState, typedName } from '@/infra/name-check';
 import { cleanName, isValidName } from '@/infra/names';
-import { providerLabel, takeReturn } from '@/infra/oauth';
+import { takeReturn } from '@/infra/oauth';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
@@ -19,8 +19,6 @@ import { useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
 import { BUTTON, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
-
-const label = providerLabel;
 
 function useGoBack() {
   const navigate = useNavigate();
@@ -115,7 +113,7 @@ export function OAuthPage() {
   if (linked !== null) {
     return (
       <PageFrame title="linked">
-        <p id="oauth-linked">you can log in with {label(linked)} now, and your name is verified. taking you back…</p>
+        <p id="oauth-linked">taking you back…</p>
       </PageFrame>
     );
   }

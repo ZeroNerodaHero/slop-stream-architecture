@@ -455,7 +455,7 @@ function LayerBox({ layer, frame, edit, onPick, clear = false, children }: Layer
       data-slot={isVideoLayer(layer) ? layer.slot : undefined}
       role={edit || pickable ? 'button' : undefined}
       aria-pressed={edit ? selected : undefined}
-      aria-label={edit ? `${name}. drag to move, pull a corner to resize, arrow keys nudge` : pickable ? `show ${name} big` : undefined}
+      aria-label={edit ? `${name}, drag to move or resize` : pickable ? `show ${name} big` : undefined}
       tabIndex={edit ? 0 : pickable ? 0 : undefined}
       style={{ left: pct(layer.x), top: pct(layer.y), width: pct(layer.w), height: pct(layer.h) }}
       onPointerDown={edit ? (e) => press(e, 'move') : undefined}

@@ -10,5 +10,5 @@ export function restreamBlock(
     return "sending off. turn it on in settings, advanced";
   if (direct)
     return "sending needs the desktop app";
-  return "sending to destinations is not set up on slop yet, so only slop gets your stream";
+  return "not set up yet. only slop gets it";
 }

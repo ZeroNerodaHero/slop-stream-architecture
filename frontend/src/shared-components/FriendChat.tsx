@@ -217,7 +217,7 @@ function Tab({ dm, selected, reachable, side, onKey }: TabProps) {
           </span>
         )}
       </button>
-      <Tooltip content="close this chat (it is back when a line comes)">
+      <Tooltip content="close this chat">
         <button
           id={`friend-chat-remove-${dm.name}`}
           type="button"
@@ -1108,7 +1108,7 @@ export function FriendChat() {
               {mobile ? 'friends' : dms.length === 0 ? 'no chat' : 'new chat'}
             </span>
           )}
-          <Tooltip content="hide. your chats stay; a friend's chat button in the sidebar brings them back">
+          <Tooltip content="hide">
             <button
               id="friend-chat-close"
               type="button"

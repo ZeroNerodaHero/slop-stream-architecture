@@ -87,7 +87,7 @@ export function LiveCorner() {
       }}
       closeLabel="stop streaming"
       onClose={endLive}
-      closeConfirm={{ title: 'stop streaming?', message: 'closing this will stop the stream. everyone watching sees it end.', yes: 'yes, stop' }}
+      closeConfirm={{ title: 'stop streaming?', message: 'everyone watching sees it end.', yes: 'yes, stop' }}
       badge={
         <>
           {publishing && <MicMeter id="live-pip-mic" streamAtom={cameraAtom} className={CORNER_BADGE} />}

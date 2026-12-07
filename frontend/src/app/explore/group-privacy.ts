@@ -14,6 +14,6 @@ export function privacyToggle(room: PrivacyRoom): { isPublic: boolean; disabled:
 
 export function nsfwLock(room: PrivacyRoom): string | null {
   if (room.adult === true) return null;
-  if (room.adult_locked) return 'a site admin turned adult content off here, so it stays off';
+  if (room.adult_locked) return 'a site admin locked adult content off';
   return room.owner ? null : 'site admins can only turn adult content off';
 }

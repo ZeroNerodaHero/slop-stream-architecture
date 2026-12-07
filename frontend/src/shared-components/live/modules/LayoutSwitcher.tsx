@@ -155,7 +155,7 @@ export function LayoutModule({ strip = false }: { strip?: boolean }) {
           )}
           {editing && (
             <>
-              <Tooltip content={isSlot(layout) ? 'back to the stream with everything along the top' : 'back to the built-in layout'}>
+              <Tooltip content={isSlot(layout) ? 'back to everything along the top' : 'back to the built-in layout'}>
                 <Button id="live-edit-reset" size="sm" onClick={resetGrid} className={HEAD}>
                   reset
                 </Button>

@@ -24,7 +24,7 @@ import {
 import { setShowWelcomes, showWelcomesAtom } from '@/infra/atoms/welcome-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
-import { CHECKBOX, FIELDSET, Info, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
+import { CHECKBOX, FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 const CHAT_SIDE_OPTIONS: readonly { side: ChatSide; label: string }[] = [
@@ -357,7 +357,6 @@ export function ChatTab() {
         <div className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary">
           <input id="show-welcomes" type="checkbox" checked={showWelcomes} onChange={(e) => setShowWelcomes(e.target.checked)} className={CHECKBOX} />
           <label htmlFor="show-welcomes">show welcome messages</label>
-          <Info tip="the line Eques says when you open a stream's chat. hiding the bots hides it too" />
         </div>
       </fieldset>
     </div>

@@ -4,7 +4,7 @@ import { httpUrl } from '@/infra/about-blocks';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { cn } from '@/utils/cn';
 
-export const FROM = 'the streamer put this link on their page, not this site.';
+export const FROM = 'the streamer posted this link.';
 
 const TAGS: Record<string, string> = {
   p: '',

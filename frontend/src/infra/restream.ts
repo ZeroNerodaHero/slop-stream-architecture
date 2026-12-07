@@ -434,7 +434,7 @@ async function connect(r: Running): Promise<void> {
   } catch (err) {
     if (running !== r) return;
     if (err instanceof ApiError && (err.status === 404 || err.status === 409 || err.status === 401 || err.status === 403)) {
-      const note = err.status === 404 ? `${r.note || 'sending to destinations is not set up on slop yet'}, so only slop gets the stream` : '';
+      const note = err.status === 404 ? `${r.note || 'destinations not set up'}, only slop gets it` : '';
       stopRestream({ quiet: true });
       if (note) say('off', note);
       return;
@@ -508,7 +508,7 @@ async function begin(r: Running) {
 function directFailed(r: Running, why: string): boolean {
   r.direct?.stop();
   r.direct = null;
-  r.note = `${HERE} could not send straight to your destinations (${why})`;
+  r.note = `direct send failed (${why})`;
   return false;
 }
 
@@ -558,7 +558,7 @@ async function connectDirect(r: Running): Promise<boolean> {
       if (running !== r) return;
       directFailed(r, why);
       if (r.compositor) r.compositor.onDraw = null;
-      say('retrying', `${r.note}, so it tries the relay`);
+      say('retrying', `${r.note}, using the relay`);
       void connect(r).catch((err: unknown) => later(r, messageOf(err)));
     }
   );

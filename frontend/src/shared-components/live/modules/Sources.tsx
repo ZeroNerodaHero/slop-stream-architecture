@@ -528,9 +528,7 @@ function SourcesBody({ onModel, place, inline }: { onModel: () => void; place: P
     <div id="sources" className="min-w-0">
       {sources.length === 0 && (
         <div className="px-3 py-3 text-sm text-textTertiary">
-          <p>
-            {modelLoading ? 'your model shows up here once it is on' : micRefused ? 'the mic shows up here once it is on' : 'the camera shows up here once it is on'}
-          </p>
+          <p>{modelLoading ? "your model appears once it's on" : micRefused ? "the mic appears once it's on" : "the camera appears once it's on"}</p>
           {cameraRefused && (
             <Button id="mic-only" size="sm" variant="outline" className="mt-2" onClick={() => void startMic()}>
               go mic only: your avatar, moving with your voice

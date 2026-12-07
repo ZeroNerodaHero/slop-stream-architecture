@@ -200,7 +200,7 @@ const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: 
   {
     key: 'appearance',
     label: 'about',
-    description: 'edit the about text, switch the group public or private, and set the member order',
+    description: 'edit about, privacy and member order',
     Icon: RiInformationLine
   },
   { key: 'roles', label: 'roles', description: 'make, edit and hand out roles', Icon: RiShieldStarLine },
@@ -1246,9 +1246,9 @@ export function ServerPage() {
           title={`leave ${words.title}?`}
           message={
             lastMember
-              ? "you're the last one in it, so it gets deleted."
+              ? "you're the last one, so it's deleted."
               : room.public === false
-                ? "it's private, so you'll need its link to rejoin."
+                ? "it's private. rejoining needs its link."
                 : 'you can rejoin later.'
           }
           no="keep"
@@ -1551,7 +1551,7 @@ function ChannelList({
 
 function channelNameFault(clean: string, channels: Channel[]): string {
   if (!isValidName(clean)) return '';
-  if (RESERVED.has(clean)) return `${clean} is a word the history routes use, so it cannot be a channel.`;
+  if (RESERVED.has(clean)) return `${clean} is a reserved word.`;
   if (channels.some((item) => item.name === clean)) return `there is a #${clean} already.`;
   return '';
 }
@@ -2391,7 +2391,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
         <TypeToConfirm
           id="room-delete"
           title="delete this group?"
-          message="the group goes, and everyone in it is out."
+          message="the group goes for everyone."
           yes="delete"
           onYes={() => {
             setDeleting(false);
@@ -3322,7 +3322,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           {voiceReorder.status}
         </div>
         {orders && (
-          <Tooltip content={voiceFull ? `${VOICE_CHANNEL_CAP} voice channels at most. delete one to add another.` : null}>
+          <Tooltip content={voiceFull ? `${VOICE_CHANNEL_CAP} voice channels max. delete one first.` : null}>
             <Button
               id="manage-voice-add"
               size="sm"

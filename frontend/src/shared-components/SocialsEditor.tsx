@@ -45,8 +45,8 @@ import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 
 const LAYOUT_OPTIONS: readonly { layout: SocialsLayout; label: string; detail: string }[] = [
-  { layout: 'row', label: 'a row', detail: 'the icon and the word side by side, in a line that wraps' },
-  { layout: 'grid', label: 'a grid', detail: 'squares, the icon over the word, as many across as fit' }
+  { layout: 'row', label: 'a row', detail: 'icon and word, wrapping' },
+  { layout: 'grid', label: 'a grid', detail: 'icon over word, squares' }
 ];
 const SIZE_OPTIONS: readonly { size: SocialsSize; label: string; detail: string }[] = [
   { size: 'small', label: 'small', detail: 'a line of text tall' },
