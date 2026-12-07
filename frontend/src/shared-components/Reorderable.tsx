@@ -139,7 +139,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, y: pointer?.y ?? 0, boxes: pointer?.boxes ?? new Map() };
     setHeld(key);
     setByPointer(!!pointer);
-    setMessage(pointer ? `picked up ${place(key, order)}` : `picked up ${place(key, order)}. arrows move it, space drops`);
+    setMessage(`picked up ${place(key, order)}`);
     latest.current.onPickUp?.(key);
   };
 
