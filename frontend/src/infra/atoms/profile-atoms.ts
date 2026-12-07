@@ -4,6 +4,7 @@ import { api, messageOf } from '@/infra/api';
 import { meAtom, reloadMe } from '@/infra/atoms/auth-atoms';
 import { nickAtom, reconnectChat, refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
+import type { AvatarPick } from '@/infra/avatar-pick';
 import { socialsAtom, watchNameAtom, watchWelcomeAtom } from '@/infra/atoms/watch-state';
 import { type Welcome, welcomeOf } from '@/infra/atoms/welcome-atoms';
 import { onEvents, reconnectEvents } from '@/infra/events';
@@ -31,6 +32,7 @@ export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
 export const profileBioSavedAtom = atom({ n: 0, word: 'saved' });
 export const profileAvatarAtom = atom<number | null>(null);
+export const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
 export const profileVerifiedAtom = atom(false);
 export const profileSocialsAtom = atom<Socials>(EMPTY_SOCIALS);
@@ -43,6 +45,7 @@ export const profileWelcomeDraftAtom = atom('');
 export const profileWelcomeStatusAtom = atom('');
 
 export const myAvatarVersionAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileAvatarAtom) : null));
+export const myCustomAvatarAtom = atom((get) => (get(profileForAtom) === get(myNameAtom) ? get(profileCustomAvatarAtom) : null));
 
 export const canEditProfileAtom = atom((get) => {
   const name = get(myNameAtom);
@@ -73,6 +76,7 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileBioStatusAtom, '');
     store.set(profileAvatarStatusAtom, '');
     store.set(profileAvatarAtom, null);
+    store.set(profileCustomAvatarAtom, null);
     store.set(profileSocialsStatusAtom, '');
     store.set(loadedSocialsAtom, socialsKey(EMPTY_SOCIALS));
     store.set(profileVerifiedAtom, false);
@@ -93,7 +97,13 @@ export async function loadMyProfile(): Promise<void> {
     store.set(loadedSocialsAtom, socialsKey(socials));
     if (socialsKey(store.get(profileSocialsAtom)) === socialsKey(EMPTY_SOCIALS)) store.set(profileSocialsAtom, socials);
     store.set(profileAvatarAtom, p.avatar ?? null);
+    if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     store.set(profileVerifiedAtom, p.verified === true);
+    if (!store.get(canEditProfileAtom)) return;
+    const now = await api.avatarInUse(name);
+    if (mine !== generation) return;
+    store.set(profileAvatarAtom, now.avatar);
+    store.set(profileCustomAvatarAtom, now.custom_avatar);
   } catch {
   }
 }
@@ -140,6 +150,7 @@ export async function saveMyAvatar(picture: Blob): Promise<boolean> {
   try {
     const saved = await api.saveAvatar(name, picture);
     store.set(profileAvatarAtom, saved.avatar);
+    store.set(profileCustomAvatarAtom, saved.avatar);
     store.set(profileAvatarStatusAtom, 'saved');
     refaceLines(name, saved.avatar);
     return true;
@@ -149,17 +160,19 @@ export async function saveMyAvatar(picture: Blob): Promise<boolean> {
   }
 }
 
-export async function removeMyAvatar(): Promise<boolean> {
+export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) return false;
+  store.set(profileAvatarStatusAtom, 'saving');
   try {
-    await api.deleteAvatar(name);
-    store.set(profileAvatarAtom, null);
-    store.set(profileAvatarStatusAtom, 'removed');
-    refaceLines(name, null);
+    const now = await api.useAvatar(name, pick);
+    store.set(profileAvatarAtom, now.avatar);
+    store.set(profileCustomAvatarAtom, now.custom_avatar);
+    store.set(profileAvatarStatusAtom, 'saved');
+    refaceLines(name, now.avatar);
     return true;
   } catch (err) {
-    store.set(profileAvatarStatusAtom, `not removed: ${messageOf(err)}`);
+    store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
     return false;
   }
 }

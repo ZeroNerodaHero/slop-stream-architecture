@@ -1,4 +1,5 @@
 import type { AboutBlock, AboutPage } from '@/infra/about-blocks';
+import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
 import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
@@ -901,7 +902,8 @@ export const api = {
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob) =>
     request<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file),
   saveAvatar: (name: string, jpeg: Blob) => request<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg),
-  deleteAvatar: (name: string) => request<null>('DELETE', `/api/streamers/${name}/avatar`),
+  avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/streamers/${name}/avatar/use`),
+  useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/streamers/${name}/avatar/use`, { use: pick }),
   saveStreamThumb: (name: string, jpeg: Blob) => request<{ id: number }>('PUT', `/api/streamers/${name}/thumbs`, jpeg),
   deleteStreamThumb: (name: string, id: number) => request<null>('DELETE', `/api/streamers/${name}/thumbs/${id}`),
   streamThumbUrl: (name: string, id: number) => `/api/streamers/${encodeURIComponent(name)}/thumbs/${id}`,

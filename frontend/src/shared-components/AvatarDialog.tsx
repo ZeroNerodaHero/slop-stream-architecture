@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent
 import { createPortal } from 'react-dom';
 
 import { type AvatarChoice, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
-import { cropAvatar, removeMyAvatar, saveMyAvatar } from '@/infra/atoms/profile-atoms';
+import { cropAvatar, pickMyAvatar, saveMyAvatar } from '@/infra/atoms/profile-atoms';
 import { Avatar } from '@/shared-components/Avatar';
 import { Button } from '@/shared-components/Button';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
@@ -14,6 +14,7 @@ import { cn } from '@/utils/cn';
 interface AvatarDialogProps {
   name: string;
   version: number | null;
+  custom: number | null;
   onClose: () => void;
 }
 
@@ -39,15 +40,15 @@ export function AvatarDialog(props: AvatarDialogProps) {
   );
 }
 
-function AvatarBox({ name, version, onClose }: AvatarDialogProps) {
+function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const pressedBackdrop = useRef(false);
   const [choice, setChoice] = useState<AvatarChoice>(() => firstChoice(version));
   const [fresh, setFresh] = useState<Fresh | null>(null);
   const [busy, setBusy] = useState(false);
-  const plan = avatarSaveOf(version, choice, fresh?.blob ?? null);
-  const hasYours = fresh !== null || version !== null;
+  const plan = avatarSaveOf(version, custom, choice, fresh?.blob ?? null);
+  const hasYours = fresh !== null || custom !== null;
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -88,7 +89,7 @@ function AvatarBox({ name, version, onClose }: AvatarDialogProps) {
   async function save() {
     if (plan.kind === 'none' || busy) return;
     setBusy(true);
-    const ok = plan.kind === 'upload' ? await saveMyAvatar(plan.picture) : await removeMyAvatar();
+    const ok = plan.kind === 'upload' ? await saveMyAvatar(plan.picture) : await pickMyAvatar(plan.pick);
     setBusy(false);
     if (ok) dialogRef.current?.close();
   }
@@ -97,7 +98,7 @@ function AvatarBox({ name, version, onClose }: AvatarDialogProps) {
     fresh ? (
       <img src={fresh.url} alt="" draggable={false} className={cn('shrink-0 rounded-avatar border border-primaryStroke object-cover', size)} />
     ) : (
-      <Avatar name={name} version={version} className={cn('mr-0 shrink-0', size)} />
+      <Avatar name={name} version={custom} className={cn('mr-0 shrink-0', size)} />
     );
   const generated = (size: string) => <GeneratedAvatar name={name} className={size} />;
 
