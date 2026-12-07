@@ -491,7 +491,11 @@ export function AboutEditor({ name, start, meta, onClose }: { name: string; star
 
   const canvas =
     blocks.length === 0 ? (
-      <div className="flex flex-col gap-2 rounded-card border border-dashed border-secondaryStroke p-3">
+      <div
+        id="about-empty"
+        className={cn('flex flex-col gap-2 rounded-card border border-dashed p-3 transition-colors', drag?.add ? 'border-primaryBlue' : 'border-secondaryStroke')}
+        {...dropZone}
+      >
         <p className="text-sm text-textSecondary">add blocks on the left.</p>
       </div>
     ) : (
