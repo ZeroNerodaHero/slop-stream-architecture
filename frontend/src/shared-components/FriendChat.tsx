@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiLoader4Line, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
+import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiHand, RiLoader4Line, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type CSSProperties,
@@ -47,7 +47,8 @@ import {
   searchDm,
   selectDm,
   sendDm,
-  showDmNotice
+  showDmNotice,
+  waveDm
 } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
@@ -57,6 +58,7 @@ import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infr
 import { briefPhase } from '@/infra/dm-call';
 import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
+import { isMascot, mascotPreview, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
@@ -92,7 +94,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
-import { ChatEmpty } from '@/shared-components/ChatEmpty';
+import { useMascotColor, WaveMascot } from '@/shared-components/WaveMascot';
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -304,7 +306,8 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
             {friends.map((f) => {
               const tab = dms.find((d) => d.name === f.name);
               const last = threads[f.name]?.lines.at(-1) ?? tab?.last;
-              const said = last && (plainEmotes(last.text) || (last.images.length > 0 ? 'a picture' : last.video ? 'a video' : last.audio ? 'a voice message' : ''));
+              const waved = last?.kind === 'mascot';
+              const said = last && (waved ? mascotPreview(last.from, me, last.text) : plainEmotes(last.text) || (last.images.length > 0 ? 'a picture' : last.video ? 'a video' : last.audio ? 'a voice message' : ''));
               return (
                 <li key={f.name} className="border-b border-primaryStroke">
                   <button
@@ -322,7 +325,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
                       <Who name={f.name} verified={f.verified} />
                       {said && (
                         <span className={cn('truncate text-sm', tab?.unread ? 'text-textPrimary' : 'text-textTertiary')}>
-                          {last.from === me ? 'you: ' : ''}
+                          {last.from === me && !waved ? 'you: ' : ''}
                           {said}
                         </span>
                       )}
@@ -598,6 +601,55 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmV
     />
   );
 });
+
+function WaveHello({ name }: { name: string }) {
+  const color = useMascotColor(name);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div id="friend-chat-empty" className="m-auto flex flex-col items-center gap-3 p-4" style={{ '--u': color } as CSSProperties}>
+      <WaveMascot name={name} />
+      <p className="text-center text-textTertiary">nothing yet. say hi to {name}.</p>
+      <button
+        id="friend-chat-wave"
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void waveDm(name).finally(() => setBusy(false));
+        }}
+        className="inline-flex items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 py-1.5 text-sm font-semibold text-textPrimary transition-[border-color,transform] duration-150 hover:border-[var(--u)] focus-visible:border-[var(--u)] focus-visible:outline-none active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100"
+      >
+        <RiHand aria-hidden size={16} className="shrink-0 text-[var(--u)]" />
+        wave
+      </button>
+    </div>
+  );
+}
+
+function MascotLine({ line, me, shape }: { line: DmLine; me: string | null | undefined; shape: ChatStyle }) {
+  const mine = line.from === me;
+  const right = mine && shape === 'bubbles';
+  return (
+    <div
+      role="img"
+      aria-label={mascotSaid(line.from, me, line.text)}
+      data-id={line.id}
+      data-mine={mine || undefined}
+      data-mascot={line.mascot}
+      className={cn('flex flex-col gap-0.5 px-1 py-1', right ? 'items-end' : 'items-start')}
+    >
+      <WaveMascot name={line.from} size={64} />
+      <span className="flex items-baseline gap-1.5 text-[11px] text-textTertiary">
+        {shape !== 'bubbles' && <span className="font-semibold">{mine ? 'you' : line.from}</span>}
+        <Tooltip content={stamp(line.at)}>
+          <time dateTime={new Date(line.at).toISOString()} className="tabular-nums">
+            {clock(line.at)}
+          </time>
+        </Tooltip>
+      </span>
+    </div>
+  );
+}
 
 function CallLine({ line }: { line: DmLine }) {
   return (
@@ -1131,15 +1183,14 @@ export function FriendChat() {
                 className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
               >
                 {!thread?.loaded && lines.length === 0 && <p className="text-textTertiary">loading</p>}
-                {thread?.loaded && lines.length === 0 && (
-                  <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}.</ChatEmpty>
-                )}
+                {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {lines.map((line, i) => {
                   const mine = line.from === me;
                   const prev = lines[i - 1];
                   const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call);
                   const next = lines[i + 1];
                   if (line.call) return <CallLine key={line.id} line={line} />;
+                  if (line.kind === 'mascot' && isMascot(line.mascot)) return <MascotLine key={line.id} line={line} me={me} shape={shape} />;
                   return (
                     <DmRow
                       key={line.id}
