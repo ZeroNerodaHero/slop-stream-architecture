@@ -43,7 +43,7 @@ export function ThumbnailsBody() {
         </ul>
       ) : (
         <p className="flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke px-3 text-center text-xs text-textTertiary">
-          none yet: home shows one frame of the camera
+          none yet
         </p>
       )}
       <div className="flex min-w-0 items-center gap-2">

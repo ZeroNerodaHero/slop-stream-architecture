@@ -39,13 +39,15 @@ export function TextSettings({ source }: { source: Source }) {
         maxLength={TEXT_MAX * 2}
         placeholder="text"
         spellCheck={false}
-        aria-describedby="text-words-hint"
+        aria-describedby={text.trim() ? 'text-words-hint' : undefined}
         onChange={(e) => setText(source.id, { text: e.target.value })}
         className={cn(INPUT, 'min-h-14 resize-y text-sm')}
       />
-      <p id="text-words-hint" className="-mt-1 text-xs text-textTertiary">
-        {text.trim() ? `${[...text].length}/${TEXT_MAX}` : 'empty text stays off the stream'}
-      </p>
+      {text.trim() && (
+        <p id="text-words-hint" className="-mt-1 text-xs text-textTertiary">
+          {`${[...text].length}/${TEXT_MAX}`}
+        </p>
+      )}
       <div id="text-kind" role="group" aria-label="text kind" className="flex flex-wrap gap-1.5">
         {TEXT_KINDS.map((k) => (
           <Button

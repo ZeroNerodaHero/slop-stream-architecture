@@ -241,7 +241,6 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
           <h2 id="model-dialog-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
             pick a model
           </h2>
-          <p className="mt-2 text-sm text-textSecondary">it wears your face. only the model is sent.</p>
         </div>
         <Tooltip content="close" at="left">
           <button id="model-dialog-close" type="button" aria-label="close" onClick={onClose} className={cn(ICON_BUTTON, 'absolute right-0 top-0 rounded-control', SHEET_CLOSE)}>
@@ -256,7 +255,7 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
           </h3>
           {demos.length === 0 ? (
             <p id="model-demos-none" className="mt-2 text-sm text-textTertiary">
-              none on this server yet. a file of your own works the same.
+              none on this server yet.
             </p>
           ) : (
             <ul id="model-demos" className={GRID}>
@@ -323,7 +322,6 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
               <AddTile disabled={loading} full={kept.length >= MAX_KEPT} onPick={() => fileRef.current?.click()} />
             </li>
           </ul>
-          {kept.length === 0 && <p className="mt-2 text-sm text-textTertiary">a .vrm, .glb, .fbx or .inp from your computer.</p>}
           <input
             ref={fileRef}
             id="model-file"
@@ -339,12 +337,9 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
         </section>
 
         <section aria-labelledby="model-places-title">
-          <div className="flex items-baseline justify-between gap-3">
-            <h3 id="model-places-title" className={SECTION_TITLE}>
-              where to find one
-            </h3>
-            <p className="text-xs text-textTertiary">opens in a new tab</p>
-          </div>
+          <h3 id="model-places-title" className={SECTION_TITLE}>
+            where to find one
+          </h3>
           <ul id="model-places" className="m-0 mt-2 grid list-none grid-cols-3 gap-2 p-0 md:grid-cols-6">
             {PLACES.map((place) => (
               <li key={place.id} className="min-w-0">
