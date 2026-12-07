@@ -19,6 +19,7 @@ export function AttachMenu({ id, className, iconSize = 20, onImage, onVoice }: {
       className={className}
       boxed
       hideOnPress
+      tip={false}
       items={[
         { key: 'image', id: `${id}-image`, label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage },
         { key: 'voice', id: `${id}-voice`, label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice }
