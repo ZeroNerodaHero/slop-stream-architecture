@@ -128,7 +128,7 @@ export function VoicePanel({
     <section
       id="group-voice"
       aria-label="voice"
-      className={cn('flex shrink-0 flex-col gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent', flat ? 'mx-3 p-4' : 'p-2', className)}
+      className={cn('flex shrink-0 flex-col gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent', flat ? 'mx-3 px-3 py-2.5' : 'p-2', className)}
     >
       <div className="flex min-h-6 items-center justify-between gap-2">
         <h3 className="pl-0.5 text-xs font-semibold uppercase tracking-wider text-textTertiary">voice</h3>
