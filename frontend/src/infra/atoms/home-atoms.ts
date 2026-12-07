@@ -22,6 +22,21 @@ export function viewersOfAtom(name: string): Atom<number | null> {
   return a;
 }
 
+const shareAtoms = new Map<string, Atom<number>>();
+
+export function shareOfAtom(name: string): Atom<number> {
+  let a = shareAtoms.get(name);
+  if (!a) {
+    a = atom((get) => {
+      const viewers = get(homeViewersAtom);
+      const total = (get(homeStreamsAtom) ?? []).reduce((sum, stream) => sum + (viewers.get(stream.name) ?? 0), 0);
+      return total > 0 ? (viewers.get(name) ?? 0) / total : 0;
+    });
+    shareAtoms.set(name, a);
+  }
+  return a;
+}
+
 function seedViewers(list: LiveStream[]): void {
   const next = new Map<string, number>();
   for (const stream of list) if (typeof stream.viewers === 'number') next.set(stream.name, stream.viewers);
