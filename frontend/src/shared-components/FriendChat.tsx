@@ -634,7 +634,7 @@ function MascotLine({ line, kind, me, shape }: { line: DmLine; kind: MascotKind;
   return (
     <div
       role="img"
-      aria-label={mascotSaid(line.from, me, line.text)}
+      aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`}
       data-id={line.id}
       data-mine={mine || undefined}
       data-mascot={line.mascot}
@@ -1311,6 +1311,7 @@ export function FriendChat() {
                     onImage={() => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
                     onVoice={recorder.start}
                     composer={input}
+                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
                   />
                 )}
                 <input
