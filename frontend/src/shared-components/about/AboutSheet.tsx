@@ -38,7 +38,7 @@ export function AboutSheet({ id, label, onClose, children }: { id: string; label
         latest.current();
       }}
       className={cn(
-        'm-auto w-[min(420px,calc(100vw-3rem))] open:flex open:flex-col border border-primaryStroke bg-backgroundSecondary px-4 text-textPrimary backdrop:bg-black/60 md:rounded-panel',
+        'm-auto w-[min(420px,calc(100vw-3rem))] open:flex open:flex-col border border-primaryStroke bg-backgroundSecondary px-4 text-textPrimary backdrop:bg-black/45 md:rounded-panel',
         SHEET_DIALOG,
         SHEET_TALL
       )}

@@ -14,6 +14,7 @@ import {
   RiImageLine,
   RiMusic2Line,
   RiSeparator,
+  RiSettings3Line,
   RiStackLine,
   RiText,
   RiVideoLine
@@ -52,6 +53,7 @@ import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
 import { BlockSettings } from './BlockSettings';
 import { BlockView, type PageMeta } from './BlockView';
+import { FormatDock } from './FormatDock';
 import { PageView } from './PageView';
 
 const KIND_ICON: Record<BlockKind, ReactNode> = {
@@ -209,6 +211,8 @@ export function AboutEditor({
   const [asking, setAsking] = useState(false);
   const [sheet, setSheet] = useState<'settings' | 'add' | null>(null);
   const [resizing, setResizing] = useState(false);
+  const [typing, setTyping] = useState<'rich' | 'plain' | null>(null);
+  const [quiet, setQuiet] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
   const past = useRef<AboutBlock[][]>([]);
   const future = useRef<AboutBlock[][]>([]);
@@ -687,6 +691,21 @@ export function AboutEditor({
     </div>
   );
 
+  useEffect(() => {
+    if (!quiet) return;
+    const wake = () => setQuiet(false);
+    window.addEventListener('pointermove', wake);
+    return () => window.removeEventListener('pointermove', wake);
+  }, [quiet]);
+  const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
+  const stopTyping = () => {
+    const at = document.activeElement;
+    if (at instanceof HTMLElement) at.blur();
+    setTyping(null);
+    setQuiet(false);
+    if (sel) cellOf(sel)?.focus({ preventScroll: true });
+  };
+
   const cells = () => [...(gridRef.current?.querySelectorAll<HTMLElement>(CELL) ?? [])];
   const focusBy = (from: HTMLElement, by: number) => {
     const all = cells();
@@ -704,6 +723,20 @@ export function AboutEditor({
         ref={gridRef}
         id="about-canvas"
         className={cn('relative', blocks.length === 0 && 'min-h-40', drag && !drag.add && 'cursor-grabbing [&_*]:cursor-grabbing')}
+        onFocusCapture={(e) => {
+          const t = e.target;
+          if (!(t instanceof HTMLElement) || !t.matches(TYPING)) return;
+          setTyping(t.closest('[data-rich]') ? 'rich' : 'plain');
+        }}
+        onBlurCapture={(e) => {
+          const to = e.relatedTarget;
+          if (to instanceof Element && (to.closest('#about-dock') || to.matches(TYPING))) return;
+          setTyping(null);
+          setQuiet(false);
+        }}
+        onKeyDownCapture={(e) => {
+          if (!quiet && e.target instanceof Element && e.target.matches(TYPING) && e.key !== 'Escape') setQuiet(true);
+        }}
         {...dropZone}
       >
         {!phone && (drag || resizing) && (
@@ -756,12 +789,21 @@ export function AboutEditor({
                     onContextMenu={(e) => {
                       if (press.current) e.preventDefault();
                     }}
-                    onClick={() => {
-                      setSel(b.id);
-                      if (small) setSheet('settings');
-                    }}
+                    onClick={() => setSel(b.id)}
                     onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
+                      if (e.target !== e.currentTarget) {
+                        if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
+                          e.preventDefault();
+                          setQuiet(false);
+                          e.currentTarget.focus();
+                        }
+                        return;
+                      }
+                      if (e.key === 'Escape' && on) {
+                        e.preventDefault();
+                        setSel(null);
+                        return;
+                      }
                       const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
                       if (by) {
                         e.preventDefault();
@@ -787,12 +829,26 @@ export function AboutEditor({
                     )}
                   >
                     <div className="pointer-events-none h-full">
-                      <BlockView b={b} name={name} meta={meta} phone={phone} edit />
+                      <BlockView
+                        b={b}
+                        name={name}
+                        meta={meta}
+                        phone={phone}
+                        edit
+                        ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
+                      />
                     </div>
                   </div>
-                  {on && (
+                  {on && !quiet && (
                     <>
                       <div role="toolbar" aria-label="block" className="absolute right-2 top-2 flex gap-1">
+                        {small && (
+                          <Tooltip content="settings">
+                            <button id="about-settings-open" type="button" aria-label="settings" onClick={() => setSheet('settings')} className={TOOL}>
+                              <RiSettings3Line size={14} aria-hidden />
+                            </button>
+                          </Tooltip>
+                        )}
                         <Tooltip content="copy">
                           <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={TOOL}>
                             <RiFileCopyLine size={14} aria-hidden />
@@ -937,7 +993,7 @@ export function AboutEditor({
       ) : layout === 'mid' ? (
         <div className="flex flex-col gap-3">
           {palette}
-          <div className="grid grid-cols-[minmax(0,1fr)_17rem] items-start gap-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-start gap-3">
             {canvas}
             <div className="flex flex-col gap-3">
               {inspectorBox}
@@ -946,7 +1002,7 @@ export function AboutEditor({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-[8rem_minmax(0,1fr)_17rem] items-start gap-3">
+        <div className="grid grid-cols-[8rem_minmax(0,1fr)_15rem] items-start gap-3">
           <div className="flex flex-col gap-3">
             {palette}
             {layers}
@@ -966,6 +1022,16 @@ export function AboutEditor({
         >
           <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
         </div>
+      )}
+      {small && typing && !sheet && (
+        <FormatDock
+          rich={typing === 'rich'}
+          onSettings={() => {
+            stopTyping();
+            setSheet('settings');
+          }}
+          onDone={stopTyping}
+        />
       )}
       {small && sheet === 'settings' && inspector && (
         <AboutSheet id="about-settings-sheet" label={kindWord(selected.kind)} onClose={() => setSheet(null)}>

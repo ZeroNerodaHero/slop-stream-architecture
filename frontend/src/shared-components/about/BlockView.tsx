@@ -2,7 +2,7 @@ import { RiExternalLinkLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@rem
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 
-import { ACCENTS, type AboutBlock, type AboutPage, WEEKDAYS, compactCount, fileSrc, inkOn, joinedWord, markdownToHtml, weekdaysOf } from '@/infra/about-blocks';
+import { ACCENTS, type AboutBlock, type AboutPage, SUB_MAX, TITLE_MAX, WEEKDAYS, compactCount, fileSrc, inkOn, joinedWord, markdownToHtml, weekdaysOf } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { hostOf } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
@@ -13,8 +13,21 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { FROM, HtmlView } from './HtmlView';
+import { InlineText } from './InlineText';
+import { LinkRows } from './LinkRows';
+import { RichText } from './RichText';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
+
+export interface Inline {
+  id: string;
+  on: boolean;
+  editable: boolean;
+  bar: boolean;
+  onPatch: (part: Partial<AboutBlock>) => void;
+}
+
+const LONG_TITLE = 28;
 
 const NEUTRAL = 'linear-gradient(90deg, #0d1530, #1b2a55 55%, #2d2140)';
 const DAY = 24 * 60 * 60 * 1000;
@@ -139,20 +152,37 @@ function Shell({ b, name, children, pad = true }: { b: AboutBlock; name: string;
   );
 }
 
-function Heading({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean }) {
+function Heading({ b, name, meta, phone, ink }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean; ink?: Inline }) {
   const banner = b.fill === 'accent' || b.fill === 'image';
-  const art = banner && !phone && !b.accent && !b.from && !b.to && b.fill === 'accent';
+  const art = banner && !phone && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
+  const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold');
   const body = (
     <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24')}>
       <Face name={name} version={meta.avatar} className="size-14 shrink-0 rounded-avatar text-xl" />
-      <div className={cn('min-w-0', ALIGN[b.align])}>
-        <h2
-          className={cn('truncate text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold')}
-        >
-          {b.title || name}
-        </h2>
-        {b.sub && <p className="truncate text-sm text-textSecondary">{b.sub}</p>}
-      </div>
+      {ink ? (
+        <div className={cn('min-w-0 flex-1', ALIGN[b.align])}>
+          <h2 className={big}>
+            <InlineText
+              id={`${ink.id}-title`}
+              value={b.title}
+              max={TITLE_MAX}
+              label="heading"
+              placeholder="heading"
+              editable={ink.editable}
+              next={`${ink.id}-sub`}
+              onChange={(title) => ink.onPatch({ title })}
+            />
+          </h2>
+          <p className="text-sm text-textSecondary">
+            <InlineText id={`${ink.id}-sub`} value={b.sub} max={SUB_MAX} label="tagline" placeholder="tagline" editable={ink.editable} onChange={(sub) => ink.onPatch({ sub })} />
+          </p>
+        </div>
+      ) : (
+        <div className={cn('min-w-0', ALIGN[b.align])}>
+          <h2 className={cn('truncate', big)}>{b.title || name}</h2>
+          {b.sub && <p className="truncate text-sm text-textSecondary">{b.sub}</p>}
+        </div>
+      )}
     </div>
   );
   return (
@@ -160,7 +190,7 @@ function Heading({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: 
       {art && <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
           <circle cx="20" cy="20" r="20" fill="#f3e3a3" />
         </svg>}
-      {b.href ? (
+      {b.href && !ink ? (
         <ExternalLink href={b.href} from={FROM} className="block">
           {body}
         </ExternalLink>
@@ -171,7 +201,12 @@ function Heading({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: 
   );
 }
 
-function Panel({ b, name }: { b: AboutBlock; name: string }) {
+function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
+  const title = ink ? (
+    <InlineText id={`${ink.id}-title`} value={b.title} max={TITLE_MAX} label="title" placeholder="title" editable={ink.editable} onChange={(t) => ink.onPatch({ title: t })} />
+  ) : (
+    b.title
+  );
   const header = b.fill === 'accent' || b.fill === 'image' || b.file > 0;
   const headStyle: CSSProperties =
     b.file > 0
@@ -182,17 +217,17 @@ function Panel({ b, name }: { b: AboutBlock; name: string }) {
     <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
       {header ? (
         <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
-          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{b.title}</h3>
+          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{title}</h3>
         </div>
       ) : (
-        b.title && (
+        (b.title || ink) && (
           <Title b={b} className={cn(b.fill !== 'none' ? 'px-3 pt-3' : '')}>
-            {b.title}
+            {title}
           </Title>
         )
       )}
-      <div className={cn('flex flex-1 flex-col gap-2', b.fill !== 'none' ? 'p-3' : 'pt-2', !header && b.title && b.fill !== 'none' && 'pt-1.5')}>
-        <HtmlView html={htmlOf(b)} />
+      <div className={cn('flex flex-1 flex-col gap-2', b.fill !== 'none' ? 'p-3' : 'pt-2', !header && (b.title || ink) && b.fill !== 'none' && 'pt-1.5')}>
+        {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
         <MoreLink href={b.href} align={b.align} />
         {b.label && (
           <div className={cn('flex', JUSTIFY[b.align])}>
@@ -273,9 +308,16 @@ function Gallery({ b, name }: { b: AboutBlock; name: string }) {
   );
 }
 
-function Buttons({ b, name }: { b: AboutBlock; name: string }) {
-  const items = b.items.filter((i) => i.label);
-  if (items.length === 0) return null;
+function Buttons({ b, name, phone, ink }: { b: AboutBlock; name: string; phone: boolean; ink?: Inline }) {
+  if (ink?.on) {
+    return (
+      <Shell b={b} name={name}>
+        <LinkRows id={`${ink.id}-links`} items={b.items} phone={phone} onItems={(items) => ink.onPatch({ items })} />
+      </Shell>
+    );
+  }
+  const items = b.items.filter((i) => i.label || i.href);
+  if (items.length === 0) return ink ? <Missing icon={<RiExternalLinkLine size={16} aria-hidden />} word="links" /> : null;
   return (
     <Shell b={b} name={name}>
       <div className="flex flex-col gap-2">
@@ -285,7 +327,7 @@ function Buttons({ b, name }: { b: AboutBlock; name: string }) {
           return item.href ? (
             <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
               <RiExternalLinkLine size={12} aria-hidden />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">{item.label || shortLink(item.href)}</span>
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
@@ -508,16 +550,23 @@ function Stats({ b, name, meta, edit }: { b: AboutBlock; name: string; meta: Pag
   );
 }
 
-function Quote({ b, name }: { b: AboutBlock; name: string }) {
+function Quote({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const html = htmlOf(b);
-  if (!html) return null;
+  if (!html && !ink) return null;
   return (
     <Shell b={b} name={name}>
       <figure className="flex flex-col gap-1.5">
         <blockquote className="border-l-2 border-primaryBlue pl-3">
-          <HtmlView html={html} className="text-base italic text-textPrimary" />
+          {ink ? <Rich b={b} ink={ink} className="text-base italic text-textPrimary" /> : <HtmlView html={html} className="text-base italic text-textPrimary" />}
         </blockquote>
-        {b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {b.sub}</figcaption>}
+        {ink ? (
+          <figcaption className="flex gap-1 pl-3 text-xs text-textTertiary">
+            <span aria-hidden>—</span>
+            <InlineText id={`${ink.id}-sub`} value={b.sub} max={SUB_MAX} label="who" placeholder="who" editable={ink.editable} onChange={(sub) => ink.onPatch({ sub })} />
+          </figcaption>
+        ) : (
+          b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {b.sub}</figcaption>
+        )}
       </figure>
     </Shell>
   );
@@ -538,31 +587,55 @@ function Divider({ b }: { b: AboutBlock }) {
   );
 }
 
-function TextBlock({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: string }) {
+  return <RichText id={`${ink.id}-md`} md={b.md} label="text" placeholder="text" editable={ink.editable} bar={ink.bar} onChange={(md) => ink.onPatch({ md })} className={className} />;
+}
+
+function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const html = htmlOf(b);
   if (!html && !edit) return null;
   return (
     <Shell b={b} name={name}>
-      {html ? <HtmlView html={html} className="[&_h3]:text-sm" /> : <p className="text-sm text-textTertiary">write something in the settings</p>}
+      {ink ? (
+        <Rich b={b} ink={ink} />
+      ) : html ? (
+        <HtmlView html={html} className="[&_h3]:text-sm" />
+      ) : (
+        <p className="text-sm text-textTertiary">write something in the settings</p>
+      )}
       <MoreLink href={b.href} align={b.align} />
     </Shell>
   );
 }
 
-export function BlockView({ b, name, meta, edit = false, phone = false }: { b: AboutBlock; name: string; meta: PageMeta; edit?: boolean; phone?: boolean }) {
+export function BlockView({
+  b,
+  name,
+  meta,
+  edit = false,
+  phone = false,
+  ink
+}: {
+  b: AboutBlock;
+  name: string;
+  meta: PageMeta;
+  edit?: boolean;
+  phone?: boolean;
+  ink?: Inline;
+}) {
   switch (b.kind) {
     case 'heading':
-      return <Heading b={b} name={name} meta={meta} phone={phone} />;
+      return <Heading b={b} name={name} meta={meta} phone={phone} ink={ink} />;
     case 'text':
-      return <TextBlock b={b} name={name} edit={edit} />;
+      return <TextBlock b={b} name={name} edit={edit} ink={ink} />;
     case 'panel':
-      return <Panel b={b} name={name} />;
+      return <Panel b={b} name={name} ink={ink} />;
     case 'image':
       return <Picture b={b} name={name} edit={edit} />;
     case 'gallery':
       return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
     case 'buttons':
-      return <Buttons b={b} name={name} />;
+      return <Buttons b={b} name={name} phone={phone} ink={ink} />;
     case 'socials':
       return <SocialsBlock b={b} name={name} meta={meta} edit={edit} />;
     case 'schedule':
@@ -574,7 +647,7 @@ export function BlockView({ b, name, meta, edit = false, phone = false }: { b: A
     case 'stats':
       return <Stats b={b} name={name} meta={meta} edit={edit} />;
     case 'quote':
-      return <Quote b={b} name={name} />;
+      return <Quote b={b} name={name} ink={ink} />;
     case 'divider':
       return edit ? (
         <div className="flex min-h-6 flex-col justify-center">
