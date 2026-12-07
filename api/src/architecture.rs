@@ -127,7 +127,7 @@ pub(crate) fn graph(s: &Sample) -> Value {
                 "state": c.state, "health": c.health, "exit_code": c.exit_code,
                 "tier": known.map(|k| k.tier).unwrap_or(DEFAULT_TIER), "description": known.map(|k| k.description.as_str()),
                 "networks": c.networks, "ports": c.ports, "cpu_pct": c.cpu_pct, "mem_bytes": c.mem_bytes, "mem_limit": c.mem_limit,
-                "rx_bps": c.rx_bps, "tx_bps": c.tx_bps, "restarts": c.restarts, "up_since": c.up_since, "outside": false, "check": c.check, "api": c.api, "tag": tag(c),
+                "rx_bps": c.rx_bps, "tx_bps": c.tx_bps, "restarts": c.restarts, "up_since": c.up_since, "outside": false, "check": c.check, "api": c.api, "tag": tag(c), "role": c.role, "instance": c.instance, "revision": c.revision, "release": c.release, "image_id": c.image_id,
             })
         })
         .collect();
@@ -515,8 +515,10 @@ mod tests {
             c("video", "video", &["stream_default"], &[]),
             c("agent", "agent", &["stream_default"], &[]),
         ];
+        let instance = |name: &str, service: &str, i: u8| Container { role: Some("api".into()), instance: Some(i), ..c(name, service, &["stream_default"], &[]) };
         let node = vec![
-            c("api", "api", &["stream_default"], &[]),
+            instance("api", "api", 1),
+            instance("api-2", "api-2", 2),
             c("chat", "chat", &["stream_default"], &[]),
             c("dummy", "dummy", &["stream_default"], &[]),
             c("database-replica", "database-replica", &["stream_default"], &[]),
@@ -527,6 +529,9 @@ mod tests {
         let node_of = |id: &str| g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).cloned();
         let api = node_of("eve-thinkpad-t490/api").expect("the node's api, by machine");
         assert_eq!((api["machine"].as_str(), api["name"].as_str(), api["tag"].as_str()), (Some("eve-thinkpad-t490"), Some("api"), Some("app")));
+        let second = node_of("eve-thinkpad-t490/api-2").expect("the second api instance");
+        assert_eq!((second["service"].as_str(), second["role"].as_str(), second["instance"].as_u64()), (Some("api-2"), Some("api"), Some(2)), "replicas say whose instance they are");
+        assert!(node_of("test-machine/api").unwrap()["role"].is_null());
         assert_eq!(node_of("eve-thinkpad-t490/database-replica").unwrap()["tag"], "data");
         assert_eq!(node_of("test-machine/(docker)").unwrap()["tag"], "ops");
         assert_eq!(g["nodes"].as_array().unwrap().iter().filter(|n| n["name"] == "internet").count(), 1);
