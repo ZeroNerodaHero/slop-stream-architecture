@@ -231,21 +231,73 @@ body {
 }
 
 
-.wave-mascot .bob {
-  animation: mascot-bob 1.5s ease-in-out infinite;
+.mood {
+  display: block;
+  overflow: visible;
 }
 
-.wave-mascot .paw {
+.mood g,
+.mood path {
   transform-box: fill-box;
-  transform-origin: 50% 100%;
-  animation: mascot-wave 3s ease-in-out infinite;
 }
 
-@keyframes mascot-wave {
+.mood .body {
+  transform-origin: 50% 100%;
+}
+
+@keyframes mood-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes mood-tw {
+  0%,
+  100% {
+    transform: scale(0);
+  }
+  15% {
+    transform: scale(1.3);
+  }
+  30% {
+    transform: scale(1);
+  }
+  55% {
+    transform: scale(0);
+  }
+}
+
+.mood .tw {
+  transform-origin: 50% 50%;
+  animation: mood-tw 1.4s steps(6) infinite;
+}
+
+.mood .tw2 {
+  animation-delay: -.45s;
+}
+
+.mood .tw3 {
+  animation-delay: -.9s;
+}
+
+.mood-wave .body {
+  animation: mood-bob 1.5s ease-in-out infinite;
+}
+
+.mood-wave .paw {
+  transform-origin: 50% 100%;
+  animation: mood-wave 3s ease-in-out infinite;
+}
+
+@keyframes mood-wave {
   0%,
   46%,
   100% {
-    transform: rotate(0deg);
+    transform: rotate(0);
   }
   7% {
     transform: rotate(20deg);
@@ -264,22 +316,521 @@ body {
   }
 }
 
-@keyframes mascot-bob {
+.mood-heart .body {
+  animation: mood-bob 1.2s ease-in-out infinite;
+}
+
+.mood-heart .blush {
+  animation: mood-blush 1.2s steps(2) infinite;
+}
+
+@keyframes mood-blush {
+  50% {
+    opacity: .55;
+  }
+}
+
+.mood .fl {
+  transform-origin: 50% 100%;
+  animation: mood-fl 2.4s steps(16) infinite;
+}
+
+.mood .fl2 {
+  animation-delay: -1.2s;
+  scale: .75;
+}
+
+@keyframes mood-fl {
+  0% {
+    transform: translate(0, 6px) scale(0);
+    opacity: 0;
+  }
+  10% {
+    transform: translate(0, 0) scale(1.3);
+    opacity: 1;
+  }
+  18% {
+    transform: translate(0, -2px) scale(1);
+  }
+  80% {
+    transform: translate(5px, -22px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(7px, -28px) scale(.8);
+    opacity: 0;
+  }
+}
+
+.mood-angry .body {
+  animation: mood-shake 2s linear infinite;
+}
+
+@keyframes mood-shake {
+  0%,
+  34%,
+  100% {
+    transform: translateX(0);
+  }
+  4%,
+  12%,
+  20%,
+  28% {
+    transform: translateX(-1.5px);
+  }
+  8%,
+  16%,
+  24%,
+  32% {
+    transform: translateX(1.5px);
+  }
+}
+
+.mood-angry .vein {
+  transform-origin: 50% 50%;
+  animation: mood-vein .5s steps(1) infinite;
+}
+
+@keyframes mood-vein {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.3);
+  }
+}
+
+.mood .st {
+  transform-origin: 50% 50%;
+  animation: mood-st 1s steps(6) infinite;
+  opacity: 0;
+}
+
+.mood .st2 {
+  animation-delay: -.5s;
+}
+
+@keyframes mood-st {
+  0% {
+    transform: translate(0, 4px) scale(.6);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-6px, -10px) scale(1.2);
+    opacity: 0;
+  }
+}
+
+.mood-angry .fist {
+  transform-origin: 20% 100%;
+  animation: mood-fist .3s steps(2) infinite;
+}
+
+@keyframes mood-fist {
+  0% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+.mood-cry .body {
+  animation: mood-shiver .24s steps(2) infinite;
+}
+
+@keyframes mood-shiver {
+  0% {
+    transform: translateX(-.6px);
+  }
+  50% {
+    transform: translateX(.6px);
+  }
+}
+
+.mood .dr {
+  animation: mood-dr 1.2s steps(8) infinite;
+}
+
+.mood .dr2 {
+  animation-delay: -.3s;
+}
+
+.mood .dr3 {
+  animation-delay: -.6s;
+}
+
+.mood .dr4 {
+  animation-delay: -.9s;
+}
+
+@keyframes mood-dr {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+}
+
+.mood .wob1 {
+  animation: mood-wa .4s steps(1) infinite;
+}
+
+.mood .wob2 {
+  animation: mood-wb .4s steps(1) infinite;
+}
+
+@keyframes mood-wa {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes mood-wb {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.mood-laugh .body {
+  animation: mood-bounce .5s steps(4) infinite;
+}
+
+@keyframes mood-bounce {
   0%,
   100% {
     transform: translateY(0);
   }
   50% {
-    transform: translateY(-3px);
+    transform: translateY(-4px);
   }
 }
 
+.mood .ha {
+  transform-origin: 0 100%;
+  animation: mood-ha 1s steps(6) infinite;
+}
+
+.mood .ha2 {
+  animation-delay: -.5s;
+}
+
+@keyframes mood-ha {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  20% {
+    transform: scale(1.3);
+    opacity: 1;
+  }
+  35% {
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(2px, -6px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(3px, -8px);
+  }
+}
+
+.mood-laugh .ml {
+  animation: mood-wa .5s steps(1) infinite;
+}
+
+.mood-shock .body {
+  animation: mood-jump 2.4s linear infinite;
+}
+
+@keyframes mood-jump {
+  0%,
+  22%,
+  100% {
+    transform: translateY(0);
+  }
+  5% {
+    transform: translateY(-10px);
+  }
+  10% {
+    transform: translateY(0);
+  }
+  14% {
+    transform: translateY(-3px);
+  }
+  18% {
+    transform: translateY(0);
+  }
+}
+
+.mood-shock .bang {
+  transform-origin: 50% 100%;
+  animation: mood-bang 2.4s linear infinite;
+}
+
+@keyframes mood-bang {
+  0%,
+  2% {
+    transform: scale(0);
+  }
+  6% {
+    transform: scale(1.4);
+  }
+  10%,
+  88% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  96%,
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.mood-shock .sw {
+  animation: mood-sw 2.4s steps(12) infinite;
+}
+
+@keyframes mood-sw {
+  0%,
+  20% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  90% {
+    transform: translateY(10px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+}
+
+.mood-sleepy .body {
+  animation: mood-breathe 3s ease-in-out infinite;
+}
+
+@keyframes mood-breathe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1.5px);
+  }
+}
+
+.mood .zz {
+  transform-origin: 0 100%;
+  animation: mood-zz 3s steps(15) infinite;
+  opacity: 0;
+}
+
+.mood .zz2 {
+  animation-delay: -1s;
+}
+
+.mood .zz3 {
+  animation-delay: -2s;
+}
+
+@keyframes mood-zz {
+  0% {
+    transform: translate(0, 0) scale(.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(16px, -34px) scale(1.6);
+    opacity: 0;
+  }
+}
+
+.mood-sleepy .lidA {
+  animation: mood-lidA 3s steps(1) infinite;
+}
+
+.mood-sleepy .lidB {
+  animation: mood-lidB 3s steps(1) infinite;
+}
+
+@keyframes mood-lidA {
+  0% {
+    opacity: 1;
+  }
+  40% {
+    opacity: 0;
+  }
+}
+
+@keyframes mood-lidB {
+  0% {
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+.mood.still .lidB {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .wave-mascot .bob,
-  .wave-mascot .paw {
-    animation: none;
+  .mood .lidB {
+    opacity: 0;
   }
-  .wave-mascot .paw {
-    transform: rotate(12deg);
+}
+
+.mood-starry .body {
+  animation: mood-bob 1.4s ease-in-out infinite;
+}
+
+.mood-ok .body {
+  animation: mood-bob 2.4s ease-in-out infinite;
+}
+
+.mood-ok .th {
+  transform-origin: 50% 100%;
+  animation: mood-th 2.4s linear infinite;
+}
+
+@keyframes mood-th {
+  0% {
+    transform: translateY(16px);
+    opacity: 0;
   }
+  10% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+  16%,
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.mood-ok .ding {
+  transform-origin: 50% 50%;
+  animation: mood-ding 2.4s steps(8) infinite;
+}
+
+.mood-ok .d2 {
+  animation-delay: .1s;
+}
+
+@keyframes mood-ding {
+  0%,
+  14% {
+    transform: scale(0);
+  }
+  20% {
+    transform: scale(1.4);
+  }
+  30% {
+    transform: scale(1);
+  }
+  50%,
+  100% {
+    transform: scale(0);
+  }
+}
+
+.mood-peace .body {
+  animation: mood-bob 2.5s ease-in-out infinite;
+}
+
+.mood-peace .pc {
+  transform-origin: 50% 100%;
+  animation: mood-pc 2.5s steps(10) infinite;
+}
+
+@keyframes mood-pc {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  25% {
+    transform: translateY(-3px) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(0) rotate(0);
+  }
+  75% {
+    transform: translateY(-3px) rotate(6deg);
+  }
+}
+
+.mood-peace .tw {
+  animation-duration: 1.25s;
+}
+
+.mood.still *,
+.mood.still {
+  animation: none !important;
+}
+
+.mood.still .st,
+.mood.still .zz {
+  opacity: 1;
+}
+
+.mood.still .zz2,
+.mood.still .zz3,
+.mood.still .st2,
+.mood.still .dr3,
+.mood.still .dr4,
+.mood.still .wob2,
+.mood.still .fl2 {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mood *,
+  .mood {
+    animation: none !important;
+  }
+  .mood .zz2,
+  .mood .zz3,
+  .mood .st2,
+  .mood .dr3,
+  .mood .dr4,
+  .mood .wob2,
+  .mood .fl2 {
+    opacity: 0;
+  }
+  .mood .st,
+  .mood .zz {
+    opacity: 1;
+  }
+}
+
+.mood[data-off],
+.mood[data-off] * {
+  animation-play-state: paused;
 }

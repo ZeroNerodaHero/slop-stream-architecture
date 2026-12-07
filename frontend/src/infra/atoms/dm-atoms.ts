@@ -12,7 +12,7 @@ import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
-import { MASCOT_WORDS, mascotOf } from '@/infra/mascot';
+import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
 import { store } from '@/infra/store';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -267,9 +267,9 @@ function append(name: string, line: DmLine) {
   setThread(name, (prev) => ({ lines: merge(prev?.lines ?? [], [line]), loaded: prev?.loaded ?? false, start: prev?.start ?? false }));
 }
 
-export async function waveDm(name: string): Promise<string | null> {
+export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
   try {
-    const line = await api.waveDm(name);
+    const line = await api.mascotDm(name, mascot);
     append(name, lineOf(line));
     return null;
   } catch (err) {
