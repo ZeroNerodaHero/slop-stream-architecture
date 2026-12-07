@@ -22,6 +22,8 @@ the default suite is listed in `scripts/test.sh`: e2e, dup, chat, guest-ban (`SH
 
 `about-drag.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with an empty about, opens the editor and drags a block from the add list straight onto the empty page, then drags another onto the first, at a wide and a narrow size.
 
+`chat-jitter.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173), fills the chat with fake lines in every chat view on desktop and phone sizes, and checks frame by frame that typing one line never moves the chat, that new lines stay stuck to the bottom with no bounce, and that a scrolled-up chat does not move when lines arrive.
+
 `about-inline.js` is not in the default suite and needs no server stack: it loads the watch page from a vite dev server of `frontend/` (`BASE_URL`, default http://localhost:5173) with a mocked about, types the heading in place, leaves with esc, bolds through the format bar, makes a list with `- `, adds a link row, and on a phone checks tap to select, tap to type with the dock and `done`.
 
 `simulcast.js` is not in the default suite and needs no server: it starts its own `video` (a release build, `VIDEO_BIN`) on loopback with a mock api and checks the camera's simulcast layers, joins, pausing a hidden watcher and pinning a small one (`SKIP_PAUSE=1` leaves that out), layer switches under a squeeze and the dummy. `node test/simulcast.js`; `docs/simulcast.md` has the knobs. `MODE=vp9` publishes vp9 with the vp8 copy and adds vp8-only watchers (`docs/vp9.md`).
