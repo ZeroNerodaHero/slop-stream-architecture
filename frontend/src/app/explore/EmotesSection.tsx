@@ -130,7 +130,7 @@ export function EmotesSection({ server }: { server: string }) {
       <p id="emote-error" aria-live="polite" className={cn('text-sm text-decrease', (hasAdd || !error) && 'sr-only')}>
         {error}
       </p>
-      <ul id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full max-w-[272px] grid-cols-5 gap-2 sm:max-w-[552px] sm:grid-cols-10">
+      <ul id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full max-w-[400px] grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
@@ -151,7 +151,7 @@ export function EmotesSection({ server }: { server: string }) {
                     className={cn(
                       SLOT,
                       PRESS,
-                      'bg-backgroundSecondary p-1 hover:border-primaryBlue focus-visible:border-primaryBlue',
+                      'bg-backgroundSecondary p-2 hover:border-primaryBlue focus-visible:border-primaryBlue',
                       on ? 'border-primaryBlue' : 'border-primaryStroke'
                     )}
                   >
@@ -184,7 +184,7 @@ export function EmotesSection({ server }: { server: string }) {
                           : 'border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:text-primaryBlue'
                     )}
                   >
-                    {uploading ? <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" /> : <RiAddLine aria-hidden size={20} />}
+                    {uploading ? <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" /> : <RiAddLine aria-hidden size={22} />}
                   </button>
                 </Tooltip>
               </li>
