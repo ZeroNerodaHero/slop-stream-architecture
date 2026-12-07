@@ -1424,20 +1424,6 @@ export class ChatRoom {
     }
   }
 
-  async showSpeaker(speaker: string) {
-    const name = this.httpRoom();
-    if (!name) return;
-    try {
-      const lines = await chatGet(`/chat/${chatPath(name)}/by/${encodeURIComponent(speaker)}`);
-      if (this.httpRoom() !== name) return;
-      store.set(this.resultsAtom, lines);
-      store.set(this.resultsForAtom, speaker);
-    } catch (err) {
-      store.set(this.resultsAtom, null);
-      this.showNotice(err instanceof Error ? err.message : 'could not load those lines');
-    }
-  }
-
   clearResults() {
     store.set(this.resultsAtom, null);
     store.set(this.resultsForAtom, '');
@@ -1537,10 +1523,6 @@ export function findServerChat(server: string): ChatRoom | undefined {
 
 export async function searchRoom(raw: string) {
   if (shownServer) await rooms.get(shownServer)?.search(raw);
-}
-
-export async function showSpeaker(speaker: string, key: string) {
-  await rooms.get(key)?.showSpeaker(speaker);
 }
 
 export { fromWire } from '@/infra/chat-wire';

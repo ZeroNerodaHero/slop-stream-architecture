@@ -5,7 +5,6 @@ import { Link, useLocation } from 'react-router-dom';
 
 import { api } from '@/infra/api';
 import { homeStreamsAtom } from '@/infra/atoms/home-atoms';
-import { showSpeaker } from '@/infra/atoms/chat-atoms';
 import { openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom, loadPeek, peeksAtom } from '@/infra/atoms/follow-atoms';
 import { presencesAtom } from '@/infra/atoms/presence-atoms';
@@ -246,21 +245,6 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
           >
             message
           </button>
-        )}
-        {target.lines && !mobile && (
-          <Tooltip content="show only their messages in this chat">
-            <button
-              id="profile-popup-lines"
-              type="button"
-              className={buttonClassName('secondary', SMALL)}
-              onClick={() => {
-                if (target.lines) void showSpeaker(name, target.lines);
-                close();
-              }}
-            >
-              their messages
-            </button>
-          </Tooltip>
         )}
         {openedOn !== page && (
           <Link

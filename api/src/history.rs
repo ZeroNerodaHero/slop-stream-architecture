@@ -42,11 +42,9 @@ pub(crate) fn routes() -> Router<ChatState> {
     Router::new()
         .route("/chat/{name}/before", get(before))
         .route("/chat/{name}/search", get(search))
-        .route("/chat/{name}/by/{speaker}", get(by_user))
         .route("/chat/{name}/around/{id}", get(around))
         .route("/chat/{server}/{channel}/before", get(before_channel))
         .route("/chat/{server}/{channel}/search", get(search_channel))
-        .route("/chat/{server}/{channel}/by/{speaker}", get(by_channel))
         .route("/chat/{server}/{channel}/around/{id}", get(around_channel))
 }
 
@@ -113,15 +111,6 @@ async fn search_channel(
             .collect(),
     };
     search_rooms(&s, &rooms, &search, Some(&server), who.0).await
-}
-
-async fn by_channel(
-    State(s): State<ChatState>,
-    Path((server, channel, speaker)): Path<(String, String, String)>,
-    headers: HeaderMap,
-) -> Result<JsonLines, ApiError> {
-    let (room, me) = room_of_channel(&s, &headers, &server, &channel).await?;
-    lines_of(&s, &room, &speaker, me).await
 }
 
 async fn around_channel(State(s): State<ChatState>, Path((server, channel, id)): Path<(String, String, String)>, headers: HeaderMap) -> Result<JsonLines, ApiError> {
@@ -402,32 +391,6 @@ fn search_sql(search: &Search, account: Option<Uuid>) -> (String, Vec<Bind>) {
     }
     sql.push_str(&format!(" ORDER BY l.at DESC, l.seq DESC LIMIT ${limit}"));
     (sql, binds)
-}
-
-async fn by_user(State(s): State<ChatState>, Path((room, speaker)): Path<(String, String)>, headers: HeaderMap) -> Result<JsonLines, ApiError> {
-    let room = room_of(&room)?;
-    lines_of(&s, &room, &speaker, reader(&s, &headers).await).await
-}
-
-async fn lines_of(s: &ChatState, room: &str, speaker: &str, viewer: Option<Uuid>) -> Result<JsonLines, ApiError> {
-    if !s.persist {
-        return Err(not_kept());
-    }
-    let speaker = room_of(speaker)?;
-    let user_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM streamers WHERE name = $1 AND password_hash IS NOT NULL")
-        .bind(&speaker)
-        .fetch_optional(&s.db)
-        .await?;
-    let Some(user_id) = user_id else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "that name has no account"));
-    };
-    let sql = format!(
-        "SELECT {LINE_COLUMNS} FROM {LINE_TABLES}
-         WHERE l.room = $1 AND l.user_id = $2
-         ORDER BY l.at DESC, l.seq DESC LIMIT $3"
-    );
-    let rows: Vec<LineRow> = sqlx::query_as(&sql).bind(room).bind(user_id).bind(SEARCH_LIMIT).fetch_all(&s.db).await?;
-    Ok(json_lines(s, room, viewer, rows.into_iter().map(line_of).collect()).await)
 }
 
 async fn around(State(s): State<ChatState>, Path((room, id)): Path<(String, String)>, headers: HeaderMap) -> Result<JsonLines, ApiError> {

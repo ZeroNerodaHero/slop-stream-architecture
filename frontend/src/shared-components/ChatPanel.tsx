@@ -154,25 +154,23 @@ function useRoleColors(room: ChatRoom): (name: string) => string | undefined {
   return (name) => (ours ? colors.get(name) : undefined);
 }
 
-function useSpeakerPress(line: ChatLine, room: ChatRoom) {
+function useSpeakerPress(line: ChatLine) {
   const popup = useAtomValue(profilePopupEnabledAtom);
   const press = (name: HTMLElement) => {
-    if (popup && name.ownerDocument === document)
+    if (name.ownerDocument === document)
       openProfilePopup({
         name: line.from,
         verified: line.verified,
         oauth_verified: line.oauth_verified,
-        avatar: line.avatar,
-        lines: line.verified ? room.key : undefined
+        avatar: line.avatar
       });
-    else if (line.verified) void room.showSpeaker(line.from);
   };
-  return { popup, pressable: line.verified || (popup && line.streamer), press };
+  return { popup, pressable: popup && (line.verified || line.streamer), press };
 }
 
 function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   const peek = usePeek(PEEK_MS);
-  const { popup, pressable, press } = useSpeakerPress(line, room);
+  const { popup, pressable, press } = useSpeakerPress(line);
   const someone = line.verified || line.streamer;
   const watched = someone
     ? {
@@ -229,8 +227,8 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
   );
 }
 
-function SpeakerFace({ line, room }: { line: ChatLine; room: ChatRoom }) {
-  const { pressable, press } = useSpeakerPress(line, room);
+function SpeakerFace({ line }: { line: ChatLine }) {
+  const { pressable, press } = useSpeakerPress(line);
   const face = <Face name={line.from} version={line.avatar} className="h-8 w-8 text-sm" />;
   if (!pressable) return face;
   return (
@@ -591,7 +589,7 @@ const ChatRow = memo(function ChatRow({
           </span>
         </>
       }
-      face={<SpeakerFace line={line} room={room} />}
+      face={<SpeakerFace line={line} />}
       words={
         line.text || line.pending === 'failed' ? (
           <>
