@@ -416,9 +416,10 @@
   .afchip:hover .x { color: var(--t1); }
   .afclear { background: none; border: 1px solid var(--stroke); padding: 1px 8px; font-size: 12px; color: var(--t2); }
   .afclear:hover { color: var(--t1); border-color: var(--t3); }
-  .agrp { display: inline-flex; align-items: center; }
-  .agrp > span { margin-right: 6px; font-size: 12px; color: var(--t3); }
-  .agrp button { font-size: 12px; }
+  .agrpw { display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
+  .aglab { font-size: 12px; color: var(--t2); }
+  .agrp { display: inline-flex; align-items: stretch; height: 26px; }
+  .agrp button { font-size: 12px; padding: 0 10px; white-space: nowrap; }
   .afbtn { width: auto; gap: 5px; padding: 0 8px; font-size: 12px; }
   .afn:empty { display: none; }
   .afn { min-width: 16px; padding: 0 4px; background: var(--blue); color: var(--bg); font-size: 11px; line-height: 15px; text-align: center; }
@@ -1860,17 +1861,20 @@
     const cList = el('div', 'afgrp aflist');
     menu.append(el('div', 'afh', 'machines'), mList, el('div', 'afh', 'service type'), tList, el('div', 'afh', 'containers'), cq, cList);
     fwrap.append(fbtn, menu);
+    const agrpw = el('div', 'agrpw');
+    const aglab = el('span', 'aglab', 'Group by');
+    aglab.setAttribute('aria-hidden', 'true');
     const agrp = el('div', 'seg agrp');
     agrp.setAttribute('role', 'group');
-    agrp.setAttribute('aria-label', 'group the architecture by');
-    agrp.append(el('span', null, 'group by'));
+    agrp.setAttribute('aria-label', 'Group by');
+    agrpw.append(aglab, agrp);
     for (const [id, label, about] of [['machine', 'machine', 'fleet, then each machine, then its containers'], ['feature', 'feature', 'fleet, then each feature (edge, app, storage, streaming, ops), then its containers on every machine']]) {
       const b = button(null, label, () => setGroup(id));
       b.dataset.group = id;
       b.title = about;
       agrp.append(b);
     }
-    right.append(chips, clear, agrp, fwrap);
+    right.append(chips, clear, agrpw, fwrap);
     bar.append(legend, right);
 
     const toggle = (k, v) => {

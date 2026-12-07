@@ -1,6 +1,8 @@
 export const INPUT =
   'w-full rounded-control border border-primaryStroke bg-background px-2.5 py-[calc(3px+0.125em)] text-base leading-[1.125] text-textPrimary placeholder:text-textTertiary focus:border-primaryBlue disabled:opacity-40 max-md:min-h-10 max-md:text-[length:max(1rem,16px)]';
 
+export const CONTROL_HEIGHT = 'h-7 max-md:h-11';
+
 export const INPUT_BUTTON = 'px-3 py-[3px] text-base leading-snug max-md:min-h-10';
 
 export const PILL =
