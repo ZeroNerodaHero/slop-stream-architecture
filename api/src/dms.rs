@@ -31,6 +31,7 @@ const MASCOT_FIRST: &str = "a wave only starts a chat";
 
 const MOOD_WINDOW_SECS: i64 = 2;
 const MOODS_PER_WINDOW: i64 = 1;
+const MOOD_LIMIT: &str = "one mood at a time";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mascot {
@@ -405,6 +406,14 @@ async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Res
     Ok(row)
 }
 
+async fn mood_turn(redis: &crate::timings::Redis, name: &str) -> Result<(), ApiError> {
+    let (n, ttl) = crate::ratelimit::hit(redis, &format!("rl:dmmood:name:{name}"), MOOD_WINDOW_SECS).await?;
+    if n > MOODS_PER_WINDOW {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, MOOD_LIMIT).retry_after(if ttl > 0 { ttl } else { MOOD_WINDOW_SECS }));
+    }
+    Ok(())
+}
+
 async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -> Result<(StatusCode, Json<Value>), ApiError> {
     let other = peer(&s.db, me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
@@ -412,7 +421,7 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -
     }
     crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
     if !mascot.first_only() {
-        crate::auth::limit(s, &format!("rl:dmmood:name:{}", me.name), MOOD_WINDOW_SECS, MOODS_PER_WINDOW, "one mood at a time").await?;
+        mood_turn(&s.redis, &me.name).await?;
     }
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     let text = mascot.words();
@@ -973,6 +982,21 @@ mod tests {
         assert_eq!(line["mascot"], "wave");
         assert_eq!(line["text"], "waved", "an older client shows the words");
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![a, b, c]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn one_mood_at_a_time_for_each_sender() {
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let r = crate::connect_redis(&url).await;
+        let me = format!("mood{}-a", std::process::id());
+        let you = format!("mood{}-b", std::process::id());
+        mood_turn(&r, &me).await.expect("the first mood goes");
+        let again = mood_turn(&r, &me).await.unwrap_err();
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS, "a second mood inside the window waits");
+        mood_turn(&r, &you).await.expect("another sender is not held up");
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        mood_turn(&r, &me).await.expect("a mood goes again after the window");
     }
 
 }
