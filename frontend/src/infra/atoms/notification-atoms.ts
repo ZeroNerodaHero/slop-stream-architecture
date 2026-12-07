@@ -165,7 +165,7 @@ export async function setNotifySetting(kind: NotificationKind, on: boolean): Pro
     if (settingsGen !== bumped) return;
     if (store.get(meAtom) !== me) return;
     store.set(notifySettingsAtom, withEveryKind(saved));
-    store.set(notifySettingsNoteAtom, 'saved');
+    store.set(notifySettingsNoteAtom, '');
   } catch (err) {
     if (settingsGen !== bumped) return;
     if (store.get(meAtom) !== me) return;
