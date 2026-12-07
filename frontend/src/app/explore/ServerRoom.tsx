@@ -106,6 +106,7 @@ import {
   timeoutsTickAtom
 } from '@/infra/atoms/room-atoms';
 import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
+import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { cleanName, isValidName } from '@/infra/names';
@@ -139,6 +140,8 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { PicturePick } from '@/shared-components/PicturePick';
 import { ProfileLink } from '@/shared-components/ProfileLink';
 import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable';
+import { SearchInput } from '@/shared-components/SearchInput';
+import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
@@ -185,11 +188,11 @@ const COLORS = ['#5865f2', '#f85149', '#3fb950', '#f2cc60', '#bc8cff', '#ff9f43'
 
 const ROLE_CAP = 20;
 
-const ORDERS = [
-  { id: 'name', label: 'name' },
-  { id: 'newest', label: 'newest' },
-  { id: 'oldest', label: 'oldest' }
-] as const;
+const ORDERS: readonly SegmentedOption<MemberOrder>[] = [
+  { value: 'name', label: 'name' },
+  { value: 'newest', label: 'newest' },
+  { value: 'oldest', label: 'oldest' }
+];
 
 const POWERS: { key: keyof RolePerms; label: string; description: string; Icon: RemixiconComponentType }[] = [
   {
@@ -2641,33 +2644,39 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
   const members = room.roster ?? [];
   const more = useAtomValue(rosterMoreAtom);
   const owners = members.filter((member) => member.owner).length;
-  const order = room.member_order === 'newest' || room.member_order === 'oldest' ? room.member_order : 'name';
+  const order = orderOf(room.member_order);
+  const [query, setQuery] = useState('');
+  const shown = findMembers(members, query);
   const permsOf = (id: string) => room.roles.find((role) => role.id === id)?.perms ?? NO_PERMS;
 
   return (
-    <Section title="members" description="who is in, owners first.">
-      {room.perms.appearance && room.member_order !== undefined && (
-        <p className="flex flex-wrap items-center gap-2">
-          <span className="text-textTertiary">then by</span>
-          {ORDERS.map((item) => {
-            const on = order === item.id;
-            return (
-              <button
-                key={item.id}
-                id={`member-order-${item.id}`}
-                type="button"
-                aria-pressed={on}
-                className={cn('text-sm font-semibold', on ? 'text-primaryBlue' : 'text-textTertiary hover:text-textPrimary')}
-                onClick={() => void run(() => api.setMemberOrder(server, item.id))}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </p>
-      )}
+    <section id="manage-members-section" className="flex flex-col gap-2">
+      <div id="manage-members-tools" className="flex items-center gap-2">
+        <SearchInput
+          id="manage-members-search"
+          label="search members"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onClear={() => setQuery('')}
+          maxLength={32}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          className="flex-1"
+        />
+        {room.perms.appearance && room.member_order !== undefined && (
+          <Segmented
+            id="member-order"
+            label="sort members"
+            options={ORDERS}
+            value={order}
+            onChange={(next) => void run(() => api.setMemberOrder(server, next))}
+            className="h-8 shrink-0 max-md:h-10"
+          />
+        )}
+      </div>
       <ul id="manage-members" className="flex flex-col gap-2">
-        {members.map((member) => {
+        {shown.map((member) => {
           const touch = room.perms.roles && (!member.owner || room.owner);
           const offer = touch ? room.roles.filter((role) => !member.roles.some((held) => held.id === role.id) && reaches(room, role.perms)) : [];
           const removable = member.name !== me && (!member.owner || (room.owner && owners > 1));
@@ -2780,7 +2789,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           onNo={() => setHanding(null)}
         />
       )}
-    </Section>
+    </section>
   );
 }
 
