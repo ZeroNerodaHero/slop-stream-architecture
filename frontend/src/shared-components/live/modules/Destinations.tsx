@@ -125,7 +125,6 @@ function ChatToggle({ data, onStatus }: { data: Destinations; onStatus: (words: 
     setBusy(true);
     try {
       await api.setExternalChat(on ? 'studio' : 'everyone');
-      onStatus(on ? CHAT_WORDS.off : CHAT_WORDS.on);
       await client.invalidateQueries({ queryKey: KEY });
       await client.invalidateQueries({ queryKey: ['chat-sources'] });
     } catch (e) {

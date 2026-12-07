@@ -1,4 +1,4 @@
-import { RiMusic2Line, RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
+import { RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
@@ -8,7 +8,6 @@ import {
   fitSourceTo,
   hasCameraAtom,
   hasMicAtom,
-  isPublishingAtom,
   modelAtom,
   refreshFaceCameras,
   screenStreamAtom,
@@ -342,7 +341,6 @@ function VisualSettings({ source, place, head, onModel }: { source: Source; plac
 
 function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead | null }) {
   const playing = useAtomValue(soundPlayingAtom)[sound.id] ?? false;
-  const publishing = useAtomValue(isPublishingAtom);
   const status = useAtomValue(soundStatusAtom);
   const percent = Math.round(sound.volume * 100);
   return (
@@ -379,10 +377,6 @@ function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead |
         format={() => `${percent}%`}
         onChange={(volume) => setSoundVolume(sound.id, volume)}
       />
-      <p id="sound-note" className="flex items-center gap-1.5 text-xs text-textTertiary">
-        <RiMusic2Line aria-hidden size={12} className="shrink-0" />
-        {publishing ? 'it plays into the stream, with its own fader under sound' : 'it goes into the stream once you are live'}
-      </p>
       {status && (
         <p id="sound-status" className="text-xs text-decrease" aria-live="polite">
           {status}

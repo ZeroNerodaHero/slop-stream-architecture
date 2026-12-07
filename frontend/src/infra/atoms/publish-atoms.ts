@@ -2128,7 +2128,7 @@ export async function addStreamThumb(file: File): Promise<void> {
     const saved = await api.saveStreamThumb(name, jpeg);
     if (store.get(streamNameAtom) !== name) return;
     store.set(streamThumbsAtom, [...store.get(streamThumbsAtom), saved.id]);
-    store.set(thumbStatusAtom, 'saved');
+    store.set(thumbStatusAtom, '');
   } catch (err) {
     if (store.get(streamNameAtom) !== name) return;
     store.set(thumbStatusAtom, `not saved: ${messageOf(err)}`);
@@ -2145,7 +2145,7 @@ export async function removeStreamThumb(id: number): Promise<void> {
       streamThumbsAtom,
       store.get(streamThumbsAtom).filter((thumb) => thumb !== id)
     );
-    store.set(thumbStatusAtom, 'removed');
+    store.set(thumbStatusAtom, '');
   } catch (err) {
     if (store.get(streamNameAtom) !== name) return;
     store.set(thumbStatusAtom, `not removed: ${messageOf(err)}`);
