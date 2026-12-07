@@ -48,3 +48,30 @@ export function placeCard({ badge, row = badge, panel, h, vw, vh }: { badge: Rec
   const top = fitsY(below) || above < CARD_EDGE ? below : above;
   return { left, top: Math.max(CARD_EDGE, Math.min(top, vh - h - CARD_EDGE)) };
 }
+
+export const SHARE_CARD = {
+  width: 1200,
+  height: 630,
+  banner: 340,
+  seam: 3,
+  inset: 56,
+  icon: 260,
+  iconTop: 210,
+  iconBorder: 12,
+  textX: 348,
+  rowTop: 362,
+  rowHeight: 96,
+  rowGap: 28,
+  nameSize: 80,
+  membersSize: 40,
+  person: 42,
+  personGap: 10,
+  aboutTop: 500,
+  aboutSize: 42,
+  aboutLine: 1.3,
+  metaOpacity: 0.75
+} as const;
+
+export function shareUnit(px: number): string {
+  return `${Number(((px / SHARE_CARD.width) * 100).toFixed(4))}cqw`;
+}

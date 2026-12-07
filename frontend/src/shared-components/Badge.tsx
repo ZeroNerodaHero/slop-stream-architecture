@@ -70,7 +70,7 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
   const title = groupTitle(group);
   const band = `light-dark(color-mix(in srgb, ${group.color} 14%, rgb(var(--background-secondary))), color-mix(in srgb, ${group.color} 20%, rgb(var(--background-secondary))))`;
   return (
-    <span id="group-badge-card" data-group={group.name} className="flex flex-col">
+    <span id="group-badge-card" data-group={group.name} className="relative flex flex-col">
       {banner ? (
         <img src={banner} alt="" loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
       ) : (
@@ -87,7 +87,6 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
                 {title}
               </span>
             </Tooltip>
-            <Pill group={group} className="shrink-0 rounded-control" />
             {members !== null && (
               <span id="group-badge-members" className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap pl-1 text-[13px] tabular-nums text-textSecondary">
                 <RiUserLine aria-hidden size={14} className="shrink-0" />
@@ -98,6 +97,11 @@ function GroupCard({ group, icon }: { group: GroupBadge; icon: number | null | u
         </span>
         {group.about && <span className="mt-[14px] line-clamp-3 break-words text-sm leading-[1.4] text-textSecondary">{group.about}</span>}
       </span>
+      {group.badge && (
+        <span className="absolute right-2 top-2 flex overflow-hidden rounded-control border border-black/20">
+          <Pill group={group} className="px-1.5 leading-5" />
+        </span>
+      )}
     </span>
   );
 }
