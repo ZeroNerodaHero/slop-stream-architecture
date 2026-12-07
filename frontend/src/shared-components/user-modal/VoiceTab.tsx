@@ -313,16 +313,12 @@ function InputMode({ held }: { held: boolean }) {
               step={1}
               value={gateDb}
               format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
-              describedBy="voice-gate-hint"
               onChange={setVoiceGate}
               className="max-md:h-11"
             />
             {held && (
               <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />
             )}
-            <p id="voice-gate-hint" className="text-sm text-textTertiary">
-              the mic opens when you are louder than the mark on the meter. all the way left: always open
-            </p>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
