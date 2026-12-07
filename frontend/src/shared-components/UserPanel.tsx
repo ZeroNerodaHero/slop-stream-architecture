@@ -19,7 +19,7 @@ import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
-import { FriendsSkeleton, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
+import { FriendsSkeleton, INSET, RAIL_FACE } from '@/shared-components/FriendsSkeleton';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
@@ -223,7 +223,12 @@ export function UserPanel() {
           <div className={cn('flex flex-1 pt-1', side === 'right' ? 'justify-end pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)]')}>
             <Bone className="h-8 w-[calc(2rem+2px)]" />
           </div>
-          <div className={cn('flex shrink-0 border-t border-primaryStroke py-1.5 bubble:border-transparent', side === 'right' ? 'justify-end pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)]')}>
+          <div
+            className={cn(
+              'flex shrink-0 border-t border-primaryStroke py-1.5 bubble:border-transparent',
+              side === 'right' ? 'justify-end pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)]'
+            )}
+          >
             <Bone className="h-[calc(2rem+2px)] w-[calc(2rem+2px)] rounded-avatar" />
           </div>
         </Skeleton>
@@ -233,13 +238,26 @@ export function UserPanel() {
   const mirrored = side === 'right' && !mobile;
   const wide = friendsOpen || mobile;
   const myPage = isValidName(myName) ? `/watch/${myName}` : null;
-  const youLabel = `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
-  const youTitle = `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
+  const guestDrawer = mobile && !me;
+  const youLabel = guestDrawer ? 'you: pick a name' : `you: ${myPage ? 'your page' : 'pick a name'}. ${PRESENCE_WORD[presence]}`;
+  const youTitle = guestDrawer ? 'pick a name' : `${myPage ? 'your page' : 'pick a name'} · ${PRESENCE_WORD[presence]}`;
   const face = (
     <>
       <Face name={me ?? nick} version={avatar} className={RAIL_FACE} />
-      <PresenceSquare id="my-presence" status={presence} className="border-background" />
+      {!guestDrawer && <PresenceSquare id="my-presence" status={presence} className="border-background" />}
     </>
+  );
+  const authButtons = (
+    <div id="you-auth" className={cn('flex shrink-0 gap-2 pb-2.5', INSET.left)}>
+      <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={cn(BOX, 'h-9 min-w-0 flex-1 max-md:min-h-9')}>
+        <RiUserAddLine aria-hidden size={ICON} />
+        sign up
+      </Button>
+      <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, 'h-9 min-w-0 flex-1 max-md:min-h-9')}>
+        <RiLoginBoxLine aria-hidden size={ICON} />
+        log in
+      </Button>
+    </div>
   );
 
   const actions = (
@@ -254,7 +272,7 @@ export function UserPanel() {
     <div
       className={cn(
         'flex shrink-0 items-center gap-2 border-primaryStroke',
-        mobile ? 'border-b py-2.5' : 'border-t py-1.5 bubble:border-transparent',
+        guestDrawer ? 'py-2.5' : mobile ? 'border-b py-2.5' : 'border-t py-1.5 bubble:border-transparent',
         mobile ? 'pl-[calc(1.25rem-1px)] pr-3' : mirrored ? 'flex-row-reverse pl-3 pr-[calc(0.75rem-1px)]' : 'pl-[calc(0.75rem-1px)] pr-3'
       )}
     >
@@ -326,7 +344,10 @@ export function UserPanel() {
             <span className={cn('-mx-1 flex min-w-0 items-center', mirrored && 'flex-row-reverse')}>
               <Tooltip content="your name. click to change it">
                 <span className="inline-grid min-w-0 grid-cols-[minmax(0,auto)]">
-                  <span aria-hidden className={cn(NAME_LINE, 'invisible col-start-1 row-start-1 mx-0 overflow-hidden whitespace-pre', nick ? 'font-semibold' : 'font-normal')}>
+                  <span
+                    aria-hidden
+                    className={cn(NAME_LINE, 'invisible col-start-1 row-start-1 mx-0 overflow-hidden whitespace-pre', nick ? 'font-semibold' : 'font-normal')}
+                  >
                     {nick || 'anonymous'}
                   </span>
                   <input
@@ -362,22 +383,18 @@ export function UserPanel() {
                 </label>
               </Tooltip>
             </span>
-            <span className={cn('flex items-center text-sm leading-5 text-textSecondary', mirrored && 'flex-row-reverse')}>
-              {mobile && (
-                <>
-                  <Status presence={presence} />
-                  <Dot />
-                </>
-              )}
-              <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={BOX}>
-                <RiUserAddLine aria-hidden size={ICON} />
-                sign up
-              </Button>
-              <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, mirrored ? 'mr-2' : 'ml-2')}>
-                <RiLoginBoxLine aria-hidden size={ICON} />
-                log in
-              </Button>
-            </span>
+            {!mobile && (
+              <span className={cn('flex items-center text-sm leading-5 text-textSecondary', mirrored && 'flex-row-reverse')}>
+                <Button id="signup-link" size="sm" variant="outline" onClick={() => openAuthDialog('signup')} className={BOX}>
+                  <RiUserAddLine aria-hidden size={ICON} />
+                  sign up
+                </Button>
+                <Button id="login-link" size="sm" onClick={() => openAuthDialog('login')} className={cn(BOX, mirrored ? 'mr-2' : 'ml-2')}>
+                  <RiLoginBoxLine aria-hidden size={ICON} />
+                  log in
+                </Button>
+              </span>
+            )}
           </span>
           {actions}
         </>
@@ -390,7 +407,14 @@ export function UserPanel() {
       <SwipeDrawer id="user-drawer" side="left" open={friendsOpen} onOpenChange={(to) => store.set(friendsOpenAtom, to)} label="you">
         {(shown) => (
           <>
-            {youRow}
+            {guestDrawer ? (
+              <div className="shrink-0 border-b border-primaryStroke">
+                {youRow}
+                {authButtons}
+              </div>
+            ) : (
+              youRow
+            )}
             <div className="flex min-h-0 flex-1 flex-col">
               <Suspense fallback={<FriendsSkeleton side="left" open={shown} />}>
                 <Friends open={shown} side="left" onPick={closeFriends} />
