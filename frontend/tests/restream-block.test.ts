@@ -12,7 +12,7 @@ test("without the relay only the desktop app with direct on can send", () => {
   assert.equal(restreamBlock(false, true, true, true), null);
   assert.match(
     restreamBlock(false, true, true, false) ?? "",
-    /off in this app/,
+    /sending off/,
   );
   assert.match(restreamBlock(false, true, false, true) ?? "", /desktop app/);
 });

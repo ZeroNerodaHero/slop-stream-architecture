@@ -230,7 +230,7 @@ function JannySearch({ skip, busy, onPick }: { skip: Set<string>; busy: boolean;
 const LIST_TIPS: Record<'jannies' | 'banned' | 'timeouts', string | null> = {
   jannies: 'jannies can delete lines, time out and ban. not you, not each other',
   banned: null,
-  timeouts: 'who is timed out of your chat right now. add or take off 15 minutes, or clear it'
+  timeouts: null
 };
 type List = keyof typeof LIST_TIPS;
 const LIST_ICONS: Record<List, RemixiconComponentType> = { jannies: RiShieldUserLine, banned: RiForbidLine, timeouts: RiTimerLine };

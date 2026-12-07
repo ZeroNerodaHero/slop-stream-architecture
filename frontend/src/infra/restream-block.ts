@@ -7,8 +7,8 @@ export function restreamBlock(
   if (relay) return null;
   if (direct && app && directOn) return null;
   if (direct && app)
-    return "sending to destinations is off in this app. turn on send to destinations from this app in settings, advanced";
+    return "sending off. turn it on in settings, advanced";
   if (direct)
-    return "this browser cannot send to destinations yet. go live from the desktop app to send to them";
+    return "sending needs the desktop app";
   return "sending to destinations is not set up on slop yet, so only slop gets your stream";
 }

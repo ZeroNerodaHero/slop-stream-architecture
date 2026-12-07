@@ -1,4 +1,4 @@
-export const NSFW_TIP = 'allow nsfw content in the server. nsfw content will make the server joinable by link and not publicly discoverable.';
+export const NSFW_TIP = 'nsfw servers are link-only, not listed';
 
 export interface PrivacyRoom {
   public?: boolean;
