@@ -314,7 +314,6 @@ function CropBox({ request }: { request: CropRequest }) {
       id="crop"
       data-sheet=""
       aria-labelledby="crop-title"
-      aria-describedby="crop-hint"
       onPointerDown={onBackdropDown}
       onClick={onBackdropClick}
       onClose={() => answerCrop(id, answer.current)}
@@ -327,9 +326,6 @@ function CropBox({ request }: { request: CropRequest }) {
       <h2 id="crop-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
         {spec.title}
       </h2>
-      <p id="crop-hint" className="mt-2 text-sm text-textSecondary">
-        {spec.where}. drag the box to move it, pull a corner or use the slider to scale it, turn it a quarter at a time. what is inside goes up.
-      </p>
 
       <div
         ref={stageRef}

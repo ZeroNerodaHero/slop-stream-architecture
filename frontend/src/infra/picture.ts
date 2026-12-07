@@ -9,7 +9,6 @@ export interface Rect {
 
 export interface PictureSpec {
   title: string;
-  where: string;
   size: { width: number; height: number } | null;
   qualities: readonly number[];
   type?: 'image/png';
@@ -20,7 +19,6 @@ export interface PictureSpec {
 
 export const EMOTE_PICTURE: PictureSpec = {
   title: 'a new emote',
-  where: 'in the chat, the channels and messages, for everyone in the group',
   size: { width: 128, height: 128 },
   qualities: [1],
   type: 'image/png',
@@ -30,7 +28,6 @@ export const EMOTE_PICTURE: PictureSpec = {
 
 export const GROUP_ICON: PictureSpec = {
   title: "the group's picture",
-  where: 'on the group, its card, and the list on home',
   size: { width: 256, height: 256 },
   qualities: [0.85],
   max: 256 * 1024,
@@ -39,7 +36,6 @@ export const GROUP_ICON: PictureSpec = {
 
 export const GROUP_BANNER: PictureSpec = {
   title: "the group's banner",
-  where: 'across the top of the group',
   size: { width: 2560, height: 640 },
   qualities: [0.8, 0.7, 0.6],
   max: 1024 * 1024,
@@ -48,7 +44,6 @@ export const GROUP_BANNER: PictureSpec = {
 
 export const AVATAR_PICTURE: PictureSpec = {
   title: 'your picture',
-  where: 'beside your name, and in the preview of your link',
   size: { width: 256, height: 256 },
   qualities: [0.85],
   max: 256 * 1024,
@@ -58,7 +53,6 @@ export const AVATAR_PICTURE: PictureSpec = {
 
 export const THUMB_PICTURE: PictureSpec = {
   title: 'a thumbnail',
-  where: 'your card on home, until that page is refreshed',
   size: { width: 960, height: 540 },
   qualities: [0.8, 0.7],
   max: 256 * 1024
@@ -66,7 +60,6 @@ export const THUMB_PICTURE: PictureSpec = {
 
 export const OFFLINE_PICTURE: PictureSpec = {
   title: 'the offline picture',
-  where: 'where the player would be while you are not live, and in the preview of your link then',
   size: { width: 1920, height: 1080 },
   qualities: [0.8, 0.7, 0.6],
   max: 1024 * 1024
@@ -74,7 +67,6 @@ export const OFFLINE_PICTURE: PictureSpec = {
 
 export const SCENE_PICTURE: PictureSpec = {
   title: 'a picture for the stream',
-  where: 'a layer over the camera, at its own shape',
   size: null,
   qualities: [0.92, 0.85, 0.75, 0.6],
   max: 2 * 1024 * 1024
