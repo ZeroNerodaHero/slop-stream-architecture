@@ -41,7 +41,7 @@ CONF="$WG_DIR/$IFACE.conf"
 NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 KEY_RE='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
 IP_RE="^${NET//./\\.}\\.([0-9]{1,3})$"
-TRUSTED_PORTS="5432 6379 7880 8333"
+TRUSTED_PORTS="5432 6379 7880 7881 8333"
 PRIMARIES="$FLEET_DIR/primaries.tsv"
 PRIMARY_KINDS="database redis s3"
 DOCKER="${SLOP_DOCKER:-docker}"
