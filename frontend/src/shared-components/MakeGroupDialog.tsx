@@ -26,14 +26,14 @@ interface Picked {
   url: string;
 }
 
-export function MakeGroupDialog({ onClose }: { onClose: () => void }) {
+export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => void; initialName?: string }) {
   const busy = useAtomValue(groupsBusyAtom);
   const status = useAtomValue(groupsStatusAtom);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => cleanName(initialName));
   const [badge, setBadge] = useState('');
   const [color, setColor] = useState<string>(GROUP_SWATCHES[0].hex);
   const [about, setAbout] = useState('');

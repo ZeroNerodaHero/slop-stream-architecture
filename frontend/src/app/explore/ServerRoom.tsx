@@ -49,7 +49,7 @@ import {
   type RefObject
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
@@ -930,6 +930,10 @@ export function ServerPage() {
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const [managing, setManaging] = useState(false);
+  const [search, setSearch] = useSearchParams();
+  const askedManage = search.has('manage');
+  const roomHere = room?.name === server ? room : null;
+  const [manageTaken, setManageTaken] = useState(false);
   const [addingVoice, setAddingVoice] = useState(false);
   const [editingVoice, setEditingVoice] = useState<Channel | null>(null);
   const mobile = useIsMobile();
@@ -995,6 +999,22 @@ export function ServerPage() {
     if (room !== null && room.name === server) landed.current = true;
     grid.scrollIntoView({ block: 'start', behavior: 'instant' });
   });
+
+  if (askedManage !== manageTaken && (roomHere || !askedManage)) {
+    setManageTaken(askedManage);
+    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere))) setManaging(true);
+  }
+
+  useEffect(() => {
+    if (!manageTaken) return;
+    setSearch(
+      (next) => {
+        next.delete('manage');
+        return next;
+      },
+      { replace: true }
+    );
+  }, [manageTaken, setSearch]);
 
   if (!ok) {
     return (

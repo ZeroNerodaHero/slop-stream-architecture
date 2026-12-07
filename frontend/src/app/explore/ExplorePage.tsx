@@ -4,13 +4,15 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { createAs, privateOwned, shownSections } from '@/app/explore/empty-states';
+import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, liveCount, liveInGroups, liveOf, sortGroups } from '@/app/home/arrange';
 import { Card, hoverOf, HoverPreviews, LiveBadge, PILL, StreamPicture, useCardHover, useRanked, watchPath } from '@/app/home/live-cards';
 import { api, groupBanner, groupMatches, groupWords, type LiveStream, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { enterHome, homeErrorAtom, homeStreamsAtom, leaveHome } from '@/infra/atoms/home-atoms';
-import { Button } from '@/shared-components/Button';
+import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
@@ -41,7 +43,7 @@ export function ExplorePage() {
   const live = useRanked(streamsError ? undefined : (streams ?? undefined)) ?? [];
   const cardHover = useCardHover();
   const [text, setText] = useState('');
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<GroupSort>('members');
   const [people, setPeople] = useState<SearchHit[] | null>([]);
@@ -94,6 +96,30 @@ export function ExplorePage() {
   const owned = query.data ? query.data.yours.filter((server) => server.owner === true).length : 0;
   const cap = query.data?.groups_per_owner ?? 1;
   const namesKey = live.map((stream) => stream.name).join(',');
+  const shown = shownSections({ q, people: people === null ? null : people.length, yours: yours.length, discover: listed.length, live: inGroups.length });
+  const create = createAs(me, canMake);
+  const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
+  const clearSearch = () => {
+    setText('');
+    setQ('');
+  };
+  const findOne = () => {
+    if (listed.length > 0) document.getElementById('public')?.scrollIntoView({ block: 'start' });
+    else document.getElementById('groups-search')?.focus();
+  };
+  const createButton = (id: string, label: string, name: string, variant: 'primary' | 'secondary') =>
+    create && (
+      <Button
+        id={id}
+        size="sm"
+        variant={variant}
+        className="gap-1.5"
+        onClick={create === 'make' ? () => setMaking(name) : () => openAuthDialog('login')}
+      >
+        <RiAddLine aria-hidden size={16} />
+        {create === 'make' ? label : 'log in to create'}
+      </Button>
+    );
 
   return (
     <PageFrame
@@ -135,7 +161,7 @@ export function ExplorePage() {
           ))}
         </div>
       </div>
-      {making && <MakeGroupDialog onClose={() => setMaking(false)} />}
+      {making !== null && <MakeGroupDialog initialName={making} onClose={() => setMaking(null)} />}
       {query.error && (
         <p className="rounded-card border border-decrease/40 bg-decrease/10 px-5 py-4 text-textSecondary" aria-live="polite">
           {messageOf(query.error)}
@@ -151,13 +177,26 @@ export function ExplorePage() {
           ))}
         </Skeleton>
       )}
-      {q && (
+      {shown.miss && (
+        <EmptyBand
+          id="groups-miss"
+          line={
+            <>
+              nothing for <span className="text-primaryBlue">&quot;{q}&quot;</span>
+            </>
+          }
+        >
+          {createButton('groups-miss-create', `create ${q}`, q, 'primary')}
+          <Button id="groups-miss-clear" size="sm" onClick={clearSearch}>
+            clear search
+          </Button>
+        </EmptyBand>
+      )}
+      {shown.people && (
         <section id="people" aria-label="people" className="mb-10">
           <h2 className={cn(SUB_TITLE, 'mb-2.5')}>people</h2>
           {people === null ? (
             <p className="text-textSecondary">looking</p>
-          ) : people.length === 0 ? (
-            <p className="text-textSecondary">nobody</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {people.map((hit) => (
@@ -179,29 +218,44 @@ export function ExplorePage() {
       )}
       {query.data && (
         <div id="groups" className="flex flex-col gap-8">
-          <section id="yours" aria-label="your groups">
-            <Carousel
-              id="yours-row"
-              label="your groups"
-              title={
+          {shown.yours && (
+            <section id="yours" aria-label="your groups">
+              {yours.length === 0 ? (
                 <>
-                  your groups<span className={SUB_COUNT}>{yours.length}</span>
+                  <h3 className={cn(SUB_TITLE, 'mb-2.5 flex min-h-8 items-center')}>
+                    your groups<span className={SUB_COUNT}>0</span>
+                  </h3>
+                  <EmptyBand id="yours-empty" line="no groups yet">
+                    {createButton('groups-empty-create', 'create group', '', 'primary')}
+                    <Button id="groups-empty-find" size="sm" onClick={findOne}>
+                      find one
+                    </Button>
+                  </EmptyBand>
                 </>
-              }
-              trackClassName={GROUP_ROW}
-            >
-              {!q && me !== undefined && (
-                <li>
-                  <MakeTile signedIn={me !== null} canMake={canMake} owned={owned} cap={cap} onMake={() => setMaking(true)} />
-                </li>
+              ) : (
+                <Carousel
+                  id="yours-row"
+                  label="your groups"
+                  title={
+                    <>
+                      your groups<span className={SUB_COUNT}>{yours.length}</span>
+                    </>
+                  }
+                  trackClassName={GROUP_ROW}
+                >
+                  {!q && me !== undefined && (
+                    <li>
+                      <MakeTile signedIn={me !== null} canMake={canMake} owned={owned} cap={cap} onMake={() => setMaking('')} />
+                    </li>
+                  )}
+                  {yours.map((server) => (
+                    <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} star={!!me} />
+                  ))}
+                </Carousel>
               )}
-              {yours.map((server) => (
-                <GroupSquare key={server.name} server={server} id={`server-open-${server.name}`} star={!!me} />
-              ))}
-            </Carousel>
-            {yours.length === 0 && <p className="mt-2 text-sm text-textSecondary">{q ? 'nothing in yours matches' : 'you are not in a group yet'}</p>}
-          </section>
-          {inGroups.length > 0 && (
+            </section>
+          )}
+          {shown.live && (
             <section id="live-groups" aria-label="live now in groups">
               <Carousel
                 id="live-groups-row"
@@ -221,7 +275,25 @@ export function ExplorePage() {
               </Carousel>
             </section>
           )}
-          <Section id="public" title="discover" empty={q ? 'nothing public matches' : 'no public groups to find'} servers={listed} />
+          {shown.discover && (
+            <Section
+              id="public"
+              title="discover"
+              servers={listed}
+              empty={
+                <EmptyBand id="public-empty" line="nothing public yet">
+                  {ownPrivate ? (
+                    <Link id="public-empty-public" to={`/groups/${ownPrivate}?manage`} className={buttonClassName('secondary', 'gap-1.5', 'sm')}>
+                      <RiAddLine aria-hidden size={16} />
+                      make one public
+                    </Link>
+                  ) : (
+                    createButton('public-empty-create', 'create group', '', 'secondary')
+                  )}
+                </EmptyBand>
+              }
+            />
+          )}
         </div>
       )}
     </PageFrame>
@@ -417,12 +489,7 @@ function Section({ id, title, empty, servers }: { id: string; title: string; emp
         <span className={SUB_COUNT}>{servers.length}</span>
       </h2>
       {servers.length === 0 ? (
-        <div className="relative">
-          <SquaresRow />
-          <p className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-textSecondary">
-            <span>{empty}</span>
-          </p>
-        </div>
+        empty
       ) : (
         <ul className={SQUARES}>
           {servers.map((server) => (
