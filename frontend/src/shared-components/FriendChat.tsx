@@ -1132,7 +1132,7 @@ export function FriendChat() {
               >
                 {!thread?.loaded && lines.length === 0 && <p className="text-textTertiary">loading</p>}
                 {thread?.loaded && lines.length === 0 && (
-                  <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}: only the two of you see this.</ChatEmpty>
+                  <ChatEmpty id="friend-chat-empty">nothing yet. say hi to {name}.</ChatEmpty>
                 )}
                 {lines.map((line, i) => {
                   const mine = line.from === me;
