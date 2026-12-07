@@ -1,6 +1,6 @@
-import { RiCameraOffLine } from '@remixicon/react';
+import { RiCameraLine, RiCameraOffLine, RiStopFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent as KeyEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   DEFAULT_DEVICE,
@@ -170,14 +170,7 @@ export function VoiceTab() {
 
       <Block title="video" tip="the camera a voice call shows when you turn it on">
         <CameraPreview deviceId={camera}>
-          <Select
-            id="voice-camera"
-            label="camera"
-            value={shownOf(camera, devices.cameras)}
-            options={optionsOf(devices.cameras)}
-            onChange={setVoiceCamera}
-            className="w-full min-w-0"
-          />
+          <CameraList id="voice-camera" value={shownOf(camera, devices.cameras)} options={optionsOf(devices.cameras)} onChange={setVoiceCamera} />
         </CameraPreview>
       </Block>
     </div>
@@ -258,9 +251,7 @@ function InputProcessing() {
           checked={isolation}
           onChange={setVoiceIsolation}
         />
-        {isolation && failed && (
-          <Status id="voice-isolation-note" text={`voice isolation could not start in ${HERE}: the built in noise suppression is used`} quiet />
-        )}
+        {isolation && failed && <Status id="voice-isolation-note" text={`voice isolation could not start in ${HERE}: the built in noise suppression is used`} quiet />}
         <Toggle
           id="voice-echo"
           label="echo cancellation"
@@ -329,7 +320,9 @@ function InputMode({ held }: { held: boolean }) {
               onChange={setVoiceGate}
               className="max-md:h-11"
             />
-            {held && <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />}
+            {held && (
+              <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />
+            )}
             <p id="voice-gate-hint" className="text-sm text-textTertiary">
               the mic opens when you are louder than the mark on the meter. all the way left: always open
             </p>
@@ -439,50 +432,173 @@ function CameraPreview({ deviceId, children }: { deviceId: string; children: Rea
   }, [on, deviceId]);
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
-      <div className="relative aspect-video w-full max-w-xs shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background sm:w-64 sm:max-w-none">
-        {on ? (
-          <video
-            ref={video}
-            id="voice-camera-video"
-            autoPlay
-            muted
-            playsInline
-            aria-label="camera preview"
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-textTertiary">
-            <RiCameraOffLine aria-hidden size={28} />
-          </div>
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <span aria-hidden className="text-sm font-semibold text-textSecondary">
-            camera
-          </span>
-          {children}
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
+        <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background sm:w-64">
+          {on ? (
+            <>
+              <video
+                ref={video}
+                id="voice-camera-video"
+                autoPlay
+                muted
+                playsInline
+                aria-label="camera preview"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+              <Button
+                id="voice-camera-stop"
+                size="sm"
+                onClick={() => setOn(false)}
+                className="absolute bottom-2 right-2 gap-1.5 px-2.5 py-1 text-[13px] leading-[18px] max-md:min-h-0"
+              >
+                <RiStopFill aria-hidden size={14} />
+                stop
+              </Button>
+            </>
+          ) : (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-textTertiary">
+              <RiCameraOffLine aria-hidden size={28} />
+              <Button
+                id="voice-camera-preview"
+                size="sm"
+                onClick={() => {
+                  setNote('');
+                  setOn(true);
+                }}
+              >
+                preview
+              </Button>
+            </div>
+          )}
         </div>
-        {on ? (
-          <Button id="voice-camera-stop" size="sm" onClick={() => setOn(false)} className="self-start">
-            stop preview
-          </Button>
-        ) : (
-          <Button
-            id="voice-camera-preview"
-            size="sm"
-            onClick={() => {
-              setNote('');
-              setOn(true);
-            }}
-            className="self-start"
-          >
-            preview
-          </Button>
-        )}
-        {note && <Status id="voice-camera-note" text={note} quiet />}
+        {children}
       </div>
+      {note && <Status id="voice-camera-note" text={note} quiet />}
     </div>
+  );
+}
+
+interface CameraOption {
+  value: string;
+  label: string;
+}
+
+function CameraList({ id, value, options, onChange }: { id: string; value: string; options: readonly CameraOption[]; onChange: (value: string) => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const chosen = Math.max(
+    0,
+    options.findIndex((o) => o.value === value)
+  );
+  const [active, setActive] = useState(-1);
+
+  const reveal = (i: number, center: boolean) => {
+    const el = list.current;
+    const row = el?.querySelectorAll<HTMLElement>('[role="option"]')[i];
+    if (!el || !row) return;
+    if (center) {
+      el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2;
+      return;
+    }
+    if (row.offsetTop < el.scrollTop) el.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = row.offsetTop + row.offsetHeight - el.clientHeight;
+  };
+
+  useLayoutEffect(() => {
+    const el = list.current;
+    const row = el?.querySelectorAll<HTMLElement>('[role="option"]')[chosen];
+    if (!el || !row) return;
+    if (row.offsetTop < el.scrollTop || row.offsetTop + row.offsetHeight > el.scrollTop + el.clientHeight) reveal(chosen, true);
+  }, [chosen, options.length]);
+
+  const move = (i: number) => {
+    const next = Math.min(options.length - 1, Math.max(0, i));
+    setActive(next);
+    reveal(next, false);
+  };
+
+  const onKey = (e: KeyEvent<HTMLDivElement>) => {
+    const at = active < 0 ? chosen : active;
+    if (e.key === 'ArrowDown') move(at + 1);
+    else if (e.key === 'ArrowUp') move(at - 1);
+    else if (e.key === 'Home') move(0);
+    else if (e.key === 'End') move(options.length - 1);
+    else if (e.key === 'Enter' || e.key === ' ') {
+      const pick = options[at];
+      if (pick) onChange(pick.value);
+    } else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div
+      ref={list}
+      id={id}
+      role="listbox"
+      aria-label="camera"
+      tabIndex={0}
+      aria-activedescendant={active < 0 ? undefined : `${id}-${active}`}
+      onFocus={() => setActive(chosen)}
+      onBlur={() => setActive(-1)}
+      onKeyDown={onKey}
+      className="relative h-[146px] w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-background focus-visible:border-primaryBlue focus-visible:outline-none sm:h-36 sm:flex-1"
+    >
+      {options.map((o, i) => (
+        <CameraRow
+          key={o.value}
+          id={`${id}-${i}`}
+          label={o.label}
+          selected={i === chosen}
+          active={i === active}
+          onPick={() => {
+            setActive(i);
+            onChange(o.value);
+          }}
+        />
+      ))}
+      {Array.from({ length: Math.max(0, 3 - options.length) }, (_, i) => (
+        <div key={`blank-${i}`} aria-hidden className="h-12 border-b border-primaryStroke last:border-b-0 sm:h-[calc(142px/3)]" />
+      ))}
+    </div>
+  );
+}
+
+function CameraRow({ id, label, selected, active, onPick }: { id: string; label: string; selected: boolean; active: boolean; onPick: () => void }) {
+  const name = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = name.current;
+    if (!el) return;
+    const check = () => setCut(el.scrollWidth > el.clientWidth);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [label]);
+
+  return (
+    <Tooltip content={cut ? label : null} className="max-w-xs whitespace-normal break-words">
+      <div
+        id={id}
+        role="option"
+        aria-selected={selected}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onPick}
+        className={cn(
+          'flex h-12 cursor-pointer select-none items-center gap-2 whitespace-nowrap border-b border-primaryStroke px-3 text-sm transition-colors duration-150 last:border-b-0 sm:h-[calc(142px/3)]',
+          selected
+            ? 'bg-primaryBlue/10 text-primaryBlue'
+            : active
+              ? 'bg-backgroundTertiary text-textPrimary'
+              : 'text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
+        )}
+      >
+        <RiCameraLine aria-hidden size={16} className={cn('shrink-0', !selected && 'text-textTertiary')} />
+        <span ref={name} className="min-w-0 flex-1 truncate">
+          {label}
+        </span>
+      </div>
+    </Tooltip>
   );
 }
