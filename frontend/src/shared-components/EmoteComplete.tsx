@@ -1,12 +1,13 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent, useId, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useMyEmotes } from '@/infra/emotes';
+import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
 import { cn } from '@/utils/cn';
 import { MATCH_TEXT, matchParts, PICK_DIM, PICK_LIT, PICK_PANEL, PICK_ROW } from '@/utils/match';
 
 export interface EmoteCompleteBox {
-  onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => boolean;
-  onSelect: (e: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => boolean;
+  onSelect: (e: { currentTarget: CaretSource }) => void;
   onBlur: () => void;
   role: 'combobox';
   'aria-expanded': boolean;
@@ -23,7 +24,7 @@ export function useEmoteComplete({
 }: {
   value: string;
   onChange: (next: string) => void;
-  input: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  input: RefObject<CaretTarget | null>;
   id?: string;
 }): { box: EmoteCompleteBox; list: ReactNode; open: boolean; caret: number | null; setCaret: (caret: number | null) => void } {
   const mine = useMyEmotes();

@@ -451,7 +451,7 @@ export function ChatSlot({
   const press = (e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) => {
     const el = ref.current;
     if (e.button !== 0 || stop.current || !el) return;
-    if ((e.target as Element).closest('button, input, textarea, a')) return;
+    if ((e.target as Element).closest('button, input, textarea, a, [contenteditable="true"]')) return;
     e.preventDefault();
     const rect = el.getBoundingClientRect();
     const startX = e.clientX;

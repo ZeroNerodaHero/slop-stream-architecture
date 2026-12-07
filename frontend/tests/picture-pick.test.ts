@@ -34,7 +34,9 @@ test('the other picture controls drop their tooltips and keep their names', () =
   assert.doesNotMatch(avatar, /Tooltip|\btitle=/);
   assert.match(avatar, /aria-label="change picture"/);
   assert.match(avatar, /absolute inset-0 overflow-hidden rounded-avatar/);
-  const attach = src('shared-components/ChatVoice.tsx');
-  assert.match(attach.slice(attach.indexOf('export function AttachMenu'), attach.indexOf('function IconAction')), /tip=\{false\}/);
+  const attach = src('shared-components/AttachMenu.tsx');
+  const plus = attach.slice(attach.indexOf('  return (\n'), attach.indexOf('{shown &&'));
+  assert.match(plus, /aria-label="attach"/);
+  assert.doesNotMatch(plus, /Tooltip|\btitle=/);
   assert.match(src('shared-components/MenuButton.tsx'), /content=\{note \?\? \(open \|\| !tip \? null : label\)\}/);
 });

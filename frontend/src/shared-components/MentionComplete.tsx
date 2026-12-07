@@ -6,13 +6,14 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { mentionQueryAt } from '@/infra/mention-query';
 import type { MentionLine } from '@/infra/mentions';
 import { Avatar } from '@/shared-components/Avatar';
+import type { CaretTarget } from '@/shared-components/ChatTextBox';
 import type { EmoteCompleteBox, useEmoteComplete } from '@/shared-components/EmoteComplete';
 
 const MentionList = lazy(() =>
   import('@/shared-components/MentionList').then((m) => ({ default: m.mentionList({ h: createElement, useState, useEffect, useLayoutEffect }) }))
 );
 
-export type MentionKeys = ((e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => boolean) | null;
+export type MentionKeys = ((e: KeyboardEvent<HTMLElement>) => boolean) | null;
 
 export interface MentionLink {
   cache: (room: string) => Map<string, Mention[]>;
@@ -32,7 +33,7 @@ export function useMentionComplete({
 }: {
   value: string;
   onChange: (next: string) => void;
-  input: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  input: RefObject<CaretTarget | null>;
   id: string;
   emotes: ReturnType<typeof useEmoteComplete>;
   ctx: string | null;

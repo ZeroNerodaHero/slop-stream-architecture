@@ -77,11 +77,16 @@ export function onlyEmotesBy(parts: readonly EmotePart[], gone: (id: string) => 
   return n > 0 && n <= MAX_ONLY_EMOTES;
 }
 
-export function encodeEmotesBy(text: string, mine: readonly Emote[], picked: ReadonlyMap<string, string>): string {
-  if (mine.length === 0 || !text.includes(':')) return text;
+export function emoteIdsByName(mine: readonly Emote[], picked: ReadonlyMap<string, string>): Map<string, string> {
   const byName = new Map<string, string>();
   for (const e of mine) if (!byName.has(e.name)) byName.set(e.name, e.id);
   for (const [name, id] of picked) if (mine.some((e) => e.id === id)) byName.set(name, id);
+  return byName;
+}
+
+export function encodeEmotesBy(text: string, mine: readonly Emote[], picked: ReadonlyMap<string, string>): string {
+  if (mine.length === 0 || !text.includes(':')) return text;
+  const byName = emoteIdsByName(mine, picked);
   return text.replace(/(<?):([a-z0-9_]{2,32}):/g, (whole: string, lt: string, name: string) => {
     if (lt) return whole;
     const id = byName.get(name);
@@ -101,4 +106,42 @@ export function matchEmotes(mine: readonly Emote[], query: string, limit = 8): E
   const starts = mine.filter((e) => e.name.startsWith(query));
   const holds = mine.filter((e) => !e.name.startsWith(query) && e.name.includes(query));
   return [...starts, ...holds].slice(0, limit);
+}
+
+export interface EmoteSection {
+  group: string;
+  emotes: Emote[];
+}
+
+export function emoteSections(mine: readonly Emote[], current?: string | null): EmoteSection[] {
+  const by = new Map<string, Emote[]>();
+  for (const e of mine) {
+    const list = by.get(e.group);
+    if (list) list.push(e);
+    else by.set(e.group, [e]);
+  }
+  const groups = [...by.keys()];
+  const first = current && by.has(current) ? [current, ...groups.filter((g) => g !== current)] : groups;
+  return first.map((group) => ({ group, emotes: by.get(group) ?? [] }));
+}
+
+export function gridMove(sizes: readonly number[], at: number, key: string, cols: number): number {
+  const rows: { start: number; len: number }[] = [];
+  let total = 0;
+  for (const size of sizes) {
+    for (let i = 0; i < size; i += cols) rows.push({ start: total + i, len: Math.min(cols, size - i) });
+    total += size;
+  }
+  if (total === 0) return 0;
+  const here = Math.max(0, Math.min(at, total - 1));
+  if (key === 'ArrowLeft') return Math.max(0, here - 1);
+  if (key === 'ArrowRight') return Math.min(total - 1, here + 1);
+  if (key === 'Home') return 0;
+  if (key === 'End') return total - 1;
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return here;
+  const ri = rows.findIndex((r) => here >= r.start && here < r.start + r.len);
+  const row = rows[ri];
+  const next = rows[key === 'ArrowUp' ? ri - 1 : ri + 1];
+  if (!row || !next) return here;
+  return next.start + Math.min(here - row.start, next.len - 1);
 }
