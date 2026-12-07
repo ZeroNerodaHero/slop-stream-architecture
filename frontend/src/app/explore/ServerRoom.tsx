@@ -2438,7 +2438,7 @@ function ColorSection({ server, room, run }: ManageProps) {
   const color = draft.base === saved ? draft.color : saved;
   const changed = color.toLowerCase() !== saved.toLowerCase();
   return (
-    <Section id="manage-color" title="color" description="the group's square, banner and badge, wherever they show.">
+    <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
         <GroupMark id="manage-color-mark" name={server} color={color} icon={room.icon} className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg" />
         <Badge group={{ name: server, badge: room.badge, color }} preview size="md" />
@@ -2463,7 +2463,7 @@ function AboutSection({ server, room, run }: ManageProps) {
   const [draft, setDraft] = useState({ base: room.about, text: room.about });
   const about = draft.base === room.about ? draft.text : room.about;
   return (
-    <Section title="about" description="the line under the name, for anyone who opens the group. up to 200 characters.">
+    <Section title="about">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -2490,9 +2490,12 @@ function AboutSection({ server, room, run }: ManageProps) {
 function ListingSection({ server, room, run }: ManageProps) {
   const isPublic = room.public !== false;
   return (
-    <Section title="listing" description="public is on the lists for anyone. private is off them: someone with the address can still open it and join.">
+    <section id="manage-privacy" className="flex items-center justify-between gap-4 py-6 first:pt-0 last:pb-0">
+      <label htmlFor="room-private" className="text-sm font-semibold text-textPrimary">
+        server privacy
+      </label>
       <VisibilityToggle isPublic={isPublic} ids={['room-public', 'room-private']} onChange={(next) => void run(() => api.setGroupPublic(server, next))} />
-    </Section>
+    </section>
   );
 }
 
