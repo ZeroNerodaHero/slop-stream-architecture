@@ -890,7 +890,7 @@ export const api = {
       ...(video === null ? {} : { video }),
       ...(audio === null ? {} : { audio })
     }),
-  waveDm: (name: string, mascot: Mascot = 'wave') =>
+  mascotDm: (name: string, mascot: Mascot) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'mascot', mascot }),
   reactDm: (name: string, id: number, emoji: string, on: boolean) =>
     request<{ id: number; reactions: unknown }>('PUT', `/api/dm/${encodeURIComponent(name)}/react`, { id, emoji, on }),

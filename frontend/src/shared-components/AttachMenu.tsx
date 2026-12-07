@@ -1,9 +1,11 @@
-import { RiAddLine, RiArrowLeftLine, RiEmotionHappyLine, RiImageLine, RiMicLine } from '@remixicon/react';
+import { RiAddLine, RiArrowLeftLine, RiEmotionHappyLine, RiEmotionLine, RiImageLine, RiMicLine } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type Emote, emoteSections, emoteSrc, gridMove, notePicked, useMyEmotes } from '@/infra/emotes';
+import type { Mood } from '@/infra/mascot';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
+import { MoodGrid } from '@/shared-components/MoodGrid';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
@@ -21,7 +23,7 @@ const CELL = cn(
   PRESS
 );
 
-type View = 'menu' | 'emotes';
+type View = 'menu' | 'emotes' | 'mood';
 
 interface Row {
   key: string;
@@ -37,7 +39,8 @@ export function AttachMenu({
   onImage,
   onVoice,
   composer,
-  group
+  group,
+  mood
 }: {
   id: string;
   className: string;
@@ -46,6 +49,7 @@ export function AttachMenu({
   onVoice: () => void;
   composer?: RefObject<ComposerElement | null>;
   group?: string | null;
+  mood?: { me: string; onPick: (mood: Mood) => void };
 }) {
   const mine = useMyEmotes();
   const sections = composer ? emoteSections(mine, group) : [];
@@ -57,7 +61,7 @@ export function AttachMenu({
   const [host, setHost] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const pop = useRef<HTMLDivElement | null>(null);
-  const focusNext = useRef<'first' | 'emotes' | 'cell' | null>(null);
+  const focusNext = useRef<'first' | 'emotes' | 'mood' | 'cell' | 'mood-cell' | null>(null);
   const shown = open && host !== null;
   useStackedWindow(pop, 'attach', shown);
 
@@ -65,6 +69,11 @@ export function AttachMenu({
     focusNext.current = 'cell';
     setLit(0);
     setView('emotes');
+  }
+
+  function openMood() {
+    focusNext.current = 'mood-cell';
+    setView('mood');
   }
 
   const close = (back = false) => {
@@ -77,6 +86,7 @@ export function AttachMenu({
     { key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage },
     { key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice }
   ];
+  if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={16} /> });
   if (flat.length > 0) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={16} /> });
 
   useLayoutEffect(() => {
@@ -129,7 +139,8 @@ export function AttachMenu({
     if (!shown || !el || !want) return;
     focusNext.current = null;
     if (want === 'first') el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
-    else if (want === 'emotes') el.querySelector<HTMLButtonElement>('[data-pick="emotes"]')?.focus({ preventScroll: true });
+    else if (want === 'emotes' || want === 'mood') el.querySelector<HTMLButtonElement>(`[data-pick="${want}"]`)?.focus({ preventScroll: true });
+    else if (want === 'mood-cell') el.querySelector<HTMLButtonElement>('[data-mood-cell="0"]')?.focus({ preventScroll: true });
     else el.querySelector<HTMLButtonElement>(`[data-emote-cell="${lit}"]`)?.focus();
   }, [shown, view, lit]);
 
@@ -147,8 +158,8 @@ export function AttachMenu({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (view === 'emotes') {
-        focusNext.current = 'emotes';
+      if (view !== 'menu') {
+        focusNext.current = view;
         setView('menu');
       } else close(true);
       return;
@@ -233,6 +244,10 @@ export function AttachMenu({
                           openEmotes();
                           return;
                         }
+                        if (row.key === 'mood') {
+                          openMood();
+                          return;
+                        }
                         close();
                         row.onPick?.();
                       }}
@@ -249,10 +264,10 @@ export function AttachMenu({
                   <Tooltip content="back">
                     <button
                       type="button"
-                      id={`${id}-emotes-back`}
+                      id={`${id}-${view}-back`}
                       aria-label="back"
                       onClick={() => {
-                        focusNext.current = 'emotes';
+                        focusNext.current = view === 'mood' ? 'mood' : 'emotes';
                         setView('menu');
                       }}
                       className={cn(
@@ -263,36 +278,47 @@ export function AttachMenu({
                       <RiArrowLeftLine aria-hidden size={16} />
                     </button>
                   </Tooltip>
-                  <span className="font-semibold text-textPrimary">emotes</span>
+                  <span className="font-semibold text-textPrimary">{view}</span>
                 </div>
-                <div id={`${id}-emotes`} role="group" aria-label="emotes" className="max-h-[188px] min-h-0 overflow-y-auto">
-                  {sections.map((section, si) => (
-                    <div key={section.group} data-emote-group={section.group}>
-                      {sections.length > 1 && <p className="truncate px-0.5 pb-1 pt-1.5 text-xs font-semibold text-textTertiary first:pt-0">{section.group}</p>}
-                      <div className="grid grid-cols-[repeat(5,2.75rem)] gap-1">
-                        {section.emotes.map((emote, ei) => {
-                          const i = (starts[si] ?? 0) + ei;
-                          return (
-                            <Tooltip key={emote.id} content={`:${emote.name}:`}>
-                              <button
-                                type="button"
-                                data-emote-cell={i}
-                                data-emote={emote.name}
-                                aria-label={`:${emote.name}:`}
-                                tabIndex={i === lit ? 0 : -1}
-                                onFocus={() => setLit(i)}
-                                onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
-                                className={CELL}
-                              >
-                                <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="size-full object-contain" />
-                              </button>
-                            </Tooltip>
-                          );
-                        })}
+                {view === 'mood' && mood ? (
+                  <MoodGrid
+                    id={`${id}-mood`}
+                    me={mood.me}
+                    onPick={(picked) => {
+                      close(true);
+                      mood.onPick(picked);
+                    }}
+                  />
+                ) : (
+                  <div id={`${id}-emotes`} role="group" aria-label="emotes" className="max-h-[188px] min-h-0 overflow-y-auto">
+                    {sections.map((section, si) => (
+                      <div key={section.group} data-emote-group={section.group}>
+                        {sections.length > 1 && <p className="truncate px-0.5 pb-1 pt-1.5 text-xs font-semibold text-textTertiary first:pt-0">{section.group}</p>}
+                        <div className="grid grid-cols-[repeat(5,2.75rem)] gap-1">
+                          {section.emotes.map((emote, ei) => {
+                            const i = (starts[si] ?? 0) + ei;
+                            return (
+                              <Tooltip key={emote.id} content={`:${emote.name}:`}>
+                                <button
+                                  type="button"
+                                  data-emote-cell={i}
+                                  data-emote={emote.name}
+                                  aria-label={`:${emote.name}:`}
+                                  tabIndex={i === lit ? 0 : -1}
+                                  onFocus={() => setLit(i)}
+                                  onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
+                                  className={CELL}
+                                >
+                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="size-full object-contain" />
+                                </button>
+                              </Tooltip>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>,

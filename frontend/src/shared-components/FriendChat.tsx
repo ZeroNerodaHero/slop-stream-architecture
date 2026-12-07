@@ -47,8 +47,8 @@ import {
   searchDm,
   selectDm,
   sendDm,
-  showDmNotice,
-  waveDm
+  sendMascot,
+  showDmNotice
 } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
@@ -58,7 +58,7 @@ import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infr
 import { briefPhase } from '@/infra/dm-call';
 import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
-import { isMascot, mascotPreview, mascotSaid } from '@/infra/mascot';
+import { isMascot, type Mascot as MascotKind, mascotPreview, mascotSaid } from '@/infra/mascot';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
@@ -95,7 +95,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
-import { useMascotColor, WaveMascot } from '@/shared-components/WaveMascot';
+import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -608,7 +608,7 @@ function WaveHello({ name }: { name: string }) {
   const [busy, setBusy] = useState(false);
   return (
     <div id="friend-chat-empty" className="m-auto flex flex-col items-center gap-3 p-4" style={{ '--u': color } as CSSProperties}>
-      <WaveMascot name={name} />
+      <Mascot kind="wave" color={color} size={96} />
       <p className="text-center text-textTertiary">nothing yet. say hi to {name}.</p>
       <button
         id="friend-chat-wave"
@@ -616,7 +616,7 @@ function WaveHello({ name }: { name: string }) {
         disabled={busy}
         onClick={() => {
           setBusy(true);
-          void waveDm(name).finally(() => setBusy(false));
+          void sendMascot(name, 'wave').finally(() => setBusy(false));
         }}
         className="inline-flex items-center gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-3 py-1.5 text-sm font-semibold text-textPrimary transition-[border-color,transform] duration-150 hover:border-[var(--u)] focus-visible:border-[var(--u)] focus-visible:outline-none active:scale-[0.97] disabled:opacity-60 motion-reduce:active:scale-100"
       >
@@ -627,19 +627,20 @@ function WaveHello({ name }: { name: string }) {
   );
 }
 
-function MascotLine({ line, me, shape }: { line: DmLine; me: string | null | undefined; shape: ChatStyle }) {
+function MascotLine({ line, kind, me, shape }: { line: DmLine; kind: MascotKind; me: string | null | undefined; shape: ChatStyle }) {
   const mine = line.from === me;
+  const color = useMascotColor(line.from);
   const right = mine && shape === 'bubbles';
   return (
     <div
       role="img"
-      aria-label={mascotSaid(line.from, me, line.text)}
+      aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`}
       data-id={line.id}
       data-mine={mine || undefined}
       data-mascot={line.mascot}
       className={cn('flex flex-col gap-0.5 px-1 py-1', right ? 'items-end' : 'items-start')}
     >
-      <WaveMascot name={line.from} size={64} />
+      <Mascot kind={kind} color={color} size={64} />
       <span className="flex items-baseline gap-1.5 text-[11px] text-textTertiary">
         {shape !== 'bubbles' && <span className="font-semibold">{mine ? 'you' : line.from}</span>}
         <Tooltip content={stamp(line.at)}>
@@ -1191,7 +1192,7 @@ export function FriendChat() {
                   const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call);
                   const next = lines[i + 1];
                   if (line.call) return <CallLine key={line.id} line={line} />;
-                  if (line.kind === 'mascot' && isMascot(line.mascot)) return <MascotLine key={line.id} line={line} me={me} shape={shape} />;
+                  if (line.kind === 'mascot' && isMascot(line.mascot)) return <MascotLine key={line.id} line={line} kind={line.mascot} me={me} shape={shape} />;
                   return (
                     <DmRow
                       key={line.id}
@@ -1310,6 +1311,7 @@ export function FriendChat() {
                     onImage={() => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
                     onVoice={recorder.start}
                     composer={input}
+                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
                   />
                 )}
                 <input

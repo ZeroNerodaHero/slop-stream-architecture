@@ -29,24 +29,51 @@ const NO_SUCH_MASCOT: &str = "no such mascot";
 const MASCOT_ALONE: &str = "a mascot goes alone, with no words or media";
 const MASCOT_FIRST: &str = "a wave only starts a chat";
 
+const MOOD_WINDOW_SECS: i64 = 2;
+const MOODS_PER_WINDOW: i64 = 1;
+const MOOD_LIMIT: &str = "one mood at a time";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mascot {
     Wave,
+    Heart,
+    Angry,
+    Cry,
+    Laugh,
+    Shock,
+    Sleepy,
+    Starry,
+    Ok,
+    Peace,
 }
 
 impl Mascot {
-    const ALL: [Mascot; 1] = [Mascot::Wave];
+    const ALL: [Mascot; 10] = [Mascot::Wave, Mascot::Heart, Mascot::Angry, Mascot::Cry, Mascot::Laugh, Mascot::Shock, Mascot::Sleepy, Mascot::Starry, Mascot::Ok, Mascot::Peace];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Mascot::Wave => "wave",
+            Mascot::Heart => "heart",
+            Mascot::Angry => "angry",
+            Mascot::Cry => "cry",
+            Mascot::Laugh => "laugh",
+            Mascot::Shock => "shock",
+            Mascot::Sleepy => "sleepy",
+            Mascot::Starry => "starry",
+            Mascot::Ok => "ok",
+            Mascot::Peace => "peace",
         }
     }
 
     pub(crate) fn words(self) -> &'static str {
         match self {
             Mascot::Wave => "waved",
+            _ => "sent a mood",
         }
+    }
+
+    pub(crate) fn first_only(self) -> bool {
+        self == Mascot::Wave
     }
 
     pub(crate) fn parse(raw: &str) -> Option<Mascot> {
@@ -344,6 +371,19 @@ fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
 }
 
 async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Result<Option<(i64, i64)>, sqlx::Error> {
+    if !mascot.first_only() {
+        let row: (i64, i64) = sqlx::query_as(
+            "INSERT INTO dms (from_id, to_id, text, mascot) VALUES ($1, $2, $3, $4)
+             RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
+        )
+        .bind(from)
+        .bind(to)
+        .bind(mascot.words())
+        .bind(mascot.name())
+        .fetch_one(db)
+        .await?;
+        return Ok(Some(row));
+    }
     let mut tx = db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::text, $2::text) || GREATEST($1::text, $2::text), 0))")
         .bind(from)
@@ -366,12 +406,23 @@ async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Res
     Ok(row)
 }
 
+async fn mood_turn(redis: &crate::timings::Redis, name: &str) -> Result<(), ApiError> {
+    let (n, ttl) = crate::ratelimit::hit(redis, &format!("rl:dmmood:name:{name}"), MOOD_WINDOW_SECS).await?;
+    if n > MOODS_PER_WINDOW {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, MOOD_LIMIT).retry_after(if ttl > 0 { ttl } else { MOOD_WINDOW_SECS }));
+    }
+    Ok(())
+}
+
 async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -> Result<(StatusCode, Json<Value>), ApiError> {
     let other = peer(&s.db, me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
     }
     crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
+    if !mascot.first_only() {
+        mood_turn(&s.redis, &me.name).await?;
+    }
     let (id, at) = insert_mascot(&s.db, me.id, other.id, mascot).await?.ok_or_else(|| ApiError::new(StatusCode::CONFLICT, MASCOT_FIRST))?;
     let text = mascot.words();
     mark_read(&s.db, me.id, other.id, id).await?;
@@ -879,7 +930,7 @@ mod tests {
         assert_eq!(asked_mascot(&body(json!({ "text": "hi" }))), Ok(None));
         assert_eq!(asked_mascot(&body(json!({ "kind": "text", "text": "hi" }))), Ok(None));
         assert_eq!(asked_mascot(&body(json!({ "kind": "mascot", "mascot": "wave" }))), Ok(Some(Mascot::Wave)));
-        for mascot in ["heart", "angry", "cry", "Wave", "wave ", ""] {
+        for mascot in ["bye", "hearts", "Wave", "wave ", "HEART", ""] {
             assert_eq!(asked_mascot(&body(json!({ "kind": "mascot", "mascot": mascot }))), Err(NO_SUCH_MASCOT), "{mascot:?} is not a mascot yet");
         }
         assert_eq!(asked_mascot(&body(json!({ "kind": "mascot" }))), Err(NO_SUCH_MASCOT));
@@ -893,6 +944,13 @@ mod tests {
             assert_eq!(asked_mascot(&body(asked)), Err(MASCOT_ALONE), "{extra}");
         }
         assert_eq!(Mascot::Wave.words(), "waved");
+        for mood in ["heart", "angry", "cry", "laugh", "shock", "sleepy", "starry", "ok", "peace"] {
+            let m = asked_mascot(&body(json!({ "kind": "mascot", "mascot": mood }))).unwrap().unwrap();
+            assert_eq!(m.name(), mood);
+            assert_eq!(m.words(), "sent a mood");
+            assert!(!m.first_only(), "{mood} goes anytime");
+        }
+        assert!(Mascot::Wave.first_only());
     }
 
     #[tokio::test]
@@ -910,8 +968,13 @@ mod tests {
         assert!(insert_mascot(&pool, a, b, Mascot::Wave).await.unwrap().is_none(), "no second wave");
         insert(&pool, a, c, "hi", None, None, (None, None), &[]).await.unwrap();
         assert!(insert_mascot(&pool, c, a, Mascot::Wave).await.unwrap().is_none(), "no wave after words");
+        let (hearted, _) = insert_mascot(&pool, c, a, Mascot::Heart).await.unwrap().expect("a mood goes after words");
+        insert_mascot(&pool, b, a, Mascot::Peace).await.unwrap().expect("and after a wave");
+        let said: LineRow = sqlx::query_as(&format!("{LINE_SELECT} WHERE d.id = $1")).bind(hearted).fetch_one(&pool).await.unwrap();
+        let line = line_json(&said);
+        assert_eq!((line["kind"].as_str(), line["mascot"].as_str(), line["text"].as_str()), (Some("mascot"), Some("heart"), Some("sent a mood")));
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM dms WHERE mascot IS NOT NULL AND (from_id = ANY($1) OR to_id = ANY($1))").bind(vec![a, b, c]).fetch_one(&pool).await.unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 3);
         let sql = format!("{LINE_SELECT} WHERE d.id = $1");
         let said: LineRow = sqlx::query_as(&sql).bind(waved).fetch_one(&pool).await.unwrap();
         let line = line_json(&said);
@@ -919,6 +982,21 @@ mod tests {
         assert_eq!(line["mascot"], "wave");
         assert_eq!(line["text"], "waved", "an older client shows the words");
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![a, b, c]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn one_mood_at_a_time_for_each_sender() {
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let r = crate::connect_redis(&url).await;
+        let me = format!("mood{}-a", std::process::id());
+        let you = format!("mood{}-b", std::process::id());
+        mood_turn(&r, &me).await.expect("the first mood goes");
+        let again = mood_turn(&r, &me).await.unwrap_err();
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS, "a second mood inside the window waits");
+        mood_turn(&r, &you).await.expect("another sender is not held up");
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        mood_turn(&r, &me).await.expect("a mood goes again after the window");
     }
 
 }
