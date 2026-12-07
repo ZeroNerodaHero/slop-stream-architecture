@@ -170,6 +170,12 @@ pub(crate) struct Container {
     pub(crate) role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) instance: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) release: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) image_id: Option<String>,
 }
 
 impl Container {
@@ -802,6 +808,14 @@ fn container_rates(c: &mut Container, prev: Option<&ContainerRaw>, cur: &Contain
     c.write_bps = rate(p.wr, cur.wr, secs);
 }
 
+fn release_ok(v: &str) -> bool {
+    v.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.len() <= 6 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn short_hex(v: &str) -> Option<String> {
+    (v.len() >= 7 && v.bytes().all(|b| b.is_ascii_hexdigit())).then(|| v[..v.len().min(12)].to_ascii_lowercase())
+}
+
 async fn one_container(socket: String, summary: Value) -> Option<(String, Container, Option<ContainerRaw>)> {
     let id = summary.get("Id")?.as_str()?.to_owned();
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -821,6 +835,9 @@ async fn one_container(socket: String, summary: Value) -> Option<(String, Contai
         depends_on: parse_depends_on(label("com.docker.compose.depends_on").as_deref()),
         role: label("slop.role").filter(|r| matches!(r.as_str(), "api" | "chat" | "events" | "home")),
         instance: label("slop.instance").and_then(|i| i.parse::<u8>().ok()).filter(|i| (1..=8).contains(i)),
+        revision: label("org.opencontainers.image.revision").as_deref().and_then(short_hex),
+        release: label("org.opencontainers.image.version").filter(|v| release_ok(v)),
+        image_id: summary.get("ImageID").and_then(Value::as_str).map(|i| i.trim_start_matches("sha256:")).and_then(short_hex),
         ..Default::default()
     };
     if let Ok(inspect) = docker_get(&socket, &format!("/containers/{id}/json")).await {
@@ -1314,6 +1331,15 @@ mod tests {
         assert!(parse_check(&json!({ "State": { "Status": "running" } })).is_none());
         let image_default = parse_check(&json!({ "State": { "Health": { "Status": "starting", "Log": [] } } })).unwrap();
         assert_eq!(image_default.interval_secs, Some(DOCKER_DEFAULT_INTERVAL_SECS));
+    }
+
+    #[test]
+    fn an_image_says_its_commit_release_and_id_short() {
+        assert_eq!(short_hex("d9f36985a3ad2e3fa3883d342e848c8b58d51db7").as_deref(), Some("d9f36985a3ad"));
+        assert_eq!(short_hex("D9F3698").as_deref(), Some("d9f3698"));
+        assert_eq!(short_hex("abc12"), None);
+        assert_eq!(short_hex("rollback-1a2b3c4d5e6f"), None);
+        assert!(release_ok("v534") && !release_ok("v") && !release_ok("534") && !release_ok("v53x") && !release_ok("v1234567"));
     }
 
     #[test]
