@@ -140,15 +140,15 @@ const PEOPLE_OPTIONS: readonly { popup: boolean; id: string; label: string; icon
 ];
 
 const STYLE_OPTIONS: readonly { style: ChatStyle; label: string }[] = [
-  { style: 'log', label: 'a log' },
+  {
+    style: 'blocks',
+    label: 'blocks'
+  },
   {
     style: 'bubbles',
     label: 'bubbles'
   },
-  {
-    style: 'blocks',
-    label: 'blocks'
-  }
+  { style: 'log', label: 'log' }
 ];
 
 const PREVIEW_LINES: readonly { mine: boolean; words: string }[] = [
