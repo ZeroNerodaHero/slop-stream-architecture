@@ -56,6 +56,16 @@ const FALLBACK: Record<ColorKey, string> = {
   to: '#2d2140'
 };
 const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
+const GROUP = 'text-[11px] font-semibold uppercase tracking-wider text-textTertiary';
+const LATER = 'mt-1 border-t border-primaryStroke pt-2.5';
+type Field = 'title' | 'sub' | 'md' | 'items';
+const INLINE: Partial<Record<AboutBlock['kind'], readonly Field[]>> = {
+  heading: ['title', 'sub'],
+  text: ['md'],
+  panel: ['title', 'md'],
+  quote: ['md', 'sub'],
+  buttons: ['items']
+};
 const LINKY: ReadonlySet<AboutBlock['kind']> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
 
 export type Upload = (kind: FileKind, file: File) => Promise<number>;
@@ -192,8 +202,10 @@ export function BlockSettings({
   onPatch: (part: Partial<AboutBlock>) => void;
   upload: Upload;
 }) {
-  const wants = WANTS[b.kind];
+  const inline = INLINE[b.kind] ?? [];
+  const wants = { ...WANTS[b.kind], title: WANTS[b.kind].title && !inline.includes('title'), sub: WANTS[b.kind].sub && !inline.includes('sub'), md: WANTS[b.kind].md && !inline.includes('md'), items: WANTS[b.kind].items && !inline.includes('items') };
   const [busy, setBusy] = useState('');
+  const more = wants.title || wants.sub || Boolean(wants.file) || wants.md || wants.button || b.kind === 'stats' || wants.items || busy !== '';
   const [open, setOpen] = useState<ColorKey | null>(null);
   const preset = (ACCENTS as readonly string[]).includes(b.accent);
   const toggle = (key: ColorKey) => setOpen((now) => (now === key ? null : key));
@@ -221,6 +233,7 @@ export function BlockSettings({
   return (
     <div id="about-settings" className="flex flex-col gap-2.5">
       <h3 className="text-sm font-bold text-textPrimary">{kindWord(b.kind)}</h3>
+      <p className={GROUP}>layout</p>
       <Row label="width">
         <div className="flex items-center gap-2">
           <Segmented
@@ -243,17 +256,19 @@ export function BlockSettings({
           className="w-full"
         />
       </Row>
+      <p className={cn(GROUP, LATER)}>style</p>
       {b.kind !== 'divider' && (
-        <Row label="fill">
+        <div className="flex flex-col gap-1">
+          <span className={KEY}>fill</span>
           <Segmented
             id={id('fill')}
             label="fill"
             value={b.fill}
             options={FILLS.map((f) => ({ value: f, label: f }))}
             onChange={(fill) => onPatch({ fill })}
-            className="w-full"
+            className="w-full [&>button]:px-1"
           />
-        </Row>
+        </div>
       )}
       {b.fill === 'image' && (
         <Row label="bg">
@@ -344,12 +359,13 @@ export function BlockSettings({
         />
       </Row>
       {wants.href && (
-        <Row label="link" htmlFor={id('href')}>
+        <>
+          <p className={cn(GROUP, LATER)}>link</p>
           <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
-        </Row>
+        </>
       )}
 
-      <div className="mt-1 flex flex-col gap-2 border-t border-primaryStroke pt-2.5">
+      {more && <div className={cn('flex flex-col gap-2', LATER)}>
         {wants.title && (
           <Row label={b.kind === 'divider' ? 'word' : 'title'} htmlFor={id('title')}>
             <input
@@ -478,7 +494,7 @@ export function BlockSettings({
             {busy}
           </p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

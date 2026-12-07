@@ -798,6 +798,13 @@ export function RoomLines({
   return <>{lines.map((_, i) => rowNode(lines, i, ctx))}</>;
 }
 
+function LogHeader({ context }: { context: ReactNode }) {
+  return <>{context}</>;
+}
+
+const WITH_HEADER = { Header: LogHeader };
+const NO_HEADER = {};
+
 function ChatLog({
   name,
   room,
@@ -848,10 +855,10 @@ function ChatLog({
     setPre({ firstId, restore: oldIdx > 0 });
   }
 
-  const components = useMemo(() => (hasHeader ? { Header: () => <>{header}</> } : {}), [hasHeader, header]);
-
   const toBottom = useCallback(() => {
-    vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+    const el = scroller.current;
+    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight) vref.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+    if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
   const stopGlide = useCallback(() => {
@@ -907,24 +914,43 @@ function ChatLog({
       unhook.current?.();
       unhook.current = null;
       if (!el) return;
-      resizer.current = new ResizeObserver(() => {
+      resizer.current = new ResizeObserver((seen) => {
         if (following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
-        repin();
-        settle();
+        if (seen.some((s) => s.target === el)) {
+          repin();
+          settle();
+        }
       });
       resizer.current.observe(el);
+      const rows = el.querySelector('[data-testid="virtuoso-item-list"]');
+      if (rows) resizer.current.observe(rows);
       const grab = () => {
         if (!gliding.current) return;
         stopGlide();
         following.current = false;
         room.setFollowing(false);
       };
+      let held = true;
+      let holdFrame = 0;
+      const hold = () => {
+        if (holdFrame) return;
+        holdFrame = requestAnimationFrame(() => {
+          holdFrame = 0;
+          const off = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
+          const slip = off && held;
+          held = !off;
+          if (slip && following.current && !gliding.current && !userScrolling(el)) el.scrollTop = el.scrollHeight;
+        });
+      };
       el.addEventListener('wheel', grab, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
       el.addEventListener('pointerdown', grab);
+      el.addEventListener('scroll', hold, { passive: true });
       const unwatch = watchScrollIntent(el);
       unhook.current = () => {
         unwatch();
+        el.removeEventListener('scroll', hold);
+        cancelAnimationFrame(holdFrame);
         el.removeEventListener('wheel', grab);
         el.removeEventListener('touchstart', grab);
         el.removeEventListener('pointerdown', grab);
@@ -932,6 +958,8 @@ function ChatLog({
     },
     [repin, settle, stopGlide, room]
   );
+
+  const scrollerRef = useCallback((el: HTMLElement | Window | null) => setScroller(el instanceof HTMLElement ? el : null), [setScroller]);
 
   const onScroll = useCallback(
     (e: SyntheticEvent<HTMLElement>) => {
@@ -1016,12 +1044,12 @@ function ChatLog({
   return (
     <Virtuoso
       ref={vref}
-      scrollerRef={(el) => setScroller(el as HTMLElement | null)}
+      scrollerRef={scrollerRef}
       style={{ height: '100%' }}
       data={lines as ChatLine[]}
       firstItemIndex={FIRST_INDEX}
       initialTopMostItemIndex={{ index: Math.max(0, lines.length - 1), align: 'end' }}
-      followOutput={() => (following.current ? 'auto' : false)}
+      followOutput={false}
       atBottomThreshold={FOLLOW_PX}
       atBottomStateChange={(atBottom) => {
         if (!atBottom) {
@@ -1037,7 +1065,8 @@ function ChatLog({
       onScroll={onScroll}
       computeItemKey={(_, line) => line.id}
       increaseViewportBy={{ top: 900, bottom: 900 }}
-      components={components}
+      components={hasHeader ? WITH_HEADER : NO_HEADER}
+      context={header}
       itemContent={(index) => {
         const i = index - FIRST_INDEX;
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape, hasHeader) }}>{rowNode(lines, i, ctx)}</div>;

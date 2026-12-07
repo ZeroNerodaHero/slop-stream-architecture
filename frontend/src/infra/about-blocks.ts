@@ -550,3 +550,141 @@ export function slotIn(rest: readonly string[], shown: readonly string[], slot: 
   if (slot < shown.length) return Math.max(0, rest.indexOf(shown[slot] as string));
   return rest.indexOf(shown[shown.length - 1] as string) + 1;
 }
+
+type HNode = string | { tag: string; href: string; kids: HNode[] };
+type HEl = Exclude<HNode, string>;
+
+const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
+const SKIP_TAGS = new Set(['script', 'style', 'template', 'head', 'title']);
+const BLOCK_TAGS = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'table', 'tr', 'figure']);
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+[0-9]*);/gi, (all, code: string) => {
+    const c = code.toLowerCase();
+    if (c.startsWith('#x')) return String.fromCodePoint(Number.parseInt(c.slice(2), 16) || 32);
+    if (c.startsWith('#')) return String.fromCodePoint(Number.parseInt(c.slice(1), 10) || 32);
+    return ENTITIES[c] ?? all;
+  });
+}
+
+function parseHtml(html: string): HNode[] {
+  const root: HEl = { tag: '#root', href: '', kids: [] };
+  const stack: HEl[] = [root];
+  let skip = 0;
+  const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    const top = stack[stack.length - 1] ?? root;
+    if (m[4] !== undefined) {
+      if (!skip) top.kids.push(decodeEntities(m[4]));
+      continue;
+    }
+    if (!m[2]) continue;
+    const tag = m[2].toLowerCase();
+    if (SKIP_TAGS.has(tag)) {
+      skip = Math.max(0, skip + (m[1] ? -1 : 1));
+      continue;
+    }
+    if (skip) continue;
+    if (m[1]) {
+      const at = stack.map((n) => n.tag).lastIndexOf(tag);
+      if (at > 0) stack.length = at;
+      continue;
+    }
+    const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3] ?? '');
+    const el: HEl = { tag, href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''), kids: [] };
+    top.kids.push(el);
+    if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
+  }
+  return root.kids;
+}
+
+const MD_MARKS: Record<string, string> = { b: '**', strong: '**', i: '*', em: '*', u: '__', s: '~~', strike: '~~', del: '~~' };
+
+function wrapMark(mark: string, inner: string): string {
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
+  if (!m || !m[2]) return inner;
+  return `${m[1]}${mark}${m[2]}${mark}${m[3]}`;
+}
+
+function inlineMd(nodes: HNode[]): string {
+  let out = '';
+  for (const n of nodes) {
+    if (typeof n === 'string') {
+      out += n.replace(/\u200b/g, '').replace(/\u00a0/g, ' ').replace(/[\t\n\r]+/g, ' ');
+      continue;
+    }
+    if (n.tag === 'br') {
+      out += '\n';
+      continue;
+    }
+    const inner = inlineMd(n.kids);
+    const mark = MD_MARKS[n.tag];
+    if (mark) out += wrapMark(mark, inner);
+    else if (n.tag === 'a') {
+      const href = httpUrl(n.href);
+      out += href && inner.trim() ? `[${inner.trim()}](${href})` : inner;
+    } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
+    else out += inner;
+  }
+  return out;
+}
+
+type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
+
+function linesOf(s: string): string[] {
+  return s
+    .split('\n')
+    .map((l) => l.replace(/ {2,}/g, ' ').trim())
+    .filter(Boolean);
+}
+
+function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
+  let run: HNode[] = [];
+  const flush = () => {
+    const lines = linesOf(inlineMd(run));
+    if (lines.length) out.push({ kind: 'p', lines });
+    run = [];
+  };
+  for (const n of nodes) {
+    if (typeof n === 'string' || !BLOCK_TAGS.has(n.tag)) {
+      run.push(n);
+      continue;
+    }
+    flush();
+    if (n.tag === 'ul' || n.tag === 'ol') {
+      const lines = n.kids.flatMap((k) => (typeof k !== 'string' && k.tag === 'li' ? [linesOf(inlineMd(k.kids)).join(' ')] : linesOf(inlineMd([k]))));
+      const items = lines.filter(Boolean);
+      if (items.length) out.push({ kind: n.tag, lines: items });
+    } else if (/^h[1-6]$/.test(n.tag)) {
+      const text = linesOf(inlineMd(n.kids)).join(' ');
+      if (text) out.push({ kind: Number(n.tag[1]) <= 2 ? 'h2' : 'h3', lines: [text] });
+    } else if (n.tag === 'blockquote') {
+      const lines = linesOf(inlineMd(n.kids));
+      if (lines.length) out.push({ kind: 'quote', lines });
+    } else if (n.kids.some((k) => typeof k !== 'string' && BLOCK_TAGS.has(k.tag))) mdBlocks(n.kids, out);
+    else {
+      const lines = linesOf(inlineMd(n.kids));
+      if (lines.length) out.push({ kind: 'p', lines });
+    }
+  }
+  flush();
+  return out;
+}
+
+export function htmlToMarkdown(html: string): string {
+  return mdBlocks(parseHtml(html), [])
+    .map((b) => {
+      if (b.kind === 'h2') return `## ${b.lines[0]}`;
+      if (b.kind === 'h3') return `### ${b.lines[0]}`;
+      if (b.kind === 'ul') return b.lines.map((l) => `- ${l}`).join('\n');
+      if (b.kind === 'ol') return b.lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
+      if (b.kind === 'quote') return b.lines.map((l) => `> ${l}`).join('\n');
+      return b.lines.join('\n');
+    })
+    .join('\n\n');
+}
+
+export function capText(s: string, max: number): string {
+  return [...s.replace(/[\r\n]+/g, ' ')].slice(0, max).join('');
+}
