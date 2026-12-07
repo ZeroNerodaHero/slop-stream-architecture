@@ -160,12 +160,11 @@ interface OptionCardProps {
   onChange: () => void;
   picture: ReactNode;
   label: string;
-  detail?: string;
   compact?: boolean | 'tight';
   stacked?: boolean;
 }
 
-export function OptionCard({ id, name, checked, onChange, picture, label, detail, compact, stacked }: OptionCardProps) {
+export function OptionCard({ id, name, checked, onChange, picture, label, compact, stacked }: OptionCardProps) {
   const radio = <input id={id} type="radio" name={name} checked={checked} onChange={onChange} className="sr-only" />;
   const stroke = cn(checked ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke', 'has-[:focus-visible]:border-primaryBlue');
   if (stacked)
@@ -215,7 +214,6 @@ export function OptionCard({ id, name, checked, onChange, picture, label, detail
         >
           {label}
         </span>
-        {detail && <span className="text-sm text-textSecondary">{detail}</span>}
       </span>
     </label>
   );
