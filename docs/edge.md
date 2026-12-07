@@ -145,7 +145,11 @@ cat s3.tar.gz | ssh thinkpad 'gunzip | sudo docker exec -i s3 tar -C /data -xf -
 ## deploy
 
 On the edge: `cd ~/slop-stream-architecture && git pull && ./scripts/deploy.sh --images <tag>`
-(fleet, agent, video, voice, caddy, nginx; nothing touches the node). The monitor is
+(fleet, agent, video, voice, caddy, nginx). The one thing it hands the node is the pages: the
+node's api serves the `/watch/*` html from its own copy, so whenever the edge publishes pages it also
+runs `sudo ./scripts/slop-node --pages <tag>` over `ssh thinkpad` (`NODE_PAGES_SSH`, `NODE_PAGES_DIR`
+in `.env` move it). That recreates only the one-shot pages container at that tag, saves nothing and
+rolls nothing; if ssh fails the deploy warns with the command to run. The monitor is
 `./scripts/deploy.sh stats`. On the node, from the edge:
 
 ```
