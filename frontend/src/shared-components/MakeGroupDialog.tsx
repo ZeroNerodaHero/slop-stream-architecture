@@ -127,6 +127,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
               id="groups-make-banner-pick"
               label={banner ? 'change banner' : 'add a banner'}
               reveal="group-hover/banner:opacity-100"
+              shape="card"
               className="inset-0"
               onPick={(file) => void pick(file, 'banner')}
             />
@@ -137,6 +138,7 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
               id="groups-make-icon-pick"
               label={icon ? 'change picture' : 'add a picture'}
               reveal="group-hover/icon:opacity-100"
+              shape="avatar"
               className="inset-1"
               icon={22}
               onPick={(file) => void pick(file, 'icon')}

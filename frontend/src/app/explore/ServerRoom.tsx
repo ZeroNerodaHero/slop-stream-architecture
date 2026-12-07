@@ -1121,6 +1121,7 @@ export function ServerPage() {
               id="group-banner-pick"
               label={room.banner === null ? 'add a banner' : 'change banner'}
               reveal="group-hover/banner:opacity-100"
+              shape="panel"
               className="inset-0"
               onPick={(file) => void pick(file, 'banner')}
             />
@@ -1134,6 +1135,7 @@ export function ServerPage() {
                 id="group-icon-pick"
                 label={room.icon === null ? 'add a picture' : 'change picture'}
                 reveal="group-hover/icon:opacity-100"
+                shape="avatar"
                 className="inset-1"
                 onPick={(file) => void pick(file, 'icon')}
               />
@@ -2406,6 +2408,7 @@ function PicturesSection({ server, room, run }: ManageProps) {
             id="manage-icon-pick"
             label={room.icon === null ? 'add a picture' : 'change picture'}
             reveal="group-hover/icon:opacity-100"
+            shape="avatar"
             className="inset-0"
             onPick={(file) => void pick(file, 'icon')}
           />
@@ -2419,6 +2422,7 @@ function PicturesSection({ server, room, run }: ManageProps) {
             id="manage-banner-pick"
             label={room.banner === null ? 'add a banner' : 'change banner'}
             reveal="group-hover/banner:opacity-100"
+            shape="card"
             className="inset-0"
             onPick={(file) => void pick(file, 'banner')}
           />

@@ -68,7 +68,7 @@ test('the edit button fades in on hover or focus and stays on for touch and phon
   assert.match(edit, /h-8 items-center gap-1\.5 rounded-control border border-white\/15 bg-black\/70 px-3/);
   assert.match(edit, /opacity-0 transition-\[opacity,transform\] duration-150/);
   assert.match(edit, /group-hover\/offline:opacity-100 group-focus-within\/offline:opacity-100 max-md:opacity-100 \[@media\(hover:none\)\]:opacity-100/);
-  assert.match(edit, /<Tooltip content=\{open \? null : 'edit offline screen'\}>/);
+  assert.doesNotMatch(edit, /Tooltip|title=/);
   assert.match(edit, /<RiPencilLine aria-hidden size=\{14\} \/>\s*edit/);
   assert.match(edit, /active:scale-\[0\.97\]/);
 });
