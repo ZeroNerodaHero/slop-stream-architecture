@@ -279,10 +279,16 @@ async function architectureEveryMachine(browser, MON) {
       heads: [...svg.querySelectorAll('g.ghead')].map((g) => g.dataset.group),
       roots: svg.querySelectorAll('g.node.root').length,
       ctl: svg.querySelectorAll('g.ctl').length,
-      ids: [...svg.querySelectorAll('g.node[data-id]')].map((g) => g.dataset.id),
+      cards: svg.querySelectorAll('g.node[data-id]').length,
+      ids: [...svg.querySelectorAll('g.node[data-id]:not(.rset), g.rset g.inst[data-id]')].map((g) => g.dataset.id),
+      sets: [...svg.querySelectorAll('g.rset')].map((g) => ({ id: g.dataset.id, rows: [...g.querySelectorAll('g.inst')].map((r) => r.dataset.id) })),
       tagged: svg.querySelectorAll('g.node[data-id] rect.tg').length,
       cross: svg.querySelectorAll('g.edge.x-box').length,
-      hit: [...svg.querySelectorAll('g.node[data-id].fm')].map((g) => g.dataset.id),
+      hit: [...svg.querySelectorAll('g.node[data-id].fm')].flatMap((g) => {
+        if (!g.classList.contains('rset')) return [g.dataset.id];
+        const marked = [...g.querySelectorAll('g.inst.im')];
+        return (marked.length ? marked : [...g.querySelectorAll('g.inst')]).map((r) => r.dataset.id);
+      }),
       dimmed: [...svg.querySelectorAll('g.node[data-id]:not(.fm)')].filter((g) => op(g) < 0.9).length,
       litEdges: [...svg.querySelectorAll('g.edge.fe')].filter((g) => op(g) > 0.9).length,
     };
@@ -302,6 +308,13 @@ async function architectureEveryMachine(browser, MON) {
     const names = state.targets.map((t) => t.name);
     expect(g.machines.map((m) => m.name).sort().join(',') === [...names].sort().join(','), `the graph has machines ${g.machines.map((m) => m.name).join(',')} for boxes ${names.join(',')}`);
     const containers = g.nodes.filter((n) => !n.outside && !n.remote);
+    const setKey = (n) => `${n.machine || ''}/${n.project || ''}/${n.role || n.service.replace(/-([2-8])$/, '')}`;
+    const bySet = new Map();
+    for (const n of containers.filter((c) => c.service)) bySet.set(setKey(n), [...(bySet.get(setKey(n)) || []), n.id]);
+    const wantSets = [...bySet].filter(([, ids]) => ids.length > 1).map(([k, ids]) => ({ id: `set:${k}`, ids }));
+    const folds = wantSets.reduce((a, r) => a + r.ids.length - 1, 0);
+    const endOf = new Map(wantSets.flatMap((r) => r.ids.map((id) => [id, r.id])));
+    const end = (id) => endOf.get(id) || id;
     expect(containers.every((n) => n.machine && n.id === `${n.machine}/${n.name}` && n.tag), 'a container without its machine, a machine-prefixed id or a tag');
 
     await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
@@ -314,13 +327,17 @@ async function architectureEveryMachine(browser, MON) {
     expect(d.roots === 1, `${d.roots} fleet roots`);
     const outsideHeads = d.heads.filter((k) => k === 'o:').length;
     expect(outsideHeads === (g.nodes.some((n) => n.remote || (n.outside && !n.machine)) ? 1 : 0), `${outsideHeads} outside groups`);
-    expect(d.ctl === d.heads.length - outsideHeads + d.ids.length, `${d.ctl} control edges for ${d.heads.length - outsideHeads} groups under fleet and ${d.ids.length} nodes`);
+    expect(d.ctl === d.heads.length - outsideHeads + d.cards, `${d.ctl} control edges for ${d.heads.length - outsideHeads} groups under fleet and ${d.cards} cards`);
     expect(d.ids.length === g.nodes.length, `${d.ids.length} nodes drawn of ${g.nodes.length}`);
+    const setsDrawn = d.sets.map((r) => `${r.id}=${r.rows.slice().sort().join('+')}`).sort().join(',');
+    const setsWanted = wantSets.map((r) => `${r.id}=${r.ids.slice().sort().join('+')}`).sort().join(',');
+    expect(setsDrawn === setsWanted, `replica cards ${setsDrawn || 'none'}, want ${setsWanted || 'none'}`);
+    expect(d.cards === g.nodes.length - folds, `${d.cards} cards for ${g.nodes.length} nodes in ${wantSets.length} replica sets`);
     const clash = await overlaps();
     expect(!clash.length, `boxes overlap grouped by machine: ${clash.join('; ')}`);
     expect(!d.filtered && d.dimmed === 0, `with no filter ${d.dimmed} nodes are dimmed`);
-    expect(d.tagged === g.nodes.filter((n) => !n.outside).length, `${d.tagged} nodes carry a tag stripe`);
-    const crossing = g.edges.filter((e) => e.cross).length;
+    expect(d.tagged === g.nodes.filter((n) => !n.outside).length - folds, `${d.tagged} cards carry a tag stripe`);
+    const crossing = new Set(g.edges.filter((e) => e.cross && end(e.from) !== end(e.to)).map((e) => `${end(e.from)}|${end(e.to)}|${e.what}`)).size;
     expect(d.cross === crossing, `${d.cross} dashed edges drawn for ${crossing} across machines`);
 
     const tag = containers[0] ? containers[0].tag : null;
@@ -395,7 +412,7 @@ async function architectureEveryMachine(browser, MON) {
       const fheads = d.heads.filter((k) => k.startsWith('f:')).map((k) => k.slice(2));
       expect(fheads.sort().join(',') === tags.sort().join(','), `feature groups ${fheads.join(',')} for tags ${tags.join(',')}`);
       expect(d.ids.length === g.nodes.length && d.roots === 1, `grouped by feature from the url: ${d.ids.length} nodes, ${d.roots} roots`);
-      const labels = await page.evaluate((cs) => cs.filter((c) => { const e = document.querySelector(`svg.arch g.node[data-id="${CSS.escape(c.id)}"]`); return !e || !e.textContent.includes(c.machine.slice(0, 10)); }).map((c) => c.id), containers.map((c) => ({ id: c.id, machine: c.machine })));
+      const labels = await page.evaluate((cs) => cs.filter((c) => { const e = document.querySelector(`svg.arch g.node[data-id="${CSS.escape(c.id)}"]`) || (document.querySelector(`svg.arch g.inst[data-id="${CSS.escape(c.id)}"]`) || { closest: () => null }).closest('g.rset'); return !e || !e.textContent.includes(c.machine.slice(0, 10)); }).map((c) => c.id), containers.map((c) => ({ id: c.id, machine: c.machine })));
       expect(!labels.length, `grouped by feature, no machine on ${labels.join(', ')}`);
       const clash2 = await overlaps();
       expect(!clash2.length, `boxes overlap grouped by feature: ${clash2.join('; ')}`);
@@ -403,11 +420,40 @@ async function architectureEveryMachine(browser, MON) {
       tree = `fleet over ${machineHeads.length} machines, ${host.name} folds and unfolds, by feature ${fheads.length} groups from the url with each container's machine`;
     }
 
+    let replicas = 'no replicas to collapse';
+    if (wantSets.length) {
+      const r = wantSets[0], second = r.ids[1];
+      await page.goto(`${MON}/#tab=containers&view=arch&ac=${encodeURIComponent(second)}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('svg.arch.filtered g.rset.fm', { timeout: 20000 });
+      const marked = await page.$$eval('svg.arch g.rset g.inst.im', (rs) => rs.map((x) => x.dataset.id));
+      expect(marked.join(',') === second, `filtering ${second} marked rows ${marked.join(',') || 'none'}`);
+      const row = `svg.arch g.rset[data-id="${r.id}"] g.inst[data-id="${second}"]`;
+      await page.hover(row);
+      const tip = await page.textContent('.arch-wrap .tip b');
+      const want = g.nodes.find((n) => n.id === second).name;
+      expect(tip === want, `hovering the row tips ${tip}, want ${want}`);
+      await page.click(row);
+      await page.waitForSelector('.np-head .name', { timeout: 5000 });
+      const named = await page.textContent('.np-head .name');
+      expect(named === want, `clicking the row opened ${named}, want ${want}`);
+      const pinnedRow = await page.$eval(row, (x) => x.classList.contains('ipin'));
+      const pinnedCard = await page.$eval(`svg.arch g.rset[data-id="${r.id}"]`, (x) => x.classList.contains('pinned'));
+      expect(pinnedRow && pinnedCard, 'the clicked row and its card are not marked pinned');
+      for (const rep of ['grid', 'rows']) {
+        await page.goto(`${MON}/#tab=containers&view=arch&rep=${rep}`, { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('svg.arch g.rset', { timeout: 20000 });
+        await page.waitForTimeout(300);
+        const clash3 = await overlaps();
+        expect(!clash3.length, `boxes overlap with rep=${rep}: ${clash3.join('; ')}`);
+      }
+      replicas = `${wantSets.map((x) => `${x.id} ×${x.ids.length}`).join(', ')} in one card each, a filtered instance marks its row, hover tips it, a click opens it`;
+    }
+
     await page.setViewportSize({ width: 600, height: 900 });
     const h = await page.evaluate(() => document.querySelector('.arch-wrap').getBoundingClientRect().height);
     expect(h > 300, `the graph is ${h}px high on a narrow screen`);
     expect(!errors.length, `page errors: ${errors.join(' | ')}`);
-    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${Math.round(h)}px of graph at 600px wide`;
+    return `${g.machines.length} machine groups, ${g.nodes.length} nodes, ${crossing} edges across machines, no picker; ${filtered}, the same in either grouping; ${tree}; ${replicas}; ${Math.round(h)}px of graph at 600px wide`;
   } finally {
     await context.close();
   }
