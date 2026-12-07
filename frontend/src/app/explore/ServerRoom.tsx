@@ -177,6 +177,8 @@ const TOP_VIEW = 'snap-start scroll-mt-6';
 const ICON_BUTTON =
   'flex h-7 w-7 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-control border border-transparent focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40';
 
+const DRAWER_ICON = 'max-md:h-6 max-md:w-6 relative before:absolute before:inset-x-0 before:-inset-y-2.5';
+
 const BELL_HIDDEN = 'opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/channel:opacity-100 [@media(hover:none)]:opacity-100';
 
 const COLORS = ['#5865f2', '#f85149', '#3fb950', '#f2cc60', '#bc8cff', '#ff9f43', '#39d2c0', '#ff6bcb'] as const;
@@ -1115,6 +1117,10 @@ export function ServerPage() {
   const membersWords = room.members === 1 ? '1 member' : `${room.members} members`;
   const liveWords = live.length === 1 ? '1 streaming now' : `${live.length} streaming now`;
   const pinnedHere = new Set(room.pins?.[channel] ?? []);
+  const cluster = [mine && me ? 'favorite' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
+  const drawerIcon = (item: string) =>
+    mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
+  const iconSize = mobile ? 18 : 16;
 
   const groupHead = (
     <>
@@ -1174,13 +1180,14 @@ export function ServerPage() {
             </p>
           )}
         </div>
-        <div className={cn('flex items-center gap-2', mobile ? 'shrink-0' : 'flex-wrap')}>
+        <div className={cn('flex items-center', mobile ? 'shrink-0 gap-0' : 'flex-wrap gap-2')}>
           {mine && me && (
             <FavoriteButton
               id="group-favorite"
               group={server}
               favorite={!!room.favorite}
-              className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary')}
+              size={iconSize}
+              className={cn(ICON_BUTTON, 'hover:border-primaryStroke', !room.favorite && 'text-textSecondary hover:text-textPrimary', drawerIcon('favorite'))}
             />
           )}
           {canManage && (
@@ -1189,10 +1196,10 @@ export function ServerPage() {
                 id="group-manage-open"
                 type="button"
                 aria-label="manage"
-                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary')}
+                className={cn(ICON_BUTTON, 'text-textSecondary hover:border-primaryStroke hover:text-textPrimary', drawerIcon('manage'))}
                 onClick={() => setManaging(true)}
               >
-                <RiSettings3Line aria-hidden size={16} />
+                <RiSettings3Line aria-hidden size={iconSize} />
               </button>
             </Tooltip>
           )}
@@ -1212,11 +1219,11 @@ export function ServerPage() {
                 id="room-leave"
                 type="button"
                 aria-label={lastMember ? 'leave and delete' : 'leave'}
-                className={cn(ICON_BUTTON, 'text-decrease hover:border-decrease')}
+                className={cn(ICON_BUTTON, 'text-decrease hover:border-decrease', drawerIcon('leave'))}
                 disabled={busy}
                 onClick={() => setLeaving(true)}
               >
-                <RiLogoutBoxRLine aria-hidden size={16} />
+                <RiLogoutBoxRLine aria-hidden size={iconSize} />
               </button>
             </Tooltip>
           )}
