@@ -16,6 +16,7 @@ import { GroupMark } from '@/shared-components/GroupMark';
 import { INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
 import { PicturePick } from '@/shared-components/PicturePick';
+import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
 import { cn } from '@/utils/cn';
 
@@ -188,16 +189,16 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
           className={INPUT}
         />
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>background</span>
+          <span className={COLOR_ROW_LABEL}>primary</span>
           <GroupColorPick id="groups-make-color" value={color} onChange={setColor} />
           <Badge group={{ name: clean || 'new', badge: badge.trim() || 'badge', color, text_color: ink }} src={icon?.url} preview size="md" className="ml-auto" />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>text</span>
+          <span className={COLOR_ROW_LABEL}>secondary</span>
           <GroupTextPick id="groups-make-text-color" value={ink} background={color} onChange={setInk} />
         </div>
-        <div className="flex w-full max-w-[300px] flex-col gap-1.5">
-          <span className="text-sm text-textSecondary">share link</span>
+        <div className="flex w-full flex-col gap-1.5">
+          <span className={SECTION_TITLE}>share</span>
           <GroupSharePreview
             id="groups-make-share-preview"
             slug={`${clean || 'new'}-0000`}
@@ -205,7 +206,8 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
             color={color}
             textColor={ink}
             members={1}
-            icon={icon?.url ?? null}
+            about={about}
+            iconSrc={icon?.url ?? null}
             banner={banner?.url ?? null}
           />
         </div>

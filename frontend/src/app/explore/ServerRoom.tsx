@@ -113,6 +113,7 @@ import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
+import { groupShareUrl } from '@/infra/group-share';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -121,6 +122,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { RailFace } from '@/shared-components/Friends';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
+import { GroupShareCopy } from '@/shared-components/GroupShareCopy';
 import { GroupSharePreview } from '@/shared-components/GroupSharePreview';
 import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -2378,8 +2380,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             )}
             {tab === 'about' && (
               <div className="divide-y divide-primaryStroke">
-                {ownsPictures(room) && <PicturesSection server={server} room={room} run={run} />}
-                <ColorSection server={server} room={room} run={run} />
+                <ProfileSections server={server} room={room} run={run} />
                 <AboutSection server={server} room={room} run={run} />
                 <PrivacySection server={server} room={room} run={run} />
               </div>
@@ -2413,7 +2414,43 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
   );
 }
 
-function PicturesSection({ server, room, run }: ManageProps) {
+interface ColorDraft {
+  saved: string;
+  savedInk: string | null;
+  color: string;
+  ink: string | null;
+  changed: boolean;
+  pick: (next: { color?: string; ink?: string | null }) => void;
+}
+
+function useColorDraft(room: GroupRoom): ColorDraft {
+  const saved = room.color || GROUP_SWATCHES[0].hex;
+  const savedInk = cleanInk(room.text_color);
+  const [draft, setDraft] = useState({ base: saved, baseInk: savedInk, color: saved, ink: savedInk });
+  const fresh = draft.base === saved && draft.baseInk === savedInk;
+  const color = fresh ? draft.color : saved;
+  const ink = fresh ? draft.ink : savedInk;
+  return {
+    saved,
+    savedInk,
+    color,
+    ink,
+    changed: color.toLowerCase() !== saved.toLowerCase() || ink !== savedInk,
+    pick: (next) => setDraft({ base: saved, baseInk: savedInk, color: next.color ?? color, ink: next.ink === undefined ? ink : next.ink })
+  };
+}
+
+function ProfileSections({ server, room, run }: ManageProps) {
+  const draft = useColorDraft(room);
+  return (
+    <>
+      <PicturesSection server={server} room={room} run={run} draft={draft} pictures={ownsPictures(room)} />
+      <ColorSection server={server} room={room} run={run} draft={draft} />
+    </>
+  );
+}
+
+function PicturesSection({ server, room, run, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
   const color = room.color || '#5865f2';
   const banner = groupBanner(server, room.banner, 'wide');
 
@@ -2425,33 +2462,54 @@ function PicturesSection({ server, room, run }: ManageProps) {
 
   return (
     <section id="manage-pictures" className="flex flex-wrap items-start gap-4 py-6 first:pt-0 last:pb-0">
-      <div className="flex flex-col gap-2">
-        <h3 className={SECTION_TITLE}>group image</h3>
-        <div className="group/icon relative flex">
-          <GroupMark id="manage-icon" name={server} color={color} icon={room.icon} className="h-24 w-24 rounded-avatar border border-primaryStroke text-3xl" />
-          <PicturePick
-            id="manage-icon-pick"
-            label={room.icon === null ? 'add a picture' : 'change picture'}
-            reveal="group-hover/icon:opacity-100"
-            shape="avatar"
-            className="inset-0"
-            onPick={(file) => void pick(file, 'icon')}
-          />
+      {pictures && (
+        <div className="flex flex-col gap-2">
+          <h3 className={SECTION_TITLE}>group image</h3>
+          <div className="group/icon relative flex">
+            <GroupMark id="manage-icon" name={server} color={color} icon={room.icon} className="h-24 w-24 rounded-avatar border border-primaryStroke text-3xl" />
+            <PicturePick
+              id="manage-icon-pick"
+              label={room.icon === null ? 'add a picture' : 'change picture'}
+              reveal="group-hover/icon:opacity-100"
+              shape="avatar"
+              className="inset-0"
+              onPick={(file) => void pick(file, 'icon')}
+            />
+          </div>
         </div>
-      </div>
-      <div className="flex min-w-48 flex-1 flex-col gap-2">
-        <h3 className={SECTION_TITLE}>group banner</h3>
-        <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
-          {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />}
-          <PicturePick
-            id="manage-banner-pick"
-            label={room.banner === null ? 'add a banner' : 'change banner'}
-            reveal="group-hover/banner:opacity-100"
-            shape="card"
-            className="inset-0"
-            onPick={(file) => void pick(file, 'banner')}
-          />
+      )}
+      {pictures && (
+        <div className="flex min-w-48 flex-1 flex-col gap-2">
+          <h3 className={SECTION_TITLE}>group banner</h3>
+          <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
+            {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />}
+            <PicturePick
+              id="manage-banner-pick"
+              label={room.banner === null ? 'add a banner' : 'change banner'}
+              reveal="group-hover/banner:opacity-100"
+              shape="card"
+              className="inset-0"
+              onPick={(file) => void pick(file, 'banner')}
+            />
+          </div>
         </div>
+      )}
+      <div id="manage-share" className="flex flex-col gap-2 max-md:basis-full">
+        <h3 className={SECTION_TITLE}>share</h3>
+        <GroupShareCopy id="group-share-copy" url={groupShareUrl(window.location.origin, server)} className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full">
+          <GroupSharePreview
+            id="group-share-preview"
+            slug={server}
+            title={groupTitle({ name: server, title: room.title })}
+            color={draft.color}
+            textColor={draft.ink}
+            members={room.members}
+            about={room.about}
+            icon={room.icon}
+            banner={groupImage(server, 'banner', room.banner)}
+            className="h-full group-focus-visible/share:border-primaryBlue"
+          />
+        </GroupShareCopy>
       </div>
     </section>
   );
@@ -2459,15 +2517,8 @@ function PicturesSection({ server, room, run }: ManageProps) {
 
 const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full';
 
-function ColorSection({ server, room, run }: ManageProps) {
-  const saved = room.color || GROUP_SWATCHES[0].hex;
-  const savedInk = cleanInk(room.text_color);
-  const [draft, setDraft] = useState({ base: saved, baseInk: savedInk, color: saved, ink: savedInk });
-  const fresh = draft.base === saved && draft.baseInk === savedInk;
-  const color = fresh ? draft.color : saved;
-  const ink = fresh ? draft.ink : savedInk;
-  const changed = color.toLowerCase() !== saved.toLowerCase() || ink !== savedInk;
-  const title = groupTitle({ name: server, title: room.title });
+function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
+  const { color, ink, changed } = draft;
   return (
     <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
@@ -2482,28 +2533,15 @@ function ColorSection({ server, room, run }: ManageProps) {
         }}
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>background</span>
-          <GroupColorPick id="group-color" value={color} onChange={(hex) => setDraft({ base: saved, baseInk: savedInk, color: hex, ink })} />
+          <span className={COLOR_ROW_LABEL}>primary</span>
+          <GroupColorPick id="group-color" value={color} onChange={(hex) => draft.pick({ color: hex })} />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={COLOR_ROW_LABEL}>text</span>
-          <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => setDraft({ base: saved, baseInk: savedInk, color, ink: hex })} />
+          <span className={COLOR_ROW_LABEL}>secondary</span>
+          <GroupTextPick id="group-text-color" value={ink} background={color} onChange={(hex) => draft.pick({ ink: hex })} />
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="flex w-full max-w-[300px] flex-col gap-1.5">
-            <span className="text-sm text-textSecondary">share link</span>
-            <GroupSharePreview
-              id="group-share-preview"
-              slug={server}
-              title={title}
-              color={color}
-              textColor={ink}
-              members={room.members}
-              icon={groupImage(server, 'icon', room.icon)}
-              banner={groupImage(server, 'banner', room.banner)}
-            />
-          </div>
-          <Button id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed} className="ml-auto">
+        <div className="flex justify-end">
+          <Button id="group-color-save" size="sm" variant="outline" type="submit" disabled={!changed}>
             save
           </Button>
         </div>

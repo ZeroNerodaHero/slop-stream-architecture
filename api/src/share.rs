@@ -21,9 +21,9 @@ use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
-const GEIST_MONO: &[u8] = include_bytes!("share/GeistMono-SemiBold.ttf");
+const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
+const GEIST_MEDIUM: &[u8] = include_bytes!("share/Geist-Medium.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
-const LOGO: &[u8] = include_bytes!("share/logo.png");
 const FACE_SIDE: u32 = 128;
 const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
 const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
@@ -38,18 +38,27 @@ const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const SITE_MARK: &str = "join, no account needed";
-const JOIN_NOW: &str = "join now";
-const GROUP_RENDER: &str = "5";
-const GREENTEXT: &str = ">inb4 dis ip-grabber";
-const GREENTEXT_INK: &str = "#789922";
-const GREENTEXT_SIZE: f32 = 29.0;
-const GREENTEXT_HALO: f32 = 6.0;
-const GREENTEXT_X: f32 = PAD + 14.0;
-const HALO: f32 = 3.0;
-const LOGO_SIDE: f32 = 57.0;
-const LOGO_GAP: f32 = 5.0;
-const ADDRESS_Y: f32 = 88.0;
-const ADDRESS_SIZE: f32 = 33.0;
+const GROUP_RENDER: &str = "6";
+const CARD_BANNER: f32 = 340.0;
+const CARD_SEAM: f32 = 3.0;
+const CARD_INSET: f32 = 56.0;
+const CARD_ICON: f32 = 260.0;
+const CARD_ICON_TOP: f32 = 210.0;
+const CARD_ICON_BORDER: f32 = 12.0;
+const CARD_ICON_RADIUS: f32 = 36.0;
+const CARD_TEXT_X: f32 = 348.0;
+const CARD_ROW_TOP: f32 = 362.0;
+const CARD_ROW_HEIGHT: f32 = 96.0;
+const CARD_ROW_GAP: f32 = 28.0;
+const CARD_NAME_SIZE: f32 = 80.0;
+const CARD_MEMBERS_SIZE: f32 = 40.0;
+const CARD_PERSON: f32 = 42.0;
+const CARD_PERSON_GAP: f32 = 10.0;
+const CARD_ABOUT_TOP: f32 = 500.0;
+const CARD_ABOUT_SIZE: f32 = 42.0;
+const CARD_ABOUT_LINE: f32 = 1.3;
+const CARD_META_OPACITY: f32 = 0.75;
+const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
 const WATCH_MARK: &str = "watch, no account needed";
 const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
@@ -58,7 +67,6 @@ pub(crate) const WIDTH: u32 = 1200;
 pub(crate) const HEIGHT: u32 = 630;
 const PAD: f32 = 64.0;
 const ICON: u32 = 160;
-const GROUP_ICON: u32 = 208;
 const SITE_ACCENT: [u8; 3] = [0x4f, 0x8b, 0xff];
 const SITE_FILL: [u8; 3] = [0x14, 0x14, 0x1a];
 const LIVE_RED: &str = "#e5484d";
@@ -315,7 +323,7 @@ impl GroupCard {
     fn version(&self) -> String {
         let (members, icon, banner, accent) = (self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
         let ink = self.ink().map_or_else(|| "auto".to_owned(), css);
-        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &ink, &members, &icon, &banner])
+        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &ink, &members, &icon, &banner, &flat(&self.about)])
     }
 }
 
@@ -457,15 +465,6 @@ fn font() -> &'static ttf_parser::Face<'static> {
     FONT.get_or_init(|| ttf_parser::Face::parse(GEIST_BOLD, 0).expect("geist bold parses"))
 }
 
-fn mono() -> &'static ttf_parser::Face<'static> {
-    static MONO: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
-    MONO.get_or_init(|| ttf_parser::Face::parse(GEIST_MONO, 0).expect("geist mono parses"))
-}
-
-pub(crate) fn mono_width(text: &str, size: f32) -> f32 {
-    width_in(mono(), text, size)
-}
-
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
     width_in(font(), text, size)
 }
@@ -536,120 +535,103 @@ pub(crate) struct GroupArt {
     pub(crate) slug: String,
     pub(crate) name: String,
     pub(crate) members: String,
+    pub(crate) about: String,
+}
+
+fn medium() -> &'static ttf_parser::Face<'static> {
+    static MEDIUM: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    MEDIUM.get_or_init(|| ttf_parser::Face::parse(GEIST_MEDIUM, 0).expect("geist medium parses"))
+}
+
+fn semibold() -> &'static ttf_parser::Face<'static> {
+    static SEMIBOLD: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    SEMIBOLD.get_or_init(|| ttf_parser::Face::parse(GEIST_SEMIBOLD, 0).expect("geist semibold parses"))
+}
+
+fn baseline(f: &ttf_parser::Face<'static>, middle: f32, size: f32) -> f32 {
+    let upem = f32::from(f.units_per_em());
+    let (ascent, descent) = (f32::from(f.ascender()) / upem, -f32::from(f.descender()) / upem);
+    middle + size * (ascent - descent) / 2.0
+}
+
+pub(crate) fn ellipsize(f: &ttf_parser::Face<'static>, text: &str, size: f32, max_width: f32) -> String {
+    if width_in(f, text, size) <= max_width {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let cut = format!("{}…", chars.iter().collect::<String>().trim_end());
+        if width_in(f, &cut, size) <= max_width {
+            return cut;
+        }
+    }
+    String::new()
 }
 
 pub(crate) fn group_svg(art: &GroupArt) -> String {
     let w = WIDTH as f32;
     let h = HEIGHT as f32;
-    let right = w - PAD;
+    let right = w - CARD_INSET;
     let accent = css(art.accent);
-    let background = art
+    let ink = css(art.ink.unwrap_or_else(|| ink_on(art.accent)));
+    let banner = art
         .background
         .as_deref()
         .and_then(decode)
-        .map(|img| img.resize_to_fill(WIDTH, HEIGHT, FilterType::Triangle))
+        .map(|img| img.resize_to_fill(WIDTH, CARD_BANNER as u32, FilterType::Triangle))
         .and_then(|img| data_uri(&img, ImageFormat::Jpeg))
-        .map(|uri| {
-            format!(
-                "<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>\
-                 <rect width=\"{w}\" height=\"{h}\" fill=\"{accent}\" fill-opacity=\"0.3\"/>"
-            )
-        })
+        .map(|uri| format!("<image x=\"0\" y=\"0\" width=\"{w}\" height=\"{CARD_BANNER}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"))
         .unwrap_or_default();
+    let inner = CARD_ICON - CARD_ICON_BORDER * 2.0;
     let (icon_uri, pixelated) = match art.icon.as_deref().and_then(decode) {
-        Some(img) => (data_uri(&img.resize_to_fill(GROUP_ICON, GROUP_ICON, FilterType::Lanczos3), ImageFormat::Png), false),
+        Some(img) => (data_uri(&img.resize_to_fill(inner as u32, inner as u32, FilterType::Lanczos3), ImageFormat::Png), false),
         None => (data_uri(&DynamicImage::ImageRgba8(face(&art.slug)), ImageFormat::Png), true),
     };
-    let side = GROUP_ICON as f32;
-    let (ix, iy) = (PAD, h - PAD - side);
-    let r = side / 2.0;
-    let (cx, cy) = (ix + r, iy + r);
+    let (ix, iy) = (CARD_INSET + CARD_ICON_BORDER, CARD_ICON_TOP + CARD_ICON_BORDER);
+    let inner_radius = (CARD_ICON_RADIUS - CARD_ICON_BORDER).max(0.0);
     let rendering = if pixelated { " image-rendering=\"optimizeSpeed\"" } else { "" };
     let icon = icon_uri
-        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{side}\" height=\"{side}\" clip-path=\"url(#round)\"{rendering} xlink:href=\"{uri}\"/>"))
+        .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{inner}\" height=\"{inner}\" preserveAspectRatio=\"xMidYMid slice\" clip-path=\"url(#icon)\"{rendering} xlink:href=\"{uri}\"/>"))
         .unwrap_or_default();
-    let tx = ix + side + 40.0;
-    let (name, size) = fit(&art.name, right - tx, 96.0, 52.0);
-    let (bh, bsize) = (76.0, 34.0);
-    let bw = text_width(JOIN_NOW, bsize) + 80.0;
-    let (bx, by) = (right - bw, h - PAD - bh);
-    let ink = css(art.ink.unwrap_or_else(|| ink_on(art.accent)));
-    let words = css(art.ink.unwrap_or([0xff; 3]));
-    let (members, _) = fit(&art.members, bx - 32.0 - tx, 36.0, 36.0);
-    let tag = greentext_box();
-    let (address, asize, lx) = address_row(&art.slug);
-    let logo = format!("data:image/png;base64,{}", STANDARD.encode(LOGO));
+    let middle = CARD_ROW_TOP + CARD_ROW_HEIGHT / 2.0;
+    let members_width = width_in(semibold(), &art.members, CARD_MEMBERS_SIZE);
+    let members_x = right - members_width;
+    let person_x = members_x - CARD_PERSON_GAP - CARD_PERSON;
+    let person_scale = CARD_PERSON / 24.0;
+    let name_room = person_x - CARD_ROW_GAP - CARD_TEXT_X;
+    let name = ellipsize(font(), &art.name, CARD_NAME_SIZE, name_room);
+    let about = ellipsize(medium(), &flat(&art.about), CARD_ABOUT_SIZE, right - CARD_INSET);
+    let about_middle = CARD_ABOUT_TOP + CARD_ABOUT_SIZE * CARD_ABOUT_LINE / 2.0;
+    let about_text = if about.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<text x=\"{CARD_INSET}\" y=\"{y}\" font-family=\"Geist\" font-weight=\"500\" font-size=\"{CARD_ABOUT_SIZE}\" fill=\"{ink}\" fill-opacity=\"{CARD_META_OPACITY}\">{text}</text>",
+            y = baseline(medium(), about_middle, CARD_ABOUT_SIZE),
+            text = attr(&about),
+        )
+    };
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
-         <defs>\
-         <linearGradient id=\"fade\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0.88\"/></linearGradient>\
-         <linearGradient id=\"top\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.45\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></linearGradient>\
-         <clipPath id=\"round\"><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\"/></clipPath>\
-         <filter id=\"halo\" x=\"-25%\" y=\"-25%\" width=\"150%\" height=\"150%\"><feMorphology in=\"SourceAlpha\" operator=\"dilate\" radius=\"{HALO}\" result=\"grown\"/><feFlood flood-color=\"#ffffff\"/><feComposite in2=\"grown\" operator=\"in\" result=\"ring\"/><feMerge><feMergeNode in=\"ring\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter>\
-         </defs>\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"{base}\"/>\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"{accent}\" fill-opacity=\"0.62\"/>\
-         {background}\
-         <rect y=\"0\" width=\"{w}\" height=\"170\" fill=\"url(#top)\"/>\
-         <rect y=\"200\" width=\"{w}\" height=\"430\" fill=\"url(#fade)\"/>\
+         <defs><clipPath id=\"icon\"><rect x=\"{ix}\" y=\"{iy}\" width=\"{inner}\" height=\"{inner}\" rx=\"{inner_radius}\"/></clipPath></defs>\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{accent}\"/>\
+         {banner}\
+         <rect y=\"{seam_y}\" width=\"{w}\" height=\"{CARD_SEAM}\" fill=\"#000000\" fill-opacity=\"0.18\"/>\
+         <rect x=\"{CARD_INSET}\" y=\"{CARD_ICON_TOP}\" width=\"{CARD_ICON}\" height=\"{CARD_ICON}\" rx=\"{CARD_ICON_RADIUS}\" fill=\"{accent}\"/>\
          {icon}\
-         <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.92\" stroke-width=\"5\"/>\
-         <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"{words}\">{name}</text>\
-         <text x=\"{tx}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"36\" fill=\"{words}\" fill-opacity=\"0.72\">{members}</text>\
-         <rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" rx=\"{brx}\" fill=\"{accent}\"/>\
-         <text x=\"{btx}\" y=\"{bty}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{bsize}\" fill=\"{ink}\">{JOIN_NOW}</text>\
-         <image x=\"{lx}\" y=\"{ly}\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" filter=\"url(#halo)\" xlink:href=\"{logo}\"/>\
-         <text x=\"{gtx}\" y=\"{gty}\" font-family=\"Geist Mono\" font-weight=\"600\" font-size=\"{GREENTEXT_SIZE}\" fill=\"{GREENTEXT_INK}\" stroke=\"#ffffff\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\" paint-order=\"stroke\">{greentext}</text>\
-         <text x=\"{right}\" y=\"{ADDRESS_Y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{asize}\" fill=\"{words}\" fill-opacity=\"0.72\">{address}</text>\
+         <text x=\"{CARD_TEXT_X}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{CARD_NAME_SIZE}\" fill=\"{ink}\">{name}</text>\
+         <path transform=\"translate({person_x} {person_y}) scale({person_scale})\" d=\"{PERSON_PATH}\" fill=\"{ink}\" fill-opacity=\"{CARD_META_OPACITY}\"/>\
+         <text x=\"{members_x}\" y=\"{members_y}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"{CARD_MEMBERS_SIZE}\" fill=\"{ink}\" fill-opacity=\"{CARD_META_OPACITY}\">{members}</text>\
+         {about_text}\
          </svg>",
-        base = css(SITE_FILL),
-        rr = r - 2.5,
+        seam_y = CARD_BANNER - CARD_SEAM,
         name = attr(&name),
-        name_y = cy + 8.0,
-        members_y = cy + 62.0,
-        members = attr(&members),
-        brx = bh / 2.0,
-        btx = bx + bw / 2.0,
-        bty = by + bh / 2.0 + bsize * 0.36,
-        address = attr(&address),
-        gtx = tag.x,
-        gty = tag.y + tag.height / 2.0 + GREENTEXT_SIZE * 0.31,
-        stroke = GREENTEXT_HALO * 2.0,
-        ly = logo_y(),
-        greentext = attr(GREENTEXT),
+        name_y = baseline(font(), middle, CARD_NAME_SIZE),
+        person_y = middle - CARD_PERSON / 2.0,
+        members_y = baseline(semibold(), middle, CARD_MEMBERS_SIZE),
+        members = attr(&art.members),
     )
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Boxed {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-}
-
-pub(crate) fn greentext_box() -> Boxed {
-    let width = mono_width(GREENTEXT, GREENTEXT_SIZE);
-    let height = GREENTEXT_SIZE * 1.1;
-    let middle = row_middle();
-    Boxed { x: GREENTEXT_X, y: middle - height / 2.0, width, height }
-}
-
-fn row_middle() -> f32 {
-    ADDRESS_Y - ADDRESS_SIZE * 0.36
-}
-
-fn logo_y() -> f32 {
-    row_middle() - LOGO_SIDE / 2.0
-}
-
-pub(crate) fn address_row(slug: &str) -> (String, f32, f32) {
-    let right = WIDTH as f32 - PAD;
-    let tag = greentext_box();
-    let room = right - (tag.x + tag.width + GREENTEXT_HALO + 32.0) - (LOGO_SIDE + LOGO_GAP + HALO);
-    let (address, size) = fit(&format!("{DOMAIN}/groups/{slug}"), room, ADDRESS_SIZE, 20.0);
-    let lx = right - text_width(&address, size) - LOGO_GAP - LOGO_SIDE;
-    (address, size, lx)
 }
 
 pub(crate) fn svg_of(art: &Art) -> String {
@@ -724,7 +706,8 @@ fn options() -> &'static usvg::Options<'static> {
     OPTIONS.get_or_init(|| {
         let mut opt = usvg::Options { font_family: "Geist".to_owned(), ..usvg::Options::default() };
         opt.fontdb_mut().load_font_data(GEIST_BOLD.to_vec());
-        opt.fontdb_mut().load_font_data(GEIST_MONO.to_vec());
+        opt.fontdb_mut().load_font_data(GEIST_SEMIBOLD.to_vec());
+        opt.fontdb_mut().load_font_data(GEIST_MEDIUM.to_vec());
         opt
     })
 }
@@ -836,7 +819,7 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, slug: name, name: card.title(), members: card.members_words() };
+    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), slug: name };
     draw(key, move || render_group(&art)).await
 }
 
@@ -1091,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn the_button_ink_meets_aa() {
+    fn the_auto_ink_meets_aa() {
         for hex in ["#5865f2", "#e91e63", "#ffeb3b", "#00e5ff", "#000000", "#ffffff", "#777777", "#4f8bff", "#22c55e"] {
             let fill = rgb_of(hex);
             let ink = ink_on(fill);
@@ -1132,111 +1115,114 @@ mod tests {
         g.text_color = Some("nope".into());
         assert_eq!(group_head("https://x", Some(&g)).image, auto.image);
         assert_eq!(g.ink(), None);
+        g.about = "new words".into();
+        assert_ne!(group_head("https://x", Some(&g)).image, auto.image);
+        g.about = "  ".into();
+        assert_eq!(group_head("https://x", Some(&g)).image, auto.image);
+    }
+
+    fn t4t_art() -> GroupArt {
+        GroupArt {
+            background: None,
+            accent: rgb_of("#5865f2"),
+            ink: None,
+            icon: None,
+            slug: "t4t-7236".into(),
+            name: "t4t".into(),
+            members: "2 members".into(),
+            about: "trans for trans, be nice".into(),
+        }
     }
 
     #[test]
-    fn the_text_color_paints_the_card_words_and_button_but_not_the_greentext() {
-        let art = GroupArt { background: None, accent: rgb_of("#5865f2"), ink: None, icon: None, slug: "t4t-7236".into(), name: "t4t".into(), members: "1 member".into() };
-        let auto = group_svg(&art);
-        assert!(auto.contains(r##"fill="#ffffff">t4t</text>"##));
-        assert!(auto.contains(r##"fill="#ffffff">join now</text>"##));
-        let yellow = GroupArt { accent: rgb_of("#ffeb3b"), ..art };
-        assert!(group_svg(&yellow).contains(r##"fill="#000000">join now</text>"##));
-        assert!(group_svg(&yellow).contains(r##"fill="#ffffff">t4t</text>"##));
-        let inked = GroupArt { ink: Some(rgb_of("#ffeb3b")), ..yellow };
+    fn the_secondary_color_paints_every_word_on_the_primary_panel() {
+        let auto = group_svg(&t4t_art());
+        assert!(auto.contains(r##"<rect width="1200" height="630" fill="#5865f2"/>"##));
+        assert!(auto.contains(r##"font-weight="700" font-size="80" fill="#ffffff">t4t</text>"##));
+        assert!(auto.contains(r##"fill="#ffffff" fill-opacity="0.75">2 members</text>"##));
+        assert!(auto.contains(r##"fill="#ffffff" fill-opacity="0.75">trans for trans, be nice</text>"##));
+        let yellow = GroupArt { accent: rgb_of("#ffeb3b"), ..t4t_art() };
+        let svg = group_svg(&yellow);
+        assert!(svg.contains(r##"fill="#000000">t4t</text>"##));
+        assert!(svg.contains(r##"fill="#000000" fill-opacity="0.75">2 members</text>"##));
+        let inked = GroupArt { ink: Some(rgb_of("#ff6bcb")), ..yellow };
         let svg = group_svg(&inked);
-        assert!(svg.contains(r##"fill="#ffeb3b">t4t</text>"##));
-        assert!(svg.contains(r##"fill="#ffeb3b" fill-opacity="0.72">1 member</text>"##));
-        assert!(svg.contains(r##"fill="#ffeb3b">join now</text>"##));
-        assert!(svg.contains(r##"fill="#ffeb3b" fill-opacity="0.72">nodentity.xyz/groups/t4t-7236</text>"##));
-        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff""##));
+        assert!(svg.contains(r##"fill="#ff6bcb">t4t</text>"##));
+        assert!(svg.contains(r##"fill="#ff6bcb" fill-opacity="0.75">2 members</text>"##));
+        assert!(svg.contains(r##"fill="#ff6bcb" fill-opacity="0.75">trans for trans, be nice</text>"##));
+        assert!(svg.contains(r##"rx="36" fill="#ffeb3b"/>"##));
         assert!(render_group(&inked).is_ok());
     }
 
     #[test]
-    fn a_group_card_is_a_1200_by_630_png_with_its_slug_and_button() {
-        let art = GroupArt { background: None, accent: SITE_ACCENT, ink: None, icon: None, slug: "t4t-7236".into(), name: "<t4t> & co".into(), members: "1 member".into() };
+    fn the_group_card_is_banner_icon_name_members_and_about_only() {
+        let art = GroupArt { name: "<t4t> & co".into(), ..t4t_art() };
         let svg = group_svg(&art);
-        assert!(svg.contains("nodentity.xyz/groups/t4t-7236"));
-        assert!(svg.contains(">join now<"));
-        assert!(svg.contains(">1 member<"));
         assert!(svg.contains("&lt;t4t&gt; &amp; co"));
-        assert!(!svg.contains("#7236"));
-        assert!(!svg.contains("no account needed"));
+        assert!(svg.contains(">2 members<"));
+        assert!(svg.contains(">trans for trans, be nice<"));
+        for gone in ["join now", "inb4", "nodentity.xyz", "linearGradient", "filter", "#789922", "no account needed"] {
+            assert!(!svg.contains(gone), "{gone}");
+        }
         let png = render_group(&art).expect("renders");
         let img = image::load_from_memory(&png).unwrap();
         assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
         let broken = GroupArt { background: Some(b"nope".to_vec()), icon: Some(vec![0xff, 0xd8]), ..art };
         assert!(render_group(&broken).is_ok());
+        let quiet = GroupArt { about: "  ".into(), ..t4t_art() };
+        assert!(!group_svg(&quiet).contains("font-weight=\"500\""));
     }
 
     #[test]
-    fn the_group_card_wears_the_greentext_top_left() {
-        let query = usvg::fontdb::Query { families: &[usvg::fontdb::Family::Name("Geist Mono")], weight: usvg::fontdb::Weight(600), ..Default::default() };
-        let id = options().fontdb.query(&query).expect("geist mono 600 is loaded");
-        let face = options().fontdb.face(id).unwrap();
-        assert_eq!(face.weight, usvg::fontdb::Weight(600));
-        assert!(face.families.iter().any(|(f, _)| f == "Geist Mono"));
-        let tag = greentext_box();
-        assert_eq!(tag.x, PAD + 14.0);
-        let middle = tag.y + tag.height / 2.0;
-        assert!((middle - (ADDRESS_Y - ADDRESS_SIZE * 0.36)).abs() < 0.01);
-        assert!((logo_y() + LOGO_SIDE / 2.0 - middle).abs() < 0.01);
-        assert_eq!((GREENTEXT_SIZE, ADDRESS_SIZE, LOGO_GAP, GREENTEXT_HALO), (29.0, 33.0, 5.0, 6.0));
-        let icon_top = HEIGHT as f32 - PAD - GROUP_ICON as f32;
-        assert!(tag.y + tag.height + GREENTEXT_HALO < icon_top - 100.0);
-        assert!(logo_y() + LOGO_SIDE + HALO < icon_top - 100.0);
-        for slug in ["t4t-7236", "a-very-long-group-name-th-1234", &"w".repeat(40)] {
-            let (address, size, lx) = address_row(slug);
-            let right = WIDTH as f32 - PAD;
-            let address_left = right - text_width(&address, size);
-            assert!((address_left - (lx + LOGO_SIDE) - LOGO_GAP).abs() < 0.01, "{slug}");
-            assert!(lx - HALO > tag.x + tag.width + GREENTEXT_HALO + 24.0, "{slug} {lx}");
-            assert!(size <= ADDRESS_SIZE);
-        }
-        let art = GroupArt { background: None, accent: SITE_ACCENT, ink: None, icon: None, slug: "a-very-long-group-name-th-1234".into(), name: "t4t".into(), members: "3 members".into() };
+    fn long_names_and_abouts_end_in_an_ellipsis_inside_the_card() {
+        let art = GroupArt { name: "w".repeat(60), about: "a very long about line ".repeat(12), members: "1284 members".into(), ..t4t_art() };
         let svg = group_svg(&art);
-        let (_, _, lx) = address_row(&art.slug);
-        assert_eq!(address_row("t4t-7236").1, ADDRESS_SIZE);
-        assert!(svg.contains(&format!("<image x=\"{lx}\" y=\"{}\" width=\"57\" height=\"57\" filter=\"url(#halo)\"", logo_y())));
-        assert!(svg.contains(r#"operator="dilate" radius="3""#));
-        assert!(svg.contains(r##"fill="#789922" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" paint-order="stroke">&gt;inb4 dis ip-grabber</text>"##));
-        assert!(svg.contains(r##"font-family="Geist Mono" font-weight="600" font-size="29""##));
-        assert!(!svg.contains(r#"rx="4""#));
         let tree = usvg::Tree::from_str(&svg, options()).unwrap();
         let mut texts = Vec::new();
         collect_text(tree.root(), &mut texts);
-        let greentext = texts.iter().find(|t| t.0.contains("inb4")).expect("greentext laid out");
-        assert!(!greentext.1.is_empty());
-        assert!(greentext.1.iter().all(|f| *f == id), "greentext fell back from geist mono");
-        let name = texts.iter().find(|t| t.0 == "t4t").expect("name laid out");
-        assert!(name.1.iter().all(|f| *f != id));
-        let png = render_group(&art).expect("renders");
-        let img = image::load_from_memory(&png).unwrap().to_rgb8();
-        assert_eq!(img.dimensions(), (WIDTH, HEIGHT));
-        let count = |img: &image::RgbImage, x0: f32, y0: f32, x1: f32, y1: f32, rgb: [u8; 3]| {
-            (x0 as u32..x1 as u32).flat_map(|x| (y0 as u32..y1 as u32).map(move |y| (x, y))).filter(|&(x, y)| img.get_pixel(x, y).0 == rgb).count()
-        };
-        let (gx0, gy0, gx1, gy1) = (tag.x - GREENTEXT_HALO - 2.0, tag.y - GREENTEXT_HALO - 2.0, tag.x + tag.width + GREENTEXT_HALO + 2.0, tag.y + tag.height + GREENTEXT_HALO + 2.0);
-        let area = ((gx1 - gx0) * (gy1 - gy0)) as usize;
-        let white = count(&img, gx0, gy0, gx1, gy1, [0xff; 3]);
-        let green = count(&img, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]);
-        assert!(green > 200, "{green}");
-        assert!(white > 400, "{white}");
-        assert!(white < area * 3 / 4, "a white box: {white} of {area}");
-        for (x, y) in [(gx0, gy0), (gx1 - 1.0, gy0), (gx0, gy1 - 1.0), (gx1 - 1.0, gy1 - 1.0)] {
-            assert_ne!(img.get_pixel(x as u32, y as u32).0, [0xff; 3], "a white box corner at {x},{y}");
+        let name = texts.iter().find(|t| t.0.starts_with('w')).expect("name laid out");
+        assert!(name.0.ends_with('…'));
+        let about = texts.iter().find(|t| t.0.starts_with("a very")).expect("about laid out");
+        assert!(about.0.ends_with('…'));
+        let right = WIDTH as f32 - CARD_INSET;
+        let members_x = right - width_in(semibold(), "1284 members", CARD_MEMBERS_SIZE);
+        assert!(CARD_TEXT_X + width_in(font(), &name.0, CARD_NAME_SIZE) <= members_x - CARD_PERSON - CARD_PERSON_GAP - CARD_ROW_GAP);
+        assert!(CARD_INSET + width_in(medium(), &about.0, CARD_ABOUT_SIZE) <= right);
+        assert_eq!(ellipsize(font(), "t4t", CARD_NAME_SIZE, 1000.0), "t4t");
+        assert_eq!(ellipsize(font(), "t4t", CARD_NAME_SIZE, 1.0), "");
+    }
+
+    #[test]
+    fn each_line_of_the_group_card_uses_its_own_geist_weight() {
+        let svg = group_svg(&t4t_art());
+        let tree = usvg::Tree::from_str(&svg, options()).unwrap();
+        let mut texts = Vec::new();
+        collect_text(tree.root(), &mut texts);
+        for (words, weight) in [("t4t", 700), ("2 members", 600), ("trans for trans, be nice", 500)] {
+            let query = usvg::fontdb::Query { families: &[usvg::fontdb::Family::Name("Geist")], weight: usvg::fontdb::Weight(weight), ..Default::default() };
+            let id = options().fontdb.query(&query).expect("weight is loaded");
+            assert_eq!(options().fontdb.face(id).unwrap().weight, usvg::fontdb::Weight(weight));
+            let text = texts.iter().find(|t| t.0 == words).expect("laid out");
+            assert!(!text.1.is_empty());
+            assert!(text.1.iter().all(|f| *f == id), "{words} fell back from geist {weight}");
         }
-        let thin = image::load_from_memory(&rasterize(&svg.replace(r#"stroke-width="12""#, r#"stroke-width="6""#)).unwrap()).unwrap().to_rgb8();
-        let thin_white = count(&thin, gx0, gy0, gx1, gy1, [0xff; 3]);
-        assert!(white as f32 > thin_white as f32 * 1.4, "{white} vs {thin_white}");
-        assert_eq!(count(&thin, gx0, gy0, gx1, gy1, [0x78, 0x99, 0x22]), green);
-        let bare = image::load_from_memory(&rasterize(&svg.replace(" filter=\"url(#halo)\"", "")).unwrap()).unwrap().to_rgb8();
-        let ly = logo_y();
-        let ring = (lx - HALO - 2.0, ly - HALO - 2.0, lx + LOGO_SIDE + HALO + 2.0, ly + LOGO_SIDE + HALO + 2.0);
-        let halo = count(&img, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
-        let without = count(&bare, ring.0, ring.1, ring.2, ring.3, [0xff; 3]);
-        assert!(halo > without + 150, "{halo} vs {without}");
+    }
+
+    #[test]
+    fn the_banner_shows_as_is_above_a_flat_primary_panel() {
+        let mut red = image::RgbImage::new(64, 32);
+        red.pixels_mut().for_each(|p| p.0 = [0xe4, 0x03, 0x03]);
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(red).write_to(&mut bytes, ImageFormat::Png).unwrap();
+        let art = GroupArt { background: Some(bytes.into_inner()), about: String::new(), ..t4t_art() };
+        let img = image::load_from_memory(&render_group(&art).unwrap()).unwrap().to_rgb8();
+        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 6);
+        for (x, y) in [(600, 40), (1100, 300), (20, 20)] {
+            assert!(near(img.get_pixel(x, y).0, [0xe4, 0x03, 0x03]), "banner at {x},{y}: {:?}", img.get_pixel(x, y).0);
+        }
+        for (x, y) in [(600, 600), (1180, 360), (20, 620), (CARD_INSET as u32 + 4, 300)] {
+            assert!(near(img.get_pixel(x, y).0, [0x58, 0x65, 0xf2]), "panel at {x},{y}: {:?}", img.get_pixel(x, y).0);
+        }
     }
 
     fn collect_text(group: &usvg::Group, out: &mut Vec<(String, Vec<usvg::fontdb::ID>)>) {
