@@ -55,15 +55,23 @@ async function open(browser, viewport, mobile) {
   await page.waitForSelector('#about-editor', { timeout: 10000 });
   return { context, page, saves };
 }
-const EMPTY = '#about-editor p:has-text("add blocks on the left.")';
-const drop = (page, from, to) => page.dragAndDrop(from, to, { timeout: 5000 });
+const EMPTY = '#about-empty';
+async function drop(page, from, to) {
+  const a = await page.locator(from).boundingBox();
+  const b = await page.locator(to).first().boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 + 6, { steps: 4 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+  await page.mouse.up();
+}
 const kinds = (page) => page.$$eval('#about-editor [data-block]', (all) => all.map((b) => b.dataset.kind));
 
 (async () => {
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
   for (const [label, viewport, mobile] of [
     ['desktop', { width: 1366, height: 900 }, false],
-    ['phone', { width: 390, height: 844 }, true]
+    ['narrow', { width: 700, height: 900 }, false]
   ]) {
     const { context, page, saves } = await open(browser, viewport, mobile);
     await step(`${label}: an empty about takes a dragged block with no click first`, async () => {

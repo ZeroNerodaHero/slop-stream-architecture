@@ -2,6 +2,8 @@ import type { AboutPage } from "./about-blocks.ts";
 
 export type FinishWord = "publish" | "done";
 
+export const NOT_SAVED = "not saved";
+
 export type Finished =
   { close: true; live: AboutPage | null } | { close: false; status: string };
 
@@ -21,7 +23,11 @@ export function notPublished(err: unknown): string {
 }
 
 export async function finish(steps: FinishSteps): Promise<Finished> {
-  await steps.flush();
+  try {
+    await steps.flush();
+  } catch {
+    return { close: false, status: NOT_SAVED };
+  }
   if (!steps.changed()) return { close: true, live: steps.live };
   try {
     return { close: true, live: await steps.publish() };
