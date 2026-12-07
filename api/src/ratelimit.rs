@@ -69,6 +69,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/oauth/{provider}/start" | "/api/oauth/{provider}/callback" | "/api/oauth/{provider}/unlink" => OAUTH,
         "/api/auth/{platform}/start" | "/api/auth/{platform}/callback" => OAUTH,
         "/api/oauth/signup" | "/api/oauth/handoff" if !read => OAUTH,
+        "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
         _ if read => READ,
         "/api/chat-videos" => VIDEO_UPLOAD,
@@ -385,6 +386,7 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/errors"), REPORT);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
+        assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
         assert_eq!(api_rule(&get, "/api/search"), READ);
         assert_eq!(api_rule(&put, "/api/streamers/{name}/avatar"), UPLOAD);
         assert_eq!(api_rule(&del, "/api/streamers/{name}/avatar"), WRITE);

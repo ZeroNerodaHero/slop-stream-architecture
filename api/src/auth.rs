@@ -284,6 +284,14 @@ pub(crate) async fn is_claimed(db: &PgPool, name: &str) -> Result<bool, sqlx::Er
     .await
 }
 
+pub(crate) async fn name_free(db: &PgPool, name: &str, dummy_prefix: &str) -> Result<bool, sqlx::Error> {
+    if !crate::valid_name(name) || name.starts_with(dummy_prefix) {
+        return Ok(false);
+    }
+    let test: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM streamers WHERE name = $1 AND is_test)").bind(name).fetch_one(db).await?;
+    Ok(!test && !is_claimed(db, name).await?)
+}
+
 pub(crate) const NAME_HAS_ACCOUNT: &str = "that name has an account. log in as it";
 pub(crate) const NICK_HAS_ACCOUNT: &str = "that name has an account. log in as it, or pick another";
 
@@ -960,6 +968,29 @@ pub(crate) mod tests {
         sqlx::query("UPDATE held_names SET until = now() - interval '1 second' WHERE name = $1").bind(&alice).execute(&pool).await.unwrap();
         assert!(!is_claimed(&pool, &alice).await.unwrap(), "a lapsed hold holds nothing");
         may_act_as(&pool, &alice, None).await.expect("free again");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_name_is_free_only_when_nobody_has_it() {
+        let pool = test_db().await;
+        let run = std::process::id();
+        let owner = format!("nf-owner-{run}");
+        let id = row(&pool, &owner, Some("hash")).await;
+        let held = format!("nf-held-{run}");
+        sqlx::query("INSERT INTO held_names (name, user_id, until) VALUES ($1, $2, now() + interval '30 days')").bind(&held).bind(id).execute(&pool).await.unwrap();
+        let guest = format!("nf-guest-{run}");
+        row(&pool, &guest, None).await;
+        let test = format!("nf-test-{run}");
+        sqlx::query("INSERT INTO streamers (name, is_test) VALUES ($1, true)").bind(&test).execute(&pool).await.unwrap();
+
+        assert!(!name_free(&pool, &owner, "dummy-").await.unwrap(), "an account's name");
+        assert!(!name_free(&pool, &held, "dummy-").await.unwrap(), "a held name");
+        assert!(!name_free(&pool, &test, "dummy-").await.unwrap(), "a test streamer");
+        assert!(!name_free(&pool, &format!("dummy-{run}"), "dummy-").await.unwrap(), "a dummy name");
+        assert!(!name_free(&pool, "Bad Name", "dummy-").await.unwrap(), "not a name");
+        assert!(name_free(&pool, &guest, "dummy-").await.unwrap(), "a guest name with no account");
+        assert!(name_free(&pool, &format!("nf-nobody-{run}"), "dummy-").await.unwrap(), "a name nobody used");
     }
 
     #[test]

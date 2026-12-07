@@ -18,7 +18,7 @@ interface AuthFormProps {
   onDone: () => void;
 }
 
-const LABEL = 'text-sm font-semibold text-textSecondary';
+const FIELD = 'px-3 py-2.5';
 
 export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
   const me = useAtomValue(meAtom);
@@ -61,45 +61,37 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="mt-3 flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <label htmlFor="auth-name" className={LABEL}>
-          username
-        </label>
-        <input
-          id="auth-name"
-          name="username"
-          value={name}
-          onChange={(e) =>
-            setName(
-              e.target.value
-                .toLowerCase()
-                .replace(/[^a-z0-9_-]/g, '')
-                .slice(0, 32)
-            )
-          }
-          placeholder="username"
-          autoComplete="username"
-          autoCapitalize="off"
-          spellCheck={false}
-          maxLength={32}
-          required
-          aria-describedby="auth-name-hint"
-          className={INPUT}
-        />
-        <p id="auth-name-hint" className="text-sm text-textTertiary">
-          a-z 0-9 _ -
-        </p>
-      </div>
+    <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-3">
+      <OAuthButtons big />
+      <input
+        id="auth-name"
+        name="username"
+        aria-label="username"
+        value={name}
+        onChange={(e) =>
+          setName(
+            e.target.value
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]/g, '')
+              .slice(0, 32)
+          )
+        }
+        placeholder="username"
+        autoComplete="username"
+        autoCapitalize="off"
+        spellCheck={false}
+        maxLength={32}
+        required
+        className={cn(INPUT, FIELD)}
+      />
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="auth-password" className={LABEL}>
-          password
-        </label>
         <div className="relative">
           <input
             id="auth-password"
             name="password"
+            aria-label="password"
+            placeholder="password"
             type={show ? 'text' : 'password'}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -109,16 +101,18 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
             required
             aria-invalid={password && unmet ? true : undefined}
             aria-describedby={checks ? 'auth-password-rules' : undefined}
-            className={cn(INPUT, 'pr-16')}
+            className={cn(INPUT, FIELD, 'pr-16')}
           />
-          <button
-            id="auth-show"
-            type="button"
-            onClick={() => setShow((s) => !s)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-textSecondary underline-offset-2 hover:underline"
-          >
-            {show ? 'hide' : 'show'}
-          </button>
+          {password && (
+            <button
+              id="auth-show"
+              type="button"
+              onClick={() => setShow((s) => !s)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-textSecondary underline-offset-2 hover:underline"
+            >
+              {show ? 'hide' : 'show'}
+            </button>
+          )}
         </div>
         {checks && (
           <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
@@ -129,21 +123,10 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
         )}
       </div>
 
-      {human.widget}
-
-      <div className="grid grid-cols-2 gap-2">
-        <Button id="auth-submit" type="submit" variant="primary" className={BUTTON} disabled={busy || !name || !password || unmet || !human.ready}>
-          {signingUp ? 'make the account' : 'log in'}
-        </Button>
-        <Button
-          id="auth-switch"
-          className={BUTTON}
-          onClick={() => {
-            clearAuthError();
-            onMode(signingUp ? 'login' : 'signup');
-          }}
-        >
-          {signingUp ? 'have one? log in' : 'new here? sign up'}
+      <div className="flex flex-col">
+        {human.widget}
+        <Button id="auth-submit" type="submit" variant="primary" className={cn(BUTTON, 'w-full')} disabled={busy || !name || !password || unmet || !human.ready}>
+          {signingUp ? 'sign up' : 'log in'}
         </Button>
       </div>
 
@@ -152,7 +135,18 @@ export function AuthForm({ mode, onMode, onDone }: AuthFormProps) {
           {error}
         </p>
       )}
-      <OAuthButtons />
+      <div className="flex justify-end">
+        <Button
+          id="auth-switch"
+          size="sm"
+          onClick={() => {
+            clearAuthError();
+            onMode(signingUp ? 'login' : 'signup');
+          }}
+        >
+          {signingUp ? 'log in' : 'sign up'}
+        </Button>
+      </div>
     </form>
   );
 }

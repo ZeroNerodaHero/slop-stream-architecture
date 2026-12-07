@@ -82,6 +82,7 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
   const widgetRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
   const [failed, setFailed] = useState(false);
+  const [asking, setAsking] = useState(false);
   const siteKey = config?.enabled ? config.siteKey : null;
   const theme = useRef(schemeOf(palette));
 
@@ -106,10 +107,13 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
             sitekey: siteKey,
             theme: theme.current,
             size: 'flexible',
+            appearance: 'interaction-only',
             callback: (token: string) => say(token),
             'expired-callback': () => say(null),
             'timeout-callback': () => say(null),
-            'error-callback': () => say(null)
+            'error-callback': () => say(null),
+            'before-interactive-callback': () => setAsking(true),
+            'after-interactive-callback': () => setAsking(false)
           }) ?? null;
       })
       .catch(() => {
@@ -130,8 +134,8 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
 
   if (!siteKey) return null;
   return (
-    <div className="flex flex-col gap-1">
-      <div id={id} ref={boxRef} className="min-h-[65px]" />
+    <div className={asking || failed ? 'flex flex-col gap-1 pb-3' : 'flex flex-col'}>
+      <div id={id} ref={boxRef} className="w-full" />
       {failed && (
         <p role="alert" className="text-sm text-decrease">
           the human check did not load. reload the page, or let challenges.cloudflare.com through.

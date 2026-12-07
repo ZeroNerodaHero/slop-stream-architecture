@@ -634,7 +634,7 @@ it (Notifications, mounted by the Shell) and closes it again.
 
 `export function ProviderIcon`: The provider's mark, or a plain one for a provider this build has no icon for (infra/oauth.ts).
 
-`export function OAuthButtons`: "or continue with" Google / Discord, under the log in and sign up forms. Only the providers the
+`export function OAuthButtons`: the provider logins. `big` (the log in dialog): brand-filled google / discord / twitch / kick buttons, 2×2, first in the dialog, then an "or" line over the password form. Without it (settings): "or continue with" outlined tiles. Only the providers the
 api turned on (their env vars are set); none, and this is nothing at all. Plain links: the
 browser goes to the provider and comes back to /oauth (OAuthPage.tsx), then to the page it
 left. A provider login nobody here has asks for a name first; a known one logs straight in.
