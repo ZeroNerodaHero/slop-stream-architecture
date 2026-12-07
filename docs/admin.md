@@ -4,27 +4,28 @@
 main site: `admin/api` (a small Rust server) and `admin/web` (Vite + React, served by its own caddy),
 in their own compose project `admin` on the data node (eve). Read-only for now.
 
-## who gets in
+## who gets in (for now)
 
-Two locks, both server-side, checked on every `/api/*` call except `/api/health`, `/api/me`,
-`/api/gate`, `/api/enter` and `/api/logout`:
+While the site is being built it has one shared login, a username and a password from the node's
+`.env`: `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` (`test` / `test` today, and the compose
+default when unset). OAuth with the main site's accounts comes later and replaces it.
 
-1. **the gate**: one password, `ADMIN_GATE_PASSWORD` in the node's `.env` (`test` when unset, while
-   the site is being built). `POST /api/gate {password}` compares sha-256 digests in constant time,
-   20 tries per ip per 10 min, and sets `admin_gate` (HttpOnly, Secure, SameSite=Strict, 12 h). The
-   redis entry keeps a mark of the password, so a new password closes every open gate.
-2. **an admin login**: the same admins as the main site, `ADMIN_NAMES` pinned in `admin_pins`
-   (`docs/jannies.md`). The main `login` cookie is host-only on `nodentity.xyz`, so the admin site
-   never sees it. Instead:
-   - the page links to `https://nodentity.xyz/api/admin-site/enter` (`api/src/admin_site.rs`).
-   - the main api reads the `login` cookie. no login: `303 /login`. not an admin: `403 admins only`.
-     an admin: a one-time 64-hex code in redis (`adminsite:code:<sha256>`, 60 s, only the hash is
-     kept), and `303 https://admin.nodentity.xyz/api/enter?code=…` (`ADMIN_SITE_URL` overrides).
-   - the admin api takes the code with `GETDEL`, checks the account is an admin again, and sets
-     `admin_login` (HttpOnly, Secure, SameSite=Strict, 12 h, `adminsite:login:<sha256>` in redis).
+- `POST /api/login {username, password}`: both are compared as sha-256 digests in constant time,
+  and both are always compared. a wrong pair is `401 wrong username or password`.
+- failed logins are counted per ip in redis (`adminsite:fails:<ip>`, 10 min). after 10 fails that
+  ip gets `429 too many tries, wait a bit` until the window ends, the right pair included.
+- a right pair sets `admin_session` (HttpOnly, Secure, SameSite=Strict, Max-Age 12 h). redis keeps
+  `adminsite:session:<sha256 of the token>` for 12 h, holding a mark of the current username and
+  password, so changing either in `.env` and redeploying closes every open session.
+- `POST /api/logout` deletes the session and clears the cookie.
+- `GET /api/me` is `{"user": "test"}` or `{"user": null}`.
 
-Anyone else gets `403` with `{"error","need"}`, `need` one of `gate`, `login`, `admin`.
-`POST /api/logout` drops both. There is no signup.
+Every data call (`/api/users`, `/api/groups`) checks the session server-side; without one it is
+`403 log in needed`. There is no signup.
+
+The first version's gate password plus main-site handoff (`ADMIN_GATE_PASSWORD`, `ADMIN_NAMES`) is
+gone from the admin service. `GET /api/admin-site/enter` is still in the main api, unused, so the
+api did not need a roll; it goes when the main api next changes for OAuth.
 
 ## what it reads
 
@@ -39,7 +40,6 @@ statement timeout, and `SELECT` on only these columns:
 | streamers | id, name, created_at, is_test |
 | groups | name, title, tag, badge, color, created_at, public, adult_content |
 | memberships | user_id, group_name, owner, joined_at |
-| admin_pins | name, user_id |
 | oauth_identities | user_id, provider, email |
 | site_jannies | user_id |
 
@@ -64,14 +64,13 @@ browser ─ Cloudflare (admin A record, proxied) ─ edge caddy :443 admin.noden
 On the node, from the repo:
 
 ```
-./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD if missing, admin_ro, build, up, health
+./scripts/deploy.sh admin          # make ADMIN_DB_PASSWORD, ADMIN_LOGIN_USER, ADMIN_LOGIN_PASSWORD if missing, admin_ro, build, up, health
 ./scripts/deploy.sh admin status
 ./scripts/deploy.sh admin logs 200
 ```
 
-Change the gate: set `ADMIN_GATE_PASSWORD=…` in the node's `.env`, then `./scripts/deploy.sh admin`.
-Add an admin: their handle in `ADMIN_NAMES` in the node's `.env`, then roll the api
-(`sudo -n ./scripts/slop-node --tag <tag> --roll api`, it pins the name) and `./scripts/deploy.sh admin`.
+Change the login: set `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the node's `.env`, then
+`./scripts/deploy.sh admin`. open sessions close.
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 

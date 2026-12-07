@@ -43,6 +43,16 @@ ensure_db_password() {
   fi
 }
 
+ensure_login() {
+  local key
+  for key in ADMIN_LOGIN_USER ADMIN_LOGIN_PASSWORD; do
+    if ! grep -qE "^$key=" "$ENV_FILE"; then
+      printf '%s=test\n' "$key" >> "$ENV_FILE"
+      say "set $key in $ENV_FILE to the under-construction default (docs/admin.md)"
+    fi
+  done
+}
+
 ensure_role() {
   local pw
   pw="$(env_value ADMIN_DB_PASSWORD)"
@@ -65,7 +75,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro;
 GRANT SELECT (id, name, created_at, is_test) ON streamers TO admin_ro;
 GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content) ON groups TO admin_ro;
 GRANT SELECT (user_id, group_name, owner, joined_at) ON memberships TO admin_ro;
-GRANT SELECT (name, user_id) ON admin_pins TO admin_ro;
 GRANT SELECT (user_id, provider, email) ON oauth_identities TO admin_ro;
 GRANT SELECT (user_id) ON site_jannies TO admin_ro;
 SQL
@@ -89,6 +98,7 @@ deploy() {
   local ip
   ip="$(bind_ip)"
   ensure_db_password
+  ensure_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
   ADMIN_BIND="$ip" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans

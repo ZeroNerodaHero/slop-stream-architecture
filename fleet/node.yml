@@ -9,6 +9,7 @@ services:
       DEBUG_DATABASE_URL: postgres://stream:${POSTGRES_PASSWORD:-}@${HUB_IP:?}:5432/debug
       REDIS_URL: redis://${HUB_IP:?}:6379/0
       VIDEO_URL: http://${HUB_IP:?}:7880
+      VOICE_URL: http://${HUB_IP:?}:7881
       ENV_NAME: ${NODE_NAME:?}
       OPS_TOKEN: ${NODE_OPS_TOKEN:-}
       DATABASE_REPLICA_URL: ${NODE_DATABASE_REPLICA_URL:-}
