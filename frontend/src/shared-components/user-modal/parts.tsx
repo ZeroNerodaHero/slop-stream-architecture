@@ -13,10 +13,20 @@ export const BUTTON = 'px-4 py-2 text-base';
 export const CHECKBOX =
   'h-4 w-4 shrink-0 appearance-none border border-primaryStroke bg-background checked:border-primaryBlue checked:bg-primaryBlue disabled:opacity-40 soft:rounded-[3px] bubble:rounded-[5px]';
 
-export function Section({ id, title, description, children }: { id?: string; title: string; description?: ReactNode; children: ReactNode }) {
+export function SectionHead({ title, count }: { title: ReactNode; count?: ReactNode }) {
+  if (count === undefined) return <h3 className={SECTION_TITLE}>{title}</h3>;
+  return (
+    <div className="flex items-baseline justify-between gap-2">
+      <h3 className={SECTION_TITLE}>{title}</h3>
+      <span className={cn(SECTION_TITLE, 'tabular-nums')}>{count}</span>
+    </div>
+  );
+}
+
+export function Section({ id, title, count, description, children }: { id?: string; title: string; count?: ReactNode; description?: ReactNode; children: ReactNode }) {
   return (
     <section id={id} className="py-6 first:pt-0 last:pb-0">
-      <h3 className={SECTION_TITLE}>{title}</h3>
+      <SectionHead title={title} count={count} />
       {description && <p className="mt-1 text-textSecondary">{description}</p>}
       <div className="mt-3 flex flex-col gap-3">{children}</div>
     </section>
