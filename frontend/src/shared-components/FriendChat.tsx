@@ -54,6 +54,7 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
+import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
@@ -510,7 +511,6 @@ interface DmRowProps {
   peer: string;
   me: string | null | undefined;
   shape: ChatStyle;
-  mobile: boolean;
   myAvatar: number | null;
   dmVerified: boolean;
   dmAvatar: number | null;
@@ -523,7 +523,7 @@ interface DmRowProps {
   onJump: (id: number) => void;
 }
 
-const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, onReply, onJump }: DmRowProps) {
+const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, onReply, onJump }: DmRowProps) {
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
   return (
     <ChatLineShape
@@ -538,10 +538,10 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, mobile, myAvatar, dmV
       }
       face={
         <ProfileLink person={person} twin className="flex">
-          <Face name={line.from} version={person.avatar} className={mobile && shape === 'log' ? 'h-5 w-5 text-[10px]' : 'h-8 w-8 text-sm'} />
+          <Face name={line.from} version={person.avatar} className={FACE_SIZE[shape]} />
         </ProfileLink>
       }
-      faced={mobile}
+      faced
       words={
         line.text ? (
           <span className="whitespace-pre-wrap">
@@ -1200,7 +1200,6 @@ export function FriendChat() {
                       peer={name}
                       me={me}
                       shape={shape}
-                      mobile={mobile}
                       myAvatar={myAvatar}
                       dmVerified={dm?.verified ?? false}
                       dmAvatar={dm?.avatar ?? null}
