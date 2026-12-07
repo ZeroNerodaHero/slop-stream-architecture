@@ -89,7 +89,7 @@ the dark base, tinted with the group color (the site accent `#4f8bff` when it ha
 face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
 black text, whichever contrasts more (always at least 4.5:1), and the logo plus
 `nodentity.xyz/groups/<slug>` top right, with the `>inb4 dis ip-grabber` greentext (Geist Mono
-SemiBold, `#789922` on white) top left on the same line; the address shrinks before it reaches it. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
+SemiBold, `#789922` with a 3 px white outline, no box; the logo gets the same outline, 10 px from the address) top left on the same line; the address shrinks before it reaches it. `GROUP_RENDER` is in the group `?v=` hash; bump it when the
 group card changes so Discord refetches. At most two draw at once, each api keeps
 96 for 10 min, `?v=` changes when the group or profile changes, and `/api/og/*.png` is limited to
 30 a minute per address (`share-card` in `ratelimit.rs`).
