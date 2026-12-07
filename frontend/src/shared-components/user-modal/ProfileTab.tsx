@@ -10,6 +10,7 @@ import {
   meAtom,
   oauthProvidersAtom,
   oauthVerifiedAtom,
+  openAuthDialog,
   RENAME_DAYS,
   renameDaysLeftAtom,
   renameBusyAtom,
@@ -339,7 +340,7 @@ export function ProfileTab() {
               aria-describedby="profile-name-hint"
               className={cn(INPUT, 'min-w-0 flex-1 basis-40')}
             />
-            <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => pickTab('security')}>
+            <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>
               sign up
             </Button>
           </div>

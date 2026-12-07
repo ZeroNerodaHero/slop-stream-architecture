@@ -5,39 +5,30 @@ import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, type DestinationPlatform, messageOf, type OAuthIdentities } from '@/infra/api';
 import {
-  authBusyAtom,
-  authErrorAtom,
   changePassword,
-  clearAuthError,
   hasPasswordAtom,
   loadOAuthProviders,
   oauthProvidersAtom,
   oauthStartUrl,
   oauthVerifiedAtom,
+  openAuthDialog,
   refreshMeInfo,
   clearPasswordStatus,
-  login,
   logout,
   logoutAll,
   meAtom,
   passwordBusyAtom,
-  passwordStatusAtom,
-  signup
+  passwordStatusAtom
 } from '@/infra/atoms/auth-atoms';
-import { nickAtom } from '@/infra/atoms/chat-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
-import { cleanName } from '@/infra/names';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
-import { NEW_PASSWORD_RULE, newPasswordProblem } from '@/infra/password';
-import { store } from '@/infra/store';
+import { newPasswordProblem } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
-import { OAuthButtons, ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useTurnstile } from '@/shared-components/Turnstile';
-import { INPUT } from '@/shared-components/input';
-import { BUTTON, Block, Field, PasswordInput, Status } from '@/shared-components/user-modal/parts';
+import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
 
 export function SecurityTab() {
   const me = useAtomValue(meAtom);
@@ -45,87 +36,11 @@ export function SecurityTab() {
 }
 
 function LoggedOut() {
-  const busy = useAtomValue(authBusyAtom);
-  const error = useAtomValue(authErrorAtom);
-  const [signingUp, setSigningUp] = useState(false);
-  const [name, setName] = useState(() =>
-    cleanName(store.get(nickAtom))
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 32)
-  );
-  const [password, setPassword] = useState('');
-  const problem = signingUp && password ? newPasswordProblem(password) : null;
-  const human = useTurnstile('sec-turnstile');
-
-  useEffect(() => {
-    clearAuthError();
-  }, []);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (problem || !human.ready) return;
-    const ok = await (signingUp ? signup(name, password, human.token) : login(name, password, human.token));
-    human.spent();
-    if (ok) {
-      setPassword('');
-      identityChanged('login');
-    }
-  }
-
   return (
     <Block title="account">
-      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-        <Field id="sec-name" label="name" hint="a-z 0-9 _ -">
-          <input
-            id="sec-name"
-            name="username"
-            value={name}
-            onChange={(e) =>
-              setName(
-                e.target.value
-                  .toLowerCase()
-                  .replace(/[^a-z0-9_-]/g, '')
-                  .slice(0, 32)
-              )
-            }
-            placeholder="username"
-            autoComplete="username"
-            autoCapitalize="off"
-            spellCheck={false}
-            maxLength={32}
-            required
-            aria-describedby="sec-name-hint"
-            className={INPUT}
-          />
-        </Field>
-        <Field id="sec-password" label="password" hint={signingUp ? <PasswordHint problem={problem} /> : undefined}>
-          <PasswordInput
-            id="sec-password"
-            value={password}
-            onChange={setPassword}
-            autoComplete={signingUp ? 'new-password' : 'current-password'}
-            minLength={signingUp ? 8 : undefined}
-          />
-        </Field>
-        {human.widget}
-        <div className="grid grid-cols-2 gap-2">
-          <Button id="sec-submit" type="submit" variant="primary" className={BUTTON} disabled={busy || !name || !password || !!problem || !human.ready}>
-            {signingUp ? 'sign up' : 'log in'}
-          </Button>
-          <Button
-            id="sec-mode"
-            className={BUTTON}
-            onClick={() => {
-              setSigningUp((s) => !s);
-              clearAuthError();
-            }}
-          >
-            {signingUp ? 'have one? log in' : 'new here? sign up'}
-          </Button>
-        </div>
-        <Status id="sec-error" text={error} />
-        <OAuthButtons />
-      </form>
+      <Button id="sec-open-auth" variant="primary" className={BUTTON} onClick={() => openAuthDialog('login')}>
+        log in or sign up
+      </Button>
     </Block>
   );
 }
@@ -246,9 +161,6 @@ function LoggedIn({ me }: { me: string }) {
   );
 }
 
-function PasswordHint({ problem }: { problem: string | null }) {
-  return problem ? <span className="text-decrease">{problem}</span> : <>{NEW_PASSWORD_RULE}. there is no reset: remember it.</>;
-}
 
 const PILL = 'flex min-w-0 items-stretch overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary text-sm font-semibold max-md:min-h-11';
 const SEGMENT = 'flex shrink-0 items-center whitespace-nowrap border-l border-primaryStroke px-3 transition-colors duration-100';
