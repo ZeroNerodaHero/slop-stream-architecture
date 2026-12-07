@@ -47,6 +47,13 @@
 	}
 }
 
+(share_head) {
+	templates {
+		mime text/html
+		between [[og ]]
+	}
+}
+
 (signed_out) {
 	@signed_out {
 		method GET HEAD
@@ -116,6 +123,14 @@ https://relay.nodentity.xyz {
 		reverse_proxy agent:4300 {
 			stream_close_delay 1h
 			import real_ip
+		}
+	}
+
+	handle /api/og/head/* {
+		request_header -Cookie
+		request_header -Authorization
+		reverse_proxy cache:8080 {
+			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
 	}
 
@@ -215,6 +230,18 @@ https://relay.nodentity.xyz {
 			header Cache-Control "no-store"
 			respond "{err.status_code} {err.status_text}"
 		}
+		@shell_unshared {
+			not path /api/* /chat/* /rt /rt/* /events /ws /voice /thumb/* /assets/*
+			expression `{err.status_code} == 500`
+		}
+		handle @shell_unshared {
+			root * /srv
+			header Cache-Control "no-store"
+			rewrite * /index.html
+			file_server {
+				status 200
+			}
+		}
 		@page_down expression `{err.status_code} in [502, 503, 504]`
 		handle @page_down {
 			import maintenance
@@ -243,7 +270,8 @@ https://relay.nodentity.xyz {
 		handle {
 			root * /srv
 			header Cache-Control "public, max-age=0, s-maxage=60, must-revalidate"
-			rewrite * /index.html
+			try_files /og-shell.html /index.html
+			import share_head
 			encode zstd gzip
 			file_server
 		}
@@ -256,7 +284,8 @@ https://relay.nodentity.xyz {
 			root * /srv
 			header Cache-Control "no-cache"
 			header X-Robots-Tag "noindex, nofollow"
-			rewrite * /index.html
+			try_files /og-shell.html /index.html
+			import share_head
 			encode zstd gzip
 			file_server
 		}
@@ -267,7 +296,8 @@ https://relay.nodentity.xyz {
 		handle {
 			root * /srv
 			header Cache-Control "no-cache"
-			try_files {path} /index.html
+			try_files {path} /og-shell.html /index.html
+			import share_head
 			encode zstd gzip
 			file_server
 		}

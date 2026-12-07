@@ -57,6 +57,45 @@ curl -sI https://nodentity.xyz/api/streamers/<name> | grep -i -e x-edge-cache -e
 curl -sI -H 'Cookie: login=<64 hex>' https://nodentity.xyz/api/streamers/<name> | grep -i -e x-edge-cache -e cache-control   # no header, private
 ```
 
+## share cards (link previews)
+
+Every page the edge serves from `/srv` is `og-shell.html`: `index.html` with its `<title>nodentity</title>`
+swapped at build time (`frontend/scripts/share-shell.ts`) for a caddy template action, delimiters `[[og` `]]`:
+
+```
+[[og httpInclude (print "/api/og/head" .OriginalReq.URL.EscapedPath)]]
+```
+
+Caddy (`share_head` in `frontend/Caddyfile.edge`) asks itself for `/api/og/head/<path>`, which goes
+without cookies to nginx (cached 5 min, `s-maxage=300`) and on to the api (`api/src/share.rs`). The
+api answers the `<title>`, description, Open Graph and Twitter tags:
+
+- `/groups/<name>`: the group's title, its about (or `<n> members`) plus `· see it on nodentity, no
+  account needed`, theme-color, and `/api/og/groups/<name>.png?v=<hash>`. A private, adult, bot or
+  missing group gets the site card, word for word, so nothing about it leaks.
+- `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
+  the live thumbnail when live, else `/api/og/watch/<name>.png`.
+- anything else: the site card, `/api/og/site.png`.
+
+Joining a group needs an account (`POST /api/groups/<g>/join` answers 401 signed out), seeing one
+does not, so group cards say `see it`, not `join`.
+
+Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.
+When the api is down or refuses (429), nginx answers `<title>nodentity</title>` (`@no_head`), and if
+even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
+
+The cards are 1200x630 PNGs drawn by resvg with Geist Bold (`api/src/share/`, OFL): banner or color
+fill, a dark fade, the icon or the generated face at 160 px, the name, the `#tag` pill and members,
+`nodentity.xyz` top right and the invite line bottom right. At most two draw at once, each api keeps
+96 for 10 min, `?v=` changes when the group or profile changes, and `/api/og/*.png` is limited to
+30 a minute per address (`share-card` in `ratelimit.rs`).
+
+Check it:
+
+```
+curl -s -A 'Discordbot/2.0' https://nodentity.xyz/groups/<name> | grep -e '<title' -e 'og:' -e 'twitter:'
+```
+
 ## maintenance page
 
 fleet health-checks the node's api every 5 s. When no api is healthy anywhere it writes

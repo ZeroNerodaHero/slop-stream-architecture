@@ -1215,17 +1215,7 @@ fn escape(text: &str) -> String {
     out
 }
 
-fn one_line(text: &str, max_chars: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max_chars {
-        return flat;
-    }
-    let mut cut: String = flat.chars().take(max_chars - 1).collect();
-    cut.push('…');
-    cut
-}
-
-fn public_url() -> Option<&'static str> {
+pub(crate) fn public_url() -> Option<&'static str> {
     static PUBLIC_URL: OnceLock<Option<String>> = OnceLock::new();
     PUBLIC_URL.get_or_init(|| env::var("PUBLIC_URL").ok().and_then(|v| clean_origin(&v))).as_deref()
 }
@@ -1235,7 +1225,7 @@ fn clean_origin(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn origin(public_url: Option<&str>, headers: &HeaderMap) -> String {
+pub(crate) fn origin(public_url: Option<&str>, headers: &HeaderMap) -> String {
     if let Some(url) = public_url {
         return url.to_owned();
     }
@@ -1247,53 +1237,8 @@ fn origin(public_url: Option<&str>, headers: &HeaderMap) -> String {
 enum Card {
     Thumbnail,
     Offline(i64),
-    Picture(i64),
+    Picture,
     None,
-}
-
-fn head_tags(p: &Profile, presence: Presence, card: &Card, origin: &str) -> String {
-    let live = presence == Presence::Streaming;
-    let title = format!("{} · {}", p.name, if live { "live" } else { "offline" });
-    let about = if p.bio.is_empty() {
-        match presence {
-            Presence::Streaming => "live now",
-            Presence::Online => "online, not live",
-            Presence::Dnd => "do not disturb, not live",
-            Presence::Offline => "not live right now",
-        }
-        .to_owned()
-    } else {
-        one_line(&p.bio, 200)
-    };
-    let url = format!("{origin}/watch/{}", p.name);
-    let (image, kind) = match card {
-        Card::Thumbnail => (Some(format!("{origin}/thumb/{}.jpg", p.name)), "summary_large_image"),
-        Card::Offline(v) => (Some(format!("{origin}/api/streamers/{}/offline?v={v}", p.name)), "summary_large_image"),
-        Card::Picture(v) => (Some(format!("{origin}/api/streamers/{}/avatar?v={v}", p.name)), "summary"),
-        Card::None => (None, "summary"),
-    };
-    let (title, about, url) = (escape(&title), escape(&about), escape(&url));
-    let mut h = format!(
-        "<title>{title}</title>\n\
-         <meta name=\"description\" content=\"{about}\">\n\
-         <link rel=\"canonical\" href=\"{url}\">\n\
-         <meta property=\"og:type\" content=\"website\">\n\
-         <meta property=\"og:site_name\" content=\"streams\">\n\
-         <meta property=\"og:title\" content=\"{title}\">\n\
-         <meta property=\"og:description\" content=\"{about}\">\n\
-         <meta property=\"og:url\" content=\"{url}\">\n\
-         <meta name=\"twitter:card\" content=\"{kind}\">\n\
-         <meta name=\"twitter:title\" content=\"{title}\">\n\
-         <meta name=\"twitter:description\" content=\"{about}\">\n"
-    );
-    if let Some(image) = image {
-        let image = escape(&image);
-        h.push_str(&format!(
-            "<meta property=\"og:image\" content=\"{image}\">\n\
-             <meta name=\"twitter:image\" content=\"{image}\">\n"
-        ));
-    }
-    h
 }
 
 fn card_html(shell: &str, p: &Profile, presence: Presence, card: &Card) -> Option<String> {
@@ -1342,12 +1287,28 @@ fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &st
         }
     }
     if let Some(at) = html.find("</head>") {
-        html.insert_str(at, &head_tags(p, presence, card, origin));
+        html.insert_str(at, &crate::share::watch_head(origin, p, presence, matches!(card, Card::Thumbnail)).html());
     }
     if let Some(filled) = card_html(shell, p, presence, card) {
         html = html.replacen(EMPTY_ROOT, &format!(r#"<div id="root">{filled}</div>"#), 1);
     }
     html
+}
+
+pub(crate) async fn avatar_bytes(s: &AppState, name: &str) -> Option<Vec<u8>> {
+    body_of(avatar(s, name.to_owned()).await).await
+}
+
+pub(crate) async fn offline_bytes(s: &AppState, name: &str) -> Option<Vec<u8>> {
+    body_of(offline(s, name).await).await
+}
+
+async fn body_of(res: Result<Response, ApiError>) -> Option<Vec<u8>> {
+    let res = res.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    axum::body::to_bytes(res.into_body(), 16 << 20).await.ok().map(|b| b.to_vec())
 }
 
 pub(crate) async fn pages_published() -> bool {
@@ -1400,7 +1361,7 @@ async fn watch_page(State(s): State<AppState>, headers: HeaderMap, Path(rest): P
     } else {
         match (live, profile.offline, profile.avatar) {
             (false, Some(v), _) => Card::Offline(v),
-            (_, _, Some(v)) => Card::Picture(v),
+            (_, _, Some(_)) => Card::Picture,
             _ => Card::None,
         }
     };
@@ -1563,10 +1524,11 @@ mod tests {
     fn live_with_thumbnail() {
         let html = render(SHELL, &profile("hi <all>", None, true), Presence::Streaming, &Card::Thumbnail, "https://1.2.3.4");
         assert_eq!(html.matches("<title>").count(), 1);
-        assert!(html.contains("<title>bob · live</title>"));
+        assert!(html.contains("<title>bob · live · nodentity</title>"));
         assert!(html.contains(r#"og:image" content="https://1.2.3.4/thumb/bob.jpg""#));
         assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
-        assert!(html.contains(r#"og:description" content="hi &lt;all&gt;""#));
+        assert!(html.contains(r#"og:description" content="hi &lt;all&gt; · watch on nodentity, no account needed""#));
+        assert!(html.contains(r#"og:site_name" content="nodentity""#));
         assert!(html.contains(r#"<div id="root"><h1>bob<span class="ml-2 text-increase""#));
         assert!(html.contains(r#"<p class="text-primaryBlue">streaming</p>"#));
         assert!(html.contains(&format!(r#"<span class="{STATUS_SPAN_CLASS}" title="hi &lt;all&gt;">hi &lt;all&gt;</span></h1>"#)));
@@ -1578,11 +1540,11 @@ mod tests {
 
     #[test]
     fn offline_with_picture() {
-        let html = render(SHELL, &profile("", Some(1700000000), false), Presence::Offline, &Card::Picture(1700000000), "https://x");
-        assert!(html.contains("<title>bob · offline</title>"));
-        assert!(html.contains(r#"og:description" content="not live right now""#));
-        assert!(html.contains(r#"og:image" content="https://x/api/streamers/bob/avatar?v=1700000000""#));
-        assert!(html.contains(r#"twitter:card" content="summary""#));
+        let html = render(SHELL, &profile("", Some(1700000000), false), Presence::Offline, &Card::Picture, "https://x");
+        assert!(html.contains("<title>bob · nodentity</title>"));
+        assert!(html.contains(r#"og:description" content="not live right now · watch on nodentity, no account needed""#));
+        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
+        assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
         assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="" class=""#));
         assert!(html.contains(r#"<p class="text-textSecondary">offline</p>"#));
         assert!(!html.contains(STATUS_SPAN_CLASS));
@@ -1595,7 +1557,7 @@ mod tests {
         let mut p = profile("", Some(1700000000), false);
         p.offline = Some(1700000001);
         let html = render(SHELL, &p, Presence::Offline, &Card::Offline(1700000001), "https://x");
-        assert!(html.contains(r#"og:image" content="https://x/api/streamers/bob/offline?v=1700000001""#));
+        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
         assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
         assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="""#));
         assert!(html.contains(r#"<div style="background-image:url(/api/streamers/bob/offline?v=1700000001)"></div>"#));
@@ -1668,18 +1630,19 @@ mod tests {
     #[test]
     fn offline_without_anything() {
         let html = render(SHELL, &profile("", None, false), Presence::Offline, &Card::None, "https://x");
-        assert!(!html.contains("og:image"));
+        assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
+        assert_eq!(html.matches("<title>").count(), 1);
         assert!(html.contains(r#"<div id="root"><h1>bob</h1>"#));
     }
 
     #[test]
     fn online_but_not_live() {
         let html = render(SHELL, &profile("", None, false), Presence::Online, &Card::None, "https://x");
-        assert!(html.contains("<title>bob · offline</title>"));
-        assert!(html.contains(r#"og:description" content="online, not live""#));
+        assert!(html.contains("<title>bob · nodentity</title>"));
+        assert!(html.contains(r#"og:description" content="online, not live · watch on nodentity, no account needed""#));
         assert!(html.contains(r#"<p class="text-increase">online</p>"#));
         let dnd = render(SHELL, &profile("", None, false), Presence::Dnd, &Card::None, "https://x");
-        assert!(dnd.contains(r#"og:description" content="do not disturb, not live""#));
+        assert!(dnd.contains(r#"og:description" content="do not disturb, not live · watch on nodentity, no account needed""#));
         assert!(dnd.contains(r#"<p class="text-decrease">do not disturb</p>"#));
     }
 
@@ -1687,17 +1650,8 @@ mod tests {
     fn no_template_still_gets_a_head() {
         let shell = SHELL.replace(r#"<template id="watch-shell">"#, "<template>");
         let html = render(&shell, &profile("", None, false), Presence::Streaming, &Card::None, "https://x");
-        assert!(html.contains("<title>bob · live</title>"));
+        assert!(html.contains("<title>bob · live · nodentity</title>"));
         assert!(html.contains(EMPTY_ROOT));
-    }
-
-    #[test]
-    fn bio_is_one_line_and_cut() {
-        assert_eq!(one_line("a\n\n  b   c", 200), "a b c");
-        let long = "x".repeat(300);
-        let cut = one_line(&long, 200);
-        assert_eq!(cut.chars().count(), 200);
-        assert!(cut.ends_with('…'));
     }
 
     fn header<'a>(res: &'a Response, name: header::HeaderName) -> Option<&'a str> {

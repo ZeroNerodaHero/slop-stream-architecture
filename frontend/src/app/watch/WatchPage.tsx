@@ -253,10 +253,10 @@ export function WatchPage() {
 
   useEffect(() => {
     const name = cleanName(params.name);
-    document.title = name ? `${name} · streams` : 'streams';
+    document.title = name ? `${name} · nodentity` : 'nodentity';
     void watch(name);
     return () => {
-      document.title = 'streams';
+      document.title = 'nodentity';
       leaveWatchPage();
     };
   }, []);
