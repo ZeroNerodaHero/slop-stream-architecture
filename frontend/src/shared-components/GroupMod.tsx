@@ -1,4 +1,4 @@
-import { RiForbidLine, RiInformationLine, RiMicLine, RiMicOffLine, RiLogoutBoxRLine, RiTimerLine, RiUserUnfollowLine } from '@remixicon/react';
+import { RiAddLine, RiCloseLine, RiForbidLine, RiInformationLine, RiMicLine, RiMicOffLine, RiLogoutBoxRLine, RiTimerLine, RiUserUnfollowLine } from '@remixicon/react';
 import { atom, useAtomValue } from 'jotai';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -7,6 +7,7 @@ import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf, type
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { memberRoles, type Pending, settled } from '@/infra/member-roles';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -14,6 +15,7 @@ import { type LineMenuItem, quoteWords, when } from '@/shared-components/ChatLin
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
+import { MenuButton } from '@/shared-components/MenuButton';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import type { CardAction } from '@/shared-components/peek';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -71,11 +73,6 @@ export function voiceSeatOf(room: GroupRoom | null, name: string): { channel: st
     if (p) return { channel, muted: p.muted === true };
   }
   return null;
-}
-
-function reaches(room: GroupRoom, perms: RolePerms): boolean {
-  if (room.owner || room.admin === true) return true;
-  return (Object.keys(perms) as (keyof RolePerms)[]).every((key) => !perms[key] || room.perms[key] === true);
 }
 
 export function useCardMod(name: string, close: () => void): CardAction[] | null {
@@ -271,7 +268,10 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [next, setNext] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending>({});
+  const [inflight, setInflight] = useState<string[]>([]);
+  const [roleError, setRoleError] = useState('');
+  const [seenHeld, setSeenHeld] = useState('');
   const end = useRef<HTMLLIElement | null>(null);
 
   useLayoutEffect(() => {
@@ -332,23 +332,33 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
 
   const can = modPowers(room, me, name);
   const seat = voiceSeatOf(room, name);
-  const touch = !!room && room.perms.roles && (!shown?.owner || room.owner);
-  const held = new Set(shown?.roles.map((r) => r.id) ?? []);
+  const row = memberRoles(room, shown?.roles ?? [], !!shown?.owner, pending);
+  const heldNow = (shown?.roles ?? []).map((r) => r.id).join(',');
+  if (seenHeld !== heldNow) {
+    setSeenHeld(heldNow);
+    setPending((was) => settled(shown?.roles ?? [], was));
+  }
   const toggle = async (id: string, on: boolean) => {
-    setSaving(id);
+    setRoleError('');
+    setInflight((was) => [...was, id]);
+    setPending((was) => ({ ...was, [id]: on }));
     try {
       if (on) await api.giveRole(server, id, name);
       else await api.takeRole(server, id, name);
       setMember((m) => {
         if (!m) return m;
         const role = room?.roles.find((r) => r.id === id);
-        const roles = on && role ? [...m.roles, { id: role.id, name: role.name, color: role.color }] : m.roles.filter((r) => r.id !== id);
+        const roles = on && role ? [...m.roles.filter((r) => r.id !== id), { id: role.id, name: role.name, color: role.color }] : m.roles.filter((r) => r.id !== id);
         return { ...m, roles };
       });
     } catch (err) {
-      setError(messageOf(err));
+      setPending((was) => {
+        const { [id]: _, ...rest } = was;
+        return rest;
+      });
+      setRoleError(messageOf(err));
     } finally {
-      setSaving(null);
+      setInflight((was) => was.filter((x) => x !== id));
     }
   };
 
@@ -403,37 +413,59 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
         </Tooltip>
       </div>
       <div className="flex flex-col gap-3 border-b border-primaryStroke p-4">
-        <ul id="member-info-roles" aria-label="roles" className="flex flex-wrap gap-1.5">
-          {room?.roles
-            .filter((role) => held.has(role.id) || (touch && reaches(room, role.perms)))
-            .map((role) => {
-              const on = held.has(role.id);
-              const edits = touch && reaches(room, role.perms);
-              const look = on ? { color: role.color, borderColor: role.color } : undefined;
-              return (
-                <li key={role.id}>
-                  {edits ? (
-                    <button
-                      type="button"
-                      data-role={role.name}
-                      aria-pressed={on}
-                      disabled={saving !== null || !shown}
-                      onClick={() => void toggle(role.id, !on)}
-                      style={look}
-                      className={cn(ROLE_CHIP, on ? '' : 'border-primaryStroke text-textTertiary hover:text-textPrimary', 'disabled:opacity-50')}
-                    >
-                      {role.name}
-                    </button>
-                  ) : (
-                    <span data-role={role.name} style={look} className={ROLE_CHIP}>
-                      {role.name}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          {shown && held.size === 0 && !touch && <li className="text-xs text-textTertiary">no roles</li>}
-        </ul>
+        {(row.chips.length > 0 || row.offers.length > 0) && (
+          <div id="member-info-roles" className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-textTertiary">roles:</span>
+            {row.chips.length > 0 && (
+              <ul aria-label="roles" className="contents">
+                {row.chips.map(({ role, removable }) => (
+                  <li
+                    key={role.id}
+                    data-role={role.name}
+                    style={{ color: role.color, borderColor: role.color }}
+                    className={cn(ROLE_CHIP, inflight.includes(role.id) && 'opacity-50')}
+                  >
+                    {role.name}
+                    {removable && (
+                      <Tooltip content="remove">
+                        <button
+                          type="button"
+                          aria-label={`take ${role.name} from ${name}`}
+                          disabled={inflight.includes(role.id) || !shown}
+                          onClick={() => void toggle(role.id, false)}
+                          className="-mr-1 flex h-4 w-4 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100 disabled:opacity-50"
+                        >
+                          <RiCloseLine aria-hidden size={12} />
+                        </button>
+                      </Tooltip>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {shown && (
+              <MenuButton
+                id="member-info-add-role"
+                menuId="member-info-role-menu"
+                label={`give ${name} a role`}
+                items={row.offers.map((role) => ({
+                  key: role.id,
+                  label: role.name,
+                  icon: <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-avatar" style={{ background: role.color }} />,
+                  onPick: () => void toggle(role.id, true)
+                }))}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-avatar border border-primaryStroke text-textTertiary transition-[border-color,color,transform] duration-100 hover:border-primaryBlue hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100 max-md:h-8 max-md:w-8"
+              >
+                <RiAddLine aria-hidden size={14} />
+              </MenuButton>
+            )}
+            {roleError && (
+              <p id="member-info-roles-error" role="status" className="w-full text-xs text-decrease">
+                {roleError}
+              </p>
+            )}
+          </div>
+        )}
         {can.any && (
           <div id="member-info-actions" className="flex flex-wrap gap-1.5">
             {seat && can.voice && (
@@ -502,7 +534,9 @@ function LogLine({ line }: { line: MemberLine }) {
         <span data-reply-quote className="flex min-w-0 items-center gap-1 border-l-2 border-primaryStroke pl-1.5 text-xs leading-4">
           <Face name={line.reply.from} version={line.reply.avatar ?? null} className="h-4 w-4 shrink-0 text-[9px]" />
           <span className="shrink-0 font-semibold text-textPrimary">{line.reply.from}</span>
-          <span className="min-w-0 truncate text-textSecondary">{quoteWords({ text: line.reply.text, images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio })}</span>
+          <span className="min-w-0 truncate text-textSecondary">
+            {quoteWords({ text: line.reply.text, images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio })}
+          </span>
         </span>
       )}
       <span className="whitespace-pre-wrap break-words">{words}</span>
