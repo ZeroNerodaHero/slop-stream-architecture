@@ -217,7 +217,7 @@ function Corner({ mark, actions, open, firstInList, nook }: { mark?: ReactNode; 
 }
 
 export const BAR_BUTTON =
-  'flex h-7 w-7 items-center justify-center rounded-control text-textSecondary hover:bg-primaryStroke/30 hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11';
+  'flex h-7 w-7 items-center justify-center rounded-control border border-transparent text-textSecondary hover:bg-primaryStroke/30 hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11';
 
 function BarButton({ label, onClick, disabled, id, children }: { label: string; onClick?: () => void; disabled?: boolean; id: string; children: ReactNode }) {
   return (
@@ -346,7 +346,7 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
         type="button"
         aria-label={`go to ${quote.from}'s line: ${words}`}
         onClick={onJump}
-        className="flex min-w-0 items-center gap-1 text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue [&:hover>span:last-child]:text-textPrimary"
+        className="flex min-w-0 items-center gap-1 rounded-control text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue [&:hover>span:last-child]:text-textPrimary"
       >
         {body}
       </button>
