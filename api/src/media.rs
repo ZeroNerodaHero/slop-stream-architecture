@@ -47,11 +47,9 @@ pub(crate) fn signed_in(headers: &HeaderMap) -> bool {
 pub(crate) async fn anon_public(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let anon = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) && !signed_in(req.headers());
     let mut res = next.run(req).await;
-    if anon && res.status() == StatusCode::OK && !res.headers().contains_key(header::SET_COOKIE) {
-        if !res.headers().contains_key(header::CACHE_CONTROL) {
-            res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(ANON_EDGE_CACHE));
-            res.headers_mut().append(header::VARY, HeaderValue::from_static("Cookie"));
-        }
+    if anon && res.status() == StatusCode::OK && !res.headers().contains_key(header::SET_COOKIE) && !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(ANON_EDGE_CACHE));
+        res.headers_mut().append(header::VARY, HeaderValue::from_static("Cookie"));
     }
     res
 }
