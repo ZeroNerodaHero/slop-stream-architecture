@@ -319,7 +319,7 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
                 loading="lazy"
                 decoding="async"
                 onError={() => failed(id)}
-                className={many ? 'h-full w-full object-cover' : 'block max-h-[320px] w-full object-cover'}
+                className={many ? 'block h-full w-full object-cover' : 'block max-h-[320px] min-h-px w-full object-cover'}
               />
             </button>
           );
@@ -618,11 +618,13 @@ const ChatRow = memo(function ChatRow({
         ) : undefined
       }
       pictures={
-        <>
-          {line.audio && <ChatAudioPlayer audio={line.audio} />}
-          <ChatEmbeds text={line.text} />
-          <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
-        </>
+        line.audio || line.text || line.embed ? (
+          <>
+            {line.audio && <ChatAudioPlayer audio={line.audio} />}
+            <ChatEmbeds text={line.text} />
+            <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
+          </>
+        ) : undefined
       }
       mark={line.pending ? undefined : lineMark?.(line)}
       actions={

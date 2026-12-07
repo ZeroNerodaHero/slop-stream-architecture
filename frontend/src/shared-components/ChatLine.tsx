@@ -521,20 +521,32 @@ export function ChatLineShape({
     <span className="sr-only">{mine ? 'you' : name}: </span>
   );
   const said = words ? <span data-bubble-words className="contents">{words}</span> : null;
+  const lone = !!media && !said && !pictures && !quote;
   const bubble = (
     <span
       data-bubble
       data-own-bubble={mine || undefined}
       data-media-bubble={media ? '' : undefined}
+      data-lone-media={lone || undefined}
       className={cn(
-        'relative flex flex-col rounded-bubble border [overflow-wrap:anywhere] bubble:border-0',
+        'relative flex flex-col rounded-bubble border [overflow-wrap:anywhere]',
+        !lone && 'bubble:border-0',
         media ? 'w-fit overflow-hidden' : 'px-2.5 py-[3px]',
         hug ? 'max-w-[calc(85%-20px)] bubble:max-w-[min(calc(85%-20px),calc(100%-7.25rem))]' : 'max-w-[85%] bubble:max-w-[min(85%,calc(100%-6rem))]',
-        mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary',
+        lone ? 'border-primaryStroke' : mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary',
         bubbleCorners(first, last, mine)
       )}
     >
-      {media ? (
+      {lone ? (
+        <>
+          {!named && nameRow}
+          <MediaFlush>
+            <span data-bubble-media className="flex flex-col">
+              {media}
+            </span>
+          </MediaFlush>
+        </>
+      ) : media ? (
         <>
           {(named || quote) && (
             <span className="flex w-0 min-w-full flex-col px-2.5 pt-[3px]">
@@ -574,6 +586,7 @@ export function ChatLineShape({
         <GutterClock at={at} shown={bucket} className={cn('pt-[5px]', !first && 'bubble:opacity-0 bubble:group-hover/line:opacity-100')} />
       )}
       <span data-bubble-lane className={cn('flex min-w-0 flex-1 flex-col', mine ? 'items-end' : 'items-start')}>
+        {lone && named && <span className="flex max-w-full flex-col px-2.5 pb-0.5">{nameRow}</span>}
         {hug ? (
           <span className={cn('flex w-full items-start gap-1.5', mine ? 'justify-end' : 'justify-start')}>
             {mine && (

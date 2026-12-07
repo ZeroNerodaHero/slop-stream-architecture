@@ -83,7 +83,16 @@ test('media sits flush inside the bubble with the caption under it', () => {
   assert.ok(line.includes('data-bubble-caption className="flex w-0 min-w-full flex-col px-2.5 py-[3px]"'), 'the caption wraps to the media width');
   assert.ok(panel.includes('media={') && friend.includes('media={'), 'group chat and dms both pass media');
   assert.ok(panel.includes("'grid w-[240px] max-w-full gap-0.5'") && panel.includes("'grid-cols-2'"), 'pictures are 240 wide, two columns when many');
-  assert.ok(panel.includes("'block max-h-[320px] w-full object-cover'"));
+  assert.ok(panel.includes("'block max-h-[320px] min-h-px w-full object-cover'"));
+  assert.ok(panel.includes("'block h-full w-full object-cover'"));
+});
+
+test('media with no words or embeds is a bordered frame with no fill and no caption strip', () => {
+  assert.ok(line.includes('const lone = !!media && !said && !pictures && !quote;'));
+  assert.ok(line.includes("!lone && 'bubble:border-0'"));
+  assert.ok(line.includes("lone ? 'border-primaryStroke' : mine ? OWN_BUBBLE : 'border-primaryStroke bg-backgroundTertiary'"));
+  assert.ok(line.includes('{lone && named && '), 'the name sits above the frame');
+  for (const src of [panel, friend]) assert.ok(src.includes('line.audio || line.text || line.embed ? ('), 'no empty caption for bare media');
 });
 
 test('own bubbles are a solid fill with white text and white links', () => {
