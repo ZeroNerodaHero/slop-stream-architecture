@@ -52,8 +52,8 @@ function PreviewChat({ className }: { className?: string }) {
 function StreamChatPreview({ side }: { side: ChatSide }) {
   if (side === 'modal') {
     return (
-      <span aria-hidden className="relative flex h-36 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-2">
-        <span className="absolute inset-2 bg-black" />
+      <span aria-hidden className="relative flex h-24 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
+        <span className="absolute inset-1.5 bg-black" />
         <span className="relative flex h-[78%] w-[58%] flex-col border border-primaryStroke soft:rounded-[4px] bubble:rounded-[8px] bg-backgroundSecondary">
           <PreviewChat className="min-h-0 flex-1" />
         </span>
@@ -61,7 +61,7 @@ function StreamChatPreview({ side }: { side: ChatSide }) {
     );
   }
   return (
-    <span aria-hidden className="flex h-36 min-w-0 flex-1 overflow-hidden rounded-card border border-primaryStroke bg-background p-2">
+    <span aria-hidden className="flex h-24 min-w-0 flex-1 overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
       <span className="flex min-h-0 w-full flex-row">
         {side === 'left' && <PreviewChat className="w-[42%] border-r border-primaryStroke" />}
         <span className="min-w-0 flex-1 bg-black" />
@@ -74,9 +74,9 @@ function StreamChatPreview({ side }: { side: ChatSide }) {
 function PipChatPreview({ place }: { place: PipChatPlace }) {
   const side = place === 'left' || place === 'right';
   return (
-    <span aria-hidden className="flex h-36 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-2">
-      <span className={cn('flex max-h-full', side ? 'w-full flex-row' : 'w-[72%] flex-col')}>
-        {place === 'left' && <PreviewChat className="w-[46%] border-r border-primaryStroke" />}
+    <span aria-hidden className="flex h-24 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-background p-1.5">
+      <span className={cn('flex max-h-full', side ? 'w-full flex-row' : 'w-[46%] flex-col')}>
+        {place === 'left' && <PreviewChat className="w-[40%] border-r border-primaryStroke" />}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="relative aspect-video bg-black">
             <span className="absolute bottom-1 left-1 h-1 w-3 bg-white" />
@@ -87,8 +87,8 @@ function PipChatPreview({ place }: { place: PipChatPlace }) {
             <span className="h-1 w-3 bg-increase" />
           </span>
         </span>
-        {place === 'right' && <PreviewChat className="w-[46%] border-l border-primaryStroke" />}
-        {place === 'bottom' && <PreviewChat className="h-10 shrink-0 border-t border-primaryStroke" />}
+        {place === 'right' && <PreviewChat className="w-[40%] border-l border-primaryStroke" />}
+        {place === 'bottom' && <PreviewChat className="h-7 shrink-0 border-t border-primaryStroke" />}
       </span>
     </span>
   );
@@ -254,6 +254,7 @@ export function ChatTab() {
                 onChange={() => setChatSide(side)}
                 picture={<StreamChatPreview side={side} />}
                 label={label}
+                snug
               />
             ))}
           </div>
@@ -277,6 +278,7 @@ export function ChatTab() {
                   </span>
                 }
                 compact
+                snug
                 label={label}
               />
             ))}
