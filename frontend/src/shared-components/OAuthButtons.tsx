@@ -67,6 +67,18 @@ function tileStyle(provider: OAuthProvider) {
   return color && ({ '--brand': color.brand, color: color.text } as CSSProperties);
 }
 
+const BIG =
+  'flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-control border border-[var(--brand)] bg-[var(--brand)] px-3 py-2.5 text-base font-semibold leading-none text-[var(--brand-on)] transition-[background-color,border-color,transform] duration-100 hover:border-[var(--brand-hover)] hover:bg-[var(--brand-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] active:scale-[0.97] motion-reduce:active:scale-100';
+
+function BigFace({ provider }: { provider: OAuthProvider }) {
+  return (
+    <>
+      <ProviderIcon provider={provider} size={22} />
+      <span className="truncate">{provider}</span>
+    </>
+  );
+}
+
 function DesktopWait() {
   const { waiting, error } = useAtomValue(desktopLoginAtom);
   if (waiting === null && !error) return null;
@@ -91,7 +103,7 @@ function DesktopWait() {
   );
 }
 
-export function OAuthButtons() {
+export function OAuthButtons({ big = false }: { big?: boolean }) {
   const providers = useAtomValue(oauthProvidersAtom);
 
   useEffect(() => {
@@ -99,6 +111,31 @@ export function OAuthButtons() {
   }, []);
 
   if (!providers?.length) return null;
+  if (big) {
+    return (
+      <div className="flex flex-col gap-3" aria-label="log in with another account">
+        <div className={cn('grid gap-2', providers.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
+          {providers.map((p) =>
+            DESKTOP ? (
+              <button key={p} id={`oauth-${p}`} type="button" onClick={() => void startDesktopLogin(p)} style={providerBrandStyle(p)} className={BIG}>
+                <BigFace provider={p} />
+              </button>
+            ) : (
+              <a key={p} id={`oauth-${p}`} href={oauthStartUrl(p)} onClick={() => rememberReturn(false)} style={providerBrandStyle(p)} className={BIG}>
+                <BigFace provider={p} />
+              </a>
+            )
+          )}
+        </div>
+        {DESKTOP && <DesktopWait />}
+        <div id="oauth-or" className="flex items-center gap-3 text-sm text-textTertiary">
+          <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+          or
+          <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2" aria-label="log in with another account">
       <p className="text-sm text-textTertiary">or continue with</p>

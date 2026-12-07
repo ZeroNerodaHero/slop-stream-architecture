@@ -186,5 +186,5 @@ export function focusOnOpen(dialog: HTMLDialogElement, selector: string) {
     return;
   }
   const at = document.activeElement;
-  if (at instanceof HTMLElement && dialog.contains(at) && at.matches('input, textarea, select, [contenteditable]')) at.blur();
+  if (at instanceof HTMLElement && dialog.contains(at)) at.blur();
 }

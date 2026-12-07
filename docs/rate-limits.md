@@ -52,6 +52,7 @@ load, per action), not a measurement.
 | ✅ | `POST /api/streamers/{name}/follow`, `/unfollow` | Follow / unfollow | 120 / account | same **+ 120** (write tier) | account | 1 h; 1 min | low (per click) |
 | ✅ | `GET /api/following`, `/api/people`, `/api/recent` | Sidebar lists | none | **600** | account / IP | 1 min | high (every page load) |
 | ✅ | `GET /api/search` | People search (typed into) | 180 / IP | same **+ 600** | IP; account / IP | 1 min | medium (per keystroke pause) |
+| ✅ | `GET /api/names/{name}` | Is a name free (sign-up name step, typed into) | none | **60** (search tier) | account / IP | 1 min | medium (per keystroke pause) |
 | ✅ | `GET /api/explore`, `GET /api/groups` | Browse / my groups | none | **600** | account / IP | 1 min | medium |
 | ✅ | `POST /api/groups` | Create group | owner cap (2 groups) only | **120** + cap | account | 1 min | rare |
 | ✅ | `GET /api/groups/{group}`, `/messages`, `/members`, `/roles`, `/bans`, `/icon`, `/banner` | Read a group room (`/members` and `/messages` also in pages: `?limit=&after=` / `?channel=&before=`, one request per page scrolled to) | none | **600** | account / IP | 1 min | high (room page) |

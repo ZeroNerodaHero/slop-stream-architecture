@@ -723,6 +723,7 @@ export const api = {
   oauthProviders: () => request<{ providers: OAuthProvider[] }>('GET', '/api/oauth/providers'),
   oauthIdentities: () => request<OAuthIdentities>('GET', '/api/oauth/identities'),
   oauthUnlink: (provider: OAuthProvider) => request<null>('POST', `/api/oauth/${provider}/unlink`),
+  nameFree: (name: string) => request<{ free: boolean }>('GET', `/api/names/${encodeURIComponent(name)}`),
   oauthSignupInfo: () => request<{ provider: OAuthProvider; suggested: string }>('GET', '/api/oauth/signup'),
   oauthSignup: (name: string, turnstile_token?: string) =>
     request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
