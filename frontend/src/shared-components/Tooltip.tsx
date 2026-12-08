@@ -50,7 +50,8 @@ function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
 }
 
-export function Tooltip({ content, at = 'top', id, className, hideOnPress = false, open = false, beside = false, children }: TooltipProps) {
+export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, children }: TooltipProps) {
+  const at = asked ?? 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
   const [hover, setHover] = useState(false);
@@ -139,7 +140,7 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
       const h = el.offsetHeight;
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
-      if (beside) {
+      if (beside && asked === undefined) {
         const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
         const line = side && wrapper.current?.closest<HTMLElement>('p');
         const spot = placeCard({ badge: box, row: line && side.contains(line) ? line.getBoundingClientRect() : box, panel: side?.getBoundingClientRect() ?? null, h, vw, vh });
@@ -176,7 +177,7 @@ export function Tooltip({ content, at = 'top', id, className, hideOnPress = fals
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [shown, at, host, beside]);
+  }, [shown, at, asked, host, beside]);
 
   return (
     <>

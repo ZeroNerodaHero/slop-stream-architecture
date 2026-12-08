@@ -57,6 +57,10 @@ const BADGE_COLUMNS: &str = "g.name, g.badge, g.color, (EXTRACT(EPOCH FROM g.ico
         (SELECT count(*) FROM memberships c WHERE c.group_name = g.name),
         (EXTRACT(EPOCH FROM g.banner_at))::bigint, g.title, g.text_color";
 
+pub(crate) const BADGE_GROUP: &str = "SELECT p.group_name FROM memberships p JOIN groups pg ON pg.name = p.group_name
+     WHERE p.user_id = $1 AND NOT pg.adult_content
+     ORDER BY p.is_primary DESC, p.joined_at LIMIT 1";
+
 impl From<BadgeRow> for Badge {
     fn from((name, badge, color, icon, about, members, banner, title, text_color): BadgeRow) -> Self {
         let about = Some(about).filter(|a| !a.is_empty());
@@ -70,9 +74,7 @@ pub(crate) async fn badges_of(db: &PgPool, user: Option<Uuid>, bot: bool) -> Res
         "SELECT {BADGE_COLUMNS} FROM groups g
          LEFT JOIN memberships m ON m.group_name = g.name AND m.user_id = $1
          WHERE (g.name = $2 AND $3)
-            OR g.name = (SELECT p.group_name FROM memberships p JOIN groups pg ON pg.name = p.group_name
-                         WHERE p.user_id = $1 AND NOT pg.adult_content
-                         ORDER BY p.is_primary DESC, p.joined_at LIMIT 1)
+            OR g.name = ({BADGE_GROUP})
          ORDER BY g.name = $2 DESC"
     ))
     .bind(user)

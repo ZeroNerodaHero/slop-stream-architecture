@@ -1,7 +1,37 @@
+export interface EmoteBadge {
+  name: string;
+  badge: string;
+  color: string;
+  icon?: number | null;
+  title?: string | null;
+  text_color?: string | null;
+}
+
 export interface Emote {
   id: string;
   name: string;
   group: string;
+  by?: string | null;
+  badge?: EmoteBadge | null;
+}
+
+export interface EmoteCardWords {
+  name: string;
+  group: string | null;
+  href: string | null;
+}
+
+export function emoteCardWords(name: string, info: Emote | null | undefined): EmoteCardWords {
+  const group = info?.group ?? null;
+  return {
+    name: `:${info?.name ?? name}:`,
+    group,
+    href: group ? `/groups/${encodeURIComponent(group)}` : null
+  };
+}
+
+export function emotePickerEmpty(group: string | null | undefined): string {
+  return group ? 'your primary group has no emotes' : 'set a primary group to use emotes';
 }
 
 export interface GroupEmote {

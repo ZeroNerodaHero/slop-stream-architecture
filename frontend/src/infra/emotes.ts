@@ -9,10 +9,13 @@ import { type Emote, emoteIdsByName, encodeEmotesBy, type EmotePart, onlyEmotesB
 
 export {
   type Emote,
+  type EmoteBadge,
   EMOTE_NAME,
   EMOTE_NAME_RULE,
   emoteIds,
   type EmotePart,
+  emoteCardWords,
+  emotePickerEmpty,
   emoteQueryAt,
   EMOTE_COLUMNS,
   emoteRows,
@@ -113,6 +116,7 @@ export function useEmotes(ids: readonly string[]): Map<string, Emote | null> {
 }
 
 export const myEmotesAtom = atom<Emote[]>([]);
+export const myEmoteGroupAtom = atom<string | null>(null);
 let mineFor: string | null | undefined;
 
 export async function loadMyEmotes(): Promise<void> {
@@ -120,12 +124,14 @@ export async function loadMyEmotes(): Promise<void> {
   mineFor = me;
   if (!me) {
     store.set(myEmotesAtom, []);
+    store.set(myEmoteGroupAtom, null);
     return;
   }
   try {
     const answer = await api.myEmotes();
     if (store.get(meAtom) !== me) return;
     learn(answer.emotes);
+    store.set(myEmoteGroupAtom, answer.group ?? null);
     store.set(
       myEmotesAtom,
       answer.emotes.map((e) => ({ ...e, id: e.id.toLowerCase() }))
@@ -133,6 +139,10 @@ export async function loadMyEmotes(): Promise<void> {
     changed();
   } catch {
   }
+}
+
+export function useMyEmoteGroup(): string | null {
+  return useAtomValue(myEmoteGroupAtom);
 }
 
 export function useMyEmotes(): Emote[] {
