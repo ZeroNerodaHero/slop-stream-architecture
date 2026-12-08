@@ -8,6 +8,7 @@ import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { cn } from '@/utils/cn';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 const POLL_MS = 10_000;
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3';
@@ -42,6 +43,7 @@ function useNoIndex() {
 }
 
 export function PeoplePage() {
+  useTabTitle('people');
   useNoIndex();
   const people = useQuery({ queryKey: ['people'], queryFn: api.people, refetchInterval: POLL_MS });
   const list = people.data ?? [];

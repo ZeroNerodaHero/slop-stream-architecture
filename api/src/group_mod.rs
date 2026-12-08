@@ -319,6 +319,12 @@ struct AboutIn {
 }
 
 #[derive(Deserialize)]
+struct TabTitleIn {
+    #[serde(default)]
+    tab_title: String,
+}
+
+#[derive(Deserialize)]
 struct ColorIn {
     color: String,
     #[serde(default)]
@@ -357,6 +363,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/groups/{group}/about", axum::routing::put(put_about))
         .route("/api/groups/{group}/color", axum::routing::put(put_color))
+        .route("/api/groups/{group}/tab-title", axum::routing::put(put_tab_title))
         .route("/api/groups/{group}/access", axum::routing::put(set_access))
         .route("/api/groups/{group}/adult", axum::routing::put(set_adult))
         .route("/api/groups/{group}/adult/lock", axum::routing::delete(lift_adult_lock))
@@ -389,18 +396,18 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let group = server(&s.db, &group).await?;
     let user = me.as_ref().map(|a| a.id);
     #[allow(clippy::type_complexity)]
-    let row: (String, String, String, i64, Option<i64>, Option<i64>, bool, Option<String>, Option<i32>, String, String, bool, bool, Option<String>) = sqlx::query_as(
+    let row: (String, String, String, i64, Option<i64>, Option<i64>, bool, Option<String>, Option<i32>, String, String, bool, bool, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT g.badge, g.color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 (EXTRACT(EPOCH FROM g.banner_at))::bigint,
-                g.public, g.title, g.tag, g.member_order, g.owner_role, g.adult_content, g.adult_locked_by IS NOT NULL, g.text_color
+                g.public, g.title, g.tag, g.member_order, g.owner_role, g.adult_content, g.adult_locked_by IS NOT NULL, g.text_color, g.tab_title
          FROM groups g WHERE g.name = $1",
     )
     .bind(&group)
     .fetch_one(&s.db)
     .await?;
-    let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color) = row;
+    let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color, tab_title) = row;
     let mine = match user {
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
@@ -451,6 +458,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "adult": adult,
         "adult_locked": adult_locked,
         "title": title,
+        "tab_title": tab_title,
         "tag": tag,
         "member_order": member_order,
         "icon": icon,
@@ -597,6 +605,17 @@ async fn put_about(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     sqlx::query("UPDATE groups SET about = $2 WHERE name = $1").bind(&group).bind(&about).execute(&s.db).await?;
     groups::tell(&s, &group, "about", json!({ "about": about })).await;
     Ok(Json(json!({ "about": about })))
+}
+
+async fn put_tab_title(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TabTitleIn>, JsonRejection>) -> ApiResult {
+    let who = me.ok_or_else(login)?;
+    let Json(body) = body?;
+    let group = server(&s.db, &group).await?;
+    need(&s, who.id, &group, APPEARANCE).await?;
+    let tab_title = groups::clean_tab_title(&body.tab_title)?;
+    sqlx::query("UPDATE groups SET tab_title = $2 WHERE name = $1").bind(&group).bind(&tab_title).execute(&s.db).await?;
+    groups::tell(&s, &group, "tab_title", json!({ "tab_title": tab_title })).await;
+    Ok(Json(json!({ "tab_title": tab_title })))
 }
 
 async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<ColorIn>, JsonRejection>) -> ApiResult {

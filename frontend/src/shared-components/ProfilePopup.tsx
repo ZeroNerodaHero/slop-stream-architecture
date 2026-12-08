@@ -34,6 +34,7 @@ import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { cn } from '@/utils/cn';
 import { monthOf } from '@/utils/since';
 import { roveTabs, TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 type PopupTab = 'about' | 'calendar' | 'socials';
 const POPUP_TABS: readonly PopupTab[] = ['about', 'calendar', 'socials'];
@@ -97,6 +98,7 @@ function LiveStream({ name, onGo, backdrop }: { name: string; onGo: () => void; 
 
 function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const { name } = target;
+  useTabTitle(name);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const pressedBackdrop = useRef(false);

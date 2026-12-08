@@ -27,6 +27,7 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { TAB_OFF, TAB_ON } from '@/utils/tabs';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 const TabBody = lazy(() => import('@/shared-components/user-modal/TabBody').then((m) => ({ default: m.TabBody })));
 
@@ -72,6 +73,7 @@ export function UserModal() {
 }
 
 function UserDialog() {
+  useTabTitle('settings');
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const kept = useAtomValue(userTabAtom);

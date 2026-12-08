@@ -98,6 +98,7 @@ import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -708,6 +709,7 @@ export function FriendChat() {
   });
   const dm = active === null ? null : (people.find((d) => d.name === active) ?? null);
   const name = dm?.name;
+  useTabTitle(open ? (name ? `@${name}` : 'dms') : null);
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
   const draft = (name && drafts[name]) || '';

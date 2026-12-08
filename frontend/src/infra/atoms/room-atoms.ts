@@ -415,6 +415,9 @@ function apply(change: GroupChange): void {
     case 'about':
       store.set(roomAtom, { ...room, about: change.about });
       return;
+    case 'tab_title':
+      store.set(roomAtom, { ...room, tab_title: change.tab_title });
+      return;
     case 'color':
       store.set(roomAtom, { ...room, color: change.color, text_color: change.text_color === undefined ? room.text_color : change.text_color });
       return;

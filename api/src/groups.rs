@@ -20,6 +20,7 @@ use crate::{valid_name, ApiError, ApiResult, AppState};
 pub(crate) const BOT_GROUP: &str = "bot";
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
+pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
 const GROUPS_PER_MEMBER: i64 = 100;
 const MEMBERSHIP_LOCK: i32 = 839_202;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
@@ -173,6 +174,15 @@ pub(crate) fn clean_text_color(raw: Option<&str>) -> Result<Option<String>, ApiE
 
 pub(crate) fn clean_about(raw: &str) -> String {
     clean_text(raw).chars().take(MAX_ABOUT_CHARS).collect()
+}
+
+pub(crate) fn clean_tab_title(raw: &str) -> Result<Option<String>, ApiError> {
+    let title = clean_text(raw).split_whitespace().collect::<Vec<_>>().join(" ");
+    match title.chars().count() {
+        0 => Ok(None),
+        n if n <= MAX_TAB_TITLE_CHARS => Ok(Some(title)),
+        _ => Err(ApiError::new(StatusCode::BAD_REQUEST, format!("tab title: {MAX_TAB_TITLE_CHARS} characters at most"))),
+    }
 }
 
 async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
@@ -1463,6 +1473,15 @@ mod tests {
         assert!(clean_color("#fff").is_err());
         assert!(clean_color("#12345g").is_err());
         assert!(clean_color("").is_err());
+    }
+
+    #[test]
+    fn a_tab_title_is_trimmed_capped_and_blank_means_the_default() {
+        assert_eq!(clean_tab_title("").unwrap(), None);
+        assert_eq!(clean_tab_title("  \u{200b} \n ").unwrap(), None);
+        assert_eq!(clean_tab_title("  #{channel}   /\n{group} ").unwrap().as_deref(), Some("#{channel} / {group}"));
+        assert_eq!(clean_tab_title(&"é".repeat(MAX_TAB_TITLE_CHARS)).unwrap().map(|t| t.chars().count()), Some(MAX_TAB_TITLE_CHARS));
+        assert_eq!(clean_tab_title(&"x".repeat(MAX_TAB_TITLE_CHARS + 1)).unwrap_err().status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
