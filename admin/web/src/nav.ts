@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react';
 
-export type Route = { kind: 'search' } | { kind: 'user'; id: string };
+export type Route = { kind: 'search' } | { kind: 'user'; id: string } | { kind: 'group'; name: string };
 
 export function routeOf(path: string): Route {
   const m = /^\/users\/([0-9a-f-]{36})\/?$/i.exec(path);
-  return m ? { kind: 'user', id: m[1].toLowerCase() } : { kind: 'search' };
+  if (m) return { kind: 'user', id: m[1].toLowerCase() };
+  const g = /^\/groups\/([^/]+)\/?$/.exec(path);
+  if (g) {
+    try {
+      return { kind: 'group', name: decodeURIComponent(g[1]).toLowerCase() };
+    } catch {
+      return { kind: 'search' };
+    }
+  }
+  return { kind: 'search' };
 }
 
 const EVENT = 'admin:navigate';
@@ -18,6 +27,16 @@ export function go(path: string): void {
 
 export function userPath(id: string): string {
   return `/users/${id}`;
+}
+
+export function groupPath(name: string): string {
+  return `/groups/${encodeURIComponent(name)}`;
+}
+
+export function rowClick(e: React.MouseEvent<HTMLTableRowElement>) {
+  if (e.defaultPrevented || (e.target as Element).closest('a, button, input, label')) return;
+  if (window.getSelection()?.toString()) return;
+  e.currentTarget.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
 }
 
 export function useRoute(): Route {

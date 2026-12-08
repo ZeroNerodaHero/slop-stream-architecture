@@ -1,10 +1,10 @@
 import { RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 
-import { ApiError, avatarUrl, groupIconUrl, type GroupRow, MAIN_SITE, type Page, searchGroups, searchUsers, type UserRow } from './api';
+import { ApiError, avatarUrl, groupIconUrl, type GroupRow, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
-import { linkClick, userPath } from './nav';
+import { groupPath, linkClick, rowClick, userPath } from './nav';
 import { Avatar, Button, Chip, Tooltip } from './ui';
 
 type Kind = 'users' | 'groups';
@@ -226,12 +226,12 @@ function Groups({ page }: { page: Page<GroupRow> | null }) {
         </thead>
         <tbody>
           {page.rows.map((g) => (
-            <tr key={g.name} className="border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
+            <tr key={g.name} onClick={rowClick} className="group-row cursor-pointer border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
                 <span className="flex items-center gap-2">
                   <Avatar name={g.title || g.name} src={groupIconUrl(g.name, g.icon)} />
                   <span className="min-w-0">
-                    <a href={`${MAIN_SITE}/groups/${encodeURIComponent(g.name)}`} target="_blank" rel="noreferrer" className="block font-semibold hover:text-primaryBlue">
+                    <a href={groupPath(g.name)} onClick={linkClick(groupPath(g.name))} data-row-link className="group-link block font-semibold hover:text-primaryBlue">
                       {g.title || g.name}
                     </a>
                     <code className="block font-code text-xs text-textTertiary">{g.name}</code>
