@@ -106,6 +106,59 @@ export interface UserDetail {
   audit: AuditLine[];
 }
 
+export interface GroupMember {
+  id: string;
+  name: string;
+  avatar: number | null;
+  owner: boolean;
+  primary: boolean;
+  joined_at: string;
+  roles: Role[];
+}
+
+export interface GroupDetail {
+  group: {
+    name: string;
+    title: string | null;
+    tag: number | null;
+    badge: string;
+    color: string;
+    created_at: string;
+    public: boolean;
+    adult: boolean;
+    tab_title: string | null;
+    icon: number | null;
+  };
+  owners: { id: string; name: string; avatar: number | null }[];
+  counts: {
+    members: number;
+    owners: number;
+    primaries: number;
+    joined_week: number;
+    text_channels: number;
+    voice_channels: number;
+    messages: number;
+    messages_day: number;
+    messages_week: number;
+    posters_week: number;
+    emotes: number;
+    roles: number;
+    bans: number;
+    timeouts: number;
+  };
+  last_message: string | null;
+  messages_capped: boolean;
+  members: GroupMember[];
+  members_capped: boolean;
+  channels: { name: string; kind: string; created_at: string; messages: number; last_at: string | null }[];
+  roles: (Role & { members: number })[];
+  emotes: { id: string; name: string; created_at: string; by: string | null }[];
+}
+
+export function emoteUrl(id: string): string {
+  return `${MAIN_SITE}/api/emotes/${encodeURIComponent(id)}`;
+}
+
 export interface Page<T> {
   rows: T[];
   page: number;
@@ -136,3 +189,4 @@ export const logOut = () => call<void>('/api/logout', { method: 'POST' });
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
 export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);
+export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);

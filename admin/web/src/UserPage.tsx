@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError, avatarUrl, getUser, MAIN_SITE, type Membership, type Person, type UserDetail } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
-import { linkClick, userPath } from './nav';
+import { groupPath, linkClick, userPath } from './nav';
 import { CopyId } from './Search';
 import { Avatar, Chip, Tooltip } from './ui';
 
@@ -191,7 +191,7 @@ function GroupLine({ g }: { g: Membership }) {
         {g.badge}
       </span>
       <span className="min-w-0 flex-1">
-        <a href={`${MAIN_SITE}/groups/${encodeURIComponent(g.name)}`} target="_blank" rel="noreferrer" className="block truncate text-sm font-semibold hover:text-primaryBlue">
+        <a href={groupPath(g.name)} onClick={linkClick(groupPath(g.name))} className="group-link block truncate text-sm font-semibold hover:text-primaryBlue">
           {g.title || g.name}
         </a>
         <span className="block text-xs text-textTertiary">joined {day(g.joined_at)}</span>

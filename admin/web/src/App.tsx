@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, getMe, logIn, logOut } from './api';
+import { GroupPage } from './GroupPage';
 import { go, useRoute } from './nav';
 import { Search } from './Search';
 import { ThemeToggle } from './theme';
@@ -45,8 +46,9 @@ export function App() {
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
   return (
     <>
-      <Search name={state.user} onOut={out} onRefused={refresh} hidden={route.kind === 'user'} />
+      <Search name={state.user} onOut={out} onRefused={refresh} hidden={route.kind !== 'search'} />
       {route.kind === 'user' && <UserPage id={route.id} name={state.user} onOut={out} onRefused={refresh} onBack={() => go('/')} />}
+      {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} name={state.user} onOut={out} onRefused={refresh} onBack={() => go('/')} />}
     </>
   );
 }

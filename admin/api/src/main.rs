@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+mod group;
 mod search;
 mod user;
 
@@ -117,6 +118,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/users", get(search::users))
         .route("/api/groups", get(search::groups))
         .route("/api/users/{id}", get(user::detail))
+        .route("/api/groups/{name}", get(group::detail))
         .with_state(app)
 }
 

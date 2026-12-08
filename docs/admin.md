@@ -47,13 +47,24 @@ Friends are mutual follows. A one-way follow is a request: `requests_sent` (they
 followed back) and `requests_received` (follows them, not followed back). Up to 600 follows are
 read; `follows_capped` says when there are more.
 
+`GET /api/groups/<slug>` is one group in depth, view only: title, badge and color, tag, made,
+public and adult flags, tab title, icon version, owners, up to 200 members (owners first, with
+primary flag, joined date and group roles), channels (text and voice), roles with member counts,
+up to 100 emotes (`:name:`, drawn from the main site's `/api/emotes/<id>`), and counts: members,
+joined this week, bans, live timeouts. Message stats come from the chat streams in redis
+(`chat:<group>/<channel>`, the newest 500 lines a channel, `chat_lines` is empty while
+`CHAT_PERSIST` is off): per channel lines kept and last line, and for the group lines in the last
+24 h and 7 d, distinct senders in 7 d, and the last line. Only stream ids (times) and `uid` are
+used; text is dropped and never sent. `messages_capped` says a channel hit 500, so counts are a
+floor. Clicking anywhere on a groups row opens it.
+
 The admin api reads as `admin_ro`, a postgres role with `default_transaction_read_only`, a 5 s
 statement timeout, and `SELECT` on only these columns:
 
 | table | columns |
 | --- | --- |
 | streamers | id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at |
-| groups | name, title, tag, badge, color, created_at, public, adult_content, icon_at |
+| groups | name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title |
 | memberships | user_id, group_name, owner, joined_at, is_primary |
 | oauth_identities | user_id, provider, email, display_name, created_at |
 | site_jannies | user_id, added_at |
@@ -66,6 +77,8 @@ statement timeout, and `SELECT` on only these columns:
 | stream_sessions | streamer, started_at, ended_at, peak_viewers |
 | stream_destinations | user_id, platform, external_name, enabled, created_at |
 | chat_lines | user_id |
+| channels | server, name, kind, created_at, position |
+| group_emotes | id, group_name, name, created_by, created_at |
 | dms | from_id, to_id |
 | follows | follower_id, followed_id, followed_at |
 | roles | id, group_name, name, color |
