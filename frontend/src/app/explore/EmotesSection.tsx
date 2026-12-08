@@ -185,11 +185,13 @@ export function EmotesSection({ server }: { server: string }) {
                     className={cn(
                       SLOT,
                       PRESS,
-                      'bg-backgroundSecondary p-2 hover:border-primaryBlue focus-visible:border-primaryBlue',
+                      'relative bg-backgroundSecondary hover:border-primaryBlue focus-visible:border-primaryBlue',
                       on ? 'border-primaryBlue' : 'border-primaryStroke'
                     )}
                   >
-                    <img src={emoteSrc(emote.id)} alt="" draggable={false} className="aspect-square max-h-full w-full min-h-0 rounded-emote object-contain" />
+                    <span className="absolute inset-2 flex items-center justify-center">
+                      <img src={emoteSrc(emote.id)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+                    </span>
                   </button>
                 </Tooltip>
               </li>
@@ -233,7 +235,9 @@ export function EmotesSection({ server }: { server: string }) {
       </ul>
       {selected && manage && (
         <div ref={pickedRef} id="emote-picked" data-emote={selected.name} className="flex w-full flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2">
-          <img src={emoteSrc(selected.id)} alt="" className="h-8 w-8 shrink-0 rounded-emote object-contain" />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center">
+            <img src={emoteSrc(selected.id)} alt="" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+          </span>
           {editing ? (
             <form
               className="flex min-w-0 flex-1 flex-wrap items-center gap-2"

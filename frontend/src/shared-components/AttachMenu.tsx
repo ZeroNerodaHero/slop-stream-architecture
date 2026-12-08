@@ -309,7 +309,7 @@ export function AttachMenu({
                                   onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
                                   className={CELL}
                                 >
-                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="size-full rounded-emote object-contain" />
+                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
                                 </button>
                               </Tooltip>
                             );

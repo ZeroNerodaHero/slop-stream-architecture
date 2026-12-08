@@ -17,7 +17,11 @@ function nameOf(emoji: string, emotes?: Map<string, Emote | null>): string {
 function Glyph({ emoji, emote, size }: { emoji: string; emote: Emote | null | undefined; size: number }) {
   if (!isEmoteId(emoji)) return <>{emoji}</>;
   if (emote === null) return <>?</>;
-  return <img src={emoteSrc(emoji)} alt="" draggable={false} className="inline-block rounded-emote object-contain" style={{ width: size, height: size }} />;
+  return (
+    <span className="inline-flex items-center justify-center" style={{ width: size, height: size }}>
+      <img src={emoteSrc(emoji)} alt="" draggable={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+    </span>
+  );
 }
 
 export function ReactionPicker({

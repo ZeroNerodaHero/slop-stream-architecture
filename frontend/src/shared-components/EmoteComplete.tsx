@@ -108,7 +108,9 @@ export function useEmoteComplete({
               onClick={() => pick(emote)}
               className={cn(PICK_ROW, i === lit ? PICK_LIT : PICK_DIM)}
             >
-              <img src={emoteSrc(emote.id)} alt="" className="h-5 w-5 shrink-0 rounded-emote object-contain" />
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                <img src={emoteSrc(emote.id)} alt="" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+              </span>
               <span className="min-w-0 flex-1 truncate font-semibold">
                 :{head}
                 {hit && <span className={MATCH_TEXT}>{hit}</span>}
