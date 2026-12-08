@@ -19,7 +19,7 @@ const ROW = cn(
   PRESS
 );
 const CELL = cn(
-  'flex h-11 w-11 items-center justify-center overflow-hidden rounded-control border border-primaryStroke bg-background p-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue',
+  'flex h-11 w-11 items-center justify-center overflow-hidden rounded-emote border border-primaryStroke bg-background p-1.5 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:border-primaryBlue',
   PRESS
 );
 
@@ -309,7 +309,7 @@ export function AttachMenu({
                                   onClick={(e) => pick(emote, e.shiftKey, e.detail === 0)}
                                   className={CELL}
                                 >
-                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="size-full object-contain" />
+                                  <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" className="size-full rounded-emote object-contain" />
                                 </button>
                               </Tooltip>
                             );
