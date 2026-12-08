@@ -25,20 +25,6 @@
   --r-avatar: 0px;
 }
 
-:root[data-shape='soft'] {
-  --r-panel: 6px;
-  --r-control: 6px;
-  --r-card: 6px;
-  --r-avatar: 6px;
-}
-
-:root[data-shape='bubble'] {
-  --r-panel: 14px;
-  --r-control: 999px;
-  --r-card: 12px;
-  --r-avatar: 50%;
-}
-
 :root[data-theme='paper'] {
   color-scheme: light;
   --background: 247 243 235;

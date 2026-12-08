@@ -13,18 +13,9 @@ use crate::{signed_in, App, Refusal};
 
 const MAX_ABOUT_CHARS: usize = 2000;
 const MAX_FOLLOWS: i64 = 600;
-const MAX_GROUP_CHARS: usize = 64;
 
 pub(crate) fn user_id(raw: &str) -> Result<Uuid, Refusal> {
     Uuid::parse_str(raw.trim()).map_err(|_| Refusal(StatusCode::BAD_REQUEST, "not a user id", "user"))
-}
-
-pub(crate) fn group_slug(raw: &str) -> Result<String, Refusal> {
-    let g = raw.trim().to_lowercase();
-    if g.is_empty() || g.chars().count() > MAX_GROUP_CHARS || g.chars().any(char::is_control) {
-        return Err(Refusal(StatusCode::BAD_REQUEST, "not a group name", "group"));
-    }
-    Ok(g)
 }
 
 pub(crate) fn no_user() -> Refusal {
@@ -270,23 +261,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     })))
 }
 
-pub(crate) async fn group_roles(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>) -> Result<Response, Refusal> {
-    signed_in(&app, &headers).await?;
-    let name = group_slug(&name)?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&name).fetch_one(&app.db).await?;
-    if !exists {
-        return Err(Refusal(StatusCode::NOT_FOUND, "no such group", "group"));
-    }
-    let roles: Vec<Value> = sqlx::query("SELECT id, name, color FROM roles WHERE group_name = $1 ORDER BY name")
-        .bind(&name)
-        .fetch_all(&app.db)
-        .await?
-        .iter()
-        .map(|r| json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "color": r.get::<String, _>("color") }))
-        .collect();
-    Ok(private(json!({ "group": name, "roles": roles })))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,12 +274,8 @@ mod tests {
     }
 
     #[test]
-    fn ids_and_group_names_are_checked() {
+    fn ids_are_checked() {
         assert!(user_id("not-a-uuid").is_err());
         assert!(user_id(" 28d3dfdd-434d-4e41-9b7e-1f2a3b4c5d6e ").is_ok());
-        assert_eq!(group_slug("  Crew ").unwrap(), "crew");
-        assert!(group_slug("").is_err());
-        assert!(group_slug(&"x".repeat(65)).is_err());
-        assert!(group_slug("a\nb").is_err());
     }
 }
