@@ -10,7 +10,8 @@ export default {
       none: '0px',
       panel: 'var(--r-panel)',
       control: 'var(--r-control)',
-      card: 'var(--r-card)'
+      card: 'var(--r-card)',
+      avatar: 'var(--r-avatar)'
     },
     boxShadow: {},
     extend: {

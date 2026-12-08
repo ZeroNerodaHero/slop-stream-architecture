@@ -1,0 +1,43 @@
+import { useEffect, useState } from 'react';
+
+export type Route = { kind: 'search' } | { kind: 'user'; id: string };
+
+export function routeOf(path: string): Route {
+  const m = /^\/users\/([0-9a-f-]{36})\/?$/i.exec(path);
+  return m ? { kind: 'user', id: m[1].toLowerCase() } : { kind: 'search' };
+}
+
+const EVENT = 'admin:navigate';
+
+export function go(path: string): void {
+  if (window.location.pathname === path) return;
+  window.history.pushState(null, '', path);
+  window.dispatchEvent(new Event(EVENT));
+  window.scrollTo(0, 0);
+}
+
+export function userPath(id: string): string {
+  return `/users/${id}`;
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState<Route>(() => routeOf(window.location.pathname));
+  useEffect(() => {
+    const sync = () => setRoute(routeOf(window.location.pathname));
+    window.addEventListener('popstate', sync);
+    window.addEventListener(EVENT, sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener(EVENT, sync);
+    };
+  }, []);
+  return route;
+}
+
+export function linkClick(path: string) {
+  return (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go(path);
+  };
+}

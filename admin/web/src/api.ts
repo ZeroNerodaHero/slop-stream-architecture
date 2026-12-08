@@ -14,6 +14,7 @@ export interface UserRow {
   janny: boolean;
   providers: string[];
   emails: string[];
+  avatar: number | null;
 }
 
 export interface GroupRow {
@@ -27,6 +28,82 @@ export interface GroupRow {
   adult: boolean;
   members: number;
   owners: string[];
+  icon: number | null;
+}
+
+export function avatarUrl(name: string, version: number | null): string | null {
+  return version == null ? null : `${MAIN_SITE}/api/streamers/${encodeURIComponent(name)}/avatar?v=${version}`;
+}
+
+export function groupIconUrl(name: string, version: number | null): string | null {
+  return version == null ? null : `${MAIN_SITE}/api/groups/${encodeURIComponent(name)}/icon?v=${version}`;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface Membership {
+  name: string;
+  title: string | null;
+  badge: string;
+  color: string;
+  owner: boolean;
+  primary: boolean;
+  joined_at: string;
+  roles: Role[];
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  avatar: number | null;
+  since: string | null;
+}
+
+export interface AuditLine {
+  at: string;
+  actor: string;
+  action: string;
+  group: string;
+  role: string;
+}
+
+export interface UserDetail {
+  user: {
+    id: string;
+    name: string;
+    bio: string;
+    about: string;
+    status: string;
+    offline_note: string;
+    created_at: string;
+    renamed_at: string | null;
+    offline_at: string | null;
+    last_seen: string | null;
+    test: boolean;
+    chat_mode: string;
+    external_chat: string;
+    avatar: number | null;
+    janny_since: string | null;
+  };
+  oauth: { provider: string; display_name: string | null; email: string | null; linked_at: string }[];
+  primary: string | null;
+  groups: Membership[];
+  bans: { group: string; reason: string; at: string; by: string | null }[];
+  timeouts: { group: string; until: string; reason: string }[];
+  stream_bans: { stream: string; reason: string; at: string }[];
+  stream_timeouts: { stream: string; until: string; reason: string }[];
+  janny_on: string[];
+  stream: { live: boolean; sessions: number; last_started: string | null; peak_viewers: number; destinations: { platform: string; name: string | null; enabled: boolean }[] };
+  counts: { messages: number; dms_sent: number; dms_received: number; followers: number; following: number; groups: number };
+  friends: Person[];
+  requests_sent: Person[];
+  requests_received: Person[];
+  follows_capped: boolean;
+  audit: AuditLine[];
 }
 
 export interface Page<T> {
@@ -58,3 +135,9 @@ export const logIn = (username: string, password: string) => call<Me>('/api/logi
 export const logOut = () => call<void>('/api/logout', { method: 'POST' });
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
+export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);
+export const groupRoles = (name: string) => call<{ group: string; roles: Role[] }>(`/api/groups/${encodeURIComponent(name)}/roles`);
+export const addToGroup = (id: string, group: string, role: string) =>
+  call<void>(`/api/users/${encodeURIComponent(id)}/groups`, { method: 'POST', body: JSON.stringify({ group, role }) });
+export const removeFromGroup = (id: string, group: string) =>
+  call<void>(`/api/users/${encodeURIComponent(id)}/groups/remove`, { method: 'POST', body: JSON.stringify({ group }) });

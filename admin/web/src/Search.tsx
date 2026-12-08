@@ -1,10 +1,11 @@
 import { RiFileCopyLine, RiSearchLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 
-import { ApiError, type GroupRow, MAIN_SITE, type Page, searchGroups, searchUsers, type UserRow } from './api';
+import { ApiError, avatarUrl, groupIconUrl, type GroupRow, MAIN_SITE, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
-import { ThemeToggle } from './theme';
-import { Button, Chip, Tooltip } from './ui';
+import { Header } from './Header';
+import { linkClick, userPath } from './nav';
+import { Avatar, Button, Chip, Tooltip } from './ui';
 
 type Kind = 'users' | 'groups';
 
@@ -14,7 +15,7 @@ function day(at: string): string {
   return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-export function Search({ name, onOut, onRefused }: { name: string; onOut: () => void; onRefused: () => void }) {
+export function Search({ name, onOut, onRefused, hidden }: { name: string; onOut: () => void; onRefused: () => void; hidden?: boolean }) {
   const [kind, setKind] = useState<Kind>('users');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -55,17 +56,8 @@ export function Search({ name, onOut, onRefused }: { name: string; onOut: () => 
   const current = kind === 'users' ? users : groups;
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6">
-      <header className="flex items-center gap-3">
-        <h1 className="text-xl font-semibold">admin</h1>
-        <span className="ml-auto truncate text-sm text-textSecondary" id="who">
-          {name}
-        </span>
-        <ThemeToggle />
-        <Button id="logout" onClick={onOut}>
-          log out
-        </Button>
-      </header>
+    <div className={cn('mx-auto min-h-dvh', hidden ? 'hidden' : 'flex', 'w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6')} >
+      <Header name={name} onOut={onOut} />
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <div role="tablist" aria-label="search" className="flex shrink-0 gap-1">
@@ -96,7 +88,7 @@ export function Search({ name, onOut, onRefused }: { name: string; onOut: () => 
           <input
             id="search"
             type="search"
-            autoFocus
+            autoFocus={!hidden}
             value={q}
             placeholder={kind === 'users' ? 'name, id or email' : 'name, title, tag or owner'}
             onChange={(e) => {
@@ -135,7 +127,7 @@ function Empty() {
   return <p className="py-10 text-center text-sm text-textTertiary">nothing found</p>;
 }
 
-function CopyId({ id }: { id: string }) {
+export function CopyId({ id }: { id: string }) {
   const [done, setDone] = useState(false);
   return (
     <Tooltip content={done ? 'copied' : 'copy id'}>
@@ -180,8 +172,9 @@ function Users({ page }: { page: Page<UserRow> | null }) {
           {page.rows.map((u) => (
             <tr key={u.id} className="border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
-                <a href={`${MAIN_SITE}/watch/${encodeURIComponent(u.name)}`} target="_blank" rel="noreferrer" className="font-semibold hover:text-primaryBlue">
-                  {u.name}
+                <a href={userPath(u.id)} onClick={linkClick(userPath(u.id))} className="user-link flex items-center gap-2 font-semibold hover:text-primaryBlue">
+                  <Avatar name={u.name} src={avatarUrl(u.name, u.avatar)} />
+                  <span className="truncate">{u.name}</span>
                 </a>
               </td>
               <td className={TD}>
@@ -235,10 +228,15 @@ function Groups({ page }: { page: Page<GroupRow> | null }) {
           {page.rows.map((g) => (
             <tr key={g.name} className="border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
-                <a href={`${MAIN_SITE}/groups/${encodeURIComponent(g.name)}`} target="_blank" rel="noreferrer" className="block font-semibold hover:text-primaryBlue">
-                  {g.title || g.name}
-                </a>
-                <code className="block font-code text-xs text-textTertiary">{g.name}</code>
+                <span className="flex items-center gap-2">
+                  <Avatar name={g.title || g.name} src={groupIconUrl(g.name, g.icon)} />
+                  <span className="min-w-0">
+                    <a href={`${MAIN_SITE}/groups/${encodeURIComponent(g.name)}`} target="_blank" rel="noreferrer" className="block font-semibold hover:text-primaryBlue">
+                      {g.title || g.name}
+                    </a>
+                    <code className="block font-code text-xs text-textTertiary">{g.name}</code>
+                  </span>
+                </span>
               </td>
               <td className={TD}>
                 <span className="inline-flex h-6 items-center rounded-control px-2 text-xs font-bold text-white" style={{ backgroundColor: g.color }}>

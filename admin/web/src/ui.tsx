@@ -104,3 +104,22 @@ export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?:
   };
   return <span className={cn('inline-flex h-6 items-center rounded-control border px-2 text-xs font-semibold', tones[tone])}>{children}</span>;
 }
+
+export function Avatar({ name, src, size = 24, className }: { name: string; src: string | null; size?: number; className?: string }) {
+  const [broken, setBroken] = useState(false);
+  const letter = (name.match(/[a-z0-9]/i)?.[0] ?? '?').toUpperCase();
+  const box = cn('inline-flex shrink-0 items-center justify-center overflow-hidden rounded-avatar border border-primaryStroke bg-backgroundTertiary', className);
+  const style = { width: size, height: size };
+  if (!src || broken) {
+    return (
+      <span aria-hidden className={cn(box, 'font-semibold text-textSecondary')} style={{ ...style, fontSize: Math.max(10, Math.round(size * 0.45)) }}>
+        {letter}
+      </span>
+    );
+  }
+  return (
+    <span aria-hidden className={box} style={style}>
+      <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+    </span>
+  );
+}

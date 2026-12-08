@@ -1,14 +1,17 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, getMe, logIn, logOut } from './api';
+import { go, useRoute } from './nav';
 import { Search } from './Search';
 import { ThemeToggle } from './theme';
 import { Button } from './ui';
+import { UserPage } from './UserPage';
 
 type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out' } | { kind: 'in'; user: string };
 
 export function App() {
   const [state, setState] = useState<State>({ kind: 'loading' });
+  const route = useRoute();
 
   const refresh = useCallback(() => {
     getMe()
@@ -40,7 +43,12 @@ export function App() {
     );
   }
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
-  return <Search name={state.user} onOut={out} onRefused={refresh} />;
+  return (
+    <>
+      <Search name={state.user} onOut={out} onRefused={refresh} hidden={route.kind === 'user'} />
+      {route.kind === 'user' && <UserPage id={route.id} name={state.user} onOut={out} onRefused={refresh} onBack={() => go('/')} />}
+    </>
+  );
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

@@ -32,15 +32,21 @@ bind_ip() {
   printf '%s' "$ip"
 }
 
-ensure_db_password() {
-  if [ -z "$(env_value ADMIN_DB_PASSWORD)" ]; then
+ensure_secret() {
+  local key="$1"
+  if [ -z "$(env_value "$key")" ]; then
     local old
     old="$(umask)"
     umask 077
-    printf '\nADMIN_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> "$ENV_FILE"
+    printf '\n%s=%s\n' "$key" "$(openssl rand -hex 24)" >> "$ENV_FILE"
     umask "$old"
-    say "made ADMIN_DB_PASSWORD in $ENV_FILE (not shown)"
+    say "made $key in $ENV_FILE (not shown)"
   fi
+}
+
+ensure_db_password() {
+  ensure_secret ADMIN_DB_PASSWORD
+  ensure_secret ADMIN_RW_DB_PASSWORD
 }
 
 ensure_login() {
@@ -53,32 +59,67 @@ ensure_login() {
   done
 }
 
+db_password() {
+  local key="$1" pw
+  pw="$(env_value "$key")"
+  [[ "$pw" =~ ^[A-Za-z0-9]{16,128}$ ]] || die "$key in $ENV_FILE must be 16 to 128 letters or digits"
+  printf '%s' "$pw"
+}
+
 ensure_role() {
-  local pw
-  pw="$(env_value ADMIN_DB_PASSWORD)"
-  [[ "$pw" =~ ^[A-Za-z0-9]{16,128}$ ]] || die "ADMIN_DB_PASSWORD in $ENV_FILE must be 16 to 128 letters or digits"
-  say "read-only role admin_ro on $DB_CONTAINER"
+  local pw rw
+  pw="$(db_password ADMIN_DB_PASSWORD)"
+  rw="$(db_password ADMIN_RW_DB_PASSWORD)"
+  say "roles admin_ro (reads) and admin_rw (group member writes) on $DB_CONTAINER"
   "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_ro') THEN
     CREATE ROLE admin_ro LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'admin_rw') THEN
+    CREATE ROLE admin_rw LOGIN;
+  END IF;
 END
 \$\$;
 ALTER ROLE admin_ro WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT CONNECTION LIMIT 8 PASSWORD '$pw';
 ALTER ROLE admin_ro SET default_transaction_read_only = on;
 ALTER ROLE admin_ro SET statement_timeout = '5s';
-GRANT CONNECT ON DATABASE stream TO admin_ro;
-GRANT USAGE ON SCHEMA public TO admin_ro;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro;
-GRANT SELECT (id, name, created_at, is_test) ON streamers TO admin_ro;
-GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content) ON groups TO admin_ro;
-GRANT SELECT (user_id, group_name, owner, joined_at) ON memberships TO admin_ro;
-GRANT SELECT (user_id, provider, email) ON oauth_identities TO admin_ro;
-GRANT SELECT (user_id) ON site_jannies TO admin_ro;
+ALTER ROLE admin_rw WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT CONNECTION LIMIT 4 PASSWORD '$rw';
+ALTER ROLE admin_rw SET statement_timeout = '5s';
+GRANT CONNECT ON DATABASE stream TO admin_ro, admin_rw;
+GRANT USAGE ON SCHEMA public TO admin_ro, admin_rw;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro, admin_rw;
+GRANT SELECT (id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at) ON streamers TO admin_ro;
+GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content, icon_at) ON groups TO admin_ro;
+GRANT SELECT (user_id, group_name, owner, joined_at, is_primary) ON memberships TO admin_ro;
+GRANT SELECT (user_id, provider, email, display_name, created_at) ON oauth_identities TO admin_ro;
+GRANT SELECT (user_id, added_at) ON site_jannies TO admin_ro;
+GRANT SELECT (user_id, last_seen) ON logins TO admin_ro;
+GRANT SELECT (group_name, user_id, by_id, reason, banned_at) ON bans TO admin_ro;
+GRANT SELECT (group_name, user_id, until, reason) ON timeouts TO admin_ro;
+GRANT SELECT (stream_id, user_id, reason, banned_at) ON stream_bans TO admin_ro;
+GRANT SELECT (stream_id, user_id, until, reason) ON stream_timeouts TO admin_ro;
+GRANT SELECT (stream_id, user_id) ON stream_jannies TO admin_ro;
+GRANT SELECT (streamer, started_at, ended_at, peak_viewers) ON stream_sessions TO admin_ro;
+GRANT SELECT (user_id, platform, external_name, enabled, created_at) ON stream_destinations TO admin_ro;
+GRANT SELECT (user_id) ON chat_lines TO admin_ro;
+GRANT SELECT (from_id, to_id) ON dms TO admin_ro;
+GRANT SELECT (follower_id, followed_id, followed_at) ON follows TO admin_ro;
+GRANT SELECT (id, group_name, name, color) ON roles TO admin_ro;
+GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
+GRANT SELECT (id, name) ON streamers TO admin_rw;
+GRANT SELECT (name) ON groups TO admin_rw;
+GRANT SELECT (name, group_name, user_id, owner) ON memberships TO admin_rw;
+GRANT INSERT (name, group_name, user_id, owner) ON memberships TO admin_rw;
+GRANT DELETE ON memberships TO admin_rw;
+GRANT SELECT (group_name, user_id) ON bans TO admin_rw;
+GRANT SELECT (id, group_name) ON roles TO admin_rw;
+GRANT SELECT (user_id, role_id) ON role_members TO admin_rw;
+GRANT INSERT (user_id, role_id) ON role_members TO admin_rw;
+GRANT DELETE ON role_members TO admin_rw;
 SQL
-  note "admin_ro reads only the columns admin search shows"
+  note "admin_ro reads only what the admin site shows; admin_rw only adds and removes group members"
 }
 
 wait_healthy() {

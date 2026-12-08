@@ -35,13 +35,13 @@ pub(crate) fn search_from(q: SearchQuery) -> Result<Search, Refusal> {
     Ok(Search { like: format!("%{escaped}%"), exact, page })
 }
 
-fn private(v: serde_json::Value) -> Response {
+pub(crate) fn private(v: serde_json::Value) -> Response {
     let mut res = Json(v).into_response();
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     res
 }
 
-type UserRow = (Uuid, String, DateTime<Utc>, bool, i64, i64, bool, Vec<String>, Vec<String>);
+type UserRow = (Uuid, String, DateTime<Utc>, bool, i64, i64, bool, Vec<String>, Vec<String>, Option<i64>);
 
 pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
@@ -52,7 +52,8 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
             (SELECT count(*) FROM memberships m WHERE m.user_id = s.id),
             EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = s.id),
             COALESCE((SELECT array_agg(DISTINCT o.provider) FROM oauth_identities o WHERE o.user_id = s.id), '{}'::text[]),
-            COALESCE((SELECT array_agg(DISTINCT o.email) FROM oauth_identities o WHERE o.user_id = s.id AND o.email IS NOT NULL), '{}'::text[])
+            COALESCE((SELECT array_agg(DISTINCT o.email) FROM oauth_identities o WHERE o.user_id = s.id AND o.email IS NOT NULL), '{}'::text[]),
+            (EXTRACT(EPOCH FROM s.avatar_at))::bigint
          FROM streamers s
          WHERE $1 = ''
             OR s.name ILIKE $2
@@ -71,14 +72,14 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
     let list: Vec<_> = rows
         .into_iter()
         .take(PAGE as usize)
-        .map(|(id, name, created_at, is_test, owned, joined, janny, providers, emails)| {
-            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "owned_groups": owned, "groups": joined, "janny": janny, "providers": providers, "emails": emails })
+        .map(|(id, name, created_at, is_test, owned, joined, janny, providers, emails, avatar)| {
+            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "owned_groups": owned, "groups": joined, "janny": janny, "providers": providers, "emails": emails, "avatar": avatar })
         })
         .collect();
     Ok(private(json!({ "rows": list, "page": s.page, "more": more })))
 }
 
-type GroupRow = (String, Option<String>, Option<i32>, String, String, DateTime<Utc>, bool, bool, i64, Vec<String>);
+type GroupRow = (String, Option<String>, Option<i32>, String, String, DateTime<Utc>, bool, bool, i64, Vec<String>, Option<i64>);
 
 pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
@@ -86,7 +87,8 @@ pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q):
     let rows: Vec<GroupRow> = sqlx::query_as(
         "SELECT g.name, g.title, g.tag, g.badge, g.color, g.created_at, g.public, g.adult_content,
             (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
-            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN streamers u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner), '{}'::text[])
+            COALESCE((SELECT array_agg(u.name ORDER BY m.joined_at) FROM memberships m JOIN streamers u ON u.id = m.user_id WHERE m.group_name = g.name AND m.owner), '{}'::text[]),
+            (EXTRACT(EPOCH FROM g.icon_at))::bigint
          FROM groups g
          WHERE $1 = ''
             OR g.name ILIKE $2
@@ -107,8 +109,8 @@ pub(crate) async fn groups(State(app): State<App>, headers: HeaderMap, Query(q):
     let list: Vec<_> = rows
         .into_iter()
         .take(PAGE as usize)
-        .map(|(name, title, tag, badge, color, created_at, public, adult, members, owners)| {
-            json!({ "name": name, "title": title, "tag": tag, "badge": badge, "color": color, "created_at": created_at, "public": public, "adult": adult, "members": members, "owners": owners })
+        .map(|(name, title, tag, badge, color, created_at, public, adult, members, owners, icon)| {
+            json!({ "name": name, "title": title, "tag": tag, "badge": badge, "color": color, "created_at": created_at, "public": public, "adult": adult, "members": members, "owners": owners, "icon": icon })
         })
         .collect();
     Ok(private(json!({ "rows": list, "page": s.page, "more": more })))
