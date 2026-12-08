@@ -5,7 +5,7 @@ import { ApiError, avatarUrl, groupIconUrl, type GroupRow, type Page, searchGrou
 import { cn } from './cn';
 import { Header } from './Header';
 import { go, groupPath, linkClick, userPath } from './nav';
-import { Avatar, Button, Chip, Tooltip } from './ui';
+import { Button, Chip, Face, GroupIcon, Tooltip } from './ui';
 
 type Kind = 'users' | 'groups';
 
@@ -185,7 +185,7 @@ function Users({ page }: { page: Page<UserRow> | null }) {
             <tr key={u.id} onClick={rowClick(userPath(u.id))} onAuxClick={rowClick(userPath(u.id))} className="cursor-pointer border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
                 <a href={userPath(u.id)} onClick={linkClick(userPath(u.id))} className="user-link flex items-center gap-2 font-semibold hover:text-primaryBlue">
-                  <Avatar name={u.name} src={avatarUrl(u.name, u.avatar)} />
+                  <Face name={u.name} src={avatarUrl(u.name, u.avatar)} />
                   <span className="truncate">{u.name}</span>
                 </a>
               </td>
@@ -241,7 +241,7 @@ function Groups({ page }: { page: Page<GroupRow> | null }) {
             <tr key={g.name} onClick={rowClick(groupPath(g.name))} onAuxClick={rowClick(groupPath(g.name))} className="group-row cursor-pointer border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
                 <span className="flex items-center gap-2">
-                  <Avatar name={g.title || g.name} src={groupIconUrl(g.name, g.icon)} />
+                  <GroupIcon badge={g.badge} color={g.color} src={groupIconUrl(g.name, g.icon)} />
                   <span className="min-w-0">
                     <a href={groupPath(g.name)} onClick={linkClick(groupPath(g.name))} className="group-link block font-semibold hover:text-primaryBlue">
                       {g.title || g.name}

@@ -1,6 +1,8 @@
-import { type ButtonHTMLAttributes, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
+import { AVATAR_SIZE } from './avatar-data';
 import { cn } from './cn';
+import { faceKey, paintFace } from './generated-face';
 
 type Variant = 'primary' | 'secondary' | 'outline';
 type Size = 'md' | 'sm';
@@ -120,6 +122,50 @@ export function Avatar({ name, src, size = 24, className }: { name: string; src:
   return (
     <span aria-hidden className={box} style={style}>
       <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+    </span>
+  );
+}
+
+function GeneratedFace({ name }: { name: string }) {
+  const key = faceKey(name);
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext('2d');
+    if (ctx && key) paintFace(ctx, key);
+  }, [key]);
+  return <canvas ref={ref} width={AVATAR_SIZE} height={AVATAR_SIZE} className="h-full w-full" style={{ imageRendering: 'pixelated' }} />;
+}
+
+export function Face({ name, src, size = 24, className }: { name: string; src: string | null; size?: number; className?: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!faceKey(name)) return <Avatar name={name} src={null} size={size} className={className} />;
+  return (
+    <span aria-hidden className={cn('face inline-flex shrink-0 overflow-hidden rounded-avatar border border-primaryStroke bg-backgroundTertiary', className)} style={{ width: size, height: size }}>
+      {src && !broken ? (
+        <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+      ) : (
+        <GeneratedFace name={name} />
+      )}
+    </span>
+  );
+}
+
+export function GroupIcon({ badge, color, src, size = 24, className }: { badge: string; color: string; src: string | null; size?: number; className?: string }) {
+  const [broken, setBroken] = useState(false);
+  const box = cn('group-icon inline-flex shrink-0 items-center justify-center overflow-hidden rounded-avatar', className);
+  const style = { width: size, height: size };
+  if (src && !broken) {
+    return (
+      <span aria-hidden className={cn(box, 'border border-primaryStroke bg-backgroundTertiary')} style={style}>
+        <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+      </span>
+    );
+  }
+  const text = badge.trim() || '?';
+  const fit = Math.max(8, Math.min(Math.round(size * 0.45), Math.floor((size * 1.5) / Math.max(text.length, 1))));
+  return (
+    <span aria-hidden className={cn(box, 'font-bold leading-none text-white')} style={{ ...style, backgroundColor: color, fontSize: fit }}>
+      <span className="truncate px-0.5">{text}</span>
     </span>
   );
 }

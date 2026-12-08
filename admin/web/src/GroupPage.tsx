@@ -6,7 +6,7 @@ import { cn } from './cn';
 import { Header } from './Header';
 import { linkClick, userPath } from './nav';
 import { CopyId } from './Search';
-import { Avatar, Chip, Tooltip } from './ui';
+import { Chip, Face, GroupIcon, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -112,7 +112,7 @@ function Detail({ d }: { d: GroupDetail }) {
   return (
     <div id="group" className="flex flex-col gap-4">
       <section aria-label="group" className="flex flex-col gap-4 rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 md:flex-row md:items-start">
-        <Avatar name={g.title || g.name} src={groupIconUrl(g.name, g.icon)} size={72} />
+        <GroupIcon badge={g.badge} color={g.color} src={groupIconUrl(g.name, g.icon)} size={72} />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="group-name" className="truncate text-xl font-semibold">
@@ -182,7 +182,7 @@ function Detail({ d }: { d: GroupDetail }) {
             {d.members.map((m) => (
               <li key={m.id}>
                 <a href={userPath(m.id)} onClick={linkClick(userPath(m.id))} className={cn('member', ROW_LINK)}>
-                  <Avatar name={m.name} src={avatarUrl(m.name, m.avatar)} />
+                  <Face name={m.name} src={avatarUrl(m.name, m.avatar)} />
                   <span className="min-w-0 flex-1 truncate font-semibold">{m.name}</span>
                   <span className="flex shrink-0 flex-wrap justify-end gap-1">
                     {m.owner && <Chip tone="blue">owner</Chip>}

@@ -51,7 +51,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     let id = user_id(&id)?;
     let Some(u) = sqlx::query(
         "SELECT s.id, s.name, s.bio, s.about, s.status, s.offline_note, s.created_at, s.renamed_at, s.offline_at, s.is_test,
-                s.chat_mode, s.external_chat,
+                s.chat_mode, s.external_chat, s.groups_cap,
                 (EXTRACT(EPOCH FROM s.avatar_at))::bigint AS avatar,
                 (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = s.id) AS last_seen,
                 (SELECT j.added_at FROM site_jannies j WHERE j.user_id = s.id) AS janny_since
@@ -80,7 +80,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
         .collect();
 
     let groups: Vec<Value> = sqlx::query(
-        "SELECT m.group_name, g.title, g.badge, g.color, m.owner, m.is_primary, m.joined_at,
+        "SELECT m.group_name, g.title, g.badge, g.color, (EXTRACT(EPOCH FROM g.icon_at))::bigint AS icon, m.owner, m.is_primary, m.joined_at,
                 COALESCE((SELECT json_agg(json_build_object('id', r.id, 'name', r.name, 'color', r.color) ORDER BY r.name)
                           FROM role_members rm JOIN roles r ON r.id = rm.role_id
                           WHERE rm.user_id = m.user_id AND r.group_name = m.group_name), '[]'::json) AS roles
@@ -98,6 +98,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "title": r.get::<Option<String>, _>("title"),
             "badge": r.get::<String, _>("badge"),
             "color": r.get::<String, _>("color"),
+            "icon": r.get::<Option<i64>, _>("icon"),
             "owner": r.get::<bool, _>("owner"),
             "primary": r.get::<bool, _>("is_primary"),
             "joined_at": r.get::<DateTime<Utc>, _>("joined_at"),
@@ -229,7 +230,10 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "external_chat": u.get::<String, _>("external_chat"),
             "avatar": u.get::<Option<i64>, _>("avatar"),
             "janny_since": u.get::<Option<DateTime<Utc>>, _>("janny_since"),
+            "groups_cap": u.get::<Option<i32>, _>("groups_cap"),
         },
+        "groups_cap_default": app.groups_per_owner,
+        "owned_groups": groups.iter().filter(|g| g["owner"] == true).count(),
         "oauth": oauth,
         "primary": primary,
         "groups": groups,

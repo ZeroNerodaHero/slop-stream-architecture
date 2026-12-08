@@ -1,12 +1,12 @@
 import { RiExternalLinkLine } from '@remixicon/react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
-import { ApiError, avatarUrl, getUser, MAIN_SITE, type Membership, type Person, type UserDetail } from './api';
+import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, type Person, setGroupsCap, type UserDetail } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
 import { groupPath, linkClick, userPath } from './nav';
 import { CopyId } from './Search';
-import { Avatar, Chip, Tooltip } from './ui';
+import { Button, Chip, Face, GroupIcon, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -77,18 +77,18 @@ export function UserPage({ id, name, onOut, onRefused, onBack }: { id: string; n
           loading
         </p>
       )}
-      {detail && <Detail d={detail} />}
+      {detail && <Detail d={detail} onChanged={load} />}
     </div>
   );
 }
 
-function Detail({ d }: { d: UserDetail }) {
+function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
   const u = d.user;
   const display = d.oauth.find((o) => o.display_name)?.display_name ?? null;
   return (
     <div id="user" className="flex flex-col gap-4">
       <section aria-label="profile" className="flex flex-col gap-4 rounded-panel border border-primaryStroke bg-backgroundSecondary p-4 md:flex-row md:items-start">
-        <Avatar name={u.name} src={avatarUrl(u.name, u.avatar)} size={72} />
+        <Face name={u.name} src={avatarUrl(u.name, u.avatar)} size={72} />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="user-name" className="truncate text-xl font-semibold">
@@ -141,7 +141,7 @@ function Detail({ d }: { d: UserDetail }) {
       </section>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Groups d={d} />
+        <Groups d={d} onChanged={onChanged} />
         <Friends d={d} />
         <Moderation d={d} />
         <Stream d={d} />
@@ -165,10 +165,8 @@ function Detail({ d }: { d: UserDetail }) {
           {d.audit.length ? (
             <ul className="flex flex-col gap-1.5">
               {d.audit.map((a) => (
-                <li key={`${a.at}-${a.action}-${a.group}`} className="flex flex-wrap items-center gap-2 text-sm">
-                  <Chip tone={a.action === 'group.add' ? 'green' : 'red'}>{a.action === 'group.add' ? 'added' : 'removed'}</Chip>
-                  <span className="font-semibold">{a.group}</span>
-                  <span className="text-textSecondary">as {a.role.length > 12 ? 'role' : a.role}</span>
+                <li key={`${a.at}-${a.action}-${a.group ?? ''}`} className="flex flex-wrap items-center gap-2 text-sm">
+                  <AuditWhat a={a} />
                   <span className="ml-auto text-xs text-textTertiary">
                     {a.actor} · {when(a.at)}
                   </span>
@@ -184,12 +182,35 @@ function Detail({ d }: { d: UserDetail }) {
   );
 }
 
+function capWords(n: number | null | undefined): string {
+  return n == null ? 'default' : String(n);
+}
+
+function AuditWhat({ a }: { a: AuditLine }) {
+  if (a.action === 'groups_cap.set') {
+    return (
+      <>
+        <Chip tone="blue">group cap</Chip>
+        <span className="text-textSecondary">
+          {capWords(a.from)} to {capWords(a.to)}
+        </span>
+      </>
+    );
+  }
+  const role = a.role ?? '';
+  return (
+    <>
+      <Chip tone={a.action === 'group.add' ? 'green' : 'red'}>{a.action === 'group.add' ? 'added' : 'removed'}</Chip>
+      <span className="font-semibold">{a.group}</span>
+      <span className="text-textSecondary">as {role.length > 12 ? 'role' : role}</span>
+    </>
+  );
+}
+
 function GroupLine({ g }: { g: Membership }) {
   return (
     <li data-group={g.name} className="flex flex-wrap items-center gap-2 border-b border-primaryStroke pb-2 last:border-b-0 last:pb-0">
-      <span className="inline-flex h-6 items-center rounded-control px-2 text-xs font-bold text-white" style={{ backgroundColor: g.color }}>
-        {g.badge}
-      </span>
+      <GroupIcon badge={g.badge} color={g.color} src={groupIconUrl(g.name, g.icon)} size={32} />
       <span className="min-w-0 flex-1">
         <a href={groupPath(g.name)} onClick={linkClick(groupPath(g.name))} className="group-link block truncate text-sm font-semibold hover:text-primaryBlue">
           {g.title || g.name}
@@ -210,9 +231,96 @@ function GroupLine({ g }: { g: Membership }) {
   );
 }
 
-function Groups({ d }: { d: UserDetail }) {
+const CAP_FIELD =
+  'h-11 w-20 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 text-sm tabular-nums text-textPrimary placeholder:text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-8';
+
+function GroupCap({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
+  const current = d.user.groups_cap;
+  const fallback = d.groups_cap_default;
+  const [text, setText] = useState(String(current ?? fallback));
+  const [ask, setAsk] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setText(String(current ?? fallback));
+    setAsk(undefined);
+  }, [current, fallback]);
+
+  const wanted = Number(text);
+  const valid = /^\d+$/.test(text.trim()) && wanted >= 1 && wanted <= 100;
+  const changed = valid && wanted !== (current ?? fallback);
+
+  const save = (cap: number | null) => {
+    setBusy(true);
+    setError(null);
+    setGroupsCap(d.user.id, cap)
+      .then(() => {
+        setAsk(undefined);
+        onChanged();
+      })
+      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'could not save'))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div id="group-cap" className="flex flex-col gap-2 border-b border-primaryStroke pb-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-semibold">group cap</span>
+        <span id="group-cap-now" className="text-textSecondary">
+          owns {d.owned_groups} of {current ?? fallback}
+        </span>
+        <Chip tone={current == null ? 'plain' : 'blue'}>{current == null ? 'default' : 'custom'}</Chip>
+      </div>
+      {ask === undefined ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="group-cap-input" className="sr-only">
+            group cap
+          </label>
+          <input
+            id="group-cap-input"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={100}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-invalid={!valid || undefined}
+            className={CAP_FIELD}
+          />
+          <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
+            save
+          </Button>
+          {current != null && (
+            <Button id="group-cap-reset" disabled={busy} onClick={() => setAsk(null)}>
+              reset to {fallback}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <span id="group-cap-ask" className="text-sm">
+            {ask === null ? `reset cap to default ${fallback}?` : `set cap to ${ask}?`}
+          </span>
+          <Button id="group-cap-confirm" variant="primary" disabled={busy} onClick={() => save(ask)}>
+            confirm
+          </Button>
+          <Button id="group-cap-cancel" disabled={busy} onClick={() => setAsk(undefined)}>
+            cancel
+          </Button>
+        </div>
+      )}
+      <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
+        {error}
+      </p>
+    </div>
+  );
+}
+
+function Groups({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
   return (
     <Section id="groups" heading="groups" count={d.groups.length}>
+      <GroupCap d={d} onChanged={onChanged} />
       {d.groups.length ? (
         <ul className="flex flex-col gap-2">
           {d.groups.map((g) => (
@@ -237,7 +345,7 @@ function People({ id, people, empty }: { id: string; people: Person[]; empty: st
             onClick={linkClick(userPath(p.id))}
             className="person flex h-11 items-center gap-2 rounded-control px-2 text-sm transition-[color,background-color] duration-100 hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-9"
           >
-            <Avatar name={p.name} src={avatarUrl(p.name, p.avatar)} />
+            <Face name={p.name} src={avatarUrl(p.name, p.avatar)} size={28} />
             <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
             {p.since && <span className="text-xs text-textTertiary">{day(p.since)}</span>}
           </a>
