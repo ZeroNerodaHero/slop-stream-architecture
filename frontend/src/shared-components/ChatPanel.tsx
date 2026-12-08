@@ -62,7 +62,7 @@ import { usePeek } from '@/shared-components/peek';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { CHAT_GRIP, useChatWindowBar } from '@/shared-components/ChatSlot';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
-import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
@@ -71,17 +71,6 @@ import { cn } from '@/utils/cn';
 
 const PEEK_MS = 300;
 const GLIDE_MS = 900;
-const LINES_GUESS = 16;
-const LINE_SHAPES: readonly (readonly [name: string, words: string])[] = [
-  ['w-16', 'w-1/2'],
-  ['w-12', 'w-3/4'],
-  ['w-20', 'w-1/3'],
-  ['w-14', 'w-2/3'],
-  ['w-16', 'w-5/12'],
-  ['w-10', 'w-7/12'],
-  ['w-24', 'w-1/4'],
-  ['w-14', 'w-4/5']
-];
 
 interface ChatPanelProps {
   name: string;
@@ -444,46 +433,6 @@ export function EquesLine({ message, at, attrs }: { message: string; at: number;
       first
       bucket
     />
-  );
-}
-
-function ChatSkeleton({ shape }: { shape: ChatStyle }) {
-  const rows = shape === 'blocks' ? LINES_GUESS / 2 : LINES_GUESS;
-  return (
-    <Skeleton id="chat-loading" label="loading the chat" className="flex h-full flex-col gap-1 overflow-hidden">
-      {Array.from({ length: rows }, (_, i) => {
-        const [name, words] = LINE_SHAPES[i % LINE_SHAPES.length] ?? ['w-16', 'w-1/2'];
-        if (shape === 'blocks') {
-          return (
-            <div key={i} className="my-1 flex gap-2.5">
-              <Bone className="h-8 w-8 shrink-0 rounded-avatar" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2 py-0.5">
-                <Bone className={cn('h-3.5', name)} />
-                <Bone className={cn('h-3.5', words)} />
-              </div>
-            </div>
-          );
-        }
-        if (shape === 'bubbles') {
-          const mine = i % 3 === 2;
-          return (
-            <div key={i} className="flex gap-2">
-              <span className="flex w-8 shrink-0 justify-end pt-[5px]">{i % 2 === 0 && <Bone className="h-2.5 w-7" />}</span>
-              <div className={cn('flex min-w-0 flex-1', mine ? 'justify-end' : 'justify-start')}>
-                <Bone className={cn('h-7 max-w-[85%] rounded-bubble', words, mine && 'bg-primaryBlue/10')} />
-              </div>
-            </div>
-          );
-        }
-        return (
-          <div key={i} className="flex h-[1.203125rem] items-center gap-2">
-            <Bone className="h-3 w-8 shrink-0" />
-            <Bone className={cn('h-3.5 shrink-0', name)} />
-            <Bone className={cn('h-3.5', words)} />
-          </div>
-        );
-      })}
-    </Skeleton>
   );
 }
 
