@@ -1,10 +1,13 @@
 import { RiAddLine, RiArrowLeftLine, RiEmotionHappyLine, RiEmotionLine, RiImageLine, RiMicLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type Emote, emoteSections, emoteSrc, gridMove, notePicked, useMyEmotes } from '@/infra/emotes';
+import { meAtom } from '@/infra/atoms/auth-atoms';
+import { type Emote, emotePickerEmpty, emoteSections, emoteSrc, gridMove, notePicked, useMyEmoteGroup, useMyEmotes } from '@/infra/emotes';
 import type { Mood } from '@/infra/mascot';
 import type { ComposerElement } from '@/shared-components/ChatTextBox';
+import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
 import { MoodGrid } from '@/shared-components/MoodGrid';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -52,6 +55,8 @@ export function AttachMenu({
   mood?: { me: string; onPick: (mood: Mood) => void };
 }) {
   const mine = useMyEmotes();
+  const mineFrom = useMyEmoteGroup();
+  const signedIn = !!useAtomValue(meAtom);
   const sections = composer ? emoteSections(mine, group) : [];
   const flat = sections.flatMap((s) => s.emotes);
   const starts = sections.map((_, i) => sections.slice(0, i).reduce((n, s) => n + s.emotes.length, 0));
@@ -87,7 +92,7 @@ export function AttachMenu({
     { key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice }
   ];
   if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={16} /> });
-  if (flat.length > 0) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={16} /> });
+  if (composer && (flat.length > 0 || signedIn)) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={16} /> });
 
   useLayoutEffect(() => {
     const el = pop.current;
@@ -141,7 +146,7 @@ export function AttachMenu({
     if (want === 'first') el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     else if (want === 'emotes' || want === 'mood') el.querySelector<HTMLButtonElement>(`[data-pick="${want}"]`)?.focus({ preventScroll: true });
     else if (want === 'mood-cell') el.querySelector<HTMLButtonElement>('[data-mood-cell="0"]')?.focus({ preventScroll: true });
-    else el.querySelector<HTMLButtonElement>(`[data-emote-cell="${lit}"]`)?.focus();
+    else (el.querySelector<HTMLButtonElement>(`[data-emote-cell="${lit}"]`) ?? el.querySelector<HTMLButtonElement>(`[id="${id}-emotes-back"]`))?.focus();
   }, [shown, view, lit]);
 
   function pick(emote: Emote, keep: boolean, keyboard: boolean) {
@@ -298,7 +303,7 @@ export function AttachMenu({
                           {section.emotes.map((emote, ei) => {
                             const i = (starts[si] ?? 0) + ei;
                             return (
-                              <Tooltip key={emote.id} content={`:${emote.name}:`}>
+                              <Tooltip key={emote.id} content={<EmoteCard id={emote.id} name={emote.name} info={emote} />} className={EMOTE_TIP}>
                                 <button
                                   type="button"
                                   data-emote-cell={i}
@@ -317,6 +322,11 @@ export function AttachMenu({
                         </div>
                       </div>
                     ))}
+                    {flat.length === 0 && (
+                      <p id={`${id}-emotes-empty`} className="px-1 py-2 text-xs text-textTertiary">
+                        {emotePickerEmpty(mineFrom)}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

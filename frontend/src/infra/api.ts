@@ -792,7 +792,7 @@ export const api = {
   renameEmote: (group: string, id: string, name: string) =>
     request<GroupEmote>('PATCH', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`, { name }),
   deleteEmote: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`),
-  myEmotes: () => request<{ emotes: Emote[] }>('GET', '/api/emotes/mine'),
+  myEmotes: () => request<{ emotes: Emote[]; group?: string | null }>('GET', '/api/emotes/mine'),
   emotes: (ids: readonly string[]) => request<{ emotes: Emote[] }>('GET', `/api/emotes?ids=${ids.map(encodeURIComponent).join(',')}`),
   groupMembers: (name: string) => request<GroupMember[]>('GET', `/api/groups/${encodeURIComponent(name)}/members`),
   groupMembersPage: (name: string, page: { limit: number; after?: string | null; q?: string }) => {

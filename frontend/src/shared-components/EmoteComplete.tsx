@@ -1,6 +1,8 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useState } from 'react';
 
 import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useMyEmotes } from '@/infra/emotes';
+import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
+import { Tooltip } from '@/shared-components/Tooltip';
 import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
 import { cn } from '@/utils/cn';
 import { MATCH_TEXT, matchParts, PICK_DIM, PICK_LIT, PICK_PANEL, PICK_ROW } from '@/utils/match';
@@ -116,7 +118,11 @@ export function useEmoteComplete({
                 {hit && <span className={MATCH_TEXT}>{hit}</span>}
                 {tail}:
               </span>
-              <span className="shrink-0 truncate text-xs text-textTertiary">{emote.group}</span>
+              <Tooltip content={<EmoteCard id={emote.id} name={emote.name} info={emote} />} className={EMOTE_TIP}>
+                <span data-emote-option-group={emote.group} className="shrink-0 truncate text-xs text-textTertiary">
+                  {emote.group}
+                </span>
+              </Tooltip>
             </li>
           );
         })}

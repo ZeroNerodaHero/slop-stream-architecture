@@ -145,11 +145,7 @@ pub(crate) async fn settle(db: &PgPool, user: Option<Uuid>, text: &str) -> Strin
 }
 
 async fn usable_of(db: &PgPool, user: Uuid, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT e.id, e.name FROM group_emotes e
-         JOIN memberships m ON m.group_name = e.group_name AND m.user_id = $1
-         WHERE e.id = ANY($2)",
-    )
+    sqlx::query_as(&format!("SELECT e.id, e.name FROM group_emotes e WHERE e.id = ANY($2) AND e.group_name = ({})", crate::groups::BADGE_GROUP))
     .bind(user)
     .bind(ids)
     .fetch_all(db)
@@ -432,17 +428,31 @@ pub(crate) async fn total(db: &PgPool) -> Option<i64> {
     sqlx::query_scalar("SELECT count(*) FROM group_emotes").fetch_one(db).await.ok()
 }
 
+type Described = (Uuid, String, String, Option<String>);
+
+const DESCRIBED: &str = "SELECT e.id, e.name, e.group_name, s.name FROM group_emotes e LEFT JOIN streamers s ON s.id = e.created_by";
+
+pub(crate) async fn primary_of(db: &PgPool, user: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(crate::groups::BADGE_GROUP).bind(user).fetch_optional(db).await
+}
+
+async fn described(db: &PgPool, rows: &[Described]) -> Result<Vec<Value>, sqlx::Error> {
+    let mut groups: Vec<String> = rows.iter().map(|(_, _, group, _)| group.clone()).collect();
+    groups.sort();
+    groups.dedup();
+    let badges = crate::groups::badges_named(db, &groups).await?;
+    Ok(rows.iter().map(|row| describe(row, badges.iter().find(|b| b.name == row.2))).collect())
+}
+
+fn describe((id, name, group, by): &Described, badge: Option<&crate::groups::Badge>) -> Value {
+    json!({ "id": id, "name": name, "group": group, "by": by, "badge": badge })
+}
+
 async fn mine(State(s): State<AppState>, Me(me): Me) -> ApiResult {
-    let Some(who) = me else { return Ok(Json(json!({ "emotes": [] }))) };
-    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT e.id, e.name, e.group_name FROM group_emotes e
-         JOIN memberships m ON m.group_name = e.group_name AND m.user_id = $1
-         ORDER BY e.group_name, e.name",
-    )
-    .bind(who.id)
-    .fetch_all(&s.db)
-    .await?;
-    Ok(Json(json!({ "emotes": rows.iter().map(|(id, name, group)| json!({ "id": id, "name": name, "group": group })).collect::<Vec<_>>() })))
+    let Some(who) = me else { return Ok(Json(json!({ "emotes": [], "group": null }))) };
+    let Some(group) = primary_of(&s.db, who.id).await? else { return Ok(Json(json!({ "emotes": [], "group": null }))) };
+    let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.group_name = $1 ORDER BY e.name")).bind(&group).fetch_all(&s.db).await?;
+    Ok(Json(json!({ "emotes": described(&s.db, &rows).await?, "group": group })))
 }
 
 #[derive(Deserialize)]
@@ -456,8 +466,8 @@ async fn lookup(State(s): State<AppState>, Query(q): Query<LookupQuery>) -> ApiR
     if ids.is_empty() {
         return Ok(Json(json!({ "emotes": [] })));
     }
-    let rows: Vec<(Uuid, String, String)> = sqlx::query_as("SELECT id, name, group_name FROM group_emotes WHERE id = ANY($1)").bind(&ids).fetch_all(&s.db).await?;
-    Ok(Json(json!({ "emotes": rows.iter().map(|(id, name, group)| json!({ "id": id, "name": name, "group": group })).collect::<Vec<_>>() })))
+    let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.id = ANY($1)")).bind(&ids).fetch_all(&s.db).await?;
+    Ok(Json(json!({ "emotes": described(&s.db, &rows).await? })))
 }
 
 async fn picture(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
@@ -580,6 +590,61 @@ mod tests {
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM group_emotes WHERE group_name = $1").bind(&group).fetch_one(&pool).await.unwrap();
         assert_eq!(kept, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_the_primary_group_s_emotes_settle() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let first = format!("emp{run}a");
+        let second = format!("emp{run}b");
+        let carol = row(&pool, &format!("carol-p{run}"), Some("h")).await;
+        let dave = row(&pool, &format!("dave-p{run}"), Some("h")).await;
+        let mut ids = Vec::new();
+        for (group, emote) in [(&first, "aaa"), (&second, "bbb")] {
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'EMP', '#5865f2')").bind(group).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM streamers WHERE id = $2")
+                .bind(group)
+                .bind(carol)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let id: Uuid = sqlx::query_scalar("INSERT INTO group_emotes (group_name, name, key, created_by) VALUES ($1, $2, 'k', $3) RETURNING id")
+                .bind(group)
+                .bind(emote)
+                .bind(carol)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let (a, b) = (ids[0], ids[1]);
+        let typed = format!("<:aaa:{a}> <:bbb:{b}>");
+
+        assert_eq!(primary_of(&pool, carol).await.unwrap().as_deref(), Some(first.as_str()), "no pick: the first group joined");
+        assert_eq!(settle(&pool, Some(carol), &typed).await, format!("<:aaa:{a}> :bbb:"));
+        assert!(usable(&pool, carol, a).await.unwrap());
+        assert!(!usable(&pool, carol, b).await.unwrap(), "a member, but not the primary group");
+
+        sqlx::query("UPDATE memberships SET is_primary = (group_name = $2) WHERE user_id = $1").bind(carol).bind(&second).execute(&pool).await.unwrap();
+        assert_eq!(primary_of(&pool, carol).await.unwrap().as_deref(), Some(second.as_str()));
+        assert_eq!(settle(&pool, Some(carol), &typed).await, format!(":aaa: <:bbb:{b}>"));
+
+        assert_eq!(primary_of(&pool, dave).await.unwrap(), None);
+        assert_eq!(settle(&pool, Some(dave), &typed).await, ":aaa: :bbb:", "no group, no emotes");
+
+        let rows: Vec<Described> = sqlx::query_as(&format!("{DESCRIBED} WHERE e.id = ANY($1) ORDER BY e.name")).bind(&ids).fetch_all(&pool).await.unwrap();
+        let shown = described(&pool, &rows).await.unwrap();
+        assert_eq!(shown[0]["group"], first.as_str());
+        assert_eq!(shown[0]["badge"]["badge"], "EMP");
+        assert_eq!(shown[1]["by"], format!("carol-p{run}"));
+
+        for group in [&first, &second] {
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&pool).await.unwrap();
+        }
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
