@@ -32,16 +32,18 @@ export function Emote({
         </span>
       }
     >
-      <img
-        src={emoteSrc(id)}
-        alt={`:${shown}:`}
-        data-emote={id}
-        draggable={false}
-        loading="lazy"
-        decoding="async"
-        onError={() => setBroken(true)}
-        className={cn('inline-block rounded-emote object-contain', jumbo ? JUMBO : INLINE, className)}
-      />
+      <span className={cn('inline-flex items-center justify-center', jumbo ? JUMBO : INLINE, className)}>
+        <img
+          src={emoteSrc(id)}
+          alt={`:${shown}:`}
+          data-emote={id}
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+          className="h-auto max-h-full w-auto max-w-full rounded-emote"
+        />
+      </span>
     </Tooltip>
   );
 }
