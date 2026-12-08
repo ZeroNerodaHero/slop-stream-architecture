@@ -1,6 +1,9 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 pub(crate) const SHOWN: usize = 20;
@@ -8,11 +11,21 @@ pub(crate) const SHOWN: usize = 20;
 #[derive(Clone)]
 pub(crate) struct Audit {
     path: PathBuf,
+    lock: Arc<Mutex<()>>,
 }
 
 impl Audit {
     pub(crate) fn new(path: PathBuf) -> Self {
-        Audit { path }
+        Audit { path, lock: Arc::new(Mutex::new(())) }
+    }
+
+    pub(crate) async fn write(&self, line: &Value) -> std::io::Result<()> {
+        let _held = self.lock.lock().await;
+        let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&self.path).await?;
+        f.write_all(format!("{line}\n").as_bytes()).await?;
+        f.sync_data().await?;
+        log::info!("audit: {line}");
+        Ok(())
     }
 
     pub(crate) async fn for_target(&self, id: Uuid) -> Vec<Value> {
@@ -53,11 +66,16 @@ mod tests {
         let amy = Uuid::from_u128(rand::random());
         assert!(audit.for_target(bob).await.is_empty());
         let text = [line(bob, "one"), line(amy, "two"), "not json".into(), line(bob, "three")].join("\n");
-        std::fs::write(dir.join("actions.jsonl"), text).unwrap();
+        std::fs::write(dir.join("actions.jsonl"), format!("{text}\n")).unwrap();
         let got = audit.for_target(bob).await;
         let groups: Vec<_> = got.iter().map(|v| v["group"].as_str().unwrap().to_string()).collect();
         assert_eq!(groups, ["three", "one"]);
         assert_eq!(got[0]["actor"], "test");
+        audit.write(&json!({ "action": "groups_cap.set", "target_id": bob, "from": null, "to": 5 })).await.unwrap();
+        let got = audit.for_target(bob).await;
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0]["action"], "groups_cap.set");
+        assert_eq!(got[0]["to"], 5);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

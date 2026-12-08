@@ -50,6 +50,7 @@ export interface Membership {
   title: string | null;
   badge: string;
   color: string;
+  icon: number | null;
   owner: boolean;
   primary: boolean;
   joined_at: string;
@@ -67,8 +68,10 @@ export interface AuditLine {
   at: string;
   actor: string;
   action: string;
-  group: string;
-  role: string;
+  group?: string;
+  role?: string;
+  from?: number | null;
+  to?: number | null;
 }
 
 export interface UserDetail {
@@ -88,7 +91,10 @@ export interface UserDetail {
     external_chat: string;
     avatar: number | null;
     janny_since: string | null;
+    groups_cap: number | null;
   };
+  groups_cap_default: number;
+  owned_groups: number;
   oauth: { provider: string; display_name: string | null; email: string | null; linked_at: string }[];
   primary: string | null;
   groups: Membership[];
@@ -189,4 +195,6 @@ export const logOut = () => call<void>('/api/logout', { method: 'POST' });
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
 export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);
+export const setGroupsCap = (id: string, cap: number | null) =>
+  call<{ groups_cap: number | null; default: number }>(`/api/users/${encodeURIComponent(id)}/groups-cap`, { method: 'PUT', body: JSON.stringify({ cap }) });
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);

@@ -282,6 +282,10 @@ fn groups_per_owner_from(raw: Option<&str>) -> i64 {
     }
 }
 
+pub(crate) async fn owner_cap<'e>(db: impl sqlx::PgExecutor<'e>, user: Uuid, default: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE((SELECT groups_cap::bigint FROM streamers WHERE id = $1), $2)").bind(user).bind(default).fetch_one(db).await
+}
+
 pub(crate) async fn groups_owned(db: &PgPool, user: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_one(db).await
 }
@@ -382,6 +386,7 @@ pub(crate) async fn make_group(
     let mut tx = db.begin().await?;
     let held = held_memberships(&mut tx, maker).await?;
     let owned: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1 AND owner").bind(maker).fetch_one(&mut *tx).await?;
+    let per_owner = owner_cap(&mut *tx, maker, per_owner).await?;
     if owned >= per_owner {
         let one = per_owner == 1;
         return Err(ApiError::new(
@@ -878,6 +883,10 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let mut living = live_members(&s.db, &live_names(&s).await?).await?;
     let owned: Vec<String> = sqlx::query_scalar("SELECT group_name FROM memberships WHERE user_id = $1 AND owner").bind(user).fetch_all(&s.db).await?;
     let rows = explore_rows(&s.db, user, admin).await?;
+    let cap = match user {
+        Some(id) => owner_cap(&s.db, id, s.groups_per_owner).await?,
+        None => s.groups_per_owner,
+    };
     let mut mutes = mutes_of(&s.db, user).await?;
     let mut servers: Vec<ServerView> = Vec::new();
     for row in rows {
@@ -925,7 +934,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
         }
     }
     let (yours, discover): (Vec<ServerView>, Vec<ServerView>) = servers.into_iter().partition(|server| server.mine);
-    Ok(Json(json!({ "yours": favorites_first(live_first(yours)), "discover": live_first(discover), "groups_per_owner": s.groups_per_owner })))
+    Ok(Json(json!({ "yours": favorites_first(live_first(yours)), "discover": live_first(discover), "groups_per_owner": cap })))
 }
 
 #[derive(Deserialize)]
@@ -1691,6 +1700,33 @@ mod tests {
         let err = make_group(&pool, who, &name, &format!("{prefix}c"), "T", "#ffffff", "", true, 2).await.expect_err("third");
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
         assert_eq!(memberships_of(&pool, who).await, 2);
+        clean_up(&pool, &prefix, who).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_per_user_cap_overrides_the_default_and_null_goes_back() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("ovr{run}-");
+        let name = format!("ovr{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 2);
+        sqlx::query("UPDATE streamers SET groups_cap = 3 WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+        assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 3);
+        make_group(&pool, who, &name, &format!("{prefix}a"), "T", "#ffffff", "", true, 2).await.expect("first");
+        make_group(&pool, who, &name, &format!("{prefix}b"), "T", "#ffffff", "", true, 2).await.expect("second");
+        make_group(&pool, who, &name, &format!("{prefix}c"), "T", "#ffffff", "", true, 2).await.expect("third fits the override");
+        let err = make_group(&pool, who, &name, &format!("{prefix}d"), "T", "#ffffff", "", true, 2).await.expect_err("fourth");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert!(err.message().contains("3 groups already"));
+        sqlx::query("UPDATE streamers SET groups_cap = NULL WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+        assert_eq!(owner_cap(&pool, who, 2).await.unwrap(), 2);
+        let err = make_group(&pool, who, &name, &format!("{prefix}e"), "T", "#ffffff", "", true, 2).await.expect_err("back to the default");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert!(sqlx::query("UPDATE streamers SET groups_cap = 0 WHERE id = $1").bind(who).execute(&pool).await.is_err());
+        assert!(sqlx::query("UPDATE streamers SET groups_cap = 101 WHERE id = $1").bind(who).execute(&pool).await.is_err());
+        assert_eq!(memberships_of(&pool, who).await, 3);
         clean_up(&pool, &prefix, who).await;
     }
 

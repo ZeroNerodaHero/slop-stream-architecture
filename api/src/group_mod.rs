@@ -972,8 +972,9 @@ async fn grant_owner(
     if already {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if groups::groups_owned(&s.db, user).await? >= s.groups_per_owner {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(s.groups_per_owner))));
+    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
+    if groups::groups_owned(&s.db, user).await? >= cap {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
     }
     sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
     log::info!("{}: named {name} an owner of {group}", who.name);
@@ -1001,8 +1002,9 @@ async fn transfer_ownership(
     if already {
         return Err(ApiError::new(StatusCode::CONFLICT, format!("{name} is an owner already")));
     }
-    if groups::groups_owned(&s.db, user).await? >= s.groups_per_owner {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(s.groups_per_owner))));
+    let cap = groups::owner_cap(&s.db, user, s.groups_per_owner).await?;
+    if groups::groups_owned(&s.db, user).await? >= cap {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, format!("{name} owns {}", groups::owned_cap_words(cap))));
     }
     let mut tx = s.db.begin().await?;
     sqlx::query("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&mut *tx).await?;

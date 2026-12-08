@@ -2,7 +2,7 @@
 
 `https://admin.nodentity.xyz`: user and group search for site admins. Its own service, apart from the
 main site: `admin/api` (a small Rust server) and `admin/web` (Vite + React, served by its own caddy),
-in their own compose project `admin` on the data node (eve). It only reads.
+in their own compose project `admin` on the data node (eve). It reads, and writes one thing: a user's group cap.
 
 ## who gets in (for now)
 
@@ -33,7 +33,10 @@ api did not need a roll; it goes when the main api next changes for OAuth.
 badge, tag or owner name), 25 a page, exact name first, newest next. Rows carry `avatar` / `icon`
 (the epoch the picture changed, or null); the page loads them from the main site's
 `/api/streamers/<name>/avatar?v=` and `/api/groups/<name>/icon?v=` (the admin CSP allows
-`img-src https://nodentity.xyz`), with a letter when there is none.
+`img-src https://nodentity.xyz`). A user with no picture gets the same generated face the main site
+draws (`admin/web/src/generated-face.ts` and `avatar-data.ts`, copied from `frontend/`); a group with no
+icon gets its badge on its color. The user page shows faces in the header and on friends and requests,
+and group icons on each group row.
 
 `GET /api/users/<uuid>` is one user in depth: name, bio, about, status, offline note, joined, last
 seen (newest `logins.last_seen`), renamed, chat settings, the avatar version, linked oauth accounts
@@ -63,7 +66,7 @@ statement timeout, and `SELECT` on only these columns:
 
 | table | columns |
 | --- | --- |
-| streamers | id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at |
+| streamers | id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at, groups_cap |
 | groups | name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title |
 | memberships | user_id, group_name, owner, joined_at, is_primary |
 | oauth_identities | user_id, provider, email, display_name, created_at |
@@ -88,17 +91,21 @@ No password hashes, login tokens, oauth tokens, stream keys or urls, message or 
 
 ## what it writes
 
-Nothing. Group memberships are shown read-only: no add, no remove, no roles routes. The api holds
-only the `admin_ro` pool.
+Only `streamers.groups_cap`, the most groups one login may own (migration `0037-groups-cap`, 1 to 100,
+null means the site default `GROUPS_PER_OWNER`, 2 unless set). The main api reads
+`COALESCE(groups_cap, GROUPS_PER_OWNER)` when making a group, naming an owner, handing a group on, and
+for `groups_per_owner` in `/api/groups/explore`.
+
+- `PUT /api/users/<uuid>/groups-cap {"cap": 5}` sets it, `{"cap": null}` puts it back to the default.
+  The user page has a number, save and reset, each asking to confirm first.
+- writes go through `admin_rw`, which holds only `SELECT (id)` and `UPDATE (groups_cap)` on
+  `streamers`. Nothing else: group memberships are still read-only, with no add, remove or roles routes.
 
 ### the admin log
 
-The user page still reads `/var/lib/admin-audit/actions.jsonl` in the `admin_admin-audit` docker
-volume and shows the `group.add` / `group.remove` lines from before writes were taken out. Nothing
-appends to it now.
-
-The `admin_rw` role and `ADMIN_RW_DB_PASSWORD` that `./scripts/deploy.sh admin role` makes are no
-longer used by the api; dropping them is a prod database change left for later.
+`/var/lib/admin-audit/actions.jsonl` in the `admin_admin-audit` docker volume. Each cap change appends
+`{"action": "groups_cap.set", "actor", "ip", "target_id", "target_name", "from", "to"}`; the user page
+shows the newest 20 lines about the user, the older `group.add` / `group.remove` lines included.
 
 ## look
 
@@ -134,13 +141,5 @@ Change the login: set `ADMIN_LOGIN_USER` and `ADMIN_LOGIN_PASSWORD` in the node'
 
 The edge needs only its caddy reloaded after a pull that changes `frontend/Caddyfile.edge`.
 
-## next: a group cap per user
-
-The cap is `GROUPS_PER_OWNER` (default 2, `api/src/groups.rs`). The plan:
-
-- an append-only migration: `streamers.groups_cap integer` (null is the default cap), with a check
-  of 1 to `GROUPS_PER_MEMBER`.
-- `make_group` reads `COALESCE(groups_cap, s.groups_per_owner)`; `/api/me`, login and `/api/groups`
-  send the account's own cap, and the create dialog reads it instead of the site-wide number.
-- on the admin site, a cap field on each user row. writes need a second role (`admin_rw`, `UPDATE
-  (groups_cap) ON streamers` only) or a call into the main api, and an `admin_log` row per change.
+The api must be on `0037-groups-cap` before `./scripts/deploy.sh admin` runs, since the grants name
+`groups_cap`.

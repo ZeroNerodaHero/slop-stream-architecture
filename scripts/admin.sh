@@ -70,7 +70,7 @@ ensure_role() {
   local pw rw
   pw="$(db_password ADMIN_DB_PASSWORD)"
   rw="$(db_password ADMIN_RW_DB_PASSWORD)"
-  say "roles admin_ro (reads) and admin_rw (group member writes) on $DB_CONTAINER"
+  say "roles admin_ro (reads) and admin_rw (the group cap only) on $DB_CONTAINER"
   "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
 DO \$\$
 BEGIN
@@ -90,7 +90,7 @@ ALTER ROLE admin_rw SET statement_timeout = '5s';
 GRANT CONNECT ON DATABASE stream TO admin_ro, admin_rw;
 GRANT USAGE ON SCHEMA public TO admin_ro, admin_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM admin_ro, admin_rw;
-GRANT SELECT (id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at) ON streamers TO admin_ro;
+GRANT SELECT (id, name, created_at, is_test, bio, about, status, offline_note, renamed_at, offline_at, chat_mode, external_chat, avatar_at, groups_cap) ON streamers TO admin_ro;
 GRANT SELECT (name, title, tag, badge, color, created_at, public, adult_content, icon_at, tab_title) ON groups TO admin_ro;
 GRANT SELECT (user_id, group_name, owner, joined_at, is_primary) ON memberships TO admin_ro;
 GRANT SELECT (user_id, provider, email, display_name, created_at) ON oauth_identities TO admin_ro;
@@ -110,18 +110,10 @@ GRANT SELECT (from_id, to_id) ON dms TO admin_ro;
 GRANT SELECT (follower_id, followed_id, followed_at) ON follows TO admin_ro;
 GRANT SELECT (id, group_name, name, color) ON roles TO admin_ro;
 GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
-GRANT SELECT (id, name) ON streamers TO admin_rw;
-GRANT SELECT (name) ON groups TO admin_rw;
-GRANT SELECT (name, group_name, user_id, owner) ON memberships TO admin_rw;
-GRANT INSERT (name, group_name, user_id, owner) ON memberships TO admin_rw;
-GRANT DELETE ON memberships TO admin_rw;
-GRANT SELECT (group_name, user_id) ON bans TO admin_rw;
-GRANT SELECT (id, group_name) ON roles TO admin_rw;
-GRANT SELECT (user_id, role_id) ON role_members TO admin_rw;
-GRANT INSERT (user_id, role_id) ON role_members TO admin_rw;
-GRANT DELETE ON role_members TO admin_rw;
+GRANT SELECT (id) ON streamers TO admin_rw;
+GRANT UPDATE (groups_cap) ON streamers TO admin_rw;
 SQL
-  note "admin_ro reads only what the admin site shows; admin_rw only adds and removes group members"
+  note "admin_ro reads only what the admin site shows; admin_rw only sets streamers.groups_cap"
 }
 
 wait_healthy() {

@@ -1,5 +1,6 @@
 mod audit;
 mod auth;
+mod cap;
 mod group;
 mod search;
 mod user;
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use redis::aio::ConnectionManager;
 use serde::Deserialize;
@@ -25,6 +26,8 @@ use crate::auth::{cookie, Login};
 #[derive(Clone)]
 pub(crate) struct App {
     pub(crate) db: PgPool,
+    pub(crate) rw: PgPool,
+    pub(crate) groups_per_owner: i64,
     pub(crate) audit: Audit,
     pub(crate) redis: ConnectionManager,
     pub(crate) login: Login,
@@ -118,6 +121,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/users", get(search::users))
         .route("/api/groups", get(search::groups))
         .route("/api/users/{id}", get(user::detail))
+        .route("/api/users/{id}/groups-cap", put(cap::set))
         .route("/api/groups/{name}", get(group::detail))
         .with_state(app)
 }
@@ -133,10 +137,13 @@ async fn main() {
         log::warn!("ADMIN_LOGIN_USER or ADMIN_LOGIN_PASSWORD is empty, so no one can log in");
     }
     let audit_path = PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into()));
+    let rw_url = env::var("ADMIN_RW_DATABASE_URL").expect("ADMIN_RW_DATABASE_URL");
+    let groups_per_owner = cap::default_from(env::var("GROUPS_PER_OWNER").ok().as_deref());
     let db = PgPoolOptions::new().max_connections(4).connect(&db_url).await.expect("connect to postgres");
+    let rw = PgPoolOptions::new().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
-    let app = App { db, audit: Audit::new(audit_path), redis, login };
+    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");

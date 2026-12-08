@@ -20,6 +20,8 @@ services:
     pids_limit: 64
     environment:
       DATABASE_URL: postgres://admin_ro:${ADMIN_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/stream
+      ADMIN_RW_DATABASE_URL: postgres://admin_rw:${ADMIN_RW_DB_PASSWORD:?run ./scripts/deploy.sh admin, it makes ADMIN_RW_DB_PASSWORD}@${ADMIN_DB_HOST:-database}:5432/stream
+      GROUPS_PER_OWNER: ${GROUPS_PER_OWNER:-}
       ADMIN_AUDIT_FILE: /var/lib/admin-audit/actions.jsonl
       REDIS_URL: redis://${ADMIN_REDIS_HOST:-redis}:6379/0
       ADMIN_LOGIN_USER: ${ADMIN_LOGIN_USER:-test}

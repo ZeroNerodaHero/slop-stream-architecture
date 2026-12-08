@@ -40,6 +40,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0034-group-text-color", include_str!("../migrations/0034-group-text-color.sql")),
     ("0035-dm-mascot", include_str!("../migrations/0035-dm-mascot.sql")),
     ("0036-group-tab-title", include_str!("../migrations/0036-group-tab-title.sql")),
+    ("0037-groups-cap", include_str!("../migrations/0037-groups-cap.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
