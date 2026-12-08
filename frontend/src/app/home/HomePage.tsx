@@ -43,6 +43,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { ago } from '@/utils/since';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 const PEOPLE_POLL_MS = 10_000;
 const PEEK_MS = 200;
@@ -622,6 +623,7 @@ export function HomePage() {
 }
 
 export function ActivePage() {
+  useTabTitle('active streams');
   const live = useLiveStreams();
   const { list, namesKey, lead } = live;
 

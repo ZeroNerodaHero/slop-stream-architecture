@@ -138,6 +138,7 @@ import { IconButton, PipIcon, revealClassName } from '@/shared-components/VideoC
 import { cn } from '@/utils/cn';
 import { streamNumbers } from '@/utils/count';
 import { roveTabs } from '@/utils/tabs';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 type PhoneTab = Exclude<ModuleId, 'source'>;
 const PHONE_TABS: readonly PhoneTab[] = ['sources', 'sound', 'chat'];
@@ -735,6 +736,7 @@ function LivePreview({
 }
 
 export function LivePage() {
+  useTabTitle('go live');
   const mobile = useIsMobile();
   usePinnedPage(mobile);
   usePresetKeys();

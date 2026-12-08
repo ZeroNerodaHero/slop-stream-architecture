@@ -115,6 +115,8 @@ import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { store } from '@/infra/store';
+import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
+import { useTabTitle } from '@/infra/use-tab-title';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
@@ -952,6 +954,7 @@ export function ServerPage() {
   usePinnedPage(mobile);
   const [drawer, setDrawer] = useState(false);
   const voiceView = useVoiceView(room);
+  useTabTitle(ok && !gone ? groupTabTitle(roomHere?.tab_title, groupTitle({ name: server, title: roomHere?.title }), voiceView.view ?? channel, voiceView.view !== null) : null);
   const openVoice = (name: string) => {
     voiceView.open(name);
     setDrawer(false);
@@ -2375,6 +2378,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
               <div className="divide-y divide-primaryStroke">
                 <ProfileSections server={server} room={room} run={run} />
                 <AboutSection server={server} room={room} run={run} />
+                <TabTitleSection server={server} room={room} run={run} />
                 <PrivacySection server={server} room={room} run={run} />
               </div>
             )}
@@ -2561,6 +2565,36 @@ function AboutSection({ server, room, run }: ManageProps) {
           onChange={(e) => setDraft({ base: room.about, text: e.target.value })}
           maxLength={200}
           aria-label="about"
+          className={cn(INPUT, 'min-w-0 flex-1')}
+        />
+        <button type="submit" className="text-sm font-semibold text-primaryBlue">
+          save
+        </button>
+      </form>
+    </Section>
+  );
+}
+
+function TabTitleSection({ server, room, run }: ManageProps) {
+  const saved = room.tab_title ?? '';
+  const [draft, setDraft] = useState({ base: saved, text: saved });
+  const tabTitle = draft.base === saved ? draft.text : saved;
+  return (
+    <Section id="manage-tab-title" title="tab title">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(() => api.saveGroupTabTitle(server, tabTitle.trim()));
+        }}
+      >
+        <input
+          id="group-tab-title"
+          value={tabTitle}
+          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
+          maxLength={TAB_TITLE_CAP}
+          placeholder="default"
+          aria-label="tab title"
           className={cn(INPUT, 'min-w-0 flex-1')}
         />
         <button type="submit" className="text-sm font-semibold text-primaryBlue">

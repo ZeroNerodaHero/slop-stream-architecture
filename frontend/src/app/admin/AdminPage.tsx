@@ -6,6 +6,7 @@ import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { cn } from '@/utils/cn';
+import { useTabTitle } from '@/infra/use-tab-title';
 
 const POLL_MS = 10_000;
 const KINDS = ['all', 'crash', 'error', 'rejection', 'soft', 'api'] as const;
@@ -232,6 +233,7 @@ function notice(err: unknown): string {
 }
 
 export function AdminPage() {
+  useTabTitle('admin');
   const [kind, setKind] = useState<(typeof KINDS)[number]>('all');
   const [pageFilter, setPageFilter] = useState('');
   const errors = useQuery({
