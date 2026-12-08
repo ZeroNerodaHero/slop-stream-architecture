@@ -145,6 +145,7 @@ import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -885,10 +886,8 @@ function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }
           ))}
         </div>
         <div className={cn('flex flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent', ROOM_HEIGHT, STACKED_SNAP)}>
-          <Bone className="h-4 w-2/3" />
-          <Bone className="h-4 w-1/2" />
-          <Bone className="h-4 w-3/4" />
-          <Bone className="mt-auto h-10" />
+          <ChatSkeleton />
+          <Bone className="h-10 shrink-0" />
         </div>
         <div className={cn('flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 bubble:border-transparent', ROSTER_HEIGHT, STACKED_SNAP, !membersOpen && 'lg:hidden')}>
           <div className="flex shrink-0 gap-1">

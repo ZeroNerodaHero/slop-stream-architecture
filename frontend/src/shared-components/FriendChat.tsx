@@ -90,6 +90,7 @@ import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
+import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -1171,7 +1172,7 @@ export function FriendChat() {
                 data-style={shape}
                 className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5 text-sm', shape === 'log' ? 'gap-1' : 'gap-0.5', hits && 'invisible')}
               >
-                {!thread?.loaded && lines.length === 0 && <p className="text-textTertiary">loading</p>}
+                {!thread?.loaded && lines.length === 0 && <ChatSkeleton shape={shape} />}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {lines.map((line, i) => {
                   const mine = line.from === me;
