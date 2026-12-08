@@ -136,8 +136,3 @@ export const logOut = () => call<void>('/api/logout', { method: 'POST' });
 export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/api/users?${new URLSearchParams({ q, page: String(page) })}`);
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
 export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);
-export const groupRoles = (name: string) => call<{ group: string; roles: Role[] }>(`/api/groups/${encodeURIComponent(name)}/roles`);
-export const addToGroup = (id: string, group: string, role: string) =>
-  call<void>(`/api/users/${encodeURIComponent(id)}/groups`, { method: 'POST', body: JSON.stringify({ group, role }) });
-export const removeFromGroup = (id: string, group: string) =>
-  call<void>(`/api/users/${encodeURIComponent(id)}/groups/remove`, { method: 'POST', body: JSON.stringify({ group }) });

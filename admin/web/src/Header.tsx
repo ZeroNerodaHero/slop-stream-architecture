@@ -1,6 +1,6 @@
 import { RiArrowLeftLine } from '@remixicon/react';
 
-import { ICON_BUTTON, ShapeToggle, ThemeToggle } from './theme';
+import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Tooltip } from './ui';
 
 export function Header({ name, onOut, onBack }: { name: string; onOut: () => void; onBack?: () => void }) {
@@ -17,7 +17,6 @@ export function Header({ name, onOut, onBack }: { name: string; onOut: () => voi
       <span className="ml-auto truncate text-sm text-textSecondary" id="who">
         {name}
       </span>
-      <ShapeToggle />
       <ThemeToggle />
       <Button id="logout" onClick={onOut}>
         log out

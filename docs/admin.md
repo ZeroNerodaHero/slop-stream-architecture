@@ -2,8 +2,7 @@
 
 `https://admin.nodentity.xyz`: user and group search for site admins. Its own service, apart from the
 main site: `admin/api` (a small Rust server) and `admin/web` (Vite + React, served by its own caddy),
-in their own compose project `admin` on the data node (eve). It reads, and it can add a user to a
-group or remove them from one.
+in their own compose project `admin` on the data node (eve). It only reads.
 
 ## who gets in (for now)
 
@@ -48,8 +47,6 @@ Friends are mutual follows. A one-way follow is a request: `requests_sent` (they
 followed back) and `requests_received` (follows them, not followed back). Up to 600 follows are
 read; `follows_capped` says when there are more.
 
-`GET /api/groups/<slug>/roles` lists a group's roles for the add picker.
-
 The admin api reads as `admin_ro`, a postgres role with `default_transaction_read_only`, a 5 s
 statement timeout, and `SELECT` on only these columns:
 
@@ -78,50 +75,23 @@ No password hashes, login tokens, oauth tokens, stream keys or urls, message or 
 
 ## what it writes
 
-Two calls, both behind the login, both `POST` with `content-type: application/json` (else `415`),
-and refused with `403 cross-site write refused` when `Origin` is not this host or `Sec-Fetch-Site`
-is not `same-origin`. With the `SameSite=Strict` cookie that is the csrf guard.
-
-- `POST /api/users/<uuid>/groups {group, role}`: role is `member`, `owner` or one of the group's
-  role ids (also added to `role_members`). Refused: the `bot` group, a group that does not exist,
-  already in it, banned there (`unban first`), 100 groups already (the main site's
-  `GROUPS_PER_MEMBER`), a role from another group. It takes the main api's per-user membership
-  lock, so it can't race a join past the limit.
-- `POST /api/users/<uuid>/groups/remove {group}`: drops the membership and that group's roles.
-  Refused: the bot group, not in it, the last member (the main site would delete an empty group),
-  the last owner while others remain.
-
-Both publish the main site's `joined` / `left` (`by: kick`) group event on the redis `events`
-stream, so open rooms update. A removed user who is in that group's voice stays until they leave.
-
-Writes go through a second role, `admin_rw` (no `default_transaction_read_only`, 5 s timeout):
-
-| table | grants |
-| --- | --- |
-| streamers | SELECT (id, name) |
-| groups | SELECT (name) |
-| memberships | SELECT (name, group_name, user_id, owner), INSERT (name, group_name, user_id, owner), DELETE |
-| bans | SELECT (group_name, user_id) |
-| roles | SELECT (id, group_name) |
-| role_members | SELECT (user_id, role_id), INSERT (user_id, role_id), DELETE |
+Nothing. Group memberships are shown read-only: no add, no remove, no roles routes. The api holds
+only the `admin_ro` pool.
 
 ### the admin log
 
-No migration: every write appends a json line to `/var/lib/admin-audit/actions.jsonl` in the
-`admin_admin-audit` docker volume (`at`, `actor` (the admin login), `ip`, `action` `group.add` or
-`group.remove`, `target_id`, `target_name`, `group`, `role`), fsynced inside the database
-transaction, before the commit. If the line can't be written the change rolls back
-(`503 audit log failed, nothing changed`). The same line goes to `docker logs admin-api`. Read it
-on the node with `sudo docker exec admin-api cat /var/lib/admin-audit/actions.jsonl`.
+The user page still reads `/var/lib/admin-audit/actions.jsonl` in the `admin_admin-audit` docker
+volume and shows the `group.add` / `group.remove` lines from before writes were taken out. Nothing
+appends to it now.
 
-`./scripts/deploy.sh admin role` (re)makes both roles and their grants from `ADMIN_DB_PASSWORD` and
-`ADMIN_RW_DB_PASSWORD`, and deploy makes either password when missing.
+The `admin_rw` role and `ADMIN_RW_DB_PASSWORD` that `./scripts/deploy.sh admin role` makes are no
+longer used by the api; dropping them is a prod database change left for later.
 
 ## look
 
 Orange accent on paper and dark (`--primary-color` `255 140 58` dark, `160 62 0` paper, 4.5:1 or
-better on every background), an orange favicon and `theme-color`. The shape button cycles block,
-soft and bubble (`data-shape`, the main site's radius tokens). The main site is unchanged.
+better on every background), an orange favicon and `theme-color`. Always block shape (`data-shape="block"` in
+`index.html`, square radius tokens), with no shape button. The main site is unchanged.
 
 ## where it runs
 

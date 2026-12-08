@@ -1,14 +1,11 @@
-import { RiMoonLine, RiShapesLine, RiSunLine } from '@remixicon/react';
+import { RiMoonLine, RiSunLine } from '@remixicon/react';
 import { useState } from 'react';
 
 import { Tooltip } from './ui';
 
 export type Theme = 'dark' | 'paper';
-export type Shape = 'block' | 'soft' | 'bubble';
 
 const THEME_KEY = 'admin.theme';
-const SHAPE_KEY = 'admin.shape';
-const SHAPES: readonly Shape[] = ['block', 'soft', 'bubble'];
 
 export function savedTheme(): Theme {
   const saved = localStorage.getItem(THEME_KEY);
@@ -18,15 +15,6 @@ export function savedTheme(): Theme {
 
 export function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
-}
-
-export function savedShape(): Shape {
-  const saved = localStorage.getItem(SHAPE_KEY);
-  return (SHAPES as readonly (string | null)[]).includes(saved) ? (saved as Shape) : 'block';
-}
-
-export function applyShape(shape: Shape): void {
-  document.documentElement.dataset.shape = shape;
 }
 
 export const ICON_BUTTON =
@@ -51,30 +39,6 @@ export function ThemeToggle() {
         className={ICON_BUTTON}
       >
         {theme === 'dark' ? <RiSunLine aria-hidden size={16} /> : <RiMoonLine aria-hidden size={16} />}
-      </button>
-    </Tooltip>
-  );
-}
-
-export function ShapeToggle() {
-  const [shape, setShape] = useState<Shape>(savedShape);
-  const next = SHAPES[(SHAPES.indexOf(shape) + 1) % SHAPES.length];
-  const label = `${next} shape`;
-
-  return (
-    <Tooltip content={label}>
-      <button
-        id="shape"
-        type="button"
-        aria-label={label}
-        onClick={() => {
-          localStorage.setItem(SHAPE_KEY, next);
-          applyShape(next);
-          setShape(next);
-        }}
-        className={ICON_BUTTON}
-      >
-        <RiShapesLine aria-hidden size={16} />
       </button>
     </Tooltip>
   );
