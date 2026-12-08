@@ -151,16 +151,18 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
             yours
           </Tile>
         ) : (
-          <div
+          <button
             id="avatar-dialog-yours"
-            aria-disabled
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-card border border-dashed border-primaryStroke bg-background p-2 text-sm font-semibold text-textTertiary"
+            type="button"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2.5 rounded-card border border-dashed border-primaryStroke bg-background p-2 text-left text-sm font-semibold text-textTertiary transition-[color,background-color,border-color,transform] duration-100 hover:border-secondaryStroke hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] disabled:cursor-default motion-reduce:active:scale-100"
           >
             <span aria-hidden className={cn('flex shrink-0 items-center justify-center rounded-avatar border-[1.5px] border-dashed border-secondaryStroke', SMALL)}>
               <RiUpload2Line size={18} />
             </span>
             yours
-          </div>
+          </button>
         )}
         <Tile id="avatar-dialog-generated" on={choice === 'generated'} disabled={busy} onPick={() => setChoice('generated')} face={generated(SMALL)}>
           generated
@@ -202,7 +204,7 @@ function Tile({ id, on, disabled, onPick, face, children }: { id: string; on: bo
     <label
       htmlFor={id}
       className={cn(
-        'flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-card border p-2 text-sm font-semibold text-textPrimary transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100',
+        'flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2.5 rounded-card border p-2 text-sm font-semibold text-textPrimary transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100',
         'has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primaryBlue has-[:disabled]:cursor-default',
         on ? 'border-2 border-primaryBlue bg-primaryBlue/[0.08] p-[7px]' : 'border-primaryStroke bg-background hover:border-secondaryStroke hover:bg-backgroundTertiary'
       )}
