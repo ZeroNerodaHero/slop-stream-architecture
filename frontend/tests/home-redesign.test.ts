@@ -96,7 +96,8 @@ test('home renders the mosaic as a wall under the active streams header, with th
   assert.doesNotMatch(home, /HomeLive|splitHero|UP_NEXT|HERO_ROW|id="up-next"|id="everyone-live"|<Hero /);
   assert.doesNotMatch(cards, /export function Hero\(/);
   const mosaicFn = block(home, 'function Mosaic(', '\n}\n');
-  assert.match(mosaicFn, /wallTiles\(list \?\? \[\], viewersOf, HOME_WALL\)/);
+  assert.match(mosaicFn, /wallTiles\(ranked \?\? \[\], inOrder, HOME_WALL\)/);
+  assert.doesNotMatch(mosaicFn, /homeViewersAtom/);
   assert.doesNotMatch(mosaicFn, /ActiveStats/);
   assert.match(block(home, 'export function ActivePage(', '\n}\n'), /titleEnd=\{list && list\.length > 0 \? <ActiveStats list=\{list\} \/> : undefined\}/);
   assert.match(home, /<p id="active-stats" className="flex min-w-0 items-baseline gap-3 whitespace-nowrap text-sm text-textSecondary">/);
@@ -105,7 +106,7 @@ test('home renders the mosaic as a wall under the active streams header, with th
   assert.match(home, /const ODD_LAST = 'max-md:col-span-6 max-md:row-span-3';/);
   const tile = block(home, 'function MosaicTile(', '\n}\n');
   assert.match(tile, /wall \? \(\s*<HeroCaption stream=\{stream\} idPrefix="hero-" follow \/>/);
-  assert.match(tile, /\{!wall && \(\s*<span\s+id=\{`share-/);
+  assert.match(tile, /\{!wall && <ShareBar name=\{stream\.name\} \/>\}/);
   assert.match(tile, /wall && oddLast\(rank, total\) && ODD_LAST/);
   assert.match(tile, /wall \? 'line-clamp-2 \[overflow-wrap:anywhere\] max-md:text-sm' : 'truncate'/);
   const caption = block(cards, 'export function HeroCaption(', '\n}\n');
@@ -166,7 +167,10 @@ test('mosaic tiles follow viewer rank and the bar is each share of all viewers',
   assert.equal(tileSize(2, 2), 'tall');
   const tile = block(home, 'function MosaicTile(', '\n}\n');
   assert.doesNotMatch(tile, /rank-|data-rank|\{rank\}/);
-  assert.match(tile, /id=\{`share-\$\{stream\.name\}`\}[\s\S]*bg-increase[\s\S]*width: `\$\{\(share \* 100\)\.toFixed\(1\)\}%`/);
+  assert.match(tile, /<ShareBar name=\{stream\.name\} \/>/);
+  const bar = block(home, 'function ShareBar(', '\n}\n');
+  assert.match(bar, /useAtomValue\(shareOfAtom\(name\)\)/);
+  assert.match(bar, /id=\{`share-\$\{name\}`\}[\s\S]*bg-increase[\s\S]*width: `\$\{\(share \* 100\)\.toFixed\(1\)\}%`/);
   assert.match(tile, /<HeroCaption stream=\{stream\} idPrefix="tile-" compact \/>/);
 });
 

@@ -231,7 +231,10 @@ function useScreenSize(slot: number): string {
   const [seen, setSeen] = useState(() => ({ track, size: sizeOf(track) }));
   useEffect(() => {
     if (!track) return;
-    const read = () => setSeen({ track, size: sizeOf(track) });
+    const read = () => {
+      const size = sizeOf(track);
+      setSeen((prev) => (prev.track === track && prev.size === size ? prev : { track, size }));
+    };
     const timer = setInterval(read, SIZE_POLL_MS);
     return () => clearInterval(timer);
   }, [track]);
