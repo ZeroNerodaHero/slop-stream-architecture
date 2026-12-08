@@ -1,30 +1,12 @@
 import { RiExternalLinkLine } from '@remixicon/react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
-import {
-  addToGroup,
-  ApiError,
-  avatarUrl,
-  getUser,
-  groupIconUrl,
-  type GroupRow,
-  groupRoles,
-  MAIN_SITE,
-  type Membership,
-  type Person,
-  removeFromGroup,
-  type Role,
-  searchGroups,
-  type UserDetail
-} from './api';
+import { ApiError, avatarUrl, getUser, MAIN_SITE, type Membership, type Person, type UserDetail } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
-import { linkClick, userPath } from './nav';
+import { groupPath, linkClick, userPath } from './nav';
 import { CopyId } from './Search';
-import { Avatar, Button, Chip, Tooltip } from './ui';
-
-const DEBOUNCE_MS = 250;
-const PICKS = 8;
+import { Avatar, Chip, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -95,12 +77,12 @@ export function UserPage({ id, name, onOut, onRefused, onBack }: { id: string; n
           loading
         </p>
       )}
-      {detail && <Detail d={detail} reload={load} onRefused={onRefused} />}
+      {detail && <Detail d={detail} />}
     </div>
   );
 }
 
-function Detail({ d, reload, onRefused }: { d: UserDetail; reload: () => void; onRefused: () => void }) {
+function Detail({ d }: { d: UserDetail }) {
   const u = d.user;
   const display = d.oauth.find((o) => o.display_name)?.display_name ?? null;
   return (
@@ -159,7 +141,7 @@ function Detail({ d, reload, onRefused }: { d: UserDetail; reload: () => void; o
       </section>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Groups d={d} reload={reload} onRefused={onRefused} />
+        <Groups d={d} />
         <Friends d={d} />
         <Moderation d={d} />
         <Stream d={d} />
@@ -202,26 +184,14 @@ function Detail({ d, reload, onRefused }: { d: UserDetail; reload: () => void; o
   );
 }
 
-function GroupLine({ g, userId, onDone, onError }: { g: Membership; userId: string; onDone: () => void; onError: (m: string) => void }) {
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const remove = () => {
-    setBusy(true);
-    removeFromGroup(userId, g.name)
-      .then(onDone)
-      .catch((err: unknown) => onError(err instanceof ApiError ? err.message : 'remove failed'))
-      .finally(() => {
-        setBusy(false);
-        setAsking(false);
-      });
-  };
+function GroupLine({ g }: { g: Membership }) {
   return (
     <li data-group={g.name} className="flex flex-wrap items-center gap-2 border-b border-primaryStroke pb-2 last:border-b-0 last:pb-0">
       <span className="inline-flex h-6 items-center rounded-control px-2 text-xs font-bold text-white" style={{ backgroundColor: g.color }}>
         {g.badge}
       </span>
       <span className="min-w-0 flex-1">
-        <a href={`${MAIN_SITE}/groups/${encodeURIComponent(g.name)}`} target="_blank" rel="noreferrer" className="block truncate text-sm font-semibold hover:text-primaryBlue">
+        <a href={groupPath(g.name)} onClick={linkClick(groupPath(g.name))} className="group-link block truncate text-sm font-semibold hover:text-primaryBlue">
           {g.title || g.name}
         </a>
         <span className="block text-xs text-textTertiary">joined {day(g.joined_at)}</span>
@@ -236,212 +206,23 @@ function GroupLine({ g, userId, onDone, onError }: { g: Membership; userId: stri
           </span>
         ))}
       </span>
-      {asking ? (
-        <span className="flex gap-1">
-          <Button className="remove-yes border-decrease text-decrease" disabled={busy} onClick={remove}>
-            remove
-          </Button>
-          <Button disabled={busy} onClick={() => setAsking(false)}>
-            keep
-          </Button>
-        </span>
-      ) : (
-        <Button className="remove" aria-label={`remove from ${g.name}`} onClick={() => setAsking(true)}>
-          remove
-        </Button>
-      )}
     </li>
   );
 }
 
-function Groups({ d, reload, onRefused }: { d: UserDetail; reload: () => void; onRefused: () => void }) {
-  const [adding, setAdding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fail = (m: string) => {
-    setError(m);
-    if (m === 'log in needed') onRefused();
-  };
+function Groups({ d }: { d: UserDetail }) {
   return (
     <Section id="groups" heading="groups" count={d.groups.length}>
       {d.groups.length ? (
         <ul className="flex flex-col gap-2">
           {d.groups.map((g) => (
-            <GroupLine
-              key={g.name}
-              g={g}
-              userId={d.user.id}
-              onDone={() => {
-                setError(null);
-                reload();
-              }}
-              onError={fail}
-            />
+            <GroupLine key={g.name} g={g} />
           ))}
         </ul>
       ) : (
         <None>in no groups</None>
       )}
-      <p id="groups-error" aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-        {error}
-      </p>
-      {adding ? (
-        <AddGroup
-          userId={d.user.id}
-          have={d.groups.map((g) => g.name)}
-          onCancel={() => setAdding(false)}
-          onDone={() => {
-            setAdding(false);
-            setError(null);
-            reload();
-          }}
-          onError={fail}
-          onPick={() => setError(null)}
-        />
-      ) : (
-        <Button id="add-group" variant="outline" className="self-start" onClick={() => setAdding(true)}>
-          add to group
-        </Button>
-      )}
     </Section>
-  );
-}
-
-function Choice({ on, onClick, children, className }: { on: boolean; onClick: () => void; children: ReactNode; className?: string }) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={on}
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-11 items-center gap-1.5 rounded-control border px-3 text-sm font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 md:h-8',
-        'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-        on ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary',
-        className
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function AddGroup({ userId, have, onCancel, onDone, onError, onPick }: { userId: string; have: string[]; onCancel: () => void; onDone: () => void; onError: (m: string) => void; onPick: () => void }) {
-  const [q, setQ] = useState('');
-  const [found, setFound] = useState<GroupRow[]>([]);
-  const [group, setGroup] = useState<GroupRow | null>(null);
-  const [roles, setRoles] = useState<Role[]>([]);
-  const [role, setRole] = useState('member');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (group) return;
-    let live = true;
-    const t = window.setTimeout(() => {
-      searchGroups(q, 1)
-        .then((p) => live && setFound(p.rows.filter((g) => g.name !== 'bot' && !have.includes(g.name)).slice(0, PICKS)))
-        .catch(() => live && setFound([]));
-    }, DEBOUNCE_MS);
-    return () => {
-      live = false;
-      window.clearTimeout(t);
-    };
-  }, [q, group, have]);
-
-  useEffect(() => {
-    if (!group) return;
-    let live = true;
-    setRoles([]);
-    setRole('member');
-    groupRoles(group.name)
-      .then((r) => live && setRoles(r.roles))
-      .catch(() => live && setRoles([]));
-    return () => {
-      live = false;
-    };
-  }, [group]);
-
-  const add = () => {
-    if (!group || busy) return;
-    setBusy(true);
-    addToGroup(userId, group.name, role)
-      .then(onDone)
-      .catch((err: unknown) => onError(err instanceof ApiError ? err.message : 'add failed'))
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div id="add-panel" className="flex flex-col gap-3 rounded-card border border-primaryStroke bg-background p-3">
-      {group ? (
-        <div className="flex items-center gap-2">
-          <Avatar name={group.title || group.name} src={groupIconUrl(group.name, group.icon)} />
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{group.title || group.name}</span>
-          <Button id="change-group" onClick={() => setGroup(null)}>
-            change
-          </Button>
-        </div>
-      ) : (
-        <>
-          <label htmlFor="group-search" className="sr-only">
-            find a group
-          </label>
-          <input
-            id="group-search"
-            type="search"
-            autoFocus
-            placeholder="group"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="h-11 w-full rounded-control border border-primaryStroke bg-backgroundSecondary px-3 text-sm text-textPrimary placeholder:text-textTertiary md:h-8"
-          />
-          <div role="listbox" aria-label="groups" className="flex flex-col gap-1">
-            {found.length ? (
-              found.map((g) => (
-                <button
-                  key={g.name}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  data-pick={g.name}
-                  onClick={() => {
-                    onPick();
-                    setGroup(g);
-                  }}
-                  className="flex h-11 items-center gap-2 rounded-control px-2 text-left text-sm transition-[color,background-color,transform] duration-100 hover:bg-backgroundTertiary active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-9"
-                >
-                  <Avatar name={g.title || g.name} src={groupIconUrl(g.name, g.icon)} />
-                  <span className="min-w-0 flex-1 truncate font-semibold">{g.title || g.name}</span>
-                  <span className="text-xs tabular-nums text-textTertiary">{g.members}</span>
-                </button>
-              ))
-            ) : (
-              <None>no groups to add</None>
-            )}
-          </div>
-        </>
-      )}
-      {group && (
-        <div role="radiogroup" aria-label="role" className="flex flex-wrap gap-1">
-          <Choice on={role === 'member'} onClick={() => setRole('member')}>
-            member
-          </Choice>
-          <Choice on={role === 'owner'} onClick={() => setRole('owner')}>
-            owner
-          </Choice>
-          {roles.map((r) => (
-            <Choice key={r.id} on={role === r.id} onClick={() => setRole(r.id)}>
-              <span aria-hidden className="h-2 w-2 rounded-avatar" style={{ backgroundColor: r.color }} />
-              {r.name}
-            </Choice>
-          ))}
-        </div>
-      )}
-      <div className="flex gap-2">
-        <Button id="confirm-add" variant="primary" disabled={!group || busy} onClick={add}>
-          add
-        </Button>
-        <Button onClick={onCancel}>cancel</Button>
-      </div>
-    </div>
   );
 }
 

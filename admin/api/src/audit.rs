@@ -1,10 +1,6 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use chrono::Utc;
-use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex;
+use serde_json::Value;
 use uuid::Uuid;
 
 pub(crate) const SHOWN: usize = 20;
@@ -12,47 +8,11 @@ pub(crate) const SHOWN: usize = 20;
 #[derive(Clone)]
 pub(crate) struct Audit {
     path: PathBuf,
-    lock: Arc<Mutex<()>>,
-}
-
-pub(crate) struct Action<'a> {
-    pub(crate) actor: &'a str,
-    pub(crate) ip: &'a str,
-    pub(crate) action: &'a str,
-    pub(crate) target_id: Uuid,
-    pub(crate) target_name: &'a str,
-    pub(crate) group: &'a str,
-    pub(crate) role: &'a str,
-}
-
-impl Action<'_> {
-    pub(crate) fn line(&self) -> Value {
-        json!({
-            "at": Utc::now().to_rfc3339(),
-            "actor": self.actor,
-            "ip": self.ip,
-            "action": self.action,
-            "target_id": self.target_id,
-            "target_name": self.target_name,
-            "group": self.group,
-            "role": self.role,
-        })
-    }
 }
 
 impl Audit {
     pub(crate) fn new(path: PathBuf) -> Self {
-        Audit { path, lock: Arc::new(Mutex::new(())) }
-    }
-
-    pub(crate) async fn write(&self, action: &Action<'_>) -> std::io::Result<()> {
-        let line = action.line();
-        let _held = self.lock.lock().await;
-        let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&self.path).await?;
-        f.write_all(format!("{line}\n").as_bytes()).await?;
-        f.sync_data().await?;
-        log::info!("audit: {line}");
-        Ok(())
+        Audit { path }
     }
 
     pub(crate) async fn for_target(&self, id: Uuid) -> Vec<Value> {
@@ -78,27 +38,26 @@ impl Audit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    fn act(id: Uuid, group: &str) -> Action<'_> {
-        Action { actor: "test", ip: "10.0.0.1", action: "group.add", target_id: id, target_name: "bob", group, role: "member" }
+    fn line(id: Uuid, group: &str) -> String {
+        json!({ "at": "2026-12-07T00:00:00Z", "actor": "test", "ip": "10.0.0.1", "action": "group.add", "target_id": id, "target_name": "bob", "group": group, "role": "member" }).to_string()
     }
 
     #[tokio::test]
-    async fn lines_append_and_read_back_newest_first_for_one_target() {
+    async fn past_lines_read_back_newest_first_for_one_target() {
         let dir = std::env::temp_dir().join(format!("admin-audit-{}", Uuid::from_u128(rand::random())));
         std::fs::create_dir_all(&dir).unwrap();
         let audit = Audit::new(dir.join("actions.jsonl"));
         let bob = Uuid::from_u128(rand::random());
         let amy = Uuid::from_u128(rand::random());
         assert!(audit.for_target(bob).await.is_empty());
-        audit.write(&act(bob, "one")).await.unwrap();
-        audit.write(&act(amy, "two")).await.unwrap();
-        audit.write(&act(bob, "three")).await.unwrap();
+        let text = [line(bob, "one"), line(amy, "two"), "not json".into(), line(bob, "three")].join("\n");
+        std::fs::write(dir.join("actions.jsonl"), text).unwrap();
         let got = audit.for_target(bob).await;
         let groups: Vec<_> = got.iter().map(|v| v["group"].as_str().unwrap().to_string()).collect();
         assert_eq!(groups, ["three", "one"]);
         assert_eq!(got[0]["actor"], "test");
-        assert_eq!(std::fs::read_to_string(dir.join("actions.jsonl")).unwrap().lines().count(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

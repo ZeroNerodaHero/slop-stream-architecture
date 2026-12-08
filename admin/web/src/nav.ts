@@ -33,12 +33,6 @@ export function groupPath(name: string): string {
   return `/groups/${encodeURIComponent(name)}`;
 }
 
-export function rowClick(e: React.MouseEvent<HTMLTableRowElement>) {
-  if (e.defaultPrevented || (e.target as Element).closest('a, button, input, label')) return;
-  if (window.getSelection()?.toString()) return;
-  e.currentTarget.querySelector<HTMLAnchorElement>('a[data-row-link]')?.click();
-}
-
 export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.pathname));
   useEffect(() => {
