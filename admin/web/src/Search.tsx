@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, avatarUrl, groupIconUrl, type GroupRow, MAIN_SITE, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
 import { Header } from './Header';
-import { linkClick, userPath } from './nav';
+import { go, linkClick, userPath } from './nav';
 import { Avatar, Button, Chip, Tooltip } from './ui';
 
 type Kind = 'users' | 'groups';
@@ -151,6 +151,18 @@ export function CopyId({ id }: { id: string }) {
 const TH = 'px-3 py-2 text-left text-xs font-semibold text-textTertiary';
 const TD = 'px-3 py-2 align-middle';
 
+function rowClick(path: string) {
+  return (e: React.MouseEvent<HTMLTableRowElement>) => {
+    if (e.defaultPrevented || (e.target as Element).closest('a, button')) return;
+    if (window.getSelection()?.toString()) return;
+    if (e.button === 1 || (e.button === 0 && (e.metaKey || e.ctrlKey))) {
+      window.open(path, '_blank', 'noopener');
+      return;
+    }
+    if (e.button === 0) go(path);
+  };
+}
+
 function Users({ page }: { page: Page<UserRow> | null }) {
   if (!page) return null;
   if (!page.rows.length) return <Empty />;
@@ -170,7 +182,7 @@ function Users({ page }: { page: Page<UserRow> | null }) {
         </thead>
         <tbody>
           {page.rows.map((u) => (
-            <tr key={u.id} className="border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
+            <tr key={u.id} onClick={rowClick(userPath(u.id))} onAuxClick={rowClick(userPath(u.id))} className="cursor-pointer border-b border-primaryStroke last:border-b-0 hover:bg-backgroundSecondary">
               <td className={TD}>
                 <a href={userPath(u.id)} onClick={linkClick(userPath(u.id))} className="user-link flex items-center gap-2 font-semibold hover:text-primaryBlue">
                   <Avatar name={u.name} src={avatarUrl(u.name, u.avatar)} />
