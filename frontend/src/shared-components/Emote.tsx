@@ -40,7 +40,7 @@ export function Emote({
         loading="lazy"
         decoding="async"
         onError={() => setBroken(true)}
-        className={cn('inline-block object-contain', jumbo ? JUMBO : INLINE, className)}
+        className={cn('inline-block rounded-emote object-contain', jumbo ? JUMBO : INLINE, className)}
       />
     </Tooltip>
   );

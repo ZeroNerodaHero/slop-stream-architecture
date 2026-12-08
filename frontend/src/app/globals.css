@@ -31,6 +31,7 @@
   --r-bubble-join: var(--r-bubble);
   --r-avatar: 0px;
   --r-card: 0px;
+  --r-emote: 0px;
   --chat-run-pad: 1px;
   --chat-minute-pad: calc(1px + 0.25rem);
 }
@@ -42,6 +43,7 @@
   --r-bubble-join: 2px;
   --r-avatar: 6px;
   --r-card: 6px;
+  --r-emote: 14%;
 }
 
 :root[data-shape='bubble'] {
@@ -54,6 +56,7 @@
   --chat-minute-pad: 2px;
   --r-avatar: 50%;
   --r-card: 12px;
+  --r-emote: 24%;
 }
 
 :root[data-shape='bubble'] :is(button, a).rounded-control[aria-label]:not(:has(> :not(svg, [aria-hidden='true'], [role='tooltip']))) > svg {

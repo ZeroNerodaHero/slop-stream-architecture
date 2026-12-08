@@ -7,7 +7,7 @@ const all = fs.readdirSync(path.join(ROOT, 'src'), { recursive: true }).map((f) 
 const PSEUDO = '(?:hover|focus|focus-visible|active|aria-selected|aria-pressed|aria-current|aria-checked|data-\\[[^\\]]+\\]|aria-\\[[^\\]]+\\]|group-hover(?:/[\\w-]+)?)';
 const ANY = '(?:[\\w\\[\\]&=\'"-]+:)*';
 const HL = new RegExp(`^${ANY}${PSEUDO}:${ANY}(bg-(?!transparent)|border-(?!transparent|0$|[blrtxy]-|[blrtxy]$)|outline(?!-none|-offset|-0|-transparent))`);
-const SHAPE = /^(?:[\w-]+:)*rounded(?:-[trbl]{1,2})?-(control|card|panel|avatar|bubble|bubble-outer|bubble-join|\[inherit\])$/;
+const SHAPE = /^(?:[\w-]+:)*rounded(?:-[trbl]{1,2})?-(control|card|panel|avatar|bubble|bubble-outer|bubble-join|emote|\[inherit\])$/;
 const HARD = /^(?:(?:hover|focus|focus-visible|active|max-md|md|sm):)*rounded(?:-[trbl]{1,2})?(?:-none|-\[(?!inherit\])[^\]]+\])?$/;
 
 const parsed = new Map();
@@ -131,7 +131,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   const bad = audit().filter((x) => !(keyOf(x) in SQUARE));
   for (const x of bad) console.error(`${x.at} <${x.tag}> ${x.hard.length ? x.hard.join(' ') + ' ' : ''}${x.hl.slice(0, 3).join(' ')}`);
   if (bad.length) {
-    console.error('hover, focus and selected highlights follow the shape: use rounded-control, rounded-card, rounded-panel or rounded-avatar (.cursor/rules/shape-highlights.mdc)');
+    console.error('hover, focus and selected highlights follow the shape: use rounded-control, rounded-card, rounded-panel, rounded-avatar or rounded-emote (.cursor/rules/shape-highlights.mdc)');
     process.exit(1);
   }
 }

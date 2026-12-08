@@ -8,7 +8,7 @@ const twMerge = extendTailwindMerge({
     }
   },
   extend: {
-    theme: { radius: ['panel', 'control', 'bubble', 'avatar', 'card'] },
+    theme: { radius: ['panel', 'control', 'bubble', 'avatar', 'card', 'emote'] },
     classGroups: { 'outline-style': [{ outline: [''] }] }
   }
 });

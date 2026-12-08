@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Highlights follow the shape
 
-The site has three shapes: block, soft and bubble. Every radius comes from a token (`rounded-control`, `rounded-card`, `rounded-panel`, `rounded-avatar`), so block is square, soft is rounded and bubble is round. A hover, focus or selected highlight is drawn on an element with one of those tokens, never on a bare box, `rounded-none` or a fixed px radius. An overlay that covers a shaped parent uses `rounded-[inherit]`.
+The site has three shapes: block, soft and bubble. Every radius comes from a token (`rounded-control`, `rounded-card`, `rounded-panel`, `rounded-avatar`, and `rounded-emote` for emote images), so block is square, soft is rounded and bubble is round. A hover, focus or selected highlight is drawn on an element with one of those tokens, never on a bare box, `rounded-none` or a fixed px radius. An overlay that covers a shaped parent uses `rounded-[inherit]`.
 
 Focus is a border or a solid outline, never the browser ring:
 
