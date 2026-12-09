@@ -1422,6 +1422,25 @@ async fn renegotiate(
     Ok((answer, kinds))
 }
 
+static STAMPED: AtomicU64 = AtomicU64::new(0);
+const STAMP_STEP: u64 = 90 * 100;
+
+fn clock_90k() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64 * 90)
+}
+
+#[derive(Default)]
+struct Restamp(Option<(u32, u64)>);
+
+impl Restamp {
+    fn stamp(&mut self, ts: u32, now: u64, stamped: &AtomicU64) -> u32 {
+        let (first, base) = *self.0.get_or_insert_with(|| (ts, now.max(stamped.load(Ordering::Relaxed) + STAMP_STEP)));
+        let at = base.saturating_add_signed(ts.wrapping_sub(first) as i32 as i64);
+        stamped.fetch_max(at, Ordering::Relaxed);
+        at as u32
+    }
+}
+
 #[derive(Clone)]
 struct Shower {
     kinds: Arc<Mutex<HashMap<String, Kind>>>,
@@ -1448,9 +1467,11 @@ impl Shower {
         });
         let ingest = crate::timings::line("session", "webrtc", "screen", crate::timings::Dir::In);
         let delivery = crate::timings::line("session", "webrtc", "screen", crate::timings::Dir::Out);
+        let mut restamp = Restamp::default();
         while let Ok((mut packet, _)) = track.read_rtp().await {
             packet.header.extension = false;
             packet.header.extensions.clear();
+            packet.header.timestamp = restamp.stamp(packet.header.timestamp, clock_90k(), &STAMPED);
             let size = crate::timings::packet_bytes(packet.payload.len());
             ingest.count(1, size);
             if let Ok(written) = out.write_rtp(&packet).await {
@@ -1687,6 +1708,23 @@ async fn voice_peer(voice: &Voice, tag: &str, dead: Arc<Notify>, linked: Arc<Ato
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_after_another_on_the_same_line_is_stamped_ahead_of_it() {
+        let stamped = AtomicU64::new(0);
+        let now = 1_000_000_000u64;
+        let mut a = Restamp::default();
+        assert_eq!(a.stamp(4_000_000_000, now, &stamped), now as u32);
+        let last_a = a.stamp(4_000_000_000u32.wrapping_add(900_000), now, &stamped);
+        let mut c = Restamp::default();
+        let first_c = c.stamp(7, now + 9_000, &stamped);
+        assert!(first_c.wrapping_sub(last_a) as i32 > 0, "the next sender on a line starts after the last frame it carried, whatever its own clock says");
+        assert_eq!(c.stamp(7 + 3_000, now + 9_000, &stamped), first_c.wrapping_add(3_000), "and keeps its own spacing");
+        assert_eq!(c.stamp(4, now, &stamped), first_c.wrapping_sub(3), "a late packet stays behind the ones after it");
+        let mut wrapped = Restamp::default();
+        let w = wrapped.stamp(u32::MAX - 10, now * 2, &stamped);
+        assert_eq!(wrapped.stamp(20, now * 2, &stamped), w.wrapping_add(31), "a sender's clock that wraps carries on");
+    }
 
     fn offer(lines: &[(&str, &str)]) -> String {
         let mut sdp = String::from("v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n");
