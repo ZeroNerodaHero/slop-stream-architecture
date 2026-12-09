@@ -2,7 +2,20 @@ import { RiExternalLinkLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@rem
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 
-import { ACCENTS, type AboutBlock, type AboutPage, SUB_MAX, TITLE_MAX, WEEKDAYS, compactCount, fileSrc, inkOn, joinedWord, markdownToHtml, weekdaysOf } from '@/infra/about-blocks';
+import {
+  ACCENTS,
+  type AboutBlock,
+  type AboutPage,
+  SUB_MAX,
+  TITLE_MAX,
+  WEEKDAYS,
+  compactCount,
+  fileSrc,
+  inkOn,
+  joinedWord,
+  markdownToHtml,
+  weekdaysOf
+} from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { hostOf } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
@@ -113,6 +126,34 @@ function Title({ b, children, className }: { b: AboutBlock; children: ReactNode;
   return <h3 className={cn(TITLE, b.font === 'display' && 'font-extrabold uppercase tracking-wide', className)}>{children}</h3>;
 }
 
+function titled(b: AboutBlock, ink?: Inline): boolean {
+  return Boolean(b.title) || Boolean(ink?.editable);
+}
+
+function TitleText({ b, ink, word = 'title' }: { b: AboutBlock; ink?: Inline; word?: string }) {
+  if (!ink) return b.title;
+  return (
+    <InlineText
+      id={`${ink.id}-title`}
+      value={b.title}
+      max={TITLE_MAX}
+      label={word}
+      placeholder={word}
+      editable={ink.editable}
+      onChange={(title) => ink.onPatch({ title })}
+    />
+  );
+}
+
+function TitleRow({ b, ink }: { b: AboutBlock; ink?: Inline }) {
+  if (!titled(b, ink)) return null;
+  return (
+    <Title b={b}>
+      <TitleText b={b} ink={ink} />
+    </Title>
+  );
+}
+
 function MoreLink({ href, align }: { href: string; align: AboutBlock['align'] }) {
   if (!href) return null;
   return (
@@ -174,7 +215,15 @@ function Heading({ b, name, meta, phone, ink }: { b: AboutBlock; name: string; m
             />
           </h2>
           <p className="text-sm text-textSecondary">
-            <InlineText id={`${ink.id}-sub`} value={b.sub} max={SUB_MAX} label="tagline" placeholder="tagline" editable={ink.editable} onChange={(sub) => ink.onPatch({ sub })} />
+            <InlineText
+              id={`${ink.id}-sub`}
+              value={b.sub}
+              max={SUB_MAX}
+              label="tagline"
+              placeholder="tagline"
+              editable={ink.editable}
+              onChange={(sub) => ink.onPatch({ sub })}
+            />
           </p>
         </div>
       ) : (
@@ -187,9 +236,11 @@ function Heading({ b, name, meta, phone, ink }: { b: AboutBlock; name: string; m
   );
   return (
     <Shell b={b} name={name} pad={!banner}>
-      {art && <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
+      {art && (
+        <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
           <circle cx="20" cy="20" r="20" fill="#f3e3a3" />
-        </svg>}
+        </svg>
+      )}
       {b.href && !ink ? (
         <ExternalLink href={b.href} from={FROM} className="block">
           {body}
@@ -203,7 +254,15 @@ function Heading({ b, name, meta, phone, ink }: { b: AboutBlock; name: string; m
 
 function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const title = ink ? (
-    <InlineText id={`${ink.id}-title`} value={b.title} max={TITLE_MAX} label="title" placeholder="title" editable={ink.editable} onChange={(t) => ink.onPatch({ title: t })} />
+    <InlineText
+      id={`${ink.id}-title`}
+      value={b.title}
+      max={TITLE_MAX}
+      label="title"
+      placeholder="title"
+      editable={ink.editable}
+      onChange={(t) => ink.onPatch({ title: t })}
+    />
   ) : (
     b.title
   );
@@ -248,7 +307,7 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
   );
 }
 
-function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Picture({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture" /> : null;
   const img = (
     <img
@@ -267,7 +326,11 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
       ) : (
         img
       )}
-      {b.title && <p className="text-xs text-textTertiary">{b.title}</p>}
+      {titled(b, ink) && (
+        <p className="text-xs text-textTertiary">
+          <TitleText b={b} ink={ink} word="caption" />
+        </p>
+      )}
     </Shell>
   );
 }
@@ -367,11 +430,11 @@ function Chips({ name, meta, edit }: { name: string; meta: PageMeta; edit: boole
   );
 }
 
-function SocialsBlock({ b, name, meta, edit }: { b: AboutBlock; name: string; meta: PageMeta; edit: boolean }) {
+function SocialsBlock({ b, name, meta, edit, ink }: { b: AboutBlock; name: string; meta: PageMeta; edit: boolean; ink?: Inline }) {
   if (meta.socials.links.length === 0 && !edit) return null;
   return (
     <Shell b={b} name={name}>
-      {b.title && <Title b={b}>{b.title}</Title>}
+      <TitleRow b={b} ink={ink} />
       <div className={cn('flex', JUSTIFY[b.align])}>
         <Chips name={name} meta={meta} edit={edit} />
       </div>
@@ -392,11 +455,11 @@ function useWeekdays(name: string): boolean[] {
   return data ?? WEEKDAYS.map(() => false);
 }
 
-function Schedule({ b, name }: { b: AboutBlock; name: string }) {
+function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const on = useWeekdays(name);
   return (
     <Shell b={b} name={name}>
-      {b.title && <Title b={b}>{b.title}</Title>}
+      <TitleRow b={b} ink={ink} />
       <ul aria-label="days streamed in the last 4 weeks" className="m-0 grid list-none grid-cols-7 gap-1 p-0">
         {WEEKDAYS.map((day, i) => (
           <li
@@ -411,19 +474,19 @@ function Schedule({ b, name }: { b: AboutBlock; name: string }) {
           </li>
         ))}
       </ul>
-      <HtmlView html={htmlOf(b)} />
+      {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
     </Shell>
   );
 }
 
-function Clip({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Clip({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [on, setOn] = useState(false);
   const [length, setLength] = useState(0);
   if (b.file === 0) return edit ? <Missing icon={<RiVideoLine size={16} aria-hidden />} word="clip" /> : null;
   return (
     <Shell b={b} name={name}>
-      {b.title && <Title b={b}>{b.title}</Title>}
+      <TitleRow b={b} ink={ink} />
       <div className="relative aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
         <video
           ref={ref}
@@ -454,7 +517,7 @@ function Clip({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean })
   );
 }
 
-function Sound({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
+function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -468,7 +531,7 @@ function Sound({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   };
   return (
     <Shell b={b} name={name}>
-      {b.title && <Title b={b}>{b.title}</Title>}
+      <TitleRow b={b} ink={ink} />
       <audio
         ref={audio}
         src={fileSrc(name, b.file)}
@@ -562,7 +625,15 @@ function Quote({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
         {ink ? (
           <figcaption className="flex gap-1 pl-3 text-xs text-textTertiary">
             <span aria-hidden>—</span>
-            <InlineText id={`${ink.id}-sub`} value={b.sub} max={SUB_MAX} label="who" placeholder="who" editable={ink.editable} onChange={(sub) => ink.onPatch({ sub })} />
+            <InlineText
+              id={`${ink.id}-sub`}
+              value={b.sub}
+              max={SUB_MAX}
+              label="who"
+              placeholder="who"
+              editable={ink.editable}
+              onChange={(sub) => ink.onPatch({ sub })}
+            />
           </figcaption>
         ) : (
           b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {b.sub}</figcaption>
@@ -572,14 +643,14 @@ function Quote({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
   );
 }
 
-function Divider({ b }: { b: AboutBlock }) {
+function Divider({ b, ink }: { b: AboutBlock; ink?: Inline }) {
   const line = b.edge ? { backgroundColor: b.edge } : undefined;
   return (
     <div role="separator" className="flex items-center gap-3 py-1">
       <span style={line} className="h-px flex-1 bg-primaryStroke" />
-      {b.title && (
+      {titled(b, ink) && (
         <span style={b.ink ? { color: b.ink } : undefined} className="text-[11px] font-semibold uppercase tracking-wider text-textTertiary">
-          {b.title}
+          <TitleText b={b} ink={ink} word="word" />
         </span>
       )}
       <span style={line} className="h-px flex-1 bg-primaryStroke" />
@@ -588,7 +659,18 @@ function Divider({ b }: { b: AboutBlock }) {
 }
 
 function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: string }) {
-  return <RichText id={`${ink.id}-md`} md={b.md} label="text" placeholder="text" editable={ink.editable} bar={ink.bar} onChange={(md) => ink.onPatch({ md })} className={className} />;
+  return (
+    <RichText
+      id={`${ink.id}-md`}
+      md={b.md}
+      label="text"
+      placeholder="text"
+      editable={ink.editable}
+      bar={ink.bar}
+      onChange={(md) => ink.onPatch({ md })}
+      className={className}
+    />
+  );
 }
 
 function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
@@ -596,13 +678,7 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   if (!html && !edit) return null;
   return (
     <Shell b={b} name={name}>
-      {ink ? (
-        <Rich b={b} ink={ink} />
-      ) : html ? (
-        <HtmlView html={html} className="[&_h3]:text-sm" />
-      ) : (
-        <p className="text-sm text-textTertiary">write something in the settings</p>
-      )}
+      {ink ? <Rich b={b} ink={ink} /> : html ? <HtmlView html={html} className="[&_h3]:text-sm" /> : <p className="text-sm text-textTertiary">write something</p>}
       <MoreLink href={b.href} align={b.align} />
     </Shell>
   );
@@ -631,19 +707,19 @@ export function BlockView({
     case 'panel':
       return <Panel b={b} name={name} ink={ink} />;
     case 'image':
-      return <Picture b={b} name={name} edit={edit} />;
+      return <Picture b={b} name={name} edit={edit} ink={ink} />;
     case 'gallery':
       return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
     case 'buttons':
       return <Buttons b={b} name={name} phone={phone} ink={ink} />;
     case 'socials':
-      return <SocialsBlock b={b} name={name} meta={meta} edit={edit} />;
+      return <SocialsBlock b={b} name={name} meta={meta} edit={edit} ink={ink} />;
     case 'schedule':
-      return <Schedule b={b} name={name} />;
+      return <Schedule b={b} name={name} ink={ink} />;
     case 'clip':
-      return <Clip b={b} name={name} edit={edit} />;
+      return <Clip b={b} name={name} edit={edit} ink={ink} />;
     case 'sound':
-      return <Sound b={b} name={name} edit={edit} />;
+      return <Sound b={b} name={name} edit={edit} ink={ink} />;
     case 'stats':
       return <Stats b={b} name={name} meta={meta} edit={edit} />;
     case 'quote':
@@ -651,7 +727,7 @@ export function BlockView({
     case 'divider':
       return edit ? (
         <div className="flex min-h-6 flex-col justify-center">
-          <Divider b={b} />
+          <Divider b={b} ink={ink} />
         </div>
       ) : (
         <Divider b={b} />
