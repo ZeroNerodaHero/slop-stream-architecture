@@ -12,6 +12,7 @@ import { socketUrl } from '@/infra/frames';
 import { FLOOR_DB, type Level, levelAnalyser, levelOf } from '@/infra/mic-level';
 import { store } from '@/infra/store';
 import gateWorkletUrl from '@/infra/voice-gate-worklet.js?url';
+import { uidOfLine } from '@/infra/voice-heard';
 import {
   dropped,
   isolationFailed,
@@ -46,6 +47,7 @@ const REJOIN_GAP_MS = 30000;
 export interface VoiceSeat {
   seat: number;
   user: string;
+  uid?: string;
   line: number;
   mute?: boolean;
   deaf?: boolean;
@@ -398,10 +400,9 @@ function applyHeard(): void {
   const deaf = store.get(voiceDeafAtom);
   const levels = store.get(voiceHeardAtom);
   const uids = store.get(voiceUidsAtom);
-  const userOfLine = new Map(store.get(voiceSeatsAtom).map((s) => [s.line, s.user]));
+  const seats = store.get(voiceSeatsAtom);
   call.audios.forEach((audio, i) => {
-    const user = userOfLine.get(i + 1);
-    const uid = user === undefined ? undefined : uids.get(user);
+    const uid = uidOfLine(seats, i + 1, uids);
     const level = uid === undefined ? HEARD_DEFAULT : heardLevelOf(levels, uid);
     audio.muted = deaf || level.muted;
     const gain = level.volume / 100;
