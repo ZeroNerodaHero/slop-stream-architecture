@@ -55,7 +55,7 @@ export type GroupChange =
   | { what: 'pin'; channel: string; id: string }
   | { what: 'unpin'; channel: string; id: string }
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
-  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean }
+  | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null }
   | { what: 'voice_left'; who: string; uid: string; channel: string }
   | { what: 'deleted' };
 
