@@ -15,7 +15,7 @@ import {
   RiText,
   RiVideoLine
 } from '@remixicon/react';
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { BLOCK_KINDS, type BlockKind, kindWord, LEGACY_COLS, type Rect } from '@/infra/about-blocks';
@@ -49,7 +49,7 @@ export function spareFade(row: number, base: number, cols: number): number {
   return row <= base ? 1 : Math.max(0.1, 0.5 - ((0.09 * LEGACY_COLS) / cols) * (row - base - 1));
 }
 
-export function Marker({
+const Marker = memo(function Marker({
   col,
   row,
   fade,
@@ -66,9 +66,9 @@ export function Marker({
   home: boolean;
   tint: 'ok' | 'bad' | null;
   quiet: boolean;
-  onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
-  onFocus: () => void;
+  onPointerDown: (e: PointerEvent<HTMLButtonElement>, col: number, row: number) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => void;
+  onFocus: (col: number, row: number) => void;
 }) {
   return (
     <button
@@ -76,9 +76,9 @@ export function Marker({
       data-cell={`${col}:${row}`}
       tabIndex={home ? 0 : -1}
       aria-label={`add block, column ${col} row ${row}`}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-      onFocus={onFocus}
+      onPointerDown={(e) => onPointerDown(e, col, row)}
+      onKeyDown={(e) => onKeyDown(e, col, row)}
+      onFocus={() => onFocus(col, row)}
       style={{ gridColumn: col, gridRow: row, '--fade': fade } as CSSProperties}
       className="group relative min-w-0 cursor-pointer rounded-cell border border-transparent opacity-[var(--fade)] transition-opacity duration-300 ease-out hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:outline-none"
     >
@@ -104,7 +104,52 @@ export function Marker({
       )}
     </button>
   );
-}
+});
+
+export const MarkerRow = memo(function MarkerRow({
+  row,
+  free,
+  fade,
+  home,
+  footFrom,
+  footTo,
+  footBad,
+  quiet,
+  onPointerDown,
+  onKeyDown,
+  onFocus
+}: {
+  row: number;
+  free: string;
+  fade: number;
+  home: number;
+  footFrom: number;
+  footTo: number;
+  footBad: boolean;
+  quiet: boolean;
+  onPointerDown: (e: PointerEvent<HTMLButtonElement>, col: number, row: number) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => void;
+  onFocus: (col: number, row: number) => void;
+}) {
+  if (!free) return null;
+  return free
+    .split(' ')
+    .map(Number)
+    .map((col) => (
+      <Marker
+        key={`${col}:${row}`}
+        col={col}
+        row={row}
+        fade={fade}
+        home={col === home}
+        tint={col >= footFrom && col < footTo ? (footBad ? 'bad' : 'ok') : null}
+        quiet={quiet}
+        onPointerDown={onPointerDown}
+        onKeyDown={onKeyDown}
+        onFocus={onFocus}
+      />
+    ));
+});
 
 export function Footprint({ rect, bad }: { rect: Rect; bad: boolean }) {
   return (

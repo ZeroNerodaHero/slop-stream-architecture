@@ -5,10 +5,10 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type PointerEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
@@ -68,7 +68,7 @@ import { AboutSheet } from './AboutSheet';
 import { BlockTools, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { FormatDock } from './FormatDock';
-import { CellPicker, Footprint, KIND_ICON, Marker, Resize, SizePill, SpareLine, spareFade } from './GridParts';
+import { CellPicker, Footprint, KIND_ICON, MarkerRow, Resize, SizePill, SpareLine, spareFade } from './GridParts';
 import { PageView } from './PageView';
 
 type View = 'desktop' | 'phone';
@@ -460,7 +460,8 @@ export function AboutEditor({
     if (!file || id === null) return;
     await placePicture(id, file);
   };
-  const pictureAt = (target: EventTarget | null) => (target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null);
+  const pictureAt = (target: EventTarget | null) =>
+    target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null;
   const pictureDrop = {
     onDragOver: (e: DragEvent<HTMLDivElement>) => {
       if (!isFileDrag(e.dataTransfer)) return;
@@ -1062,31 +1063,68 @@ export function AboutEditor({
     );
   });
 
-  const markers: ReactNode[] = [];
-  if (gridOn) {
-    const skip = moving && !moving.keys ? moving.id : undefined;
-    const keys: string[] = [];
-    for (let row = 1; row <= rows; row += 1) for (let col = 1; col <= cols; col += 1) if (!covering(blocks, col, row, skip)) keys.push(`${col}:${row}`);
-    const homeKey = home && keys.includes(home) ? home : (keys[0] ?? '');
-    for (const key of keys) {
-      const [col = 1, row = 1] = key.split(':').map(Number);
-      const inFoot = foot && col >= foot.rect.col && col < foot.rect.col + foot.rect.w && row >= foot.rect.row && row < foot.rect.row + foot.rect.h;
-      markers.push(
-        <Marker
-          key={key}
-          col={col}
-          row={row}
-          fade={spareFade(row, base, cols)}
-          home={key === homeKey}
-          tint={inFoot ? (foot.bad ? 'bad' : 'ok') : null}
-          quiet={Boolean(moving || paint || resizing)}
-          onPointerDown={(e) => onCellDown(e, col, row)}
-          onKeyDown={(e) => onCellKey(e, col, row)}
-          onFocus={() => setHome(key)}
-        />
-      );
+  const cellEvents = useRef({ down: onCellDown, key: onCellKey });
+  useLayoutEffect(() => {
+    cellEvents.current = { down: onCellDown, key: onCellKey };
+  });
+  const cellDown = useCallback((e: PointerEvent<HTMLButtonElement>, col: number, row: number) => cellEvents.current.down(e, col, row), []);
+  const cellKey = useCallback((e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => cellEvents.current.key(e, col, row), []);
+  const cellFocus = useCallback((col: number, row: number) => setHome(`${col}:${row}`), []);
+  const skip = moving && !moving.keys ? moving.id : undefined;
+  const footCol = foot?.rect.col ?? 0;
+  const footRow = foot?.rect.row ?? 0;
+  const footW = foot?.rect.w ?? 0;
+  const footH = foot?.rect.h ?? 0;
+  const footBad = foot?.bad ?? false;
+  const hushed = Boolean(moving || paint || resizing);
+  const shape = blocks
+    .filter((b) => b.id !== skip)
+    .map((b) => `${b.col}:${b.row}:${b.w}:${b.h}`)
+    .join(' ');
+  const taken = useMemo(() => {
+    const out = new Set<string>();
+    for (const part of shape.split(' ')) {
+      if (!part) continue;
+      const [c = 0, r = 0, w = 0, h = 0] = part.split(':').map(Number);
+      for (let row = r; row < r + h; row += 1) for (let col = c; col < c + w; col += 1) out.add(`${col}:${row}`);
     }
-  }
+    return out;
+  }, [shape]);
+  const freeRows = useMemo(() => {
+    const out: string[] = [];
+    if (!gridOn) return out;
+    for (let row = 1; row <= rows; row += 1) {
+      const line: number[] = [];
+      for (let col = 1; col <= cols; col += 1) if (!taken.has(`${col}:${row}`)) line.push(col);
+      out.push(line.join(' '));
+    }
+    return out;
+  }, [gridOn, taken, rows, cols]);
+  const [homeCol = 0, homeRow = 0] = home ? home.split(':').map(Number) : [];
+  const homeFree = homeCol >= 1 && homeCol <= cols && homeRow >= 1 && homeRow <= freeRows.length && !taken.has(`${homeCol}:${homeRow}`);
+  const firstRow = freeRows.findIndex((line) => line !== '') + 1;
+  const startRow = homeFree ? homeRow : firstRow;
+  const startCol = homeFree ? homeCol : firstRow > 0 ? Number(freeRows[firstRow - 1]?.split(' ')[0]) : 0;
+  const markers = freeRows.map((free, i) => {
+    const row = i + 1;
+    const inFoot = footW > 0 && row >= footRow && row < footRow + footH;
+    return (
+      <MarkerRow
+        key={row}
+        row={row}
+        free={free}
+        fade={spareFade(row, base, cols)}
+        home={row === startRow ? startCol : 0}
+        footFrom={inFoot ? footCol : 0}
+        footTo={inFoot ? footCol + footW : 0}
+        footBad={inFoot && footBad}
+        quiet={hushed}
+        onPointerDown={cellDown}
+        onKeyDown={cellKey}
+        onFocus={cellFocus}
+      />
+    );
+  });
 
   const canvasProps = {
     id: 'about-canvas',
