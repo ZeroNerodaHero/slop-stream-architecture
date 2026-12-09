@@ -10,11 +10,19 @@ export function withoutVoice(voice: Record<string, VoiceMember[]>, out: (p: Voic
   return next;
 }
 
+export function voiceAvatar(room: Pick<GroupRoom, 'voice' | 'roster'>, name: string): number | null {
+  for (const people of Object.values(room.voice ?? {})) {
+    const version = people.find((p) => p.name === name)?.avatar;
+    if (version != null) return version;
+  }
+  return room.roster?.find((m) => m.name === name)?.avatar ?? null;
+}
+
 export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom | null {
   switch (change.what) {
     case 'voice': {
       const voice = withoutVoice(room.voice ?? {}, (p) => p.uid === change.uid);
-      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted };
+      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted, avatar: change.avatar };
       const kept = (room.voice?.[change.channel] ?? []).find((p) => p.uid === change.uid);
       if ((room.channels ?? []).some((c) => c.name === change.channel)) voice[change.channel] = [...(voice[change.channel] ?? []), kept ?? came];
       return { ...room, voice };

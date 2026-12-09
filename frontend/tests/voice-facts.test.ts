@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { GroupRoom } from '../src/infra/api.ts';
 import type { GroupChange } from '../src/infra/frames.ts';
-import { replaysOnLoad, replayVoice, withVoiceChange } from '../src/infra/voice-facts.ts';
+import { replaysOnLoad, replayVoice, voiceAvatar, withVoiceChange } from '../src/infra/voice-facts.ts';
 
 const seat = (name: string, since: number, muted?: boolean) => ({ name, uid: `u-${name}`, since, muted });
 const room = (voice: GroupRoom['voice'], channels = ['general', 'voice', 'stage']) =>
@@ -12,6 +12,27 @@ const came = (who: string, channel: string, muted = false): GroupChange => ({ wh
 const left = (who: string, channel: string): GroupChange => ({ what: 'voice_left', who, uid: `u-${who}`, channel });
 const mute = (who: string, muted: boolean): GroupChange => ({ what: 'voice_mute', who, uid: `u-${who}`, muted });
 const names = (r: GroupRoom) => Object.fromEntries(Object.entries(r.voice ?? {}).map(([c, people]) => [c, people.map((p) => p.name)]));
+
+test('a voice face is the voice row first, then the roster', () => {
+  const member = (name: string, avatar: number | null) => ({ name, owner: false, roles: [], avatar });
+  const got = {
+    ...room({ voice: [{ ...seat('al', 1), avatar: 7 }, { ...seat('bo', 2), avatar: null }, seat('cy', 3)], stage: [{ ...seat('di', 4), avatar: 9 }] }),
+    roster: [member('al', 5), member('bo', 6), member('ed', 8)]
+  } as unknown as GroupRoom;
+  assert.equal(voiceAvatar(got, 'al'), 7);
+  assert.equal(voiceAvatar(got, 'di'), 9, 'someone outside the loaded roster page');
+  assert.equal(voiceAvatar(got, 'bo'), 6, 'a row with no face falls back to the roster');
+  assert.equal(voiceAvatar(got, 'ed'), 8, 'not in voice yet');
+  assert.equal(voiceAvatar(got, 'cy'), null);
+  assert.equal(voiceAvatar(room(undefined), 'al'), null);
+});
+
+test('a voice fact brings the face with it', () => {
+  const fact: GroupChange = { what: 'voice', who: 'bo', uid: 'u-bo', channel: 'voice', avatar: 11 };
+  const next = withVoiceChange(room({ voice: [seat('al', 1)] }), fact);
+  assert.equal(next?.voice?.voice[1].avatar, 11);
+  assert.equal(voiceAvatar(next as GroupRoom, 'bo'), 11);
+});
 
 test('a leave heard during the load is not undone by the answer', () => {
   const got = room({ voice: [seat('al', 1), seat('bo', 2)] });
