@@ -2,20 +2,10 @@ import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState }
 import { createPortal } from 'react-dom';
 
 import { useIsMobile } from '@/infra/mobile';
+import { voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
-
-export function voiceFailWords(error: string): string {
-  const said = error.toLowerCase();
-  if (said.includes('bad offer')) return "the voice server couldn't set up your call.";
-  if (said.includes('room full')) return 'this channel is full.';
-  if (said.includes('no audio path')) return 'your network blocks voice. try another wifi';
-  if (said.includes('too many voice peers')) return 'your network has too many in voice.';
-  if (said.includes('unreachable')) return "the voice server didn't answer.";
-  if (said.includes('notallowederror') || said.includes('permission')) return 'your browser blocked the mic.';
-  return 'something went wrong.';
-}
 
 interface VoiceFailDialogProps {
   error: string;
@@ -76,7 +66,10 @@ function FailBox({ error, onClose, onRetry }: VoiceFailDialogProps) {
         if (retrying.current) onRetry();
         else onClose();
       }}
-      className={cn('m-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
+      className={cn(
+        'm-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60',
+        SHEET_DIALOG
+      )}
     >
       <SheetGrab onDismiss={close} />
       <h2 id="voice-fail-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
