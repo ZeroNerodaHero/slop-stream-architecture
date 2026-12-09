@@ -490,32 +490,55 @@ async fn voice_in(s: &AppState, group: &str, seen: &[String]) -> Value {
         .arg(crate::voice::muted_key(group))
         .query_async(&mut s.redis.clone())
         .await;
-    match fields {
-        Ok((fields, muted)) => seated_by_channel(&fields, seen, &muted),
+    let (fields, muted) = match fields {
+        Ok(read) => read,
         Err(e) => {
             log::warn!("voice in {group}: {e}");
-            json!({})
+            return json!({});
         }
-    }
+    };
+    let faces = match faces_of(&s.db, &fields).await {
+        Ok(faces) => faces,
+        Err(e) => {
+            log::warn!("voice in {group}: the names are the seats' own: {e}");
+            Faces::new()
+        }
+    };
+    seated_by_channel(&fields, seen, &muted, &faces)
 }
 
-fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &[String], muted: &std::collections::HashSet<String>) -> Value {
-    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String)>> = std::collections::BTreeMap::new();
+type Faces = std::collections::HashMap<String, (String, Option<i64>)>;
+
+async fn faces_of(db: &sqlx::PgPool, fields: &std::collections::HashMap<String, String>) -> Result<Faces, sqlx::Error> {
+    let ids: Vec<uuid::Uuid> = fields.keys().filter_map(|uid| uuid::Uuid::parse_str(uid).ok()).collect();
+    if ids.is_empty() {
+        return Ok(Faces::new());
+    }
+    let rows: Vec<(uuid::Uuid, String, Option<i64>)> = sqlx::query_as("SELECT id, name, (EXTRACT(EPOCH FROM avatar_at))::bigint FROM streamers WHERE id = ANY($1)")
+        .bind(&ids)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(|(id, name, avatar)| (id.to_string(), (name, avatar))).collect())
+}
+
+fn seated_by_channel(fields: &std::collections::HashMap<String, String>, seen: &[String], muted: &std::collections::HashSet<String>, faces: &Faces) -> Value {
+    let mut by: std::collections::BTreeMap<&str, Vec<(i64, &str, String, Option<i64>)>> = std::collections::BTreeMap::new();
     for (uid, raw) in fields {
         let Ok(v) = serde_json::from_str::<Value>(raw) else { continue };
         let (Some(channel), Some(name), Some(since)) = (v["channel"].as_str(), v["name"].as_str(), v["since"].as_i64()) else {
             continue;
         };
         let Some(channel) = seen.iter().find(|c| *c == channel) else { continue };
-        by.entry(channel).or_default().push((since, uid, name.to_string()));
+        let (name, avatar) = faces.get(uid).cloned().unwrap_or_else(|| (name.to_string(), None));
+        by.entry(channel).or_default().push((since, uid, name, avatar));
     }
     let mut out = serde_json::Map::new();
     for (channel, mut people) in by {
         people.sort();
         let list = people
             .into_iter()
-            .map(|(since, uid, name)| {
-                let mut one = json!({ "name": name, "uid": uid, "since": since });
+            .map(|(since, uid, name, avatar)| {
+                let mut one = json!({ "name": name, "uid": uid, "since": since, "avatar": avatar });
                 if muted.contains(uid) {
                     one["muted"] = json!(true);
                 }
@@ -2076,16 +2099,63 @@ mod tests {
         fields.insert("u4".to_string(), "not json".to_string());
         let seen = vec!["general".to_string(), "lounge".to_string()];
         let none = std::collections::HashSet::new();
+        let nobody = Faces::new();
         assert_eq!(
-            seated_by_channel(&fields, &seen, &none),
-            json!({ "lounge": [{ "name": "al", "uid": "u2", "since": 10 }, { "name": "bo", "uid": "u1", "since": 20 }] })
+            seated_by_channel(&fields, &seen, &none, &nobody),
+            json!({ "lounge": [{ "name": "al", "uid": "u2", "since": 10, "avatar": null }, { "name": "bo", "uid": "u1", "since": 20, "avatar": null }] })
         );
-        assert_eq!(seated_by_channel(&fields, &[], &none), json!({}));
+        assert_eq!(seated_by_channel(&fields, &[], &none, &nobody), json!({}));
         let muted: std::collections::HashSet<String> = ["u1".to_string(), "u3".to_string()].into();
         assert_eq!(
-            seated_by_channel(&fields, &seen, &muted),
-            json!({ "lounge": [{ "name": "al", "uid": "u2", "since": 10 }, { "name": "bo", "uid": "u1", "since": 20, "muted": true }] })
+            seated_by_channel(&fields, &seen, &muted, &nobody),
+            json!({ "lounge": [{ "name": "al", "uid": "u2", "since": 10, "avatar": null }, { "name": "bo", "uid": "u1", "since": 20, "avatar": null, "muted": true }] })
         );
+    }
+
+    #[test]
+    fn a_voice_row_has_the_name_and_face_the_account_has_now() {
+        let mut fields = std::collections::HashMap::new();
+        let seat = |name: &str, since: i64| json!({ "name": name, "channel": "lounge", "seat": 0, "since": since, "beat": since, "session": 1 }).to_string();
+        fields.insert("u1".to_string(), seat("alice", 10));
+        fields.insert("u2".to_string(), seat("bo", 20));
+        let seen = vec!["lounge".to_string()];
+        let faces: Faces = [("u1".to_string(), ("alicia".to_string(), Some(1_700_000_000)))].into();
+        assert_eq!(
+            seated_by_channel(&fields, &seen, &std::collections::HashSet::new(), &faces),
+            json!({ "lounge": [
+                { "name": "alicia", "uid": "u1", "since": 10, "avatar": 1_700_000_000 },
+                { "name": "bo", "uid": "u2", "since": 20, "avatar": null }
+            ] }),
+            "a seat the database does not name keeps the name it sat with"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn voice_rows_read_names_and_faces_by_id_in_one_query() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let (was, now) = (format!("vf{run}-a"), format!("vf{run}-b"));
+        let renamed = row(&pool, &was, Some("h")).await;
+        let plain = row(&pool, &format!("vf{run}-c"), Some("h")).await;
+        sqlx::query("UPDATE streamers SET name = $2, avatar_at = to_timestamp(1700000000) WHERE id = $1").bind(renamed).bind(&now).execute(&pool).await.unwrap();
+        let mut fields = std::collections::HashMap::new();
+        fields.insert(renamed.to_string(), json!({ "name": was, "channel": "lounge", "since": 10 }).to_string());
+        fields.insert(plain.to_string(), json!({ "name": "c", "channel": "lounge", "since": 20 }).to_string());
+        fields.insert("not a uuid".to_string(), "not json".to_string());
+        fields.insert(uuid::Uuid::from_u128(1).to_string(), json!({ "name": "gone", "channel": "lounge", "since": 30 }).to_string());
+
+        let faces = faces_of(&pool, &fields).await.unwrap();
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces[&renamed.to_string()], (now.clone(), Some(1_700_000_000)));
+        assert_eq!(faces[&plain.to_string()], (format!("vf{run}-c"), None));
+        let voice = seated_by_channel(&fields, &["lounge".to_string()], &std::collections::HashSet::new(), &faces);
+        assert_eq!(voice["lounge"][0], json!({ "name": now, "uid": renamed.to_string(), "since": 10, "avatar": 1_700_000_000 }));
+        assert_eq!(voice["lounge"][2]["name"], "gone");
+        assert!(faces_of(&pool, &std::collections::HashMap::new()).await.unwrap().is_empty());
+
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind([renamed, plain]).execute(&pool).await.unwrap();
     }
 
     #[test]

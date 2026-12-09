@@ -14,13 +14,16 @@ import { store } from '@/infra/store';
 import gateWorkletUrl from '@/infra/voice-gate-worklet.js?url';
 import { uidOfLine } from '@/infra/voice-heard';
 import {
+  ctxStalled,
   dropped,
   dropPlan,
   isolationFailed,
   micLostAfter,
+  micLostAfterWake,
   micOpenOf,
   noMic,
   plainMic,
+  RESUME_MS,
   RETRY_MS,
   retryable,
   rejoinsAfterPark,
@@ -123,6 +126,7 @@ function teardown(): void {
     audio.pause();
     audio.srcObject = null;
   }
+  was.ctx?.removeEventListener('statechange', wakeHeard);
   void was.ctx?.close().catch(() => undefined);
 }
 
@@ -439,7 +443,10 @@ function applyHeard(): void {
 function amplify(call: Live, audio: HTMLAudioElement, h: Heard): void {
   if (typeof AudioContext === 'undefined') return;
   try {
-    call.ctx ??= new AudioContext();
+    if (!call.ctx) {
+      call.ctx = new AudioContext();
+      call.ctx.addEventListener('statechange', wakeHeard);
+    }
     void call.ctx.resume().catch(() => undefined);
     const gain = call.ctx.createGain();
     const out = call.ctx.createMediaStreamDestination();
@@ -454,6 +461,11 @@ function amplify(call: Live, audio: HTMLAudioElement, h: Heard): void {
     h.gain = gain;
     h.keep = keep;
   } catch {}
+}
+
+function wakeHeard(): void {
+  const ctx = live?.ctx;
+  if (ctx && ctxStalled(ctx.state)) void ctx.resume().catch(() => undefined);
 }
 
 store.sub(voiceSeatsAtom, applyHeard);
@@ -839,6 +851,48 @@ interface Mic {
 
 let mic: Mic | null = null;
 let holders = 0;
+let wakeWatched = false;
+
+async function resumed(ctx: AudioContext): Promise<boolean> {
+  if (!ctxStalled(ctx.state)) return true;
+  const ok = await new Promise<boolean>((done) => {
+    const timer = setTimeout(() => done(false), RESUME_MS);
+    ctx
+      .resume()
+      .then(
+        () => done(true),
+        () => done(false)
+      )
+      .finally(() => clearTimeout(timer));
+  });
+  return ok && !ctxStalled(ctx.state);
+}
+
+async function wakeMic(): Promise<void> {
+  const m = mic;
+  if (!m?.ctx || m.ctx.state === 'closed') return;
+  const ok = await resumed(m.ctx);
+  if (mic !== m) return;
+  setMicLost(micLostAfterWake(store.get(voiceMicLostAtom), ok, m.raw.getAudioTracks()[0]?.readyState));
+}
+
+function onMicCtxState(): void {
+  void wakeMic();
+}
+
+function onVisible(): void {
+  if (document.visibilityState !== 'visible') return;
+  void wakeMic();
+  wakeHeard();
+}
+
+function syncWake(): void {
+  const want = mic !== null;
+  if (want === wakeWatched) return;
+  wakeWatched = want;
+  if (want) document.addEventListener('visibilitychange', onVisible);
+  else document.removeEventListener('visibilitychange', onVisible);
+}
 let micQueue: Promise<unknown> = Promise.resolve();
 
 function queued<T>(step: () => Promise<T>): Promise<T> {
@@ -849,7 +903,10 @@ function queued<T>(step: () => Promise<T>): Promise<T> {
 
 function openMic(): Promise<void> {
   return queued(() => buildMic()).then(
-    () => setMicLost(false),
+    () => {
+      if (ctxStalled(mic?.ctx?.state)) void wakeMic();
+      else setMicLost(false);
+    },
     (err: unknown) => {
       setMicLost(micLostAfter(false, mic?.raw.getAudioTracks()[0]?.readyState));
       throw err;
@@ -874,6 +931,7 @@ export function releaseVoiceMic(): void {
     if (holders || !mic) return;
     closeMic(mic);
     mic = null;
+    syncWake();
     setMicLost(false);
   });
 }
@@ -883,6 +941,8 @@ function syncMic(): Promise<void> {
 }
 
 export function retryVoiceMic(): void {
+  void wakeMic();
+  wakeHeard();
   void syncMic();
 }
 
@@ -905,7 +965,7 @@ async function buildMic(): Promise<void> {
   };
   const key = JSON.stringify([device, isolation, constraints]);
   const was = mic;
-  if (was && was.key === key && was.raw.getAudioTracks()[0]?.readyState === 'live') return;
+  if (was && was.key === key && was.raw.getAudioTracks()[0]?.readyState === 'live' && (!was.ctx || (await resumed(was.ctx)))) return;
   const { stream } = await openDevice('audio', device, constraints);
   let next: Mic;
   try {
@@ -929,6 +989,7 @@ async function buildMic(): Promise<void> {
   store.set(voiceIsolationFailedAtom, isolationFailed(isolation, !!next.denoise));
   if (!holders) return closeMic(next);
   mic = next;
+  syncWake();
   applyGate();
   applyMic();
   await sendMic();
@@ -952,7 +1013,8 @@ async function micOf(raw: MediaStream, key: string, isolation: boolean): Promise
       ctx = new AudioContext({ latencyHint: 'interactive' });
       source = ctx.createMediaStreamSource(raw);
     }
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    if (ctxStalled(ctx.state)) void ctx.resume().catch(() => undefined);
+    ctx.addEventListener('statechange', onMicCtxState);
     let head: AudioNode = source;
     let denoise: Mic['denoise'] = null;
     if (isolation) {
@@ -969,6 +1031,7 @@ async function micOf(raw: MediaStream, key: string, isolation: boolean): Promise
     if (!outTrack) throw new Error('no track out of web audio');
     return { key, raw, ctx, denoise, gate, level: levelOf(analyser), out: outTrack };
   } catch {
+    ctx?.removeEventListener('statechange', onMicCtxState);
     void ctx?.close().catch(() => undefined);
     return bare;
   }
@@ -993,6 +1056,7 @@ function closeMic(m: Mic): void {
   for (const t of m.raw.getTracks()) t.stop();
   m.out.stop();
   m.denoise?.destroy();
+  m.ctx?.removeEventListener('statechange', onMicCtxState);
   void m.ctx?.close().catch(() => undefined);
 }
 

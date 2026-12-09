@@ -55,6 +55,7 @@ import { ackVoiceFail, type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice
 import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
 import { failUnseen, serverMutedIn } from '@/infra/voice-call';
+import { voiceAvatar } from '@/infra/voice-facts';
 import { micLabel, voiceFailWords } from '@/infra/voice-mic';
 import { Face } from '@/shared-components/Face';
 import { useCardMod } from '@/shared-components/GroupMod';
@@ -112,7 +113,7 @@ export function VoicePanel({
   const retrying = here && call.phase === 'joining' && call.retry > 0;
   const inCall = here && !failed && !retrying;
   const serverMuted = inCall && !!me && serverMutedIn(room.voice, me);
-  const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
+  const avatarOf = (name: string) => voiceAvatar(room, name);
   const micButton = useRef<HTMLButtonElement>(null);
   const metering = inCall && !muted && !deaf && !serverMuted && !micLost && (!ptt || talking);
   const mobile = useIsMobile();

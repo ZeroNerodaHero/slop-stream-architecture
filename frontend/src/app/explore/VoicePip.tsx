@@ -22,6 +22,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
 import { failUnseen } from '@/infra/voice-call';
+import { voiceAvatar } from '@/infra/voice-facts';
 import {
   bigFit,
   clampPip,
@@ -206,7 +207,7 @@ function CallTiles({
     return () => watcher.disconnect();
   }, [staged]);
 
-  const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
+  const avatarOf = (name: string) => voiceAvatar(room, name);
   const rest = tiles.filter((t) => !big.includes(t.key));
   const { shown, more } = expanded ? { shown: rest, more: [] } : smallRows(rest, fit, 1);
   const tile = (t: TileOf, kind: 'pip' | 'mini') => (

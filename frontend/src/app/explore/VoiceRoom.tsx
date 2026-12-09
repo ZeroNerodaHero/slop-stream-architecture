@@ -38,6 +38,8 @@ import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
 import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn } from '@/infra/voice-call';
+import { voiceAvatar } from '@/infra/voice-facts';
+import { uidOfSeat } from '@/infra/voice-heard';
 import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -72,7 +74,7 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
   const call = useAtomValue(voiceCallAtom);
   const item = room.channels?.find((c) => c.name === channel);
   const people: Member[] = room.voice?.[channel] ?? [];
-  const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
+  const avatarOf = (name: string) => voiceAvatar(room, name);
   const elsewhere = call.phase !== 'idle' && !(call.server === room.name && call.channel === channel);
 
   const join = () => {
@@ -174,7 +176,7 @@ export function useCallTiles(room: GroupRoom, channel: string): TileOf[] {
       mute,
       deaf: !!s.deaf,
       serverMuted: serverMuted(s.user),
-      uid: people.find((p) => p.name === s.user)?.uid
+      uid: uidOfSeat(s, people.find((p) => p.name === s.user)?.uid)
     });
     if (screen) tiles.push({ key: `${s.seat}:screen`, name: s.user, kind: 'screen', stream: screen.stream, self: false, mute: false, deaf: false, serverMuted: false });
   }
@@ -188,7 +190,7 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
   const mobile = useIsMobile();
   const [focus, setFocus] = useState<string | null>(null);
   const tiles = useCallTiles(room, channel);
-  const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
+  const avatarOf = (name: string) => voiceAvatar(room, name);
   const focused = tiles.find((t) => t.key === focus) ?? null;
   const wait = callWaitWord(call);
 

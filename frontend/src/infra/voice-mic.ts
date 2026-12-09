@@ -172,3 +172,14 @@ export function micLabel(muted: boolean, lost: boolean): string {
   if (lost) return 'mic lost';
   return muted ? 'unmute' : 'mute';
 }
+
+export const RESUME_MS = 1500;
+
+export function ctxStalled(state: string | undefined): boolean {
+  return state !== undefined && state !== 'running' && state !== 'closed';
+}
+
+export function micLostAfterWake(lost: boolean, resumed: boolean, rawState: string | undefined): boolean {
+  if (!resumed) return true;
+  return lost && rawState !== 'live';
+}

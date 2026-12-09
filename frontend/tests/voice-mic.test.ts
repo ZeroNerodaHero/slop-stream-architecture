@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { isolationFailed, micLabel, micLostAfter, micOpenOf, noMic, plainMic, retryable, seatMuted, voiceFailWords } from '../src/infra/voice-mic.ts';
+import {
+  ctxStalled,
+  isolationFailed,
+  micLabel,
+  micLostAfter,
+  micLostAfterWake,
+  micOpenOf,
+  noMic,
+  plainMic,
+  retryable,
+  seatMuted,
+  voiceFailWords
+} from '../src/infra/voice-mic.ts';
 
 const named = (name: string) => ({ name });
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
@@ -83,6 +95,26 @@ test('a moderator disconnect is final, a restart is not', () => {
   assert.equal(retryable('room full'), false);
   assert.equal(retryable('anything', 403), false);
   assert.equal(retryable('anything', 502), true);
+});
+
+test('an audio context that left running is resumed, a closed one is not', () => {
+  assert.equal(ctxStalled('running'), false);
+  assert.equal(ctxStalled('suspended'), true);
+  assert.equal(ctxStalled('interrupted'), true);
+  assert.equal(ctxStalled('closed'), false);
+  assert.equal(ctxStalled(undefined), false);
+});
+
+test('a mic whose context will not resume is lost, and one that does is back', () => {
+  assert.equal(micLostAfterWake(false, false, 'live'), true);
+  assert.equal(micLostAfterWake(true, false, 'live'), true);
+  assert.equal(micLostAfterWake(true, true, 'live'), false);
+  assert.equal(micLostAfterWake(false, true, 'live'), false);
+  assert.equal(micLostAfterWake(true, true, 'ended'), true);
+  assert.equal(micLostAfterWake(false, true, 'ended'), false);
+  assert.equal(micLostAfterWake(true, true, undefined), true);
+  assert.equal(micOpenOf({ ...open, lost: micLostAfterWake(false, false, 'live') }), false);
+  assert.equal(micLabel(false, micLostAfterWake(false, false, 'live')), 'mic lost');
 });
 
 test('a seat taken by another tab or device is final and says so', () => {

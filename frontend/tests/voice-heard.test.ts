@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { uidOfLine, uidOfName } from '../src/infra/voice-heard.ts';
+import { uidOfLine, uidOfName, uidOfSeat } from '../src/infra/voice-heard.ts';
 
 const roster = new Map([
   ['bea', 'roster-bea'],
@@ -44,4 +45,13 @@ test("a name is keyed by its seat's uid, then by what the roster knows", () => {
   assert.equal(uidOfName(seats, 'cal', undefined), undefined);
   assert.equal(uidOfName(seats, 'dee', 'roster-dee'), 'roster-dee');
   assert.equal(uidOfName(seats, 'dee', undefined), undefined);
+});
+
+test("a call tile is keyed by its seat's uid before the roster", () => {
+  assert.equal(uidOfSeat({ user: 'dee', line: 2, uid: 'seat-dee' }, undefined), 'seat-dee');
+  assert.equal(uidOfSeat({ user: 'bea', line: 1, uid: 'seat-bea' }, 'roster-bea'), 'seat-bea');
+  assert.equal(uidOfSeat({ user: 'cal', line: 3 }, 'roster-cal'), 'roster-cal');
+  assert.equal(uidOfSeat({ user: 'cal', line: 3, uid: '' }, undefined), undefined);
+  const room = readFileSync(new URL('../src/app/explore/VoiceRoom.tsx', import.meta.url), 'utf8');
+  assert.match(room, /uid: uidOfSeat\(s, people\.find\(/);
 });
