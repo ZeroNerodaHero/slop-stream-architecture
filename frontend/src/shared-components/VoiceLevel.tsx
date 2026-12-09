@@ -3,7 +3,9 @@ import { useAtomValue } from 'jotai';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import { voiceSeatsAtom } from '@/infra/atoms/voice-atoms';
 import { HEARD_MAX, heardLevelOf, setHeardLevel, voiceCallAtom, voiceHeardAtom } from '@/infra/atoms/voice-state';
+import { uidOfName } from '@/infra/voice-heard';
 import { Button } from '@/shared-components/Button';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -13,8 +15,9 @@ export function useHeardUid(name: string): string | null {
   const room = useAtomValue(roomAtom);
   const call = useAtomValue(voiceCallAtom);
   const me = useAtomValue(meAtom);
+  const seats = useAtomValue(voiceSeatsAtom);
   if (!room || call.phase === 'idle' || call.server !== room.name || !me || name === me) return null;
-  return room.voice?.[call.channel]?.find((p) => p.name === name)?.uid ?? null;
+  return uidOfName(seats, name, room.voice?.[call.channel]?.find((p) => p.name === name)?.uid) ?? null;
 }
 
 export function useHeardLevel(uid: string) {
@@ -35,7 +38,12 @@ export function HeardMutedMark({ uid }: { uid: string }) {
 export function VoiceLevel({ id, name, uid, pin, className }: { id: string; name: string; uid: string; pin?: (on: boolean) => void; className?: string }) {
   const { volume, muted } = useHeardLevel(uid);
   return (
-    <section id={id} aria-label={`voice: ${name}`} data-heard-muted={muted || undefined} className={cn('flex flex-col gap-2 border-t border-primaryStroke pt-2.5', className)}>
+    <section
+      id={id}
+      aria-label={`voice: ${name}`}
+      data-heard-muted={muted || undefined}
+      className={cn('flex flex-col gap-2 border-t border-primaryStroke pt-2.5', className)}
+    >
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-xs font-semibold uppercase tracking-wider text-textTertiary">voice</h4>
         <Button
