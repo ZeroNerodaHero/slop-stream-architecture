@@ -11,10 +11,16 @@ import {
   NEW_COLS,
   biggest,
   blankBlock,
+  cellAtPoint,
   cellPx,
   colsOf,
+  covering,
   editRows,
+  firstEmpty,
   fits,
+  fitsIn,
+  occupancy,
+  occupant,
   flowed,
   freeRun,
   freeSpot,
@@ -408,6 +414,50 @@ test('resizing stops at a neighbour, and spare rows follow the last row', () => 
     readingOrder([at('x', 5, 2, 1, 1), at('y', 1, 3, 1, 1), at('z', 1, 2, 1, 1)]).map((b) => b.id),
     ['z', 'x', 'y']
   );
+});
+
+test('the occupancy map answers like covering and fits', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 5, 2, 2, 4), at('c', 9, 9, 2, 1)];
+  const occ = occupancy(list, L);
+  assert.equal(occ.at.length, L * rowsMax(L));
+  for (let row = 1; row <= 12; row += 1) for (let col = 1; col <= L; col += 1) assert.equal(occupant(occ, col, row), covering(list, col, row), `${col}:${row}`);
+  assert.equal(occupant(occ, 5, 3, 'b'), null);
+  assert.equal(occupant(occ, 0, 1), null);
+  assert.equal(occupant(occ, L + 1, 1), null);
+  assert.equal(occupant(occ, 1, rowsMax(L) + 1), null);
+  const tries = [
+    { col: 3, row: 1, w: 2, h: 1 },
+    { col: 4, row: 1, w: 1, h: 1 },
+    { col: 4, row: 2, w: 2, h: 2 },
+    { col: 7, row: 1, w: 4, h: 8 },
+    { col: 9, row: 1, w: 3, h: 1 },
+    { col: 1, row: rowsMax(L), w: 1, h: 2 }
+  ];
+  for (const r of tries) {
+    assert.equal(fitsIn(occ, r), fits(list, r, L), JSON.stringify(r));
+    assert.equal(fitsIn(occ, r, 'b'), fits(list, r, L, 'b'), JSON.stringify(r));
+  }
+  assert.deepEqual(firstEmpty(occ, 10), { col: 4, row: 1 });
+  assert.deepEqual(firstEmpty(occupancy([at('a', 1, 1, L, 1)], L), 10), { col: 1, row: 2 });
+  assert.equal(firstEmpty(occupancy([at('a', 1, 1, L, 1)], L), 1), null);
+  assert.deepEqual(firstEmpty(occupancy([at('a', 1, 1, L, 1)], L), 1, 'a'), { col: 1, row: 1 });
+});
+
+test('a point in the grid lands in its cell, gap included', () => {
+  assert.deepEqual(cellAtPoint(0, 0, 74, L, 30), { col: 1, row: 1 });
+  assert.deepEqual(cellAtPoint(73.9, 73.9, 74, L, 30), { col: 1, row: 1 });
+  assert.deepEqual(cellAtPoint(74, 148, 74, L, 30), { col: 2, row: 3 });
+  assert.deepEqual(cellAtPoint(-5, -5, 74, L, 30), { col: 1, row: 1 });
+  assert.deepEqual(cellAtPoint(10_000, 10_000, 74, L, 30), { col: L, row: 30 });
+  assert.deepEqual(cellAtPoint(5, 5, 0, L, 30), { col: 6, row: 6 });
+});
+
+test('gridded keeps a block that needs no change as the same object', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 1, 2, 2, 1)];
+  const out = gridded(list, L);
+  assert.equal(out[0], list[0]);
+  assert.notEqual(out[1], list[1]);
+  assert.deepEqual(rect(out[1] ?? list[1]!), [1, 3, 2, 1]);
 });
 
 test('new blocks start at the same physical height at every density', () => {

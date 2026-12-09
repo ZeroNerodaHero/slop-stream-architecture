@@ -277,6 +277,48 @@ export function covering(blocks: readonly (Rect & { id: string })[], col: number
   return blocks.find((b) => b.id !== skip && col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h)?.id ?? null;
 }
 
+export interface Occupancy {
+  cols: number;
+  rows: number;
+  at: Int32Array;
+  ids: string[];
+}
+
+export function occupancy(blocks: readonly (Rect & { id: string })[], cols: number): Occupancy {
+  const rows = rowsMax(cols);
+  const at = new Int32Array(cols * rows);
+  const ids: string[] = [];
+  blocks.forEach((b, i) => {
+    ids.push(b.id);
+    for (let row = Math.max(1, b.row); row < b.row + b.h && row <= rows; row += 1)
+      for (let col = Math.max(1, b.col); col < b.col + b.w && col <= cols; col += 1) at[(row - 1) * cols + col - 1] = i + 1;
+  });
+  return { cols, rows, at, ids };
+}
+
+export function occupant(o: Occupancy, col: number, row: number, skip?: string): string | null {
+  if (col < 1 || col > o.cols || row < 1 || row > o.rows) return null;
+  const n = o.at[(row - 1) * o.cols + col - 1] ?? 0;
+  const id = n > 0 ? (o.ids[n - 1] ?? null) : null;
+  return id === skip ? null : id;
+}
+
+export function fitsIn(o: Occupancy, r: Rect, skip?: string): boolean {
+  if (!onGrid(r, o.cols)) return false;
+  for (let row = r.row; row < r.row + r.h; row += 1) for (let col = r.col; col < r.col + r.w; col += 1) if (occupant(o, col, row, skip) !== null) return false;
+  return true;
+}
+
+export function firstEmpty(o: Occupancy, rows: number, skip?: string): { col: number; row: number } | null {
+  for (let row = 1; row <= Math.min(rows, o.rows); row += 1) for (let col = 1; col <= o.cols; col += 1) if (occupant(o, col, row, skip) === null) return { col, row };
+  return null;
+}
+
+export function cellAtPoint(x: number, y: number, pitch: number, cols: number, rows: number): { col: number; row: number } {
+  const p = Math.max(1, pitch);
+  return { col: Math.max(1, Math.min(cols, Math.floor(x / p) + 1)), row: Math.max(1, Math.min(rows, Math.floor(y / p) + 1)) };
+}
+
 export function freeRun(blocks: readonly (Rect & { id: string })[], col: number, row: number, cols: number, want = 1): Rect | null {
   const free = (c: number) => c >= 1 && c <= cols && covering(blocks, c, row) === null;
   if (!free(col) || row < 1 || row > rowsMax(cols)) return null;
@@ -380,7 +422,7 @@ export function gridded(blocks: readonly Loose[], cols: number): AboutBlock[] {
       b.h = Math.min(b.h, rowsMax(cols) - b.row + 1);
       if (b.h < 1) continue;
     }
-    out.push(b);
+    out.push(b.col === raw.col && b.row === raw.row && b.w === raw.w && b.h === raw.h ? raw : b);
     used = Math.max(used, b.row + b.h - 1);
   }
   return out;
