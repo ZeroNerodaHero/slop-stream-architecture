@@ -21,7 +21,7 @@ export type Claims = {
   mkid: string;
 };
 
-export type ModKey = { mkid: string; pk?: string; ed25519?: string };
+export type ModKey = { mkid: string; ed25519: string };
 
 export type Expect = { place: string; uploader: string; sha256: string; bytes: number; mime: string; kind: MediaKind };
 
@@ -75,7 +75,7 @@ export function verifyToken(token: string, keys: readonly ModKey[], want: Expect
   if (!read) return { ok: false, why: 'bad token' };
   const { claims, body, sig } = read;
   const key = keys.find((k) => k.mkid === claims.mkid);
-  const raw = key?.pk ?? key?.ed25519;
+  const raw = key?.ed25519;
   if (!raw) return { ok: false, why: 'unknown key' };
   let pk: Uint8Array;
   try {

@@ -11,7 +11,7 @@ export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
 
 export const MEDIA_BAD = "🔒 media couldn't be verified";
 export const MEDIA_REMOVED = 'media removed';
-export const MAX_BLOBS = 10;
+export const MAX_BLOBS = 14;
 
 export const PRIVATE_PREVIEW = 'private message';
 export const NO_MEDIA = 'no media in private chats yet';

@@ -762,7 +762,7 @@ export interface RelayGrant {
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
 export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean };
-export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; pk?: string; ed25519?: string }[]; limits: Record<string, number> };
+export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
 export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };

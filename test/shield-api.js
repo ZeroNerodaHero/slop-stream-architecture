@@ -358,10 +358,17 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
     };
 
     if (!media) {
-      await step('media off: check and blob upload are 404, config says so', async () => {
+      await step('media off: check and blob upload are 404, blob get still answers, config says so', async () => {
         const check = await checkMedia(ann, 'image', png(16, 16, 1), 'image/png', pair);
+        const video = await checkMedia(ann, 'video', Buffer.alloc(32), 'video/mp4', pair);
         const blob = await ann.post(`/api/shield/blobs?id=${crypto.randomUUID()}&token=${b64u(crypto.randomBytes(16))}`, { data: Buffer.alloc(32) });
-        expect(check.status() === 404 && blob.status() === 404, `check ${check.status()}, blob ${blob.status()}`);
+        expect(check.status() === 404 && video.status() === 404 && blob.status() === 404, `check ${check.status()}, video ${video.status()}, blob ${blob.status()}`);
+        const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+        const got = await ann.get(`/api/shield/blobs/${crypto.randomUUID()}`);
+        const anonGot = await anon.get(`/api/shield/blobs/${crypto.randomUUID()}`);
+        expect(got.status() === 404 && (await body(got)).error === 'no such file', `blob get got ${got.status()}`);
+        expect(anonGot.status() === 401, `blob get logged out got ${anonGot.status()}`);
+        await anon.dispose();
         expect(config.enabled.media === false && config.moderation_keys.length === 0, `config: ${JSON.stringify(config)}`);
         return 'off';
       });
@@ -374,7 +381,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
         expect(claims.place === `dm:${lo}:${hi}` && claims.uploader === ids[ANN] && claims.kind === 'image' && claims.mime === 'image/webp', `claims: ${JSON.stringify(claims)}`);
         expect(claims.bytes === parts.file.length && claims.sha256 === sha256(parts.file).toString('hex'), 'the token names the processed bytes');
         expect(config.moderation_keys.some((k) => k.mkid === claims.mkid), 'the token key is published');
-        const pk = config.moderation_keys.find((k) => k.mkid === claims.mkid).pk;
+        const pk = config.moderation_keys.find((k) => k.mkid === claims.mkid).ed25519;
         const [payload, sig] = parts.token.toString().split('.');
         const vk = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pk }, format: 'jwk' });
         expect(crypto.verify(null, Buffer.concat([Buffer.from('nodentity/shield/v1/modtoken\0'), Buffer.from(payload)]), vk, fromB64u(sig)), 'the token signature verifies');
@@ -403,8 +410,8 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
         expect((await ann.get(`/api/shield/blobs/${blobId}`)).status() === 200, 'the uploader reads her unposted blob');
         expect((await ben.get(`/api/shield/blobs/${blobId}`)).status() === 403, 'ben may not read it before it is posted');
         expect((await anon.get(`/api/shield/blobs/${blobId}`)).status() === 401, 'logged out is 401');
-        const tooMany = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')), blobs: Array.from({ length: 11 }, () => crypto.randomUUID()) } });
-        expect(tooMany.status() === 400, `eleven blobs got ${tooMany.status()}`);
+        const tooMany = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')), blobs: Array.from({ length: 15 }, () => crypto.randomUUID()) } });
+        expect(tooMany.status() === 400, `fifteen blobs got ${tooMany.status()}`);
         const sent = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('')), blobs: [blobId] } });
         expect(sent.status() === 201, `the send got ${sent.status()}: ${JSON.stringify(await body(sent))}`);
         blobLine = (await body(sent)).id;

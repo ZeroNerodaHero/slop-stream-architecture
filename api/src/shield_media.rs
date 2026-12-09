@@ -22,7 +22,7 @@ use crate::shield::{self, Signer};
 use crate::{chat_audio, chat_images, chat_videos, follows, media, s3, unfurl};
 use crate::{ApiError, AppState};
 
-pub(crate) const MAX_BLOBS: usize = 10;
+pub(crate) const MAX_BLOBS: usize = 14;
 const TOKEN_LABEL: &[u8] = b"nodentity/shield/v1/modtoken\0";
 const TICKET_SECS: u64 = 3600;
 const TAG_BYTES: u64 = 16;
@@ -33,7 +33,11 @@ const MAX_CHECK_BODY: usize = 10 * 1024 * 1024 + CHECK_SLACK;
 const MAX_BLOB_BODY: usize = 10 * 1024 * 1024 + CHECK_SLACK;
 const UNPOSTED_SECS: i64 = 24 * 3600;
 const SWEEP_EVERY: Duration = Duration::from_secs(600);
-const SWEEP_BATCH: i64 = 500;
+const SWEEP_BATCH: i64 = 200;
+const SWEEP_ROUNDS: usize = 25;
+const SWEEP_LEASE: &str = "shield:sweep";
+const SWEEP_LEASE_SECS: u64 = 540;
+const S3_AT_ONCE: usize = 8;
 const PREVIEW_PER_MINUTE: i64 = 20;
 const MINUTE_SECS: i64 = 60;
 const OCTET: &str = "application/octet-stream";
@@ -216,16 +220,49 @@ pub(crate) async fn attach_dm(tx: &mut Transaction<'_, Postgres>, blobs: &[Uuid]
 }
 
 pub(crate) async fn forget(s: &AppState, blobs: &[Uuid]) {
-    for id in blobs {
-        match s3::delete(&s.s3, &blob_key(*id)).await {
-            Ok(()) => {
-                if let Err(e) = sqlx::query("DELETE FROM shield_blobs_gone WHERE id = $1").bind(id).execute(&s.db).await {
+    if blobs.is_empty() {
+        return;
+    }
+    let dead: Vec<Uuid> = match sqlx::query_scalar("SELECT t.id FROM unnest($1::uuid[]) AS t(id) WHERE NOT EXISTS (SELECT 1 FROM shield_blobs b WHERE b.id = t.id)")
+        .bind(blobs)
+        .fetch_all(&s.db)
+        .await
+    {
+        Ok(dead) => dead,
+        Err(e) => {
+            log::warn!("shield blobs: {e}");
+            return;
+        }
+    };
+    let done = delete_objects(s, dead).await;
+    if done.is_empty() {
+        return;
+    }
+    if let Err(e) = sqlx::query("DELETE FROM shield_blobs_gone WHERE id IN (SELECT id FROM shield_blobs_gone WHERE id = ANY($1) FOR UPDATE SKIP LOCKED)")
+        .bind(&done)
+        .execute(&s.db)
+        .await
+    {
+        log::warn!("shield blobs: {e}");
+    }
+}
+
+async fn delete_objects(s: &AppState, ids: Vec<Uuid>) -> Vec<Uuid> {
+    use futures_util::StreamExt;
+    futures_util::stream::iter(ids)
+        .map(|id| async move {
+            match s3::delete(&s.s3, &blob_key(id)).await {
+                Ok(()) => Some(id),
+                Err(e) => {
                     log::warn!("shield blob {id}: {e}");
+                    None
                 }
             }
-            Err(e) => log::warn!("shield blob {id}: {e}"),
-        }
-    }
+        })
+        .buffer_unordered(S3_AT_ONCE)
+        .filter_map(|done| async move { done })
+        .collect()
+        .await
 }
 
 async fn resolve_place(s: &AppState, me: &Account, raw: &str) -> Result<Place, ApiError> {
@@ -731,6 +768,9 @@ pub(crate) async fn sweep(s: AppState) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        if !lease(&s).await {
+            continue;
+        }
         match sweep_once(&s).await {
             Ok((0, 0)) => {}
             Ok((stale, gone)) => log::info!("shield sweep: {stale} unposted blobs, {gone} objects deleted"),
@@ -739,18 +779,49 @@ pub(crate) async fn sweep(s: AppState) {
     }
 }
 
+async fn lease(s: &AppState) -> bool {
+    let got: Result<Option<String>, _> = redis::cmd("SET")
+        .arg(SWEEP_LEASE)
+        .arg(Uuid::from_u128(rand::random()).simple().to_string())
+        .arg("NX")
+        .arg("EX")
+        .arg(SWEEP_LEASE_SECS)
+        .query_async(&mut s.redis.clone())
+        .await;
+    match got {
+        Ok(got) => got.is_some(),
+        Err(e) => {
+            log::warn!("shield sweep: {e}");
+            false
+        }
+    }
+}
+
 pub(crate) async fn sweep_once(s: &AppState) -> Result<(u64, usize), sqlx::Error> {
-    let stale = drop_unposted(&s.db, UNPOSTED_SECS).await?;
-    let gone: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM shield_blobs_gone ORDER BY gone_at LIMIT $1").bind(SWEEP_BATCH).fetch_all(&s.db).await?;
-    let n = gone.len();
-    forget(s, &gone).await;
-    Ok((stale, n))
+    let mut stale = 0;
+    for _ in 0..SWEEP_ROUNDS {
+        let n = drop_unposted(&s.db, UNPOSTED_SECS).await?;
+        stale += n;
+        if n < SWEEP_BATCH as u64 {
+            break;
+        }
+    }
+    let mut gone = 0;
+    for _ in 0..SWEEP_ROUNDS {
+        let (claimed, done) = drain_gone(s).await?;
+        gone += done;
+        if claimed < SWEEP_BATCH as usize || done == 0 {
+            break;
+        }
+    }
+    Ok((stale, gone))
 }
 
 pub(crate) async fn drop_unposted(db: &PgPool, older_than_secs: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
-        "DELETE FROM shield_blobs WHERE id IN (
-            SELECT id FROM shield_blobs WHERE posted_at IS NULL AND created_at < now() - make_interval(secs => $1) ORDER BY created_at LIMIT $2
+        "DELETE FROM shield_blobs WHERE posted_at IS NULL AND id IN (
+            SELECT id FROM shield_blobs WHERE posted_at IS NULL AND created_at < now() - make_interval(secs => $1)
+            ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED
          )",
     )
     .bind(older_than_secs as f64)
@@ -758,6 +829,26 @@ pub(crate) async fn drop_unposted(db: &PgPool, older_than_secs: i64) -> Result<u
     .execute(db)
     .await?
     .rows_affected())
+}
+
+async fn drain_gone(s: &AppState) -> Result<(usize, usize), sqlx::Error> {
+    let mut tx = s.db.begin().await?;
+    let claimed = claim_gone(&mut tx, SWEEP_BATCH).await?;
+    let n = claimed.len();
+    let done = delete_objects(s, claimed).await;
+    sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(&done).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((n, done.len()))
+}
+
+pub(crate) async fn claim_gone(tx: &mut Transaction<'_, Postgres>, limit: i64) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT g.id FROM shield_blobs_gone g WHERE NOT EXISTS (SELECT 1 FROM shield_blobs b WHERE b.id = g.id)
+         ORDER BY g.gone_at LIMIT $1 FOR UPDATE OF g SKIP LOCKED",
+    )
+    .bind(limit)
+    .fetch_all(&mut **tx)
+    .await
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -892,12 +983,12 @@ mod tests {
     }
 
     #[test]
-    fn blob_ids_are_unique_uuids_and_at_most_ten() {
-        let ids: Vec<String> = (0..10).map(|i| Uuid::from_u128(i + 1).to_string()).collect();
-        assert_eq!(blob_ids(&ids).unwrap().len(), 10);
-        let mut eleven = ids.clone();
-        eleven.push(Uuid::from_u128(99).to_string());
-        assert_eq!(blob_ids(&eleven).unwrap_err().status(), StatusCode::BAD_REQUEST);
+    fn blob_ids_are_unique_uuids_and_at_most_fourteen() {
+        let ids: Vec<String> = (0..14).map(|i| Uuid::from_u128(i + 1).to_string()).collect();
+        assert_eq!(blob_ids(&ids).unwrap().len(), 14);
+        let mut fifteen = ids.clone();
+        fifteen.push(Uuid::from_u128(99).to_string());
+        assert_eq!(blob_ids(&fifteen).unwrap_err().status(), StatusCode::BAD_REQUEST);
         assert!(blob_ids(&[ids[0].clone(), ids[0].clone()]).is_err());
         assert!(blob_ids(&["x".into()]).is_err());
         assert!(blob_ids(&[]).unwrap().is_empty());

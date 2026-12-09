@@ -1234,6 +1234,42 @@ mod tests {
         sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![mine, theirs, fresh]).execute(&pool).await.unwrap();
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn the_sweeper_keeps_posted_blobs_and_two_instances_never_claim_the_same_object() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("sw{}-", std::process::id());
+        let author = row(&pool, &format!("{p}a"), Some("h")).await;
+        let friend = row(&pool, &format!("{p}f"), Some("h")).await;
+        let (lo, hi) = (author.min(friend), author.max(friend));
+        let posted = blob(&pool, author, lo, hi).await;
+        let stale = blob(&pool, author, lo, hi).await;
+        let (said, _) = insert(&pool, author, friend, "", None, None, (None, None), &[]).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        crate::shield_media::attach_dm(&mut tx, &[posted], author, friend, said).await.unwrap();
+        tx.commit().await.unwrap();
+        sqlx::query("UPDATE shield_blobs SET created_at = now() - interval '25 hours' WHERE id = ANY($1)").bind(vec![posted, stale]).execute(&pool).await.unwrap();
+        crate::shield_media::drop_unposted(&pool, 24 * 3600).await.unwrap();
+        let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM shield_blobs WHERE id = ANY($1)").bind(vec![posted, stale]).fetch_all(&pool).await.unwrap();
+        assert_eq!(left, vec![posted], "an old posted blob stays, an old unposted one goes");
+
+        sqlx::query("INSERT INTO shield_blobs_gone (id) VALUES ($1) ON CONFLICT DO NOTHING").bind(posted).execute(&pool).await.unwrap();
+        let mut one = pool.begin().await.unwrap();
+        let mut two = pool.begin().await.unwrap();
+        let first = crate::shield_media::claim_gone(&mut one, 10_000).await.unwrap();
+        let second = crate::shield_media::claim_gone(&mut two, 10_000).await.unwrap();
+        assert!(first.contains(&stale), "the swept blob's object is queued");
+        assert!(!first.contains(&posted) && !second.contains(&posted), "a live blob's object is never claimed");
+        assert!(first.iter().all(|id| !second.contains(id)), "a claimed object is skipped by the other instance");
+        drop(two);
+        drop(one);
+
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author, friend]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![posted, stale]).execute(&pool).await.unwrap();
+    }
+
     fn body(v: Value) -> TextBody {
         serde_json::from_value(v).unwrap()
     }

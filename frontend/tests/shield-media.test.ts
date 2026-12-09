@@ -5,7 +5,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 
 import { blobAad, mimeFits, openBlob, safeColor, safeHttps, sealBlob } from '../src/infra/shield/blob.ts';
 import { b64u, toHex, utf8 } from '../src/infra/shield/codec.ts';
-import { fitBlobs, sendRoute } from '../src/infra/shield/dm-logic.ts';
+import { fitBlobs, MAX_BLOBS, sendRoute } from '../src/infra/shield/dm-logic.ts';
 import { embedCard, parseInner, textInner } from '../src/infra/shield/inner.ts';
 import { digest } from '../src/infra/shield/primitives.ts';
 import { type Claims, mkidOf, OLD_SECS, readToken, TOKEN_LABEL, verifyToken } from '../src/infra/shield/token.ts';
@@ -18,7 +18,7 @@ const NOW = 1767225600;
 
 const seed = new Uint8Array(32).fill(7);
 const pk = ed25519.getPublicKey(seed);
-const KEYS = [{ mkid: mkidOf(pk), pk: b64u.encode(pk) }];
+const KEYS = [{ mkid: mkidOf(pk), ed25519: b64u.encode(pk) }];
 
 const plain = utf8('a picture, honest');
 const SHA = toHex(digest(plain));
@@ -70,8 +70,10 @@ test('an unknown mkid or a key that does not hash to it is refused', () => {
   const token = sign(claims());
   assert.deepEqual(verifyToken(token, [], want, NOW), { ok: false, why: 'unknown key' });
   const other = ed25519.getPublicKey(new Uint8Array(32).fill(9));
-  assert.deepEqual(verifyToken(token, [{ mkid: mkidOf(pk), pk: b64u.encode(other) }], want, NOW), { ok: false, why: 'unknown key' });
+  assert.deepEqual(verifyToken(token, [{ mkid: mkidOf(pk), ed25519: b64u.encode(other) }], want, NOW), { ok: false, why: 'unknown key' });
   assert.equal(verifyToken(token, [{ mkid: mkidOf(pk), ed25519: b64u.encode(pk) }], want, NOW).ok, true);
+  const legacy = [{ mkid: mkidOf(pk), pk: b64u.encode(pk) }] as unknown as typeof KEYS;
+  assert.deepEqual(verifyToken(token, legacy, want, NOW), { ok: false, why: 'unknown key' });
 });
 
 test('a token signed by another key or with changed claims is refused', () => {
@@ -153,9 +155,10 @@ test('media goes sealed when media is on and refuses when off', () => {
   assert.equal(sendRoute(false, true, true), 'plain');
 });
 
-test('a message holds at most ten blobs and the preview goes first', () => {
-  assert.deepEqual(fitBlobs({ images: 10, video: false, poster: false, audio: false, preview: true }), { preview: false });
-  assert.deepEqual(fitBlobs({ images: 9, video: false, poster: false, audio: false, preview: true }), { preview: true });
+test('a message holds at most fourteen blobs and the preview goes first', () => {
+  assert.equal(MAX_BLOBS, 14);
+  assert.deepEqual(fitBlobs({ images: 10, video: true, poster: true, audio: true, preview: true }), { preview: true });
+  assert.deepEqual(fitBlobs({ images: 10, video: true, poster: true, audio: true, preview: true }, 13), { preview: false });
   assert.deepEqual(fitBlobs({ images: 0, video: true, poster: true, audio: true, preview: true }), { preview: true });
-  assert.equal(fitBlobs({ images: 10, video: true, poster: true, audio: false, preview: false }), null);
+  assert.equal(fitBlobs({ images: 12, video: true, poster: true, audio: true, preview: false }), null);
 });
