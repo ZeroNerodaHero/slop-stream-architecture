@@ -1074,7 +1074,7 @@ export function FriendChat() {
                   id="friend-chat-profile"
                   person={dm}
                   live={dm.presence === 'streaming'}
-                  className={cn('min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue', mobile && 'flex items-center gap-2.5 py-1 pr-1')}
+                  className={cn('min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue', mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5')}
                 >
                   {mobile && (
                     <span id="friend-chat-face" className="relative block shrink-0">
