@@ -6,7 +6,7 @@ import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wa
 import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url';
 
 import { api, type GroupRoom, messageOf, statusOf } from '@/infra/api';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { socketUrl } from '@/infra/frames';
 import { FLOOR_DB, type Level, levelAnalyser, levelOf } from '@/infra/mic-level';
@@ -40,7 +40,7 @@ import { trimOffer } from '@/infra/voice-offer';
 
 import { callRoomAtom } from '@/infra/atoms/call-room-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
-import { selfSpeaks, serverMutedIn } from '@/infra/voice-call';
+import { selfSpeaks, serverMutedIn, type Signed, signedAway } from '@/infra/voice-call';
 
 import { HEARD_DEFAULT, heardLevelOf, IDLE, type VoiceCall, voiceCallAtom, voiceHeardAtom, voiceUidsAtom } from './voice-state';
 import { sayVoiceState, startVideo, stopVideo, switchVoiceCamera, takeVideoAnswer, type VideoKind, videoSeats } from './voice-video';
@@ -145,7 +145,7 @@ function clearRetry(): void {
 
 function joinAgain(next: number): void {
   const now = store.get(voiceCallAtom);
-  if (next === attempt && now.phase === 'joining') void tryJoin(now.server, now.channel, joiningAs);
+  if (next === attempt && now.phase === 'joining') void tryJoin(now.server, now.channel);
 }
 
 function fail(mine: number, error: string, status?: number): void {
@@ -261,10 +261,10 @@ export async function joinVoice(server: string, channel: string, me: string): Pr
   leaveVoice();
   joiningAs = me;
   store.set(voiceCallAtom, { ...IDLE, phase: 'joining', server, channel });
-  await tryJoin(server, channel, me);
+  await tryJoin(server, channel);
 }
 
-async function tryJoin(server: string, channel: string, me: string): Promise<void> {
+async function tryJoin(server: string, channel: string): Promise<void> {
   const mine = attempt;
 
   let grant;
@@ -376,7 +376,7 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
       videoSeats(msg.seats);
     }
   };
-  live.timer = setInterval(() => void readLevels(mine, me), LEVEL_MS);
+  live.timer = setInterval(() => void readLevels(mine), LEVEL_MS);
 }
 
 function closedWord(call: VoiceCall, code: number): string {
@@ -390,7 +390,7 @@ function callVoiceRows(): GroupRoom['voice'] {
   return page && page.name === store.get(voiceCallAtom).server ? page.voice : store.get(callRoomAtom)?.voice;
 }
 
-async function readLevels(mine: number, me: string): Promise<void> {
+async function readLevels(mine: number): Promise<void> {
   const call = live;
   if (!call || mine !== attempt) return;
   const at = Date.now();
@@ -407,7 +407,8 @@ async function readLevels(mine: number, me: string): Promise<void> {
   call.pc.getTransceivers().forEach((t, i) => lineOfTrack.set(t.receiver.track.id, i));
   const userOfLine = new Map(store.get(voiceSeatsAtom).map((s) => [s.line, s.user]));
   const speaking = new Set<string>();
-  const micOn = selfSpeaks(micOpen(), serverMutedIn(callVoiceRows(), me));
+  const me = joiningAs;
+  const micOn = selfSpeaks(micOpen(), serverMutedIn(callVoiceRows(), me, store.get(myIdAtom)));
   const entries: StatsEntry[] = [];
   report.forEach((s: StatsEntry) => {
     entries.push(s);
@@ -500,12 +501,17 @@ store.sub(voiceSeatsAtom, applyHeard);
 store.sub(voiceUidsAtom, applyHeard);
 store.sub(voiceHeardAtom, applyHeard);
 
-let signedAs = store.get(meAtom);
-store.sub(meAtom, () => {
-  const now = store.get(meAtom);
-  if (typeof signedAs === 'string' && now !== signedAs && store.get(voiceCallAtom).phase !== 'idle') leaveVoice();
+let signedAs: Signed = { name: store.get(meAtom), id: store.get(myIdAtom) };
+function signedChanged(): void {
+  const now: Signed = { name: store.get(meAtom), id: store.get(myIdAtom) };
+  const was = signedAs;
   signedAs = now;
-});
+  if (store.get(voiceCallAtom).phase === 'idle') return;
+  if (signedAway(was, now)) leaveVoice();
+  else if (typeof now.name === 'string' && joiningAs === was.name) joiningAs = now.name;
+}
+store.sub(meAtom, signedChanged);
+store.sub(myIdAtom, signedChanged);
 
 export interface StatsEntry {
   id: string;

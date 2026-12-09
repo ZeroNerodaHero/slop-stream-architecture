@@ -25,10 +25,10 @@ import { useAtomValue } from 'jotai';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 
 import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
-import { foldVoiceList, VOICE_LIST_MAX, voiceList } from '@/app/explore/voice-list';
+import { foldVoiceList, isMine, seatOf, VOICE_LIST_MAX, voiceList } from '@/app/explore/voice-list';
 import { useVoiceView } from '@/app/explore/VoiceRoom';
 import { canEditChannel, type Channel, type GroupRoom, isVoice, VOICE_CHANNEL_CAP, type VoiceMember } from '@/infra/api';
-import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { meAtom, myIdAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { presenceOfAtom } from '@/infra/atoms/presence-atoms';
 import {
   joinVoice,
@@ -96,6 +96,7 @@ export function VoicePanel({
   className?: string;
 }) {
   const me = useAtomValue(meAtom) ?? null;
+  const myId = useAtomValue(myIdAtom);
   const call = useAtomValue(voiceCallAtom);
   const speaking = useAtomValue(voiceSpeakingAtom);
   const muted = useAtomValue(voiceMutedAtom);
@@ -114,7 +115,7 @@ export function VoicePanel({
   const failed = here && call.phase === 'failed';
   const retrying = here && call.phase === 'joining' && call.retry > 0;
   const inCall = here && !failed && !retrying;
-  const serverMuted = inCall && !!me && serverMutedIn(room.voice, me);
+  const serverMuted = inCall && !!me && serverMutedIn(room.voice, me, myId);
   const avatarOf = (name: string) => voiceAvatar(room, name);
   const micButton = useRef<HTMLButtonElement>(null);
   const metering = micMetering({ shown, inCall, muted, deaf, serverMuted, lost: micLost, ptt, talking });
@@ -213,8 +214,8 @@ export function VoicePanel({
         {channels.map((item) => {
           const mine = here && call.channel === item.name;
           const connected = mine && call.phase === 'connected';
-          const people = voiceList(room.voice?.[item.name] ?? [], me, connected && me ? [me, ...seats.map((s) => s.user)] : null);
-          const pending = mine && !!me && (call.phase === 'joining' || failed) && !people.some((p) => p.name === me);
+          const people = voiceList(room.voice?.[item.name] ?? [], me, connected && me ? [{ user: me, uid: myId }, ...seats] : null, myId);
+          const pending = mine && !!me && (call.phase === 'joining' || failed) && !people.some((p) => isMine(p, me, myId));
           const open = unfolded.has(item.name);
           const { shown, hidden } = foldVoiceList(people, open);
           const fold = (next: boolean) =>
@@ -224,10 +225,12 @@ export function VoicePanel({
               else now.delete(item.name);
               return now;
             });
-          const stateOf = (name: string): VoiceState => {
+          const heardAs = (p: VoiceMember) => (isMine(p, me, myId) ? (me ?? p.name) : (seatOf(seats, p)?.user ?? p.name));
+          const stateOf = (p: VoiceMember): VoiceState => {
             if (!connected) return NO_STATE;
-            if (name === me) return { mute: muted, deaf, camera: !!local.camera, screen: !!local.screen };
-            const seat = seats.find((s) => s.user === name);
+            if (isMine(p, me, myId)) return { mute: muted, deaf, camera: !!local.camera, screen: !!local.screen };
+            const seat = seatOf(seats, p);
+            const name = seat?.user ?? p.name;
             return {
               mute: !!seat?.mute,
               deaf: !!seat?.deaf,
@@ -287,9 +290,9 @@ export function VoicePanel({
                       key={p.uid || `seat:${p.name}`}
                       person={p}
                       avatar={avatarOf(p.name)}
-                      talking={mine && speaking.has(p.name)}
-                      self={p.name === me}
-                      state={stateOf(p.name)}
+                      talking={mine && speaking.has(heardAs(p))}
+                      self={isMine(p, me, myId)}
+                      state={stateOf(p)}
                     />
                   ))}
                   {(hidden > 0 || open) && people.length > VOICE_LIST_MAX && <VoiceMore channel={item.name} count={hidden} open={open} onToggle={() => fold(!open)} />}

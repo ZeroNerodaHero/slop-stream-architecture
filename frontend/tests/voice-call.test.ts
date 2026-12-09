@@ -14,6 +14,7 @@ import {
   selfSpeaks,
   serverMutedIn,
   sheetShuts,
+  signedAway,
   voiceAfterRename,
   watchingTiles
 } from '../src/infra/voice-call.ts';
@@ -133,6 +134,30 @@ test('a server mute is read from my voice rows', () => {
   assert.equal(serverMutedIn(voice, 'dee'), false);
   assert.equal(serverMutedIn(undefined, 'ann'), false);
   assert.equal(serverMutedIn(voice, ''), false);
+});
+
+test('a server mute follows my id when my row has another name', () => {
+  const voice = {
+    voice: [
+      { name: 'al', uid: 'u1', muted: true },
+      { name: 'alice', uid: 'u2' }
+    ]
+  };
+  assert.equal(serverMutedIn(voice, 'alice', 'u1'), true);
+  assert.equal(serverMutedIn(voice, 'al', 'u2'), false);
+  assert.equal(serverMutedIn(voice, 'al', null), true);
+});
+
+test('a rename of my account keeps the call, another account ends it', () => {
+  assert.equal(signedAway({ name: 'al', id: 'u1' }, { name: 'alice', id: 'u1' }), false);
+  assert.equal(signedAway({ name: 'al', id: 'u1' }, { name: 'al', id: 'u1' }), false);
+  assert.equal(signedAway({ name: 'al', id: 'u1' }, { name: null, id: 'u1' }), true);
+  assert.equal(signedAway({ name: 'al', id: 'u1' }, { name: 'bo', id: 'u2' }), true);
+  assert.equal(signedAway({ name: 'bo', id: 'u1' }, { name: 'bo', id: 'u2' }), true);
+  assert.equal(signedAway({ name: 'al', id: null }, { name: 'alice', id: null }), true);
+  assert.equal(signedAway({ name: 'al', id: null }, { name: 'al', id: 'u1' }), false);
+  assert.equal(signedAway({ name: null, id: null }, { name: 'al', id: 'u1' }), false);
+  assert.equal(signedAway({ name: undefined, id: null }, { name: 'al', id: null }), false);
 });
 
 test('the mic button is shut by a server mute and off while deaf', () => {

@@ -1,7 +1,7 @@
 import type { VoiceCall } from '@/infra/atoms/voice-state';
 
 type Place = Pick<VoiceCall, 'phase' | 'server' | 'channel'>;
-type Rows = Record<string, { name: string; muted?: boolean }[]>;
+type Rows = Record<string, { name: string; uid?: string; muted?: boolean }[]>;
 
 export function callHere(call: Place, server: string, channel: string): boolean {
   return (call.phase === 'joining' || call.phase === 'connected') && call.server === server && call.channel === channel;
@@ -60,8 +60,21 @@ export function voiceAfterRename(voice: string | null, renamed: { from: string; 
   return renamed && voice !== null && voice === renamed.from && renamed.to !== renamed.from ? renamed.to : null;
 }
 
-export function serverMutedIn(voice: Rows | undefined, me: string): boolean {
-  return me !== '' && Object.values(voice ?? {}).some((people) => people.some((p) => p.name === me && !!p.muted));
+export function serverMutedIn(voice: Rows | undefined, me: string, myUid?: string | null): boolean {
+  const mine = (p: Rows[string][number]) => (myUid && p.uid ? p.uid === myUid : p.name === me);
+  return me !== '' && Object.values(voice ?? {}).some((people) => people.some((p) => mine(p) && !!p.muted));
+}
+
+export interface Signed {
+  name: string | null | undefined;
+  id: string | null;
+}
+
+export function signedAway(was: Signed, now: Signed): boolean {
+  if (typeof was.name !== 'string') return false;
+  if (typeof now.name !== 'string') return true;
+  if (was.id && now.id) return was.id !== now.id;
+  return now.name !== was.name;
 }
 
 export interface MicInputs {
