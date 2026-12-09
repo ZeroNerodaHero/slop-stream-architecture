@@ -52,6 +52,8 @@ import {
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
 import { carriesImages, imageFiles, isFileDrag } from '@/infra/file-drop';
+import { isHeic } from '@/infra/heic';
+import { ABOUT_PICTURE_MAX, fitPicture } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -435,8 +437,10 @@ export function AboutEditor({
     setStatus(out.status);
   };
   const upload: Upload = async (kind, file, key) => {
-    if (kind !== 'image' || !key) return (await api.saveAboutFile(name, kind, file)).id;
-    const saved = await uploads.run(key, file, (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
+    if (kind !== 'image') return (await api.saveAboutFile(name, kind, file)).id;
+    if (!key) return (await api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX))).id;
+    const preview = (await isHeic(file)) ? null : file;
+    const saved = await uploads.run(key, preview, async (onProgress) => api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX), onProgress));
     return saved ? saved.id : null;
   };
   const pickPicture = (id: string) => {

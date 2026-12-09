@@ -29,12 +29,18 @@ export function isVideoFile(file: File): boolean {
   return file.type.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name);
 }
 
+const PICTURE_NAME = /\.(heic|heif|hif|jpe?g|png|webp|gif|avif)$/i;
+
+export function isPictureFile(file: File): boolean {
+  return file.type.startsWith('image/') || (!file.type && PICTURE_NAME.test(file.name));
+}
+
 export function mediaFiles(files: readonly File[]): File[] {
-  return files.filter((file) => file.type.startsWith('image/') || isVideoFile(file));
+  return files.filter((file) => isPictureFile(file) || isVideoFile(file));
 }
 
 export function imageFiles(files: readonly File[]): File[] {
-  return files.filter((file) => file.type.startsWith('image/'));
+  return files.filter(isPictureFile);
 }
 
 export function installDropGuard(target: Window = window): () => void {

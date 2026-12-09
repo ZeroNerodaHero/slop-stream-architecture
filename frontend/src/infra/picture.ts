@@ -1,4 +1,5 @@
 import { isAnimatedFile } from './animated.ts';
+import { isHeic } from './heic.ts';
 
 export interface Rect {
   x: number;
@@ -226,8 +227,11 @@ export function outputSize(spec: PictureSpec, rect: Rect, width: number, height:
   return { width: r.w, height: r.h };
 }
 
+export const KEPT_TYPES: readonly string[] = ['image/jpeg', 'image/png', 'image/webp'];
+
 export function assetType(file: Blob): string {
-  return file.type === 'image/jpeg' || file.type === 'image/webp' ? file.type : 'image/png';
+  if (file.type === 'image/jpeg' || file.type === 'image/webp') return file.type;
+  return file.type === 'image/png' || file.type === 'image/gif' ? 'image/png' : 'image/jpeg';
 }
 
 export function formatWord(type: string): string {
@@ -239,7 +243,7 @@ function drawScaled(source: CanvasImageSource, sx: number, sy: number, sw: numbe
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('no canvas');
+  if (!ctx) throw new Error('out of memory for that picture');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   const local = turnedSize(width, height, turns);
@@ -248,12 +252,18 @@ function drawScaled(source: CanvasImageSource, sx: number, sy: number, sw: numbe
   return canvas;
 }
 
-export async function cutPicture(picture: ImageBitmap, rect: Rect, width: number, height: number, type: string, quality?: number, turns: Turns = 0): Promise<Blob> {
+export function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+export function drawPicture(picture: ImageBitmap, rect: Rect, width: number, height: number, turns: Turns = 0): HTMLCanvasElement {
   let source: CanvasImageSource = picture;
   let { x, y, w, h } = rect;
   const local = turnedSize(width, height, turns);
   while (w >= local.width * 2 && h >= local.height * 2) {
     const half = drawScaled(source, x, y, w, h, Math.round(w / 2), Math.round(h / 2));
+    if (source instanceof HTMLCanvasElement) releaseCanvas(source);
     source = half;
     x = 0;
     y = 0;
@@ -261,15 +271,77 @@ export async function cutPicture(picture: ImageBitmap, rect: Rect, width: number
     h = half.height;
   }
   const canvas = drawScaled(source, x, y, w, h, width, height, turns);
+  if (source instanceof HTMLCanvasElement) releaseCanvas(source);
+  return canvas;
+}
+
+export function encodeCanvas(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('could not make the picture'))), type, quality);
   });
 }
 
+export async function cutPicture(picture: ImageBitmap, rect: Rect, width: number, height: number, type: string, quality?: number, turns: Turns = 0): Promise<Blob> {
+  const canvas = drawPicture(picture, rect, width, height, turns);
+  try {
+    return await encodeCanvas(canvas, type, quality);
+  } finally {
+    releaseCanvas(canvas);
+  }
+}
+
+export const UNREADABLE_PICTURE = "can't read that picture";
+export const UNREADABLE_HEIC = "can't open that iphone photo";
+
+async function viaImage(file: Blob): Promise<ImageBitmap> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return await createImageBitmap(img);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function viaHeic(file: Blob): Promise<ImageBitmap> {
+  const { decodeHeic } = await import('./heic-decode.ts');
+  const pixels = await decodeHeic(file);
+  return createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
+}
+
+export async function openPicture(file: Blob): Promise<ImageBitmap> {
+  const native = await createImageBitmap(file).catch(() => null);
+  if (native) return native;
+  const heic = await isHeic(file).catch(() => false);
+  const shown = await viaImage(file).catch(() => null);
+  if (shown) return shown;
+  if (!heic) throw new Error(UNREADABLE_PICTURE);
+  try {
+    return await viaHeic(file);
+  } catch {
+    throw new Error(UNREADABLE_HEIC);
+  }
+}
+
+let webpEncodes: boolean | null = null;
+
+export function canEncodeWebp(): boolean {
+  if (webpEncodes === null) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    webpEncodes = canvas.toDataURL('image/webp').startsWith('data:image/webp');
+    releaseCanvas(canvas);
+  }
+  return webpEncodes;
+}
+
 const kb = (bytes: number) => (bytes >= 1024 * 1024 ? `${bytes / (1024 * 1024)} mb` : `${bytes / 1024} kb`);
 
 export function keepsFile(spec: PictureSpec, file: Blob, rect: Rect, width: number, height: number, turns: Turns): boolean {
-  return !spec.size && turns === 0 && isWhole(rect, width, height) && file.size <= spec.max;
+  return !spec.size && turns === 0 && isWhole(rect, width, height) && file.size <= spec.max && KEPT_TYPES.includes(file.type);
 }
 
 export async function pictureFor(spec: PictureSpec, file: Blob, picture: ImageBitmap, rect: Rect, turns: Turns = 0): Promise<Blob> {
@@ -303,42 +375,72 @@ export function chatSize(width: number, height: number): { width: number; height
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-export async function compressChatImage(file: Blob): Promise<Blob> {
-  if (await isAnimatedFile(file)) {
-    if (file.size > CHAT_ANIMATED_MAX_BYTES) throw new Error(`that animation is too big. ${kb(CHAT_ANIMATED_MAX_BYTES)} at most`);
-    return file;
-  }
-  let bitmap: ImageBitmap;
+export const SHRINK_STEPS: readonly number[] = [1, 0.75, 0.5, 0.35];
+export const SHRINK_QUALITIES: readonly number[] = [0.82, 0.7, 0.55, 0.4];
+
+export function shrinkSize(width: number, height: number, step: number): { width: number; height: number } {
+  const most = chatSize(width, height);
+  return { width: Math.max(1, Math.round(most.width * step)), height: Math.max(1, Math.round(most.height * step)) };
+}
+
+export function encodeTypes(webp: boolean): string[] {
+  return webp ? ['image/webp', 'image/jpeg'] : ['image/jpeg'];
+}
+
+let lane: Promise<unknown> = Promise.resolve();
+
+export function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const run = lane.then(work, work);
+  lane = run.catch(() => undefined);
+  return run;
+}
+
+export function shrinkPicture(file: Blob, max: number, keeps: (file: Blob) => boolean): Promise<Blob> {
+  return oneAtATime(() => shrinkNow(file, max, keeps));
+}
+
+async function shrinkNow(file: Blob, max: number, keeps: (file: Blob) => boolean): Promise<Blob> {
+  const bitmap = await openPicture(file);
   try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error('not a picture');
-  }
-  try {
-    const { width, height } = chatSize(bitmap.width, bitmap.height);
-    if (file.type === 'image/webp' && file.size <= CHAT_MAX_BYTES && width === bitmap.width && height === bitmap.height) return file;
+    const full = chatSize(bitmap.width, bitmap.height);
+    if (keeps(file) && file.size <= max && full.width === bitmap.width && full.height === bitmap.height) return file;
     const rect = { x: 0, y: 0, w: bitmap.width, h: bitmap.height };
-    const webp = await chatWebp(bitmap, rect, width, height);
-    if (webp) return webp;
-    for (const quality of [0.82, 0.7, 0.55, 0.4]) {
-      const jpeg = await cutPicture(bitmap, rect, width, height, 'image/jpeg', quality);
-      if (jpeg.size <= CHAT_MAX_BYTES) return jpeg;
+    const types = encodeTypes(canEncodeWebp());
+    for (const step of SHRINK_STEPS) {
+      const { width, height } = shrinkSize(bitmap.width, bitmap.height, step);
+      const canvas = drawPicture(bitmap, rect, width, height);
+      try {
+        for (const type of types) {
+          for (const quality of SHRINK_QUALITIES) {
+            const blob = await encodeCanvas(canvas, type, quality);
+            if (blob.type && blob.type !== type) break;
+            if (blob.size <= max) return blob.type ? blob : new Blob([blob], { type });
+          }
+        }
+      } finally {
+        releaseCanvas(canvas);
+      }
     }
-    throw new Error(`that picture is too big. ${kb(CHAT_MAX_BYTES)} at most`);
+    throw new Error(`that picture is too big. ${kb(max)} at most`);
   } finally {
     bitmap.close();
   }
 }
 
-async function chatWebp(bitmap: ImageBitmap, rect: Rect, width: number, height: number): Promise<Blob | null> {
-  try {
-    for (const quality of [0.82, 0.7, 0.55, 0.4]) {
-      const blob = await cutPicture(bitmap, rect, width, height, 'image/webp', quality);
-      if (blob.type && blob.type !== 'image/webp') return null;
-      if (blob.size <= CHAT_MAX_BYTES) return blob.type === 'image/webp' ? blob : null;
-    }
-    return null;
-  } catch {
-    return null;
+export async function compressChatImage(file: Blob): Promise<Blob> {
+  if (await isAnimatedFile(file)) {
+    if (file.size > CHAT_ANIMATED_MAX_BYTES) throw new Error(`that animation is too big. ${kb(CHAT_ANIMATED_MAX_BYTES)} at most`);
+    return file;
   }
+  return shrinkPicture(file, CHAT_MAX_BYTES, (f) => f.type === 'image/webp');
+}
+
+export const ABOUT_PICTURE_MAX = 2 * 1024 * 1024;
+
+export async function fitPicture(file: Blob, max: number): Promise<Blob> {
+  if (await isAnimatedFile(file)) {
+    if (file.size > max) throw new Error(`that animation is too big. ${kb(max)} at most`);
+    return file;
+  }
+  return shrinkPicture(file, max, (f) => KEPT_TYPES.includes(f.type));
 }

@@ -286,7 +286,7 @@ function AddMenu({ onModel }: { onModel: () => void }) {
         ref={imageRef}
         id="image-file"
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif"
         aria-label="an image file"
         className="hidden"
         onChange={(e) => {

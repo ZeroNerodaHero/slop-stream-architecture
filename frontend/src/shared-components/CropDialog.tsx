@@ -4,13 +4,16 @@ import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerE
 
 import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
+import { isHeic } from '@/infra/heic';
 import {
   aspectOf,
   centredRect,
   cornerRect,
+  cutPicture,
   maxZoom,
   movedRect,
   nextTurn,
+  openPicture,
   pictureFor,
   type Rect,
   rotatedCrop,
@@ -97,24 +100,25 @@ function CropBox({ request }: { request: CropRequest }) {
   useEffect(() => {
     let gone = false;
     let picture: ImageBitmap | null = null;
-    const url = URL.createObjectURL(file);
-    createImageBitmap(file).then(
-      (bitmap) => {
-        if (gone) {
-          bitmap.close();
-          return;
-        }
-        picture = bitmap;
-        setLoaded({ picture: bitmap, url });
-        setRect(centredRect(bitmap.width, bitmap.height, aspect));
-      },
-      () => {
-        if (!gone) setError('could not read that picture');
-      }
-    );
+    let url: string | null = null;
+    const load = async () => {
+      const bitmap = await openPicture(file);
+      if (gone) return bitmap.close();
+      const shown = (await isHeic(file))
+        ? await cutPicture(bitmap, { x: 0, y: 0, w: bitmap.width, h: bitmap.height }, bitmap.width, bitmap.height, 'image/jpeg', 0.9)
+        : file;
+      if (gone) return bitmap.close();
+      picture = bitmap;
+      url = URL.createObjectURL(shown);
+      setLoaded({ picture: bitmap, url });
+      setRect(centredRect(bitmap.width, bitmap.height, aspect));
+    };
+    load().catch((err: unknown) => {
+      if (!gone) setError(messageOf(err));
+    });
     return () => {
       gone = true;
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
       picture?.close();
       stop.current?.();
     };
