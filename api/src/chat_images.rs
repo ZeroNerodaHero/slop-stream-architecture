@@ -16,7 +16,11 @@ use crate::pictures::{self, Fit};
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
 
-const MAX_BYTES: usize = 256 * 1024;
+const MAX_BYTES: usize = 1024 * 1024;
+const MAX_SOURCE_BYTES: usize = 10 * 1024 * 1024;
+const STILL_QUALITIES: [f32; 4] = [82.0, 70.0, 55.0, 40.0];
+const STILL_TOO_BIG: &str = "picture too big. 10 mb at most";
+const STILL_STORED_TOO_BIG: &str = "picture too big. 1 mb at most once it is a webp";
 const MAX_ANIMATED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_STORED_ANIMATED_BYTES: usize = 1024 * 1024;
 const FIT: Fit = Fit::Within(640, 240);
@@ -27,7 +31,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/chat-images", post(upload))
         .route("/api/chat-images/{id}", get(show).delete(take_down))
-        .layer(DefaultBodyLimit::max(MAX_ANIMATED_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_SOURCE_BYTES.max(MAX_ANIMATED_BYTES)))
 }
 
 async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> ApiResult {
@@ -35,7 +39,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     let body = match body {
         Ok(body) => body,
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
-            return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big"));
+            return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_TOO_BIG));
         }
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
@@ -48,8 +52,9 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     let animated = moderate::is_animated(&body);
     too_big(animated, body.len())?;
     crate::auth::limit(&s, &format!("rl:chatimg:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    let stored = match tokio::task::spawn_blocking(move || pictures::to_webp(&body, if animated { FIT } else { Fit::Keep })).await {
-        Ok(Ok(stored)) => stored,
+    let stored = match tokio::task::spawn_blocking(move || if animated { pictures::to_webp(&body, FIT).map(Ok) } else { still_webp(&body) }).await {
+        Ok(Ok(Ok(stored))) => stored,
+        Ok(Ok(Err(()))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_STORED_TOO_BIG)),
         Ok(Err(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
         Err(_) => return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read the picture")),
     };
@@ -60,9 +65,28 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     Ok(Json(json!({ "id": id })))
 }
 
+fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str> {
+    let format = pictures::format_of(body).ok_or(pictures::NOT_A_PICTURE)?;
+    let img = pictures::decode_still(body, format)?;
+    if format == pictures::Format::WebP && body.len() <= MAX_BYTES {
+        return Ok(Ok(pictures::Stored { bytes: body.to_vec(), animated: false }));
+    }
+    for quality in STILL_QUALITIES {
+        let bytes = pictures::encode_still_at(&img, quality)?;
+        if fits_stored(bytes.len()) {
+            return Ok(Ok(pictures::Stored { bytes, animated: false }));
+        }
+    }
+    Ok(Err(()))
+}
+
+fn fits_stored(len: usize) -> bool {
+    len <= MAX_BYTES
+}
+
 fn too_big(animated: bool, len: usize) -> Result<(), ApiError> {
     match (animated, len) {
-        (false, n) if n > MAX_BYTES => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "picture too big")),
+        (false, n) if n > MAX_SOURCE_BYTES => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_TOO_BIG)),
         (true, n) if n > MAX_ANIMATED_BYTES => Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "animation too big. 4 mb at most")),
         _ => Ok(()),
     }
@@ -234,12 +258,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stills_keep_the_small_cap_and_animations_get_a_bigger_one() {
-        assert!(too_big(false, MAX_BYTES).is_ok());
-        assert_eq!(too_big(false, MAX_BYTES + 1).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
+    fn stills_may_be_sent_up_to_ten_mb_and_animations_up_to_four() {
+        assert_eq!(MAX_SOURCE_BYTES, 10 * 1024 * 1024);
+        assert!(too_big(false, MAX_SOURCE_BYTES).is_ok());
+        assert_eq!(too_big(false, MAX_SOURCE_BYTES + 1).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
         assert!(too_big(true, MAX_BYTES + 1).is_ok());
         assert!(too_big(true, MAX_ANIMATED_BYTES).is_ok());
         assert_eq!(too_big(true, MAX_ANIMATED_BYTES + 1).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_still_is_kept_up_to_one_mb_once_it_is_a_webp() {
+        assert_eq!(MAX_BYTES, 1024 * 1024);
+        assert!(fits_stored(MAX_BYTES));
+        assert!(!fits_stored(MAX_BYTES + 1));
+    }
+
+    #[test]
+    fn a_small_webp_still_is_kept_as_sent() {
+        let img = image::DynamicImage::new_rgb8(64, 48);
+        let webp = pictures::encode_still(&img).unwrap();
+        assert_eq!(still_webp(&webp).unwrap().unwrap().bytes, webp);
+    }
+
+    #[test]
+    fn a_still_keeps_its_full_size() {
+        let img = image::DynamicImage::new_rgb8(3000, 2000);
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let stored = still_webp(&png).unwrap().unwrap();
+        let back = pictures::decode_still(&stored.bytes, pictures::Format::WebP).unwrap();
+        assert_eq!((back.width(), back.height()), (3000, 2000));
+        assert!(!stored.animated);
     }
 
     #[test]

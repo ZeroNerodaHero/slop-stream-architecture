@@ -1,8 +1,9 @@
 import { RiCloseLine, RiErrorWarningFill, RiLoader4Line, RiPlayFill } from '@remixicon/react';
-import { type ClipboardEvent, type DragEvent, useState } from 'react';
+import { type ClipboardEvent, useState } from 'react';
 
 import type { PendingClip, PendingPicture } from '@/infra/chat-attach';
 import { isVideoFile } from '@/infra/chat-video';
+import { mediaFiles } from '@/infra/file-drop';
 import type { UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -22,21 +23,8 @@ export function splitFiles(files: File[]): { pictures: File[]; videos: File[] } 
   return { pictures: files.filter((f) => !isVideoFile(f)), videos: files.filter(isVideoFile) };
 }
 
-export function dragFiles(e: DragEvent) {
-  if (![...e.dataTransfer.types].includes('Files')) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'copy';
-}
-
-export function dropFiles(e: DragEvent, take: (files: File[]) => void) {
-  const files = filesOf(e.dataTransfer);
-  if (files.length === 0) return;
-  e.preventDefault();
-  take(files);
-}
-
 export function pasteFiles(e: ClipboardEvent, take: (files: File[]) => void) {
-  const files = filesOf(e.clipboardData);
+  const files = mediaFiles(filesOf(e.clipboardData));
   if (files.length === 0) return;
   e.preventDefault();
   take(files);

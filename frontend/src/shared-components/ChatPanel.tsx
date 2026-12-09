@@ -31,7 +31,7 @@ import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-vide
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
-import { ATTACH_ACCEPT, dragFiles, dropFiles, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
+import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
@@ -52,6 +52,7 @@ import { AttachMenu } from '@/shared-components/AttachMenu';
 import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
+import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { LinkedText } from '@/shared-components/LinkedText';
 import { LiveMark } from '@/shared-components/LiveMark';
@@ -1176,6 +1177,13 @@ export function ChatPanel({
   const held = server || owner || asStreamer ? null : standing;
   const waiting = !loaded && total === 0;
   const emptyWords = elsewhere ? `nothing from ${elsewhere} yet.` : hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
+  const canUpload = !needsNick && !held && !blocked && !recording;
+  const takeDropped = (files: File[]) => {
+    textRef.current?.focus();
+    pickFiles(files);
+  };
+  const deferred = useOfferDrop(takeDropped, canUpload);
+  const drop = useFileDrop(canUpload && !deferred ? takeDropped : null);
 
   if (aside) {
     return (
@@ -1210,9 +1218,8 @@ export function ChatPanel({
       data-phase={phase}
       data-room={room.key}
       className={embedded ? cn('relative flex flex-col', className) : panelClassName(cn('relative flex min-h-[320px] flex-col bubble:border-transparent', className))}
-      onDragOver={needsNick ? undefined : dragFiles}
-      onDrop={needsNick ? undefined : (e) => dropFiles(e, pickFiles)}
-      onPaste={needsNick ? undefined : (e) => pasteFiles(e, pickFiles)}
+      {...drop.handlers}
+      onPaste={canUpload ? (e) => pasteFiles(e, pickFiles) : undefined}
     >
       {!embedded && (
         <header
@@ -1516,6 +1523,7 @@ export function ChatPanel({
           </>
         )}
       </footer>
+      <DropTarget id="chat-drop" shown={drop.over} />
     </aside>
   );
 }

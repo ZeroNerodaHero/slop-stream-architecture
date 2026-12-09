@@ -94,9 +94,8 @@ the chat holds the same flag and has the last word (chat.rs `STREAM_CHAT_VIDEO`)
 
 `export function splitFiles`: Pictures and videos apart: each goes up its own way.
 
-`export function dragFiles`: A box's drop and paste (`dragFiles`, `dropFiles`, `pasteFiles`): files dropped on it or pasted
-into it go where the picker's would (`take`). A paste of words alone is the browser's as ever;
-a drag of words is left alone too. Here, a drag of files over the box may drop there.
+`export function pasteFiles`: A box's paste: pictures and videos pasted into it go where the picker's would (`take`); other
+files and a paste of words alone are the browser's as ever. A drop is `FileDrop.tsx`'s.
 
 `export function useVideoUpload`: One video going up (docs/chat.md "videos"): checked here first (`readVideo`: the type, 10 mb,
 30 seconds), then the file itself (the api draws its poster) with its progress, 0 to 1 (`progress`, null when nothing is going up). `done` gets the video;
@@ -370,6 +369,26 @@ back on.
 ## `frontend/src/shared-components/Face.tsx`
 
 `export function Face`: Somebody's picture, or the letter their name makes when they have none. One shape wherever a face goes.
+
+## `frontend/src/shared-components/FileDrop.tsx`
+
+Files dragged in from the computer drop where the box's picker would put them (Billy, 2026-12-09: "if i drag an image to
+a server or a text body automatically treat it as an upload").
+
+`export function useFileDrop`: The drag handlers for an area that takes files (`take`; null where uploading is off:
+logged out, no nick yet, the chat mode says no, a standing hold, a voice message recording). A drag that carries files
+(`isFileDrag`) and may hold a picture or a video (`carriesMedia`) sets `over`; a drag of words, a link or an about
+block's move is left alone. The drop keeps pictures and videos (`mediaFiles`) and hands them to `take`, so the limits,
+progress and errors are the picker's own.
+
+`export function DropTarget`: What `over` draws: a 2px dashed `border-primaryBlue` over the area, its radius the
+area's shape token (`rounded-[inherit]`, or a class), a faint `bg-background/70` and `drop to upload`. No shadow, no
+ring, no z-index: it is the area's last child and lets every pointer through.
+
+`export const DropSinkContext`: A group's page takes a drop anywhere on its room (`#group-drop`, the target
+`#group-drop-target`): the channel's `ChatPanel` offers its `take` up through `useOfferDrop` and then draws no target
+of its own. A stream's chat (`#chat-drop`) and a direct message thread (`#friend-chat-drop`) are their own areas; a
+picture block in the about editor takes one picture (`#about-drop-<block>`).
 
 ## `frontend/src/shared-components/FollowButton.tsx`
 
