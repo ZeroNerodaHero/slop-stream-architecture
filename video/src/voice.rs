@@ -152,12 +152,24 @@ impl Api {
     }
 }
 
+fn unseats(status: u16, error: Option<&str>) -> bool {
+    matches!(status, 403 | 404) && !matches!(error, Some("bad secret" | "no such route"))
+}
+
+fn server_of(room: &str) -> &str {
+    room.split_once('/').map_or(room, |(server, _)| server)
+}
+
 fn refused_wait(refusals: u32) -> Duration {
     REFUSED_FIRST.saturating_mul(1 << refusals.saturating_sub(1).min(8)).min(REFUSED_MAX)
 }
 
 struct Presence {
     api: Api,
+    id: u64,
+    took: Mutex<Vec<u64>>,
+    answered: AtomicBool,
+    kick: Arc<Notify>,
     user_id: String,
     server: String,
     channel: Mutex<String>,
@@ -169,8 +181,32 @@ struct Presence {
 }
 
 impl Presence {
-    fn new(api: Api, user_id: String, server: String, channel: String) -> Self {
-        Presence { api, user_id, server, channel: Mutex::new(channel), gone: AtomicBool::new(false), bye: Notify::new(), refusals: AtomicU32::new(0), refused_until: Mutex::new(None), turn: Default::default() }
+    fn new(api: Api, id: u64, user_id: String, server: String, channel: String) -> Self {
+        Presence {
+            api,
+            id,
+            took: Mutex::default(),
+            answered: AtomicBool::new(false),
+            kick: Arc::new(Notify::new()),
+            user_id,
+            server,
+            channel: Mutex::new(channel),
+            gone: AtomicBool::new(false),
+            bye: Notify::new(),
+            refusals: AtomicU32::new(0),
+            refused_until: Mutex::new(None),
+            turn: Default::default(),
+        }
+    }
+
+    fn going(&self) {
+        self.gone.store(true, Ordering::SeqCst);
+        self.bye.notify_one();
+    }
+
+    fn unseat(&self) {
+        self.going();
+        self.kick.notify_one();
     }
 
     async fn attached(self: Arc<Self>, seat: usize, since: Option<tokio::time::Instant>) {
@@ -179,7 +215,7 @@ impl Presence {
             return;
         }
         let channel = self.channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat });
+        let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat, "id": self.id });
         let mut waits = ATTACH_RETRY.iter();
         loop {
             if self.gone.load(Ordering::SeqCst) || self.holding_off() {
@@ -190,11 +226,19 @@ impl Presence {
                     *last = Some(tokio::time::Instant::now());
                     self.refusals.store(0, Ordering::SeqCst);
                     *self.refused_until.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    self.took.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     return;
                 }
                 Ok(res) if res.status().is_client_error() => {
+                    let status = res.status();
+                    let said = res.json::<serde_json::Value>().await.ok().and_then(|v| v["error"].as_str().map(str::to_owned));
+                    if unseats(status.as_u16(), said.as_deref()) {
+                        log::warn!("voice: api answered {status} to attached, the seat is let go");
+                        self.unseat();
+                        return;
+                    }
                     let wait = refused_wait(self.refusals.fetch_add(1, Ordering::SeqCst) + 1);
-                    log::warn!("voice: api answered {} to attached, a beat tries again in {}s", res.status(), wait.as_secs());
+                    log::warn!("voice: api answered {status} to attached, a beat tries again in {}s", wait.as_secs());
                     *self.refused_until.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now() + wait);
                     return;
                 }
@@ -217,11 +261,11 @@ impl Presence {
     }
 
     async fn left(&self, voice: &Voice) {
-        self.gone.store(true, Ordering::SeqCst);
-        self.bye.notify_one();
+        self.going();
         let _turn = self.turn.lock().await;
         if !voice.sits_in(&self.user_id, &self.server) {
-            let body = serde_json::json!({ "user_id": self.user_id, "server": self.server });
+            let took = self.took.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "id": self.id, "took": took });
             self.api.tell("/api/voice/left", body).await;
         }
     }
@@ -333,7 +377,12 @@ impl Rooms {
                 match action {
                     Action::Mute => sitter.muted.store(true, Ordering::SeqCst),
                     Action::Unmute => sitter.muted.store(false, Ordering::SeqCst),
-                    Action::Disconnect => sitter.kick.notify_one(),
+                    Action::Disconnect => {
+                        if let Some(presence) = &sitter.presence {
+                            presence.going();
+                        }
+                        sitter.kick.notify_one();
+                    }
                     Action::Count | Action::Rename => {}
                 }
                 n += 1;
@@ -377,21 +426,27 @@ impl Rooms {
         self.rooms.values_mut().find(|r| r.seats.0.get(seat).is_some_and(|s| s.as_ref().is_some_and(|s| s.id == id)))
     }
 
-    fn replace(&mut self, uid: &str, tab: &str, into: &str) -> usize {
-        let mut n = 0;
+    fn fits(&self, uid: Option<&str>, into: &str) -> bool {
+        self.rooms.get(into).is_none_or(|room| room.seats.0.iter().any(|s| s.as_ref().is_none_or(|s| uid.is_some() && s.uid.as_deref() == uid)))
+    }
+
+    fn replace(&mut self, uid: &str, into: &str) -> Vec<(String, Sitter)> {
+        let mut gone = Vec::new();
         let mut emptied = Vec::new();
         for (name, room) in &mut self.rooms {
-            let mut took = false;
+            let before = gone.len();
             for slot in &mut room.seats.0 {
-                if slot.as_ref().is_some_and(|s| s.uid.as_deref() == Some(uid) && s.tab.as_deref() == Some(tab)) {
+                if slot.as_ref().is_some_and(|s| s.uid.as_deref() == Some(uid)) {
                     if let Some(old) = slot.take() {
+                        if let Some(presence) = &old.presence {
+                            presence.going();
+                        }
                         old.replaced.notify_one();
-                        took = true;
-                        n += 1;
+                        gone.push((name.clone(), old));
                     }
                 }
             }
-            if !took || name == into {
+            if gone.len() == before || name == into {
                 continue;
             }
             if room.seats.taken() == 0 {
@@ -403,7 +458,7 @@ impl Rooms {
         for name in emptied {
             self.rooms.remove(&name);
         }
-        n
+        gone
     }
 }
 
@@ -734,13 +789,23 @@ impl Voice {
     }
 
     fn sit(&self, held: &mut Held, name: &str, user: &str, presence: Option<&Arc<Presence>>, tab: Option<&str>, muted: bool) -> Option<Sat> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = presence.map_or_else(|| self.next_id.fetch_add(1, Ordering::Relaxed), |p| p.id);
         let uid = presence.map(|p| p.user_id.as_str());
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let (Some(uid), Some(tab)) = (uid, tab) {
-            let n = state.replace(uid, tab, name);
-            if n > 0 {
-                log::info!("voice {name}: {user} joined again from the same tab, {n} old seat(s) let go");
+        if !state.fits(uid, name) {
+            return None;
+        }
+        if let Some(presence) = presence {
+            let old = state.replace(&presence.user_id, name);
+            if !old.is_empty() {
+                log::info!("voice {name}: {user} joined again, {} older seat(s) of theirs let go", old.len());
+            }
+            let mut took = presence.took.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, sitter) in old.iter().filter(|(room, _)| server_of(room) == server_of(name)) {
+                took.push(sitter.id);
+                if let Some(before) = &sitter.presence {
+                    took.extend(before.took.lock().unwrap_or_else(|e| e.into_inner()).iter());
+                }
             }
         }
         let room = state.rooms.entry(name.to_owned()).or_insert_with(|| Room {
@@ -748,7 +813,8 @@ impl Voice {
             tx: watch::Sender::new(Arc::new(Vec::new())),
         });
         let mic = Arc::new(TrackLocalStaticRTP::new(opus_voice_capability(), format!("mic{id}"), "voice".to_owned()));
-        let (muted, kick, replaced) = (Arc::new(AtomicBool::new(muted)), Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let kick = presence.map_or_else(|| Arc::new(Notify::new()), |p| p.kick.clone());
+        let (muted, replaced) = (Arc::new(AtomicBool::new(muted)), Arc::new(Notify::new()));
         let sitter = Sitter {
             user: user.to_owned(),
             uid: uid.map(str::to_owned),
@@ -804,7 +870,7 @@ impl Voice {
         state.rooms.iter().filter(|(name, _)| name.split_once('/').is_some_and(|(s, _)| s == server)).find_map(|(_, room)| {
             room.seats.0.iter().enumerate().find_map(|(seat, s)| {
                 let p = s.as_ref()?.presence.as_ref()?;
-                (p.user_id == uid && !p.gone.load(Ordering::SeqCst)).then(|| (p.clone(), seat))
+                (p.user_id == uid && p.answered.load(Ordering::SeqCst) && !p.gone.load(Ordering::SeqCst)).then(|| (p.clone(), seat))
             })
         })
     }
@@ -921,7 +987,8 @@ async fn handle(voice: Voice, mut socket: WebSocket, ip: IpAddr) {
         Claim::Grant(grant) => match voice.api.redeem(&grant).await {
             Ok(who) => {
                 let room = format!("{}/{}", who.server, who.channel);
-                let presence = Presence::new(voice.api.clone(), who.user_id, who.server, who.channel);
+                let id = voice.next_id.fetch_add(1, Ordering::Relaxed);
+                let presence = Presence::new(voice.api.clone(), id, who.user_id, who.server, who.channel);
                 (room, who.name, Some(Arc::new(presence)), who.muted, who.tab)
             }
             Err(e) => return refuse(&mut socket, e).await,
@@ -932,12 +999,11 @@ async fn handle(voice: Voice, mut socket: WebSocket, ip: IpAddr) {
     };
     let tag = format!("voice {room} seat {}", sat.seat);
     log::info!("{tag}: {user} joined");
-    let mut attached = None;
     let joined = Joined { labels: read_labels(&text) };
-    talk(&voice, &mut socket, &tag, sdp, &offer, &mut sat, presence.clone(), &mut attached, joined).await;
+    talk(&voice, &mut socket, &tag, sdp, &offer, &mut sat, presence.clone(), joined).await;
     log::info!("{tag}: {user} left");
     drop(held);
-    if let (Some(presence), Some(_)) = (presence, attached) {
+    if let Some(presence) = presence {
         presence.left(&voice).await;
     }
 }
@@ -961,7 +1027,6 @@ async fn talk(
     offer: &[Section],
     sat: &mut Sat,
     presence: Option<Arc<Presence>>,
-    attached: &mut Option<tokio::task::JoinHandle<()>>,
     joined: Joined,
 ) {
     let (seat, seats) = (sat.seat, &mut sat.seats);
@@ -1069,7 +1134,10 @@ async fn talk(
     voice.show(seat, me.id, |s| s.on = on_of(&kinds));
 
     if send(socket, &serde_json::json!({ "sdp": answer })).await.is_ok() {
-        *attached = presence.map(|p| tokio::spawn(p.attached(seat, None)));
+        if let Some(presence) = presence {
+            presence.answered.store(true, Ordering::SeqCst);
+            tokio::spawn(presence.attached(seat, None));
+        }
         let mut current = seats.borrow_and_update().clone();
         let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
         let mut heard = tokio::time::Instant::now();
@@ -1118,12 +1186,12 @@ async fn talk(
                     _ => tell = false,
                 },
                 _ = sat.kick.notified() => {
-                    log::info!("{tag}: disconnected by a moderator");
+                    log::info!("{tag}: disconnected by the api");
                     refuse(socket, "disconnected").await;
                     break;
                 }
                 _ = sat.replaced.notified() => {
-                    log::info!("{tag}: replaced by a newer join from the same tab");
+                    log::info!("{tag}: replaced by a newer join of the same account");
                     let _ = tokio::time::timeout(Duration::from_secs(1), refuse(socket, "replaced")).await;
                     break;
                 }
@@ -1527,41 +1595,194 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_join_from_the_same_tab_takes_that_tabs_seat_and_no_other() {
+    async fn a_join_takes_every_seat_of_the_account_whatever_the_tab_and_no_one_elses() {
         let mut rooms = Rooms::default();
         let old = tabbed("a", "u1", "t1", 1);
         let bell = old.replaced.clone();
         let second = tabbed("a", "u1", "t2", 2);
-        let quiet = second.replaced.clone();
-        rooms.rooms.insert("g/lounge".into(), room_of(vec![old, second, tabbed("b", "u2", "t1", 3)]));
-        let mut seen = rooms.rooms["g/lounge"].tx.subscribe();
-        assert_eq!(rooms.replace("u1", "t1", "g/lounge"), 1);
-        assert_eq!(ids(&rooms.rooms["g/lounge"]), vec![Some(2), Some(3)], "the second tab and someone else's same-named tab stay");
+        let other_tab = second.replaced.clone();
+        let tabless = Sitter { id: 4, ..sitter("a", Some("u1")) };
+        let no_tab = tabless.replaced.clone();
+        let theirs = tabbed("b", "u2", "t1", 3);
+        let quiet = theirs.replaced.clone();
+        rooms.rooms.insert("g/lounge".into(), room_of(vec![old, second, theirs, tabless]));
+        let seen = rooms.rooms["g/lounge"].tx.subscribe();
+        let gone = rooms.replace("u1", "g/lounge");
+        assert_eq!(gone.iter().map(|(room, s)| (room.as_str(), s.id)).collect::<Vec<_>>(), [("g/lounge", 1), ("g/lounge", 2), ("g/lounge", 4)]);
+        assert_eq!(ids(&rooms.rooms["g/lounge"]), vec![Some(3)], "someone else's same-named tab stays");
         assert!(rooms.rooms["g/lounge"].seats.0[0].is_none(), "the old seat is free for the new join");
-        tokio::time::timeout(Duration::from_millis(100), bell.notified()).await.expect("the old socket is told");
-        assert!(tokio::time::timeout(Duration::from_millis(50), quiet.notified()).await.is_err(), "the second tab is not");
+        for bell in [bell, other_tab, no_tab] {
+            tokio::time::timeout(Duration::from_millis(100), bell.notified()).await.expect("every old socket is told");
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(50), quiet.notified()).await.is_err(), "someone else is not");
         assert!(!seen.has_changed().unwrap(), "the room the join sits in hears it from the join");
-        assert_eq!(rooms.replace("u1", "t1", "g/lounge"), 0);
+        assert!(rooms.replace("u1", "g/lounge").is_empty());
     }
 
     #[test]
-    fn a_tab_that_moves_leaves_its_old_room() {
+    fn a_join_leaves_every_other_room_and_server_of_the_account() {
+        let api = Api { url: "http://127.0.0.1:9".into(), secret: None, http: reqwest::Client::new() };
+        let was = Arc::new(Presence::new(api, 4, "u1".into(), "h".into(), "lounge".into()));
         let mut rooms = Rooms::default();
         rooms.rooms.insert("g/lounge".into(), room_of(vec![tabbed("a", "u1", "t1", 1)]));
-        rooms.rooms.insert("g/back".into(), room_of(vec![tabbed("a", "u1", "t1", 2), tabbed("b", "u2", "x", 3)]));
+        rooms.rooms.insert("g/back".into(), room_of(vec![tabbed("a", "u1", "t2", 2), tabbed("b", "u2", "x", 3)]));
+        rooms.rooms.insert("h/lounge".into(), room_of(vec![Sitter { presence: Some(was.clone()), ..tabbed("a", "u1", "t3", 4) }]));
         let mut back = rooms.rooms["g/back"].tx.subscribe();
-        assert_eq!(rooms.replace("u1", "t1", "g/other"), 2);
-        assert!(!rooms.rooms.contains_key("g/lounge"), "a room left empty goes");
+        let mut left: Vec<u64> = rooms.replace("u1", "g/other").iter().map(|(_, s)| s.id).collect();
+        left.sort();
+        assert_eq!(left, [1, 2, 4], "another tab, another channel and another server all go");
+        assert!(!rooms.rooms.contains_key("g/lounge") && !rooms.rooms.contains_key("h/lounge"), "a room left empty goes");
         assert_eq!(ids(&rooms.rooms["g/back"]), vec![Some(3)]);
         assert!(back.has_changed().unwrap(), "a room it left hears its seats now");
-        let now = back.borrow_and_update();
-        assert_eq!(now.iter().flatten().map(|s| s.id).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(back.borrow_and_update().iter().flatten().map(|s| s.id).collect::<Vec<_>>(), vec![3]);
+        assert!(was.gone.load(Ordering::SeqCst), "a replaced seat stops telling the api it is attached");
+    }
+
+    #[test]
+    fn a_full_room_takes_only_someone_already_in_it() {
+        let mut rooms = Rooms::default();
+        let mut full: Vec<Sitter> = (0..MAX_SEATS as u64 - 1).map(|i| tabbed("x", &format!("o{i}"), "t", i)).collect();
+        full.push(tabbed("a", "u1", "t1", 99));
+        rooms.rooms.insert("g/lounge".into(), room_of(full));
+        rooms.rooms.insert("g/back".into(), room_of(vec![tabbed("c", "u3", "t", 100)]));
+        assert!(rooms.fits(Some("u1"), "g/lounge"), "their old seat there is the one they take");
+        assert!(!rooms.fits(Some("u3"), "g/lounge"));
+        assert!(!rooms.fits(None, "g/lounge"));
+        assert!(rooms.fits(Some("u3"), "g/back") && rooms.fits(None, "g/back") && rooms.fits(None, "g/new"));
+    }
+
+    async fn bare_voice(api: Api) -> Voice {
+        let mux = UDPMuxDefault::new(UDPMuxParams::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap()));
+        Voice { public_ip: "127.0.0.1".into(), udp_port: 0, mux, open: false, api, state: Arc::default(), next_id: Arc::default() }
+    }
+
+    fn granted(voice: &Voice, uid: &str, server: &str) -> Arc<Presence> {
+        let id = voice.next_id.fetch_add(1, Ordering::Relaxed);
+        Arc::new(Presence::new(voice.api.clone(), id, uid.into(), server.into(), "lounge".into()))
+    }
+
+    fn held(voice: &Voice, n: u8) -> Held {
+        voice.hold_ip(IpAddr::from([10, 0, 0, n])).unwrap()
+    }
+
+    #[tokio::test]
+    async fn one_account_holds_one_seat() {
+        let (api, _, bodies) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let (mut h1, mut h2, mut h3, mut h4, mut h5) = (held(&voice, 1), held(&voice, 2), held(&voice, 3), held(&voice, 4), held(&voice, 5));
+        let seats = |voice: &Voice| voice.seated().len();
+
+        let first = granted(&voice, "u1", "g");
+        let sat1 = voice.sit(&mut h1, "g/lounge", "al", Some(&first), Some("t1"), false).unwrap();
+        let other = granted(&voice, "u2", "g");
+        voice.sit(&mut h5, "g/lounge", "bo", Some(&other), Some("t1"), false).unwrap();
+        let second = granted(&voice, "u1", "g");
+        voice.sit(&mut h2, "g/lounge", "al", Some(&second), Some("t2"), false).unwrap();
+        assert_eq!(seats(&voice), 2, "a second tab in the same channel takes the first tab's seat");
+        tokio::time::timeout(Duration::from_millis(100), sat1.replaced.notified()).await.expect("the first tab's socket is told");
+        assert_eq!(*second.took.lock().unwrap(), [first.id]);
+
+        let third = granted(&voice, "u1", "g");
+        let sat3 = voice.sit(&mut h3, "g/back", "al", Some(&third), None, false).unwrap();
+        assert_eq!(seats(&voice), 2, "another channel of the server, no tab named");
+        assert_eq!(*third.took.lock().unwrap(), [second.id, first.id], "the api's field may still be either's");
+
+        let fourth = granted(&voice, "u1", "h");
+        voice.sit(&mut h4, "h/lounge", "al", Some(&fourth), Some("t4"), false).unwrap();
+        assert_eq!(seats(&voice), 2, "another server");
+        tokio::time::timeout(Duration::from_millis(100), sat3.replaced.notified()).await.expect("the seat in the other server is told");
+        assert!(fourth.took.lock().unwrap().is_empty(), "another server's field is not this seat's to take");
+        assert!(!voice.sits_in("u1", "g") && voice.sits_in("u1", "h") && voice.sits_in("u2", "g"));
+
+        drop((h1, h2));
+        first.left(&voice).await;
+        second.left(&voice).await;
+        drop(h3);
+        third.left(&voice).await;
+        let said = bodies.lock().unwrap().clone();
+        assert_eq!(said.len(), 3, "each seat that left g says so: the api takes only a field that is theirs");
+        assert_eq!(said[2], serde_json::json!({ "user_id": "u1", "server": "g", "id": third.id, "took": [second.id, first.id] }));
+        assert!(voice.sits_in("u1", "h"), "and the newest seat is still held");
+    }
+
+    #[tokio::test]
+    async fn a_seat_replaced_in_its_own_server_leaves_the_field_to_the_newer_one() {
+        let (api, calls, bodies) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let (mut h1, mut h2) = (held(&voice, 1), held(&voice, 2));
+        let old = granted(&voice, "u1", "g");
+        voice.sit(&mut h1, "g/lounge", "al", Some(&old), Some("t1"), false).unwrap();
+        old.answered.store(true, Ordering::SeqCst);
+        old.clone().attached(0, None).await;
+        let new = granted(&voice, "u1", "g");
+        voice.sit(&mut h2, "g/lounge", "al", Some(&new), Some("t1"), false).unwrap();
+        drop(h1);
+        old.left(&voice).await;
+        assert_eq!(*calls.lock().unwrap(), ["attached"], "the old seat says no left while the newer one sits");
+        drop(h2);
+        new.left(&voice).await;
+        assert_eq!(*calls.lock().unwrap(), ["attached", "left"], "a seat that never got its answer still says left");
+        assert_eq!(bodies.lock().unwrap()[1], serde_json::json!({ "user_id": "u1", "server": "g", "id": new.id, "took": [old.id] }));
+    }
+
+    #[tokio::test]
+    async fn a_beat_attaches_no_seat_before_its_answer_or_after_its_kick() {
+        let (api, calls, bodies) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let mut h = held(&voice, 1);
+        let p = granted(&voice, "u1", "g");
+        let sat = voice.sit(&mut h, "g/lounge", "al", Some(&p), Some("t1"), false).unwrap();
+        assert!(voice.presence_of("u1", "g").is_none(), "still negotiating");
+        p.answered.store(true, Ordering::SeqCst);
+        let (found, seat) = voice.presence_of("u1", "g").expect("answered");
+        assert_eq!((found.id, seat), (p.id, sat.seat));
+        found.attached(seat, None).await;
+        assert_eq!(bodies.lock().unwrap()[0], serde_json::json!({ "user_id": "u1", "server": "g", "channel": "lounge", "seat": sat.seat, "id": p.id }));
+
+        assert_eq!(voice.state.lock().unwrap().moderate("u1", "g", Action::Disconnect, None), 1);
+        assert!(voice.presence_of("u1", "g").is_none(), "a kicked seat is not offered to the beat while its socket closes");
+        p.clone().attached(sat.seat, Some(tokio::time::Instant::now())).await;
+        assert_eq!(*calls.lock().unwrap(), ["attached"], "and attaches no more");
+        tokio::time::timeout(Duration::from_millis(100), sat.kick.notified()).await.expect("the socket is told");
+    }
+
+    #[tokio::test]
+    async fn an_attached_the_api_will_never_take_lets_the_seat_go() {
+        for status in [403, 404] {
+            let (api, calls, _) = told_api(vec![(status, serde_json::json!({ "error": "join the server first" }))]).await;
+            let voice = bare_voice(api).await;
+            let mut h = held(&voice, 1);
+            let p = granted(&voice, "u1", "g");
+            let sat = voice.sit(&mut h, "g/lounge", "al", Some(&p), None, false).unwrap();
+            p.answered.store(true, Ordering::SeqCst);
+            p.clone().attached(sat.seat, None).await;
+            tokio::time::timeout(Duration::from_millis(100), sat.kick.notified()).await.expect("the seat is kicked");
+            assert!(p.gone.load(Ordering::SeqCst) && !p.holding_off(), "{status}: gone, not waiting to try again");
+            assert!(voice.presence_of("u1", "g").is_none());
+            p.clone().attached(sat.seat, Some(tokio::time::Instant::now())).await;
+            assert_eq!(*calls.lock().unwrap(), ["attached"]);
+        }
+        let (api, _, _) = told_api(vec![(403, serde_json::json!({ "error": "bad secret" }))]).await;
+        let p = presence(api);
+        p.clone().attached(0, None).await;
+        assert!(!p.gone.load(Ordering::SeqCst) && p.holding_off(), "a secret that does not match empties no call");
+        assert!(tokio::time::timeout(Duration::from_millis(50), p.kick.notified()).await.is_err());
+    }
+
+    #[test]
+    fn which_refusals_unseat() {
+        assert!(unseats(403, Some("join the server first")) && unseats(403, Some("timed out")) && unseats(404, Some("no such channel")) && unseats(404, None));
+        assert!(!unseats(403, Some("bad secret")) && !unseats(404, Some("no such route")));
+        for transient in [400, 409, 429, 500, 502, 503] {
+            assert!(!unseats(transient, Some("join the server first")), "{transient}");
+        }
+        assert_eq!((server_of("g/lounge"), server_of("g")), ("g", "g"));
     }
 
     #[test]
     fn a_renamed_channel_keeps_its_room_and_everyone_in_it() {
         let api = Api { url: "http://127.0.0.1:9".into(), secret: None, http: reqwest::Client::new() };
-        let presence = Arc::new(Presence::new(api, "u1".into(), "g".into(), "lounge".into()));
+        let presence = Arc::new(Presence::new(api, 7, "u1".into(), "g".into(), "lounge".into()));
         let al = Sitter { presence: Some(presence.clone()), id: 7, ..sitter("al", Some("u1")) };
         let mut rooms = Rooms::default();
         rooms.rooms.insert("g/lounge".into(), room_of(vec![al, tabbed("bo", "u2", "t", 8)]));
@@ -1598,16 +1819,26 @@ mod tests {
     }
 
     async fn scripted_api(statuses: Vec<u16>) -> (Api, Arc<Mutex<Vec<String>>>) {
+        let (api, calls, _) = told_api(statuses.into_iter().map(|status| (status, serde_json::Value::Null)).collect()).await;
+        (api, calls)
+    }
+
+    type Told = (Api, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<serde_json::Value>>>);
+
+    async fn told_api(replies: Vec<(u16, serde_json::Value)>) -> Told {
         let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-        let script = Arc::new(Mutex::new(statuses.into_iter()));
-        let (seen, next) = (calls.clone(), script.clone());
+        let bodies: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let script = Arc::new(Mutex::new(replies.into_iter()));
+        let (seen, said, next) = (calls.clone(), bodies.clone(), script.clone());
         let app = Router::new().route(
             "/api/voice/{what}",
-            post(move |axum::extract::Path(what): axum::extract::Path<String>| {
-                let (seen, next) = (seen.clone(), next.clone());
+            post(move |axum::extract::Path(what): axum::extract::Path<String>, Json(body): Json<serde_json::Value>| {
+                let (seen, said, next) = (seen.clone(), said.clone(), next.clone());
                 async move {
                     seen.lock().unwrap().push(what);
-                    StatusCode::from_u16(next.lock().unwrap().next().unwrap_or(200)).unwrap()
+                    said.lock().unwrap().push(body);
+                    let (status, reply) = next.lock().unwrap().next().unwrap_or((200, serde_json::Value::Null));
+                    (StatusCode::from_u16(status).unwrap(), Json(reply))
                 }
             }),
         );
@@ -1615,11 +1846,11 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
         let api = Api { url, secret: Some(Arc::from("s")), http: reqwest::Client::builder().timeout(API_TIMEOUT).build().unwrap() };
-        (api, calls)
+        (api, calls, bodies)
     }
 
     fn presence(api: Api) -> Arc<Presence> {
-        Arc::new(Presence::new(api, "u1".into(), "g".into(), "lounge".into()))
+        Arc::new(Presence::new(api, 0, "u1".into(), "g".into(), "lounge".into()))
     }
 
     #[tokio::test]
@@ -1638,11 +1869,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_attached_the_api_refused_waits_and_a_seat_let_go_is_not_tried() {
-        let (api, calls) = scripted_api(vec![403]).await;
+        let (api, calls) = scripted_api(vec![409]).await;
         let p = presence(api.clone());
         p.clone().attached(0, None).await;
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
-        assert_eq!(*calls.lock().unwrap(), ["attached"], "a 4xx is not asked again right away");
+        assert_eq!(*calls.lock().unwrap(), ["attached"], "a 4xx that may pass is not asked again right away");
+        assert!(!p.gone.load(Ordering::SeqCst), "and the seat is kept");
         *p.refused_until.lock().unwrap() = Some(tokio::time::Instant::now() - Duration::from_millis(1));
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
         assert_eq!(*calls.lock().unwrap(), ["attached", "attached"], "once the wait is out a beat that misses them attaches again");
@@ -1652,11 +1884,7 @@ mod tests {
         let p = presence(down);
         let trying = tokio::spawn(p.clone().attached(0, None));
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let voice_less = || async {
-            let mux = UDPMuxDefault::new(UDPMuxParams::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap()));
-            Voice { public_ip: "127.0.0.1".into(), udp_port: 0, mux, open: false, api: api.clone(), state: Arc::default(), next_id: Arc::default() }
-        };
-        let voice = voice_less().await;
+        let voice = bare_voice(api).await;
         let t = std::time::Instant::now();
         tokio::time::timeout(Duration::from_secs(3), p.left(&voice)).await.expect("left does not wait out the retries");
         assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());

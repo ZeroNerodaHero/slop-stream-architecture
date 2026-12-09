@@ -1734,6 +1734,11 @@ beats missed. Swept within `STALE_AFTER + SWEEP_EVERY`, a minute.
 
 `const TAKE`: Takes field ARGV[1] out of hash KEYS[1] and → it, or nil when it is not there. With ARGV[2]
 set, a field whose beat is at or past ARGV[2] stays (a beat came in after the sweep looked).
+With ARGV[3] set (seat ids, comma separated), a field whose `id` is none of them stays and the
+answer is the empty string: a newer seat's. A field with no `id` goes.
+
+`enum Take`: What a `leave` may take: any field, one whose beat is older than a time (the sweep), or one
+written by one of these seats (`left`).
 
 `const BEAT`: Sets `beat` to ARGV[2] in field ARGV[1] of hash KEYS[1], only while the field is there: a
 beat never brings back someone who left. → 1 when it did.
@@ -1781,7 +1786,8 @@ passed, 503 `voice is off` without a secret, 403 `bad secret` for a wrong or mis
 `/internal/voice` is not behind caddy: caddy sends `/voice` alone there, as `/ws`.
 
 `pub`: Takes `user` out of voice in `server` now, whatever voice server seats them: a kick, a ban,
-a timeout (group_mod.rs), a moderator's disconnect. The voice server drops their peer, and
+a timeout (group_mod.rs), a moderator's disconnect, an `attached` refused with 403 or 404.
+The disconnect is sent whatever `voiceof` says. The voice server drops their peer, and
 their seat leaves the room here at once rather than at its `left`. Never fails the caller:
 a voice server that does not answer is a warning, and the seat goes from the room anyway.
 
@@ -1797,8 +1803,8 @@ fact `{who, uid, muted}`. → `{muted}`.
 (`drop_from_voice`); they may join again. The kick or voice power, and the rules of
 `server_mute`. 204, also when they were not in voice.
 
-`async fn leave`: Takes `user` out of voice in `server`: their field (with `older_than`, only while its beat is
-older than that: the sweep's), their open `voice_sessions` rows, `voiceof` while it still
+`async fn leave`: Takes `user` out of voice in `server`: their field (what `Take` allows: any, only while its
+beat is older than a time, or only one of these seats'), their open `voice_sessions` rows, `voiceof` while it still
 names this stay, then `voice_left` to the group. Row first, then the fact. → whether there
 was a field to take.
 
@@ -1807,14 +1813,16 @@ sits in it keeps their seat under the new name, in `voice:<server>` and in their
 The voice server knows a seat by user and server only, so it carries on as it was; the room
 follows the `channel_renamed` fact.
 
-`async fn attached`: `POST /api/voice/attached {user_id, server, channel, seat}`: the voice server's, inside only,
-once the person has a seat. Asks `may_talk` again, takes them out of wherever they were
+`async fn attached`: `POST /api/voice/attached {user_id, server, channel, seat, id?}`: the voice server's, inside only,
+once the person has a seat; `id` is its number for the seat, kept in the field. Asks `may_talk`
+again (a 403 or 404 for a group also drops them from voice), takes them out of wherever they were
 (`leave`), opens a `voice_sessions` row, writes their field, `voiceof` and `voice:servers`,
 then tells the group `voice {who, uid, channel, muted}`. → `{session}`.
 
-`async fn left`: `POST /api/voice/left {user_id, server}`: the voice server's, inside only, when a seat
-frees. `leave`, and → `{left}`, false when they were not in voice there (already swept, or
-a second call).
+`async fn left`: `POST /api/voice/left {user_id, server, id?, took?}`: the voice server's, inside only, when a
+seat frees. `leave` for the field of seat `id` or of one it `took` (any field when no `id` is
+said), and → `{left}`, false when they were not in voice there (already swept, a second
+call, or the field is a newer seat's).
 
 `pub`: Every `SWEEP_EVERY`, takes out of voice everyone whose beat is older than
 `STALE_AFTER` (`sweep_once`). Not at boot: after an api outage the voice server's next beat

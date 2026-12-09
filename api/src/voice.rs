@@ -27,9 +27,18 @@ const SERVERS_KEY: &str = "voice:servers";
 const TAKE: &str = r"
 local v = redis.call('HGET', KEYS[1], ARGV[1])
 if not v then return false end
-if ARGV[2] ~= '' then
+if ARGV[2] ~= '' or ARGV[3] ~= '' then
   local ok, t = pcall(cjson.decode, v)
-  if ok and type(t) == 'table' and tonumber(t.beat) and tonumber(t.beat) >= tonumber(ARGV[2]) then return false end
+  if ok and type(t) == 'table' then
+    if ARGV[2] ~= '' and tonumber(t.beat) and tonumber(t.beat) >= tonumber(ARGV[2]) then return false end
+    if ARGV[3] ~= '' and tonumber(t.id) then
+      local theirs = false
+      for id in string.gmatch(ARGV[3], '%d+') do
+        if tonumber(id) == tonumber(t.id) then theirs = true end
+      end
+      if not theirs then return '' end
+    end
+  end
 end
 redis.call('HDEL', KEYS[1], ARGV[1])
 return v";
@@ -127,6 +136,41 @@ struct Seated {
     since: i64,
     beat: i64,
     session: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Take<'a> {
+    Any,
+    Stale(i64),
+    Seats(&'a [u64]),
+}
+
+impl Take<'_> {
+    fn args(self) -> (String, String) {
+        match self {
+            Take::Any => (String::new(), String::new()),
+            Take::Stale(before) => (before.to_string(), String::new()),
+            Take::Seats(ids) => (String::new(), ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")),
+        }
+    }
+
+    fn kept(self, taken: Option<&str>) -> bool {
+        taken == Some("") || (taken.is_none() && matches!(self, Take::Stale(_)))
+    }
+}
+
+fn seats_of(id: Option<u64>, took: &[u64]) -> Option<Vec<u64>> {
+    id.map(|id| std::iter::once(id).chain(took.iter().copied()).collect())
+}
+
+fn elsewhere<'a>(now: Option<&'a str>, here: &str) -> Option<&'a str> {
+    now.filter(|now| *now != here)
+}
+
+fn unwelcome(status: StatusCode) -> bool {
+    matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)
 }
 
 fn now_ms() -> i64 {
@@ -347,13 +391,7 @@ async fn join(
     let tab = tab_of(body?.map(|Json(b)| b).unwrap_or_default().tab)?;
     let (server, channel, gate) = gate(&s, who.id, &group, &channel).await?;
     let mut redis = s.redis.clone();
-    let here = format!("{server}/{channel}");
-    let now: Option<String> = redis::cmd("GET").arg(voiceof_key(who.id)).query_async(&mut redis).await?;
-    if let Some(now) = now.filter(|now| *now != here) {
-        if !stale_voiceof(&s, who.id, &now, tab.as_deref()).await {
-            return Err(ApiError::new(StatusCode::CONFLICT, "already in voice"));
-        }
-    }
+    free_to_sit(&s, who.id, &format!("{server}/{channel}"), tab.as_deref()).await?;
     match gate {
         Gate::Dm => dm_full(&s, &server, &channel, who.id).await?,
         Gate::Group(limit) => {
@@ -382,6 +420,16 @@ async fn join(
     Ok(Json(json!({ "url": "/voice", "grant": grant, "ttl": GRANT_TTL })))
 }
 
+async fn free_to_sit(s: &AppState, user: Uuid, here: &str, tab: Option<&str>) -> Result<(), ApiError> {
+    let now: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await?;
+    if let Some(now) = elsewhere(now.as_deref(), here) {
+        if !stale_voiceof(s, user, now, tab).await {
+            return Err(ApiError::new(StatusCode::CONFLICT, "already in voice"));
+        }
+    }
+    Ok(())
+}
+
 async fn stale_voiceof(s: &AppState, user: Uuid, now: &str, tab: Option<&str>) -> bool {
     let Some((server, _)) = now.split_once('/') else { return false };
     tell_voice(s, Order::Count, user, server, tab).await == Some(0)
@@ -401,12 +449,14 @@ async fn redeem(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     }
     let kept: Option<String> = redis::cmd("GETDEL").arg(grant_key(&body.grant)).query_async(&mut s.redis.clone()).await?;
     let grant: Grant = kept.and_then(|k| serde_json::from_str(&k).ok()).ok_or_else(bad_grant)?;
-    let muted = match gate(&s, grant.user_id, &grant.server, &grant.channel).await? {
-        (server, channel, Gate::Dm) => {
+    let (server, channel, gate) = gate(&s, grant.user_id, &grant.server, &grant.channel).await?;
+    free_to_sit(&s, grant.user_id, &format!("{server}/{channel}"), grant.tab.as_deref()).await?;
+    let muted = match gate {
+        Gate::Dm => {
             dm_full(&s, &server, &channel, grant.user_id).await?;
             false
         }
-        (_, _, Gate::Group(_)) => is_muted(&s, &grant.server, grant.user_id).await?,
+        Gate::Group(_) => is_muted(&s, &grant.server, grant.user_id).await?,
     };
     let mut out = json!(grant);
     out["muted"] = json!(muted);
@@ -569,19 +619,8 @@ pub(crate) async fn drop_from_voice(s: &AppState, server: &str, user: Uuid) {
     if secret().is_none() {
         return;
     }
-    let now: Result<Option<String>, redis::RedisError> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await;
-    let here = match now {
-        Ok(now) => now.is_some_and(|w| w.starts_with(&format!("{server}/"))),
-        Err(e) => {
-            log::warn!("voice drop {server}: {e}");
-            true
-        }
-    };
-    if !here {
-        return;
-    }
     tell_voice(s, Order::Disconnect, user, server, None).await;
-    if let Err(e) = leave(s, server, user, None).await {
+    if let Err(e) = leave(s, server, user, Take::Any).await {
         log::warn!("voice drop {server}: {}", e.message());
     }
 }
@@ -629,17 +668,15 @@ async fn disconnect(State(s): State<AppState>, Path(group): Path<String>, Me(me)
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn leave(s: &AppState, server: &str, user: Uuid, older_than: Option<i64>) -> Result<bool, ApiError> {
+async fn take_field(redis: &mut crate::timings::Redis, server: &str, user: Uuid, take: Take<'_>) -> Result<Option<String>, redis::RedisError> {
+    let (older_than, seats) = take.args();
+    redis::cmd("EVAL").arg(TAKE).arg(1).arg(voice_key(server)).arg(user.to_string()).arg(older_than).arg(seats).query_async(redis).await
+}
+
+async fn leave(s: &AppState, server: &str, user: Uuid, take: Take<'_>) -> Result<bool, ApiError> {
     let mut redis = s.redis.clone();
-    let taken: Option<String> = redis::cmd("EVAL")
-        .arg(TAKE)
-        .arg(1)
-        .arg(voice_key(server))
-        .arg(user.to_string())
-        .arg(older_than.map(|t| t.to_string()).unwrap_or_default())
-        .query_async(&mut redis)
-        .await?;
-    if taken.is_none() && older_than.is_some() {
+    let taken = take_field(&mut redis, server, user, take).await?;
+    if take.kept(taken.as_deref()) {
         return Ok(false);
     }
     sqlx::query("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL")
@@ -685,6 +722,8 @@ struct AttachedBody {
     server: String,
     channel: String,
     seat: usize,
+    #[serde(default)]
+    id: Option<u64>,
 }
 
 async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<AttachedBody>, JsonRejection>) -> ApiResult {
@@ -696,6 +735,8 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         Err(e) => {
             if let Some(room) = crate::dm_calls::room_named(&body.server) {
                 tell_voice(&s, Order::Disconnect, user, &room, None).await;
+            } else if unwelcome(e.0) {
+                drop_from_voice(&s, &body.server.trim().to_lowercase(), user).await;
             }
             return Err(e);
         }
@@ -709,10 +750,10 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
     let mut redis = s.redis.clone();
     let was: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut redis).await?;
     if let Some((old, _)) = was.as_deref().and_then(|w| w.split_once('/')) {
-        leave(&s, old, user, None).await?;
+        leave(&s, old, user, Take::Any).await?;
     }
     if was.is_none_or(|w| !w.starts_with(&format!("{server}/"))) {
-        leave(&s, &server, user, None).await?;
+        leave(&s, &server, user, Take::Any).await?;
     }
     let session: i64 = if dm {
         0
@@ -725,7 +766,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
             .await?
     };
     let now = now_ms();
-    let seated = Seated { name: name.clone(), channel: channel.clone(), seat: body.seat, since: now, beat: now, session };
+    let seated = Seated { name: name.clone(), channel: channel.clone(), seat: body.seat, since: now, beat: now, session, id: body.id };
     let () = redis::pipe()
         .atomic()
         .cmd("HSET")
@@ -754,11 +795,22 @@ struct Peer {
     server: String,
 }
 
-async fn left(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<Peer>, JsonRejection>) -> ApiResult {
+#[derive(Deserialize)]
+struct LeftBody {
+    user_id: Uuid,
+    server: String,
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    took: Vec<u64>,
+}
+
+async fn left(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<LeftBody>, JsonRejection>) -> ApiResult {
     inside(&headers, secret())?;
     let Json(body) = body?;
     let server = body.server.trim().to_lowercase();
-    let left = leave(&s, &server, body.user_id, None).await?;
+    let seats = seats_of(body.id, &body.took);
+    let left = leave(&s, &server, body.user_id, seats.as_deref().map_or(Take::Any, Take::Seats)).await?;
     if crate::dm_calls::is_room(&server) {
         crate::dm_calls::left_room(s.clone(), server, body.user_id);
     }
@@ -837,7 +889,7 @@ async fn sweep_once(s: &AppState) -> Result<usize, ApiError> {
                 let _: i64 = redis::cmd("HDEL").arg(voice_key(&server)).arg(uid).query_async(&mut redis).await?;
                 continue;
             };
-            match leave(s, &server, user, Some(now - STALE_AFTER)).await {
+            match leave(s, &server, user, Take::Stale(now - STALE_AFTER)).await {
                 Ok(true) => gone += 1,
                 Ok(false) => {}
                 Err(e) => log::warn!("voice sweep: {server} {user}: {}", e.message()),
@@ -1097,9 +1149,91 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_says_which_it_is_and_an_older_voice_server_need_not() {
+        let user = Uuid::from_u128(7);
+        let old: AttachedBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "channel": "lounge", "seat": 2 })).unwrap();
+        assert_eq!(old.id, None);
+        let new: AttachedBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "channel": "lounge", "seat": 2, "id": 41 })).unwrap();
+        assert_eq!(new.id, Some(41));
+        let s = Seated { name: "a".into(), channel: "lounge".into(), seat: 2, since: 10, beat: 20, session: 5, id: new.id };
+        assert_eq!(json!(s)["id"], 41);
+        let back: Seated = serde_json::from_str(&json!(s).to_string()).unwrap();
+        assert_eq!(back, s);
+        let before: Seated = serde_json::from_str(r#"{"name":"a","channel":"lounge","seat":2,"since":10,"beat":20,"session":5}"#).unwrap();
+        assert_eq!(before.id, None, "a field an older api wrote still reads");
+
+        let old: LeftBody = serde_json::from_value(json!({ "user_id": user, "server": "g" })).unwrap();
+        assert_eq!(seats_of(old.id, &old.took), None, "no seat named: whatever field is there goes, as before");
+        let new: LeftBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "id": 41 })).unwrap();
+        assert_eq!(seats_of(new.id, &new.took), Some(vec![41]));
+        let heir: LeftBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "id": 41, "took": [40, 38] })).unwrap();
+        assert_eq!(seats_of(heir.id, &heir.took), Some(vec![41, 40, 38]));
+    }
+
+    #[test]
+    fn what_a_leave_may_take() {
+        assert_eq!(Take::Any.args(), (String::new(), String::new()));
+        assert_eq!(Take::Stale(1500).args(), ("1500".to_owned(), String::new()));
+        assert_eq!(Take::Seats(&[41, 40]).args(), (String::new(), "41,40".to_owned()));
+        assert!(Take::Seats(&[41]).kept(Some("")), "the field is a newer seat's: nothing left, no session closed");
+        assert!(!Take::Seats(&[41]).kept(Some("{}")) && !Take::Seats(&[41]).kept(None));
+        assert!(Take::Stale(1500).kept(None) && !Take::Stale(1500).kept(Some("{}")));
+        assert!(!Take::Any.kept(None) && !Take::Any.kept(Some("{}")));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_left_takes_only_its_own_seats_field() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let server = format!("take-{}-{}", std::process::id(), rand::random::<u32>());
+        let user = Uuid::from_u128(7);
+        let field = |id: Option<u64>| json!(Seated { name: "a".into(), channel: "lounge".into(), seat: 0, since: 10, beat: 2_000, session: 5, id }).to_string();
+        async fn put(redis: &mut crate::timings::Redis, server: &str, user: Uuid, field: &str) {
+            let _: i64 = redis::cmd("HSET").arg(voice_key(server)).arg(user.to_string()).arg(field).query_async(redis).await.unwrap();
+        }
+        async fn there(redis: &mut crate::timings::Redis, server: &str, user: Uuid) -> bool {
+            redis::cmd("HEXISTS").arg(voice_key(server)).arg(user.to_string()).query_async(redis).await.unwrap()
+        }
+
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[41])).await.unwrap(), None, "no field");
+        put(&mut redis, &server, user, &field(Some(42))).await;
+        let late = take_field(&mut redis, &server, user, Take::Seats(&[41, 40])).await.unwrap();
+        assert!(Take::Seats(&[41, 40]).kept(late.as_deref()) && there(&mut redis, &server, user).await, "a late left leaves a newer seat's field: {late:?}");
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[4])).await.unwrap().as_deref(), Some(""), "42 is not 4");
+        assert_eq!(take_field(&mut redis, &server, user, Take::Stale(2_000)).await.unwrap(), None, "the sweep's check still holds");
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[43, 42])).await.unwrap(), Some(field(Some(42))), "a seat takes the field of one it replaced");
+        assert!(!there(&mut redis, &server, user).await);
+
+        put(&mut redis, &server, user, &field(Some(42))).await;
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[42])).await.unwrap(), Some(field(Some(42))), "its own");
+        put(&mut redis, &server, user, &field(None)).await;
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[41])).await.unwrap(), Some(field(None)), "a field an older api or voice server wrote names no seat and goes");
+        put(&mut redis, &server, user, "not json").await;
+        assert_eq!(take_field(&mut redis, &server, user, Take::Seats(&[41])).await.unwrap().as_deref(), Some("not json"));
+        put(&mut redis, &server, user, &field(Some(42))).await;
+        assert_eq!(take_field(&mut redis, &server, user, Take::Stale(2_001)).await.unwrap(), Some(field(Some(42))), "the sweep takes any seat's stale field");
+        put(&mut redis, &server, user, &field(Some(42))).await;
+        assert_eq!(take_field(&mut redis, &server, user, Take::Any).await.unwrap(), Some(field(Some(42))), "an older voice server's left, a kick, a move");
+        assert!(!there(&mut redis, &server, user).await);
+    }
+
+    #[test]
+    fn in_voice_elsewhere_and_refusals_that_unseat() {
+        assert_eq!(elsewhere(Some("g/lounge"), "g/lounge"), None);
+        assert_eq!(elsewhere(Some("g/lounge"), "g/back"), Some("g/lounge"));
+        assert_eq!(elsewhere(Some("h/lounge"), "g/lounge"), Some("h/lounge"));
+        assert_eq!(elsewhere(None, "g/lounge"), None);
+        assert!(unwelcome(StatusCode::FORBIDDEN) && unwelcome(StatusCode::NOT_FOUND));
+        for transient in [StatusCode::BAD_REQUEST, StatusCode::CONFLICT, StatusCode::INTERNAL_SERVER_ERROR, StatusCode::SERVICE_UNAVAILABLE] {
+            assert!(!unwelcome(transient), "{transient}");
+        }
+    }
+
+    #[test]
     fn a_seated_field_counts_and_beats() {
-        let s = Seated { name: "a".into(), channel: "lounge".into(), seat: 3, since: 10, beat: 20, session: 5 };
+        let s = Seated { name: "a".into(), channel: "lounge".into(), seat: 3, since: 10, beat: 20, session: 5, id: None };
         let field = json!(s).to_string();
+        assert!(!field.contains("\"id\""), "an older voice server names no seat, and none is kept");
         assert_eq!(beat_of(&field), Some(20));
         let mut f = HashMap::new();
         f.insert(Uuid::from_u128(2).to_string(), field);

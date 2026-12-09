@@ -24,7 +24,7 @@ import {
 import { useAtomValue } from 'jotai';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 
-import { VoiceFailDialog, voiceFailWords } from '@/app/explore/VoiceFailDialog';
+import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
 import { foldVoiceList, VOICE_LIST_MAX, voiceList } from '@/app/explore/voice-list';
 import { useVoiceView } from '@/app/explore/VoiceRoom';
 import { canEditChannel, type Channel, type GroupRoom, isVoice, VOICE_CHANNEL_CAP, type VoiceMember } from '@/infra/api';
@@ -35,9 +35,11 @@ import {
   keyName,
   leaveVoice,
   readVoiceMicLevel,
+  retryVoiceMic,
   setVoiceDeaf,
   setVoiceMuted,
   voiceDeafAtom,
+  voiceMicLostAtom,
   voiceModeAtom,
   voiceMutedAtom,
   voicePttHeldAtom,
@@ -52,6 +54,7 @@ import { hideVoicePip, pipCallKey, showVoicePip, voicePipHiddenAtom } from '@/in
 import { type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
+import { micLabel, voiceFailWords } from '@/infra/voice-mic';
 import { Face } from '@/shared-components/Face';
 import { useCardMod } from '@/shared-components/GroupMod';
 import { PersonCard } from '@/shared-components/PersonCard';
@@ -92,6 +95,7 @@ export function VoicePanel({
   const call = useAtomValue(voiceCallAtom);
   const speaking = useAtomValue(voiceSpeakingAtom);
   const muted = useAtomValue(voiceMutedAtom);
+  const micLost = useAtomValue(voiceMicLostAtom);
   const deaf = useAtomValue(voiceDeafAtom);
   const stats = useAtomValue(voiceStatsAtom);
   const seats = useAtomValue(voiceSeatsAtom);
@@ -100,7 +104,7 @@ export function VoicePanel({
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const ptt = useAtomValue(voiceModeAtom) === 'ptt';
   const pttKey = keyName(useAtomValue(voicePttKeyAtom));
-  const talking = useAtomValue(voicePttHeldAtom) && ptt && !muted && !deaf;
+  const talking = useAtomValue(voicePttHeldAtom) && ptt && !muted && !deaf && !micLost;
   const channels = (room.channels ?? []).filter(isVoice);
   const here = call.phase !== 'idle' && call.server === room.name;
   const failed = here && call.phase === 'failed';
@@ -109,7 +113,7 @@ export function VoicePanel({
   const serverMuted = inCall && !!me && Object.values(room.voice ?? {}).some((people) => people.some((p) => p.name === me && p.muted));
   const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
   const micButton = useRef<HTMLButtonElement>(null);
-  const metering = inCall && !muted && !deaf && !serverMuted && (!ptt || talking);
+  const metering = inCall && !muted && !deaf && !serverMuted && !micLost && (!ptt || talking);
   const [closedFail, setClosedFail] = useState<VoiceCall | null>(null);
   const mobile = useIsMobile();
   const middle = useVoiceView(room).view;
@@ -159,6 +163,10 @@ export function VoicePanel({
           <div id="group-voice-controls" className="flex shrink-0 items-center gap-0.5">
             {serverMuted ? (
               <BarButton id="group-voice-mute" label="server muted" danger disabled>
+                <RiMicOffLine aria-hidden size={14} />
+              </BarButton>
+            ) : micLost ? (
+              <BarButton id="group-voice-mute" label={micLabel(muted, micLost)} danger pressed onClick={retryVoiceMic}>
                 <RiMicOffLine aria-hidden size={14} />
               </BarButton>
             ) : (
