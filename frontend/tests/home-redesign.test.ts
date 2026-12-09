@@ -182,7 +182,11 @@ test('just started is newest first and skips streams with no start time', () => 
   );
   assert.equal(justStarted(list, 1)[0].name, 'new');
   assert.equal(freshCount(list, now), 1);
-  assert.match(block(home, 'function Mosaic(', '\n}\n'), /<Carousel\s+id="just-started"/);
+  assert.match(block(home, 'function Mosaic(', '\n}\n'), /\{fresh\.length > 0 && \(\s*<JustStartedRail>/);
+  const rail = block(home, 'function JustStartedRail(', '\n}\n');
+  assert.match(rail, /<Carousel\s+id="just-started"/);
+  assert.match(rail, /className="fixed inset-x-0 bottom-0 [^"]*border-t border-primaryStroke bg-background/);
+  assert.match(rail, /id="just-started-space" style=\{\{ height: box\?\.height \?\? 0 \}\}/);
 });
 
 test('the featured group has the most live members, then the most members', () => {
