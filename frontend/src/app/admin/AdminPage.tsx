@@ -156,11 +156,10 @@ function SiteJannies() {
   const list = useQuery({ queryKey: ['site-jannies'], queryFn: api.siteJannies, retry: false });
   const [adding, setAdding] = useState('');
   const [status, setStatus] = useState('');
-  const run = async (what: () => Promise<unknown>, done: string) => {
+  const run = async (what: () => Promise<unknown>) => {
     setStatus('');
     try {
       await what();
-      setStatus(done);
     } catch (err) {
       setStatus(messageOf(err));
     }
@@ -170,7 +169,7 @@ function SiteJannies() {
     e.preventDefault();
     const who = adding.trim().toLowerCase();
     if (!who) return;
-    void run(() => api.addSiteJanny(who), `${who} is a site janny now`).then(() => setAdding(''));
+    void run(() => api.addSiteJanny(who)).then(() => setAdding(''));
   };
   return (
     <section id="admin-jannies" className="mt-6">
@@ -208,7 +207,7 @@ function SiteJannies() {
           {(list.data ?? []).map((j) => (
             <li key={j.name} className="flex items-center gap-3 border-b border-primaryStroke py-1.5 last:border-b-0">
               <span className="min-w-0 flex-1 truncate font-semibold">{j.name}</span>
-              <Button size="sm" variant="outline-danger" onClick={() => void run(() => api.removeSiteJanny(j.name), `${j.name} is not a site janny any more`)}>
+              <Button size="sm" variant="outline-danger" onClick={() => void run(() => api.removeSiteJanny(j.name))}>
                 remove
               </Button>
             </li>

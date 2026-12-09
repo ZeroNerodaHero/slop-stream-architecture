@@ -237,6 +237,7 @@ export const ownerAtom = atom<Owner | null>(null);
 export const liveViewersAtom = atom<number | null>(null);
 export const streamThumbsAtom = atom<number[]>([]);
 export const thumbStatusAtom = atom('');
+export const thumbBusyAtom = atom(false);
 
 const MAX_THUMBS = 6;
 
@@ -2116,22 +2117,24 @@ export async function addStreamThumb(file: File): Promise<void> {
     store.set(thumbStatusAtom, 'pick a name first');
     return;
   }
-  if (store.get(thumbStatusAtom) === 'saving') return;
+  if (store.get(thumbBusyAtom)) return;
   if (store.get(streamThumbsAtom).length >= MAX_THUMBS) {
     store.set(thumbStatusAtom, '6 pictures at most. remove one first');
     return;
   }
   const jpeg = await cropPicture(file, THUMB_PICTURE);
   if (!jpeg || store.get(streamNameAtom) !== name) return;
-  store.set(thumbStatusAtom, 'saving');
+  store.set(thumbStatusAtom, '');
+  store.set(thumbBusyAtom, true);
   try {
     const saved = await api.saveStreamThumb(name, jpeg);
     if (store.get(streamNameAtom) !== name) return;
     store.set(streamThumbsAtom, [...store.get(streamThumbsAtom), saved.id]);
-    store.set(thumbStatusAtom, 'saved');
   } catch (err) {
     if (store.get(streamNameAtom) !== name) return;
     store.set(thumbStatusAtom, `not saved: ${messageOf(err)}`);
+  } finally {
+    store.set(thumbBusyAtom, false);
   }
 }
 
@@ -2145,7 +2148,7 @@ export async function removeStreamThumb(id: number): Promise<void> {
       streamThumbsAtom,
       store.get(streamThumbsAtom).filter((thumb) => thumb !== id)
     );
-    store.set(thumbStatusAtom, 'removed');
+    store.set(thumbStatusAtom, '');
   } catch (err) {
     if (store.get(streamNameAtom) !== name) return;
     store.set(thumbStatusAtom, `not removed: ${messageOf(err)}`);

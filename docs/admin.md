@@ -35,20 +35,19 @@ badge, tag or owner name), 25 a page, exact name first, newest next. Rows carry 
 `/api/streamers/<name>/avatar?v=` and `/api/groups/<name>/icon?v=` (the admin CSP allows
 `img-src https://nodentity.xyz`). A user with no picture gets the same generated face the main site
 draws (`admin/web/src/generated-face.ts` and `avatar-data.ts`, copied from `frontend/`); a group with no
-icon gets its badge on its color. The user page shows faces in the header and on friends and requests,
+icon gets its badge on its color. The user page shows faces in the header and on the streams they mod,
 and group icons on each group row.
 
 `GET /api/users/<uuid>` is one user in depth: name, bio, about, status, offline note, joined, last
 seen (newest `logins.last_seen`), renamed, chat settings, the avatar version, linked oauth accounts
 (provider, display name, email), primary group, every group with owner flag, primary flag, joined
 date and group roles, group bans and live timeouts, stream bans and live stream timeouts, the
-streams they janny, site janny, stream sessions (count, last start, peak, live now), stream
+streams they janny (`mod_of`: id, name, avatar), site janny, stream sessions (count, last start, peak, live now), stream
 destinations (platform, name, on/off only), counts (chat lines, dms sent and received, followers,
 following, groups), and the newest 20 admin log lines about them.
 
-Friends are mutual follows. A one-way follow is a request: `requests_sent` (they follow, not
-followed back) and `requests_received` (follows them, not followed back). Up to 600 follows are
-read; `follows_capped` says when there are more.
+Who they follow and who follows them is not read, only the two counts; friends and requests are
+left out on purpose.
 
 `GET /api/groups/<slug>` is one group in depth, view only: title, badge and color, tag, made,
 public and adult flags, tab title, icon version, owners, up to 200 members (owners first, with
