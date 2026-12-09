@@ -47,7 +47,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty picture"));
     }
     if pictures::format_of(&body).is_none() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "not a picture"));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, if pictures::is_heic(&body) { pictures::HEIC } else { "not a picture" }));
     }
     let animated = moderate::is_animated(&body);
     too_big(animated, body.len())?;

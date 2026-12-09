@@ -648,7 +648,7 @@ fn sniffed(asked: &str, body: &[u8]) -> Result<Sniffed, ApiError> {
                 }
                 Ok(s)
             }
-            _ => Err(ApiError::new(StatusCode::BAD_REQUEST, "not a png, jpeg, gif or webp")),
+            _ => Err(ApiError::new(StatusCode::BAD_REQUEST, crate::pictures::unknown(body))),
         },
         "video" => match found {
             Some(s) if s.kind == "video" => {

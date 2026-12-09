@@ -92,13 +92,21 @@ function Check() {
   );
 }
 
+export const SAID_MS = 3000;
+
 function Cross({ error, onClick }: { error: string; onClick?: () => void }) {
+  const [said, setSaid] = useState(true);
+  useEffect(() => {
+    if (!said) return;
+    const quiet = setTimeout(() => setSaid(false), SAID_MS);
+    return () => clearTimeout(quiet);
+  }, [said]);
   return (
-    <Tooltip content={error}>
+    <Tooltip content={error} open={said}>
       <span
         role="img"
         aria-label={error}
-        onClick={onClick}
+        onClick={onClick ?? (() => setSaid(true))}
         className={cn('pointer-events-auto flex h-7 w-7 items-center justify-center rounded-control bg-decrease text-white', FADE_IN)}
       >
         <RiCloseLine aria-hidden size={18} />
