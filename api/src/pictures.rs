@@ -197,12 +197,16 @@ pub(crate) fn decode_still(bytes: &[u8], format: Format) -> Result<DynamicImage,
 }
 
 pub(crate) fn encode_still(img: &DynamicImage) -> Result<Vec<u8>, &'static str> {
+    encode_still_at(img, webp::QUALITY)
+}
+
+pub(crate) fn encode_still_at(img: &DynamicImage, quality: f32) -> Result<Vec<u8>, &'static str> {
     let (w, h) = (img.width(), img.height());
     let see_through = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
     let out = if see_through {
-        webp::still_rgba(img.to_rgba8().as_raw(), w, h, webp::QUALITY)
+        webp::still_rgba(img.to_rgba8().as_raw(), w, h, quality)
     } else {
-        webp::still_rgb(img.to_rgb8().as_raw(), w, h, webp::QUALITY)
+        webp::still_rgb(img.to_rgb8().as_raw(), w, h, quality)
     };
     out.ok_or(NOT_ENCODED)
 }

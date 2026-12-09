@@ -110,6 +110,8 @@ the api's sweep looks every 15s and takes out, the same way `left` does, everyon
 
 the facts go to `group:<server>` on `/events`, both `{who, uid, channel}`: `voice` and `voice_left`. the room (`GET /api/groups/{group}`) has `voice`, `{"<channel>": [{name, uid, since}]}`, only the channels this login sees; with redis down it is `{}`.
 
+the page folds a fact into the room it has ([frontend/src/infra/voice-facts.ts](../frontend/src/infra/voice-facts.ts), `withVoiceChange`): a `voice` moves that uid to the named channel (or off the list when this login does not have the channel), a second `voice` for a seat already listed there changes nothing, and a `voice_left` or `voice_mute` for someone not listed changes nothing. a room GET is read at one moment and answers later, so while one is in flight (the group page's `loadRoom`, the call's `loadCallRoom`) the `voice`, `voice_left`, `voice_mute` and `channel_renamed` facts that arrive are kept and replayed in order onto the answer before it is stored (`replayVoice`): a leave or join during the load is not undone by an answer read before it. a `voice` naming a channel the answer does not have is read under the name a rename heard after it gave that channel.
+
 ### redis keys
 
 | key | what | lives |

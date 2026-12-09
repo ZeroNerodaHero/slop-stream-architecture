@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf, type VoiceMember } from '@/infra/api';
+import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { type ChatLine, findServerChat, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
@@ -11,6 +11,7 @@ import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { memberOrder, sortMembers } from '@/infra/member-list';
 import { store } from '@/infra/store';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
+import { replaysOnLoad, replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts';
 
 export const roomAtom = atom<GroupRoom | null>(null);
 export const roomErrorAtom = atom('');
@@ -203,15 +204,20 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   store.set(channelRenamedAtom, { from, to });
 }
 
+const loads = new Set<GroupChange[]>();
+
 async function loadRoom(): Promise<void> {
   const server = open;
   const mine = attempt;
   const had = store.get(roomAtom);
   const shown = had?.name === server ? (had.roster?.length ?? 0) : 0;
+  const heard: GroupChange[] = [];
+  loads.add(heard);
   try {
     const roster = Math.min(MAX_PAGE, Math.max(pageFor(MEMBER_ROW_PX), shown));
-    const room = await (takePrefetched<GroupRoom>(roomKey(server, roster))?.answer ?? api.group(server, roster));
+    const got = await (takePrefetched<GroupRoom>(roomKey(server, roster))?.answer ?? api.group(server, roster));
     if (mine !== attempt) return;
+    const room = replayVoice(got, heard);
     const before = store.get(roomAtom);
     rosterAsk++;
     store.set(rosterMoreAtom, 'idle');
@@ -221,6 +227,8 @@ async function loadRoom(): Promise<void> {
   } catch (err) {
     if (mine !== attempt) return;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
+  } finally {
+    loads.delete(heard);
   }
 }
 
@@ -307,37 +315,6 @@ function iHold(room: GroupRoom, me: string | null, id: string): boolean {
   return row ? row.roles.some((r) => r.id === id) : !!room.roster_next;
 }
 
-function withoutVoice(voice: Record<string, VoiceMember[]>, out: (p: VoiceMember, channel: string) => boolean): Record<string, VoiceMember[]> {
-  const next: Record<string, VoiceMember[]> = {};
-  for (const [channel, people] of Object.entries(voice)) {
-    const left = people.filter((p) => !out(p, channel));
-    if (left.length > 0) next[channel] = left;
-  }
-  return next;
-}
-
-export function withVoiceChange(room: GroupRoom, change: GroupChange): GroupRoom | null {
-  switch (change.what) {
-    case 'voice': {
-      const voice = withoutVoice(room.voice ?? {}, (p) => p.uid === change.uid);
-      const came: VoiceMember = { name: change.who, uid: change.uid, since: Date.now(), muted: change.muted };
-      const kept = (room.voice?.[change.channel] ?? []).find((p) => p.uid === change.uid);
-      if ((room.channels ?? []).some((c) => c.name === change.channel)) voice[change.channel] = [...(voice[change.channel] ?? []), kept ?? came];
-      return { ...room, voice };
-    }
-    case 'voice_left':
-      return room.voice ? { ...room, voice: withoutVoice(room.voice, (p) => p.uid === change.uid) } : null;
-    case 'voice_mute': {
-      if (!room.voice) return null;
-      const voice: Record<string, VoiceMember[]> = {};
-      for (const [channel, people] of Object.entries(room.voice)) voice[channel] = people.map((p) => (p.uid === change.uid ? { ...p, muted: change.muted } : p));
-      return { ...room, voice };
-    }
-    default:
-      return null;
-  }
-}
-
 function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: string) => boolean, add?: string): GroupRoom['holders'] {
   if (!holders) return holders;
   const next: Record<string, string[]> = {};
@@ -350,6 +327,7 @@ function withHolder(holders: GroupRoom['holders'], who: string, keeps: (id: stri
 }
 
 function apply(change: GroupChange): void {
+  if (replaysOnLoad(change)) for (const heard of loads) heard.push(change);
   const room = store.get(roomAtom);
   if (!room) return;
   const me = store.get(meAtom) ?? null;
