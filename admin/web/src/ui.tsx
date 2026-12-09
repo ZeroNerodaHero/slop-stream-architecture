@@ -97,6 +97,45 @@ export function Tooltip({ content, children }: { content: string | null; childre
   );
 }
 
+export function Confirm({ id, open, text, error, busy, onConfirm, onCancel }: { id: string; open: boolean; text: string; error: string | null; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      id={id}
+      aria-labelledby={`${id}-text`}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onCancel();
+      }}
+      className="w-[min(22rem,calc(100vw-2rem))] rounded-panel border border-secondaryStroke bg-backgroundSecondary p-4 text-textPrimary backdrop:bg-background/70"
+    >
+      <div className="flex flex-col gap-3">
+        <p id={`${id}-text`} className="text-sm font-semibold">
+          {text}
+        </p>
+        <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
+          {error}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button id={`${id}-cancel`} disabled={busy} onClick={onCancel}>
+            cancel
+          </Button>
+          <Button id={`${id}-confirm`} variant="primary" disabled={busy} onClick={onConfirm}>
+            confirm
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?: 'plain' | 'blue' | 'red' | 'green' }) {
   const tones = {
     plain: 'border-primaryStroke text-textSecondary',
