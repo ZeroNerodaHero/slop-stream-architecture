@@ -44,6 +44,8 @@ const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObject
 
 export const get = <T>(store: Store, key: IDBValidKey) => run<T | undefined>(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
 export const put = (store: Store, key: IDBValidKey, value: unknown) => run(store, 'readwrite', (s) => s.put(value, key));
+export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
+export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
 export const wipe = async (): Promise<void> => {
   try {

@@ -61,7 +61,7 @@ export function loadNotifications(): Promise<void> {
       removedDuring = new Set();
       store.set(
         notificationsAtom,
-        foldIn(items, remembered).filter((n) => !removed.has(n.id))
+        foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id))
       );
       const viewed = viewedRoom();
       if (viewed) readChannelNotifications(viewed.server, viewed.channel);
@@ -238,6 +238,7 @@ function arrived(frame: {
   session: number | null;
   actor?: string;
   room?: string;
+  sealed?: boolean;
 }) {
   if (!store.get(meAtom)) return;
   const list = store.get(notificationsAtom);
@@ -256,6 +257,12 @@ function arrived(frame: {
   if (store.get(notificationsOpenAtom)) markNotificationsRead();
 }
 
+export const SEALED_NOTE = 'new private message';
+
+function sealedRow(n: Notification): Notification {
+  return n.sealed ? { ...n, text: SEALED_NOTE } : n;
+}
+
 function rowOf(frame: {
   id: number;
   kind: NotificationKind;
@@ -267,8 +274,10 @@ function rowOf(frame: {
   session: number | null;
   actor?: string;
   room?: string;
+  sealed?: boolean;
 }): Notification {
   const room = frame.room ?? null;
+  if (frame.sealed) return sealedRow({ ...rowOf({ ...frame, sealed: false }), sealed: true });
   return {
     id: frame.id,
     kind: frame.kind,

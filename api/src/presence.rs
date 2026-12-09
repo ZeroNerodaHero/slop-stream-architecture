@@ -210,6 +210,44 @@ pub(crate) async fn publish_dm<C: AsyncCommands>(
     publish(r, &fields).await;
 }
 
+pub(crate) fn dm_sealed_fields(from: &str, to: &str, id: i64, at_ms: i64, from_id: &str, sealed: Option<&serde_json::Value>, notice: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut fields = vec![
+        ("type", "dm".to_owned()),
+        ("name", to.to_owned()),
+        ("from", from.to_owned()),
+        ("from_id", from_id.to_owned()),
+        ("id", id.to_string()),
+        ("text", String::new()),
+        ("at", at_ms.to_string()),
+    ];
+    if let Some(sealed) = sealed {
+        fields.push(("sealed", sealed.to_string()));
+    }
+    if let Some(notice) = notice {
+        fields.push(("notice", notice.to_owned()));
+    }
+    fields
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn publish_dm_sealed<C: AsyncCommands>(r: &mut C, from: &str, to: &str, id: i64, at_ms: i64, from_id: &str, sealed: Option<&serde_json::Value>, notice: Option<&str>) {
+    publish(r, &dm_sealed_fields(from, to, id, at_ms, from_id, sealed, notice)).await;
+}
+
+pub(crate) async fn publish_shield_keys<C: AsyncCommands>(r: &mut C, name: &str, user_id: &str, kid: Option<&str>, to: &[String]) {
+    publish(
+        r,
+        &[
+            ("type", "shield_keys".into()),
+            ("name", name.into()),
+            ("user_id", user_id.into()),
+            ("kid", kid.unwrap_or_default().into()),
+            ("to", to.join(",")),
+        ],
+    )
+    .await;
+}
+
 pub(crate) async fn publish_call<C: AsyncCommands>(r: &mut C, caller: &str, callee: &str, what: &str, data: &serde_json::Value) {
     publish(r, &[("type", "call".into()), ("name", callee.into()), ("caller", caller.into()), ("what", what.into()), ("data", data.to_string())]).await;
 }
@@ -254,6 +292,7 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     text: &str,
     session: Option<i64>,
     room: Option<&str>,
+    sealed: bool,
 ) {
     let mut fields = vec![
         ("type", "notify".to_owned()),
@@ -273,6 +312,9 @@ pub(crate) async fn publish_notify<C: AsyncCommands>(
     }
     if let Some(room) = room {
         fields.push(("room", room.to_owned()));
+    }
+    if sealed {
+        fields.push(("sealed", "1".to_owned()));
     }
     publish(r, &fields).await;
 }
