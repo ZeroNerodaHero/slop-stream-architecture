@@ -1306,9 +1306,18 @@ async fn edit_channel(
         sqlx::query("UPDATE notifications SET room = $2 WHERE kind IN ('chat', 'mention') AND room = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
         sqlx::query("UPDATE chat_lines SET room = $2 WHERE room = $1").bind(&old_room).bind(&new_room).execute(&mut *tx).await?;
     }
-    tx.commit().await?;
+    let voice = renaming && kind == CHANNEL_KINDS[1];
+    if voice {
+        crate::voice::rename_room(&s, &server, &channel, &name).await?;
+    }
+    if let Err(e) = tx.commit().await {
+        if voice {
+            crate::voice::unrename_room(&s, &server, &channel, &name).await;
+        }
+        return Err(e.into());
+    }
     if renaming {
-        if kind == CHANNEL_KINDS[1] {
+        if voice {
             if let Err(e) = crate::voice::follow_rename(&s, &server, &channel, &name).await {
                 log::warn!("{old_room}: the seats were not moved to {new_room}: {}", e.message());
             }

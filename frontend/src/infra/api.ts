@@ -270,6 +270,7 @@ export interface VoiceMember {
   uid: string;
   since: number;
   muted?: boolean;
+  avatar?: number | null;
 }
 
 export interface VoiceGrant {
