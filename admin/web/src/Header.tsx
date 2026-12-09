@@ -1,12 +1,14 @@
 import { RiArrowLeftLine, RiHistoryLine } from '@remixicon/react';
+import type { ReactNode } from 'react';
 
 import { cn } from './cn';
+import { SiteStats } from './SiteStats';
 import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Tooltip } from './ui';
 
-export function Header({ name, onOut, onBack, onAudit, auditOpen }: { name: string; onOut: () => void; onBack?: () => void; onAudit: () => void; auditOpen: boolean }) {
+export function Header({ name, onOut, onBack, onAudit, auditOpen, menu }: { name: string; onOut: () => void; onBack?: () => void; onAudit: () => void; auditOpen: boolean; menu?: ReactNode }) {
   return (
-    <header className="flex items-center gap-2 md:gap-3">
+    <header className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
       {onBack && (
         <Tooltip content="back to search">
           <button id="back" type="button" aria-label="back to search" onClick={onBack} className={ICON_BUTTON}>
@@ -15,6 +17,8 @@ export function Header({ name, onOut, onBack, onAudit, auditOpen }: { name: stri
         </Tooltip>
       )}
       <h1 className="text-xl font-semibold text-primaryBlue">admin</h1>
+      {menu}
+      <SiteStats />
       <span className="ml-auto truncate text-sm text-textSecondary" id="who">
         {name}
       </span>

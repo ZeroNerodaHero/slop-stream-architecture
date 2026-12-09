@@ -1,4 +1,4 @@
-import { RiGroupLine, RiSidebarFoldLine, RiSidebarUnfoldLine, RiUserLine } from '@remixicon/react';
+import { RiDashboardLine, RiGroupLine, RiSidebarFoldLine, RiSidebarUnfoldLine, RiUserLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
 import { cn } from './cn';
@@ -6,11 +6,12 @@ import { Header } from './Header';
 import { ICON_BUTTON } from './theme';
 import { Tooltip } from './ui';
 
-export type Tab = 'users' | 'groups';
+export type Tab = 'overview' | 'users' | 'groups';
 
 const NAV_KEY = 'admin.nav';
 
 const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
+  { tab: 'overview', Icon: RiDashboardLine },
   { tab: 'users', Icon: RiUserLine },
   { tab: 'groups', Icon: RiGroupLine }
 ];
@@ -48,14 +49,22 @@ export function Shell({
 
   return (
     <div className="flex min-h-dvh w-full flex-col gap-4 px-4 py-4 md:px-6">
-      <Header name={name} onOut={onOut} onBack={onBack} onAudit={onAudit} auditOpen={auditOpen} />
-      <div className={cn('flex min-h-0 flex-1 flex-col gap-4 md:grid md:items-start', rail ? 'md:grid-cols-[2.25rem_minmax(0,1fr)]' : 'md:grid-cols-[9rem_minmax(0,1fr)]')}>
-        <nav aria-label="admin" className="flex flex-col gap-1 md:sticky md:top-4">
+      <Header
+        name={name}
+        onOut={onOut}
+        onBack={onBack}
+        onAudit={onAudit}
+        auditOpen={auditOpen}
+        menu={
           <Tooltip content={toggleLabel}>
-            <button id="nav-toggle" type="button" aria-label={toggleLabel} aria-expanded={!rail} onClick={toggle} className={cn(ICON_BUTTON, 'max-md:hidden md:h-9 md:w-9')}>
+            <button id="nav-toggle" type="button" aria-label={toggleLabel} aria-expanded={!rail} onClick={toggle} className={cn(ICON_BUTTON, 'max-md:hidden')}>
               {rail ? <RiSidebarUnfoldLine aria-hidden size={16} /> : <RiSidebarFoldLine aria-hidden size={16} />}
             </button>
           </Tooltip>
+        }
+      />
+      <div className={cn('flex min-h-0 flex-1 flex-col gap-4 md:grid md:items-start', rail ? 'md:grid-cols-[2.25rem_minmax(0,1fr)]' : 'md:grid-cols-[9rem_minmax(0,1fr)]')}>
+        <nav aria-label="admin" className="flex flex-col gap-1 md:sticky md:top-4">
           <div role="tablist" className="flex gap-1 md:flex-col">
             {TABS.map(({ tab: t, Icon }) => (
               <Tooltip key={t} content={rail ? t : null}>

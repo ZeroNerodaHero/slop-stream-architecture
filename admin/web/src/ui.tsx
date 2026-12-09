@@ -208,3 +208,13 @@ export function GroupIcon({ badge, color, src, size = 24, className }: { badge: 
     </span>
   );
 }
+
+export function HereDot({ label = 'active now' }: { label?: string }) {
+  return (
+    <Tooltip content={label}>
+      <span tabIndex={0} role="img" aria-label={label} className="here-dot inline-flex h-4 w-4 shrink-0 items-center justify-center">
+        <span aria-hidden className="h-2 w-2 bg-increase" />
+      </span>
+    </Tooltip>
+  );
+}

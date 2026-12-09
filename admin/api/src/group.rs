@@ -15,11 +15,11 @@ const MAX_SLUG_CHARS: usize = 64;
 const MAX_MEMBERS: i64 = 200;
 const MAX_EMOTES: i64 = 100;
 const MAX_CHANNELS: i64 = 100;
-const KEEP_LINES: i64 = 500;
+pub(crate) const KEEP_LINES: i64 = 500;
 const DAY_MS: i64 = 86_400_000;
 const WEEK_MS: i64 = 7 * DAY_MS;
 
-fn line_ms(id: &str) -> Option<i64> {
+pub(crate) fn line_ms(id: &str) -> Option<i64> {
     id.split('-').next()?.parse().ok()
 }
 

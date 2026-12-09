@@ -137,7 +137,7 @@ mod tests {
         let rw = sqlx::PgPool::connect(&rw).await.unwrap();
         let redis = redis::aio::ConnectionManager::new(redis::Client::open(redis_url).unwrap()).await.unwrap();
         let login = crate::auth::Login { user: "test".into(), password: "test".into() };
-        Some((App { db, rw, groups_per_owner: 2, audit, redis, login }, owner))
+        Some((App { db, rw, groups_per_owner: 2, audit, redis, login, probes: crate::site::Probes::from_env() }, owner))
     }
 
     async fn someone(owner: &sqlx::PgPool, owned: usize) -> (uuid::Uuid, String) {

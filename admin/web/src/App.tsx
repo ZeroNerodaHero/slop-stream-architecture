@@ -4,6 +4,7 @@ import { ApiError, getMe, logIn, logOut } from './api';
 import { AuditPanel } from './Audit';
 import { GroupPage } from './GroupPage';
 import { go, isAuditPath, useRoute } from './nav';
+import { Overview } from './Overview';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
@@ -38,6 +39,10 @@ export function App() {
 
   useEffect(refresh, [refresh]);
 
+  useEffect(() => {
+    if (route.kind === 'search') setKind(route.list);
+  }, [route]);
+
   const out = () => {
     logOut().finally(refresh);
   };
@@ -60,10 +65,11 @@ export function App() {
     );
   }
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
-  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : kind;
+  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : 'overview';
+  const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
-    setKind(t);
-    go('/');
+    if (t !== 'overview') setKind(t);
+    go(t === 'overview' ? '/' : `/${t}`);
   };
   return (
     <Shell
@@ -71,11 +77,12 @@ export function App() {
       tab={tab}
       onTab={pick}
       onOut={out}
-      onBack={route.kind === 'user' || route.kind === 'group' ? () => go('/') : undefined}
+      onBack={route.kind === 'user' ? () => go('/users') : route.kind === 'group' ? () => go('/groups') : undefined}
       onAudit={() => setAuditOpen((v) => !v)}
       auditOpen={auditOpen}
     >
-      <Search kind={kind} onRefused={refresh} hidden={route.kind !== 'search'} />
+      <Overview onRefused={refresh} hidden={route.kind !== 'overview'} />
+      <Search kind={shownKind} onRefused={refresh} hidden={route.kind !== 'search'} />
       {route.kind === 'user' && <UserPage id={route.id} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
