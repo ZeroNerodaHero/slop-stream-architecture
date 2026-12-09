@@ -373,6 +373,7 @@ struct Order {
     action: Action,
     #[serde(default)]
     user_id: String,
+    #[serde(default)]
     server: String,
     #[serde(default)]
     tab: Option<String>,
@@ -385,8 +386,9 @@ struct Order {
 impl Rooms {
     fn moderate(&self, uid: &str, server: &str, action: Action, tab: Option<&str>) -> usize {
         let mut n = 0;
+        let everywhere = server.is_empty() && action == Action::Disconnect;
         for (name, room) in &self.rooms {
-            if name.split_once('/').is_none_or(|(s, _)| s != server) {
+            if !everywhere && name.split_once('/').is_none_or(|(s, _)| s != server) {
                 continue;
             }
             let theirs = room.seats.0.iter().flatten().filter(|s| s.uid.as_deref() == Some(uid));
@@ -722,6 +724,8 @@ async fn moderate(State(voice): State<Voice>, headers: HeaderMap, body: Result<J
     let n = voice.state.lock().unwrap_or_else(|e| e.into_inner()).moderate(&order.user_id, &order.server, order.action, order.tab.as_deref());
     if order.action == Action::Count {
         log::info!("voice: count, {n} seat(s) in {} but this tab's", order.server);
+    } else if order.server.is_empty() {
+        log::info!("voice: {:?} on {n} seat(s) in every room", order.action);
     } else {
         log::info!("voice: {:?} on {n} seat(s) in {}", order.action, order.server);
     }
@@ -892,7 +896,7 @@ impl Voice {
             .flat_map(|(name, room)| {
                 let server = name.split_once('/').map_or(name.as_str(), |(server, _)| server);
                 room.seats.0.iter().flatten().filter_map(move |s| {
-                    s.uid.as_ref().map(|uid| serde_json::json!({ "user_id": uid, "server": server }))
+                    s.uid.as_ref().map(|uid| serde_json::json!({ "user_id": uid, "server": server, "id": s.id }))
                 })
             })
             .collect()
@@ -913,6 +917,22 @@ impl Voice {
         state.rooms.iter().any(|(name, room)| {
             name.split_once('/').is_some_and(|(s, _)| s == server) && room.seats.0.iter().flatten().any(|s| s.uid.as_deref() == Some(uid))
         })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Wake {
+    Kick,
+    Replaced,
+    Seats(bool),
+}
+
+async fn woken(kick: &Notify, replaced: &Notify, seats: &mut watch::Receiver<Snapshot>) -> Wake {
+    tokio::select! {
+        biased;
+        _ = kick.notified() => Wake::Kick,
+        _ = replaced.notified() => Wake::Replaced,
+        changed = seats.changed() => Wake::Seats(changed.is_ok()),
     }
 }
 
@@ -1269,29 +1289,27 @@ async fn talk(
                     }
                     _ => tell = false,
                 },
-                _ = sat.kick.notified() => {
-                    log::info!("{tag}: disconnected by the api");
-                    let _ = peer.close().await;
-                    refuse(socket, "disconnected").await;
-                    break;
-                }
-                _ = sat.replaced.notified() => {
-                    log::info!("{tag}: replaced by a newer join of the same account");
-                    let _ = tokio::time::timeout(Duration::from_secs(1), refuse(socket, "replaced")).await;
-                    break;
-                }
+                wake = woken(&sat.kick, &sat.replaced, seats) => match wake {
+                    Wake::Kick => {
+                        log::info!("{tag}: disconnected by the api");
+                        let _ = peer.close().await;
+                        refuse(socket, "disconnected").await;
+                        break;
+                    }
+                    Wake::Replaced => {
+                        log::info!("{tag}: replaced by a newer join of the same account");
+                        let _ = tokio::time::timeout(Duration::from_secs(1), refuse(socket, "replaced")).await;
+                        break;
+                    }
+                    Wake::Seats(false) => break,
+                    Wake::Seats(true) => current = seats.borrow_and_update().clone(),
+                },
                 _ = dead.notified() => {
                     let why = gone_word(linked.load(Ordering::SeqCst), voice.udp_port);
                     session.fail(&why);
                     log::info!("{tag}: peer gone: {why}");
                     refuse(socket, &why).await;
                     break;
-                }
-                changed = seats.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    current = seats.borrow_and_update().clone();
                 }
             }
         }
@@ -2087,6 +2105,69 @@ mod tests {
         let kick = rooms.rooms["g/lounge"].seats.0[0].as_ref().unwrap().kick.clone();
         assert_eq!(rooms.moderate("u1", "g", Action::Disconnect, None), 1);
         tokio::time::timeout(Duration::from_millis(100), kick.notified()).await.expect("the disconnect was kept for the socket");
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_with_no_server_reaches_every_room_of_theirs() {
+        let mut rooms = Rooms::default();
+        rooms.rooms.insert("g/lounge".into(), room_of(vec![tabbed("al", "u1", "t1", 1), tabbed("bo", "u2", "t9", 2)]));
+        rooms.rooms.insert("h/lounge".into(), room_of(vec![tabbed("al", "u1", "t2", 3)]));
+        rooms.rooms.insert("dm--a--b/call".into(), room_of(vec![tabbed("al", "u1", "t3", 4)]));
+        let kick = |rooms: &Rooms, room: &str, seat: usize| rooms.rooms[room].seats.0[seat].as_ref().unwrap().kick.clone();
+        let theirs = [kick(&rooms, "g/lounge", 0), kick(&rooms, "h/lounge", 0), kick(&rooms, "dm--a--b/call", 0)];
+        let others = kick(&rooms, "g/lounge", 1);
+
+        for action in [Action::Mute, Action::Unmute, Action::Count, Action::Rename] {
+            assert_eq!(rooms.moderate("u1", "", action, None), 0, "{action:?} with no server touches nothing, as before");
+        }
+        assert!(!rooms.rooms["g/lounge"].seats.0[0].as_ref().unwrap().muted.load(Ordering::SeqCst));
+        assert_eq!(rooms.moderate("u9", "", Action::Disconnect, None), 0);
+        assert_eq!(rooms.moderate("u1", "", Action::Disconnect, None), 3, "a seat in every server, the api's field or none");
+        for kick in theirs {
+            tokio::time::timeout(Duration::from_millis(100), kick.notified()).await.expect("every socket of theirs is told");
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(50), others.notified()).await.is_err(), "nobody else is");
+        let o: Order = serde_json::from_str(r#"{"action":"disconnect","user_id":"u1","server":""}"#).unwrap();
+        assert_eq!((o.action, o.server.as_str()), (Action::Disconnect, ""));
+        let o: Order = serde_json::from_str(r#"{"action":"disconnect","user_id":"u1"}"#).unwrap();
+        assert_eq!(o.server, "");
+    }
+
+    #[tokio::test]
+    async fn a_seat_replaced_alone_in_its_room_is_told_replaced_not_just_dropped() {
+        for _ in 0..64 {
+            let mut rooms = Rooms::default();
+            let old = tabbed("a", "u1", "t1", 1);
+            let (kick, replaced) = (old.kick.clone(), old.replaced.clone());
+            rooms.rooms.insert("g/lounge".into(), room_of(vec![old]));
+            let mut seats = rooms.rooms["g/lounge"].tx.subscribe();
+            assert_eq!(rooms.replace("u1", "h/hall").len(), 1);
+            assert!(!rooms.rooms.contains_key("g/lounge"), "the room went with its last seat");
+            assert!(seats.has_changed().is_err(), "and its seats are closed, which alone would end the socket with no word");
+            assert_eq!(woken(&kick, &replaced, &mut seats).await, Wake::Replaced);
+            assert_eq!(woken(&kick, &replaced, &mut seats).await, Wake::Seats(false), "told once");
+        }
+        let mut rooms = Rooms::default();
+        let old = tabbed("a", "u1", "t1", 1);
+        let (kick, replaced) = (old.kick.clone(), old.replaced.clone());
+        rooms.rooms.insert("g/lounge".into(), room_of(vec![old]));
+        let mut seats = rooms.rooms["g/lounge"].tx.subscribe();
+        rooms.rooms["g/lounge"].tx.send_replace(Arc::new(Vec::new()));
+        assert_eq!(woken(&kick, &replaced, &mut seats).await, Wake::Seats(true));
+        seats.borrow_and_update();
+        rooms.moderate("u1", "g", Action::Disconnect, None);
+        replaced.notify_one();
+        assert_eq!(woken(&kick, &replaced, &mut seats).await, Wake::Kick, "a disconnect is said before anything else");
+    }
+
+    #[tokio::test]
+    async fn a_beat_names_each_seat() {
+        let (api, _, _) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let mut h = held(&voice, 1);
+        let p = granted(&voice, "u1", "g");
+        voice.sit(&mut h, "g/lounge", "al", Some(&p), Some("t1"), false).unwrap();
+        assert_eq!(voice.seated(), [serde_json::json!({ "user_id": "u1", "server": "g", "id": p.id })]);
     }
 
     #[test]

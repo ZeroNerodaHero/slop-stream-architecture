@@ -38,6 +38,7 @@ import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
 import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn } from '@/infra/voice-call';
+import { uidOfSeat } from '@/infra/voice-heard';
 import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -174,7 +175,7 @@ export function useCallTiles(room: GroupRoom, channel: string): TileOf[] {
       mute,
       deaf: !!s.deaf,
       serverMuted: serverMuted(s.user),
-      uid: people.find((p) => p.name === s.user)?.uid
+      uid: uidOfSeat(s, people.find((p) => p.name === s.user)?.uid)
     });
     if (screen) tiles.push({ key: `${s.seat}:screen`, name: s.user, kind: 'screen', stream: screen.stream, self: false, mute: false, deaf: false, serverMuted: false });
   }
