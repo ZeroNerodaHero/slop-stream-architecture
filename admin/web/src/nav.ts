@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 
-export type Route = { kind: 'search' } | { kind: 'audit' } | { kind: 'user'; id: string } | { kind: 'group'; name: string };
+export type Route = { kind: 'search' } | { kind: 'user'; id: string } | { kind: 'group'; name: string };
 
-export const AUDIT_PATH = '/audit';
+export function isAuditPath(path: string): boolean {
+  return /^\/audit\/?$/.test(path);
+}
 
 export function routeOf(path: string): Route {
-  if (/^\/audit\/?$/.test(path)) return { kind: 'audit' };
   const m = /^\/users\/([0-9a-f-]{36})\/?$/i.exec(path);
   if (m) return { kind: 'user', id: m[1].toLowerCase() };
   const g = /^\/groups\/([^/]+)\/?$/.exec(path);

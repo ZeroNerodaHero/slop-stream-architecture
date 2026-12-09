@@ -1,9 +1,10 @@
-import { RiArrowLeftLine } from '@remixicon/react';
+import { RiArrowLeftLine, RiHistoryLine } from '@remixicon/react';
 
+import { cn } from './cn';
 import { ICON_BUTTON, ThemeToggle } from './theme';
 import { Button, Tooltip } from './ui';
 
-export function Header({ name, onOut, onBack }: { name: string; onOut: () => void; onBack?: () => void }) {
+export function Header({ name, onOut, onBack, onAudit, auditOpen }: { name: string; onOut: () => void; onBack?: () => void; onAudit: () => void; auditOpen: boolean }) {
   return (
     <header className="flex items-center gap-2 md:gap-3">
       {onBack && (
@@ -18,6 +19,20 @@ export function Header({ name, onOut, onBack }: { name: string; onOut: () => voi
         {name}
       </span>
       <ThemeToggle />
+      <Tooltip content="audit log">
+        <button
+          id="audit-open"
+          type="button"
+          aria-label="audit log"
+          aria-haspopup="dialog"
+          aria-expanded={auditOpen}
+          aria-controls="audit-panel"
+          onClick={onAudit}
+          className={cn(ICON_BUTTON, auditOpen && 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue hover:text-primaryBlue')}
+        >
+          <RiHistoryLine aria-hidden size={16} />
+        </button>
+      </Tooltip>
       <Button id="logout" onClick={onOut}>
         log out
       </Button>

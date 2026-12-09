@@ -1,9 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, getMe, logIn, logOut } from './api';
-import { Audit } from './Audit';
+import { AuditPanel } from './Audit';
 import { GroupPage } from './GroupPage';
-import { AUDIT_PATH, go, useRoute } from './nav';
+import { go, isAuditPath, useRoute } from './nav';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
@@ -16,6 +16,19 @@ export function App() {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const route = useRoute();
   const [kind, setKind] = useState<Kind>('users');
+  const [auditOpen, setAuditOpen] = useState(() => isAuditPath(window.location.pathname));
+  const shownPath = useRef(window.location.pathname);
+
+  useEffect(() => {
+    if (isAuditPath(window.location.pathname)) window.history.replaceState(null, '', '/');
+    shownPath.current = window.location.pathname;
+  }, []);
+
+  useEffect(() => {
+    if (window.location.pathname === shownPath.current) return;
+    shownPath.current = window.location.pathname;
+    setAuditOpen(false);
+  }, [route]);
 
   const refresh = useCallback(() => {
     getMe()
@@ -47,18 +60,25 @@ export function App() {
     );
   }
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
-  const tab: Tab = route.kind === 'audit' ? 'audit' : route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : kind;
+  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : kind;
   const pick = (t: Tab) => {
-    if (t === 'audit') return go(AUDIT_PATH);
     setKind(t);
     go('/');
   };
   return (
-    <Shell name={state.user} tab={tab} onTab={pick} onOut={out} onBack={route.kind === 'user' || route.kind === 'group' ? () => go('/') : undefined} onRefused={refresh} showFeed={route.kind !== 'audit'}>
+    <Shell
+      name={state.user}
+      tab={tab}
+      onTab={pick}
+      onOut={out}
+      onBack={route.kind === 'user' || route.kind === 'group' ? () => go('/') : undefined}
+      onAudit={() => setAuditOpen((v) => !v)}
+      auditOpen={auditOpen}
+    >
       <Search kind={kind} onRefused={refresh} hidden={route.kind !== 'search'} />
-      {route.kind === 'audit' && <Audit onRefused={refresh} />}
       {route.kind === 'user' && <UserPage id={route.id} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
+      <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
     </Shell>
   );
 }
