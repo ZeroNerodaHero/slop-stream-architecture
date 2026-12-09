@@ -29,7 +29,6 @@ import {
   myNameAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
-  profileBioSavedAtom,
   profileBioStatusAtom,
   saveMyBio,
   whyNotEditAtom
@@ -44,11 +43,10 @@ import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { INPUT } from '@/shared-components/input';
-import { Block, OptionCard, PasswordInput, SavedNote, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { Block, OptionCard, PasswordInput, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-const BIO_INLINE = new Set(['saving', 'saved', 'cleared']);
 const NAME_MAX = 32;
 
 function Rename({ me }: { me: string }) {
@@ -201,7 +199,6 @@ export function ProfileTab() {
   const avatarStatus = useAtomValue(profileAvatarStatusAtom);
   const bio = useAtomValue(profileBioAtom);
   const bioStatus = useAtomValue(profileBioStatusAtom);
-  const bioSaved = useAtomValue(profileBioSavedAtom);
   const canEdit = useAtomValue(canEditProfileAtom);
   const whyNot = useAtomValue(whyNotEditAtom);
   const badges = useAtomValue(myBadgesAtom);
@@ -250,7 +247,7 @@ export function ProfileTab() {
           </div>
         )}
         {picking && <AvatarDialog name={name} version={avatar} custom={customAvatar} onClose={() => setPicking(false)} />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 select-none">
           <p className="flex items-center gap-1.5 font-semibold leading-tight">
             <span className={cn('truncate', !name && 'font-normal text-textTertiary')}>{me ?? (nick || 'pick a name')}</span>
             {me ? (
@@ -349,7 +346,7 @@ export function ProfileTab() {
         </Block>
       )}
 
-      <Block title="status" note={<SavedNote id="profile-bio-saved" n={bioSaved.n} word={bioSaved.word} />}>
+      <Block title="status">
         <div className="flex gap-1.5">
           <input
             id="profile-bio"
@@ -376,7 +373,7 @@ export function ProfileTab() {
             save
           </Button>
         </div>
-        <Status id="profile-bio-status" text={BIO_INLINE.has(bioStatus) ? '' : bioStatus || (canEdit ? '' : whyNot)} quiet />
+        <Status id="profile-bio-status" text={bioStatus || (canEdit ? '' : whyNot)} quiet />
       </Block>
     </div>
   );

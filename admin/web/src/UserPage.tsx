@@ -142,7 +142,7 @@ function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <Groups d={d} onChanged={onChanged} />
-        <Friends d={d} />
+        <ModOf d={d} />
         <Moderation d={d} />
         <Stream d={d} />
         <Section id="accounts" heading="linked accounts" count={d.oauth.length}>
@@ -347,7 +347,6 @@ function People({ id, people, empty }: { id: string; people: Person[]; empty: st
           >
             <Face name={p.name} src={avatarUrl(p.name, p.avatar)} size={28} />
             <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
-            {p.since && <span className="text-xs text-textTertiary">{day(p.since)}</span>}
           </a>
         </li>
       ))}
@@ -355,19 +354,10 @@ function People({ id, people, empty }: { id: string; people: Person[]; empty: st
   );
 }
 
-function Friends({ d }: { d: UserDetail }) {
+function ModOf({ d }: { d: UserDetail }) {
   return (
-    <Section id="friends" heading="friends" count={d.friends.length}>
-      <People id="friend-list" people={d.friends} empty="no friends yet" />
-      <h3 className="flex items-center gap-2 text-xs font-semibold text-textTertiary">
-        requests sent <span className="tabular-nums">{d.requests_sent.length}</span>
-      </h3>
-      <People id="sent-list" people={d.requests_sent} empty="none waiting" />
-      <h3 className="flex items-center gap-2 text-xs font-semibold text-textTertiary">
-        requests received <span className="tabular-nums">{d.requests_received.length}</span>
-      </h3>
-      <People id="received-list" people={d.requests_received} empty="none waiting" />
-      {d.follows_capped && <p className="text-xs text-textTertiary">showing the first 600 follows</p>}
+    <Section id="mod-of" heading="mod of" count={d.mod_of.length}>
+      <People id="mod-of-list" people={d.mod_of} empty="not a mod anywhere" />
     </Section>
   );
 }
@@ -378,7 +368,7 @@ function Moderation({ d }: { d: UserDetail }) {
     ...d.timeouts.map((t) => ({ key: `t-${t.group}`, tone: 'plain' as const, what: 'timed out', where: t.group, note: t.reason, at: `until ${when(t.until)}` })),
     ...d.stream_bans.map((b) => ({ key: `sb-${b.stream}`, tone: 'red' as const, what: 'stream ban', where: b.stream, note: b.reason, at: day(b.at) })),
     ...d.stream_timeouts.map((t) => ({ key: `st-${t.stream}`, tone: 'plain' as const, what: 'stream timeout', where: t.stream, note: t.reason, at: `until ${when(t.until)}` })),
-    ...d.janny_on.map((s) => ({ key: `j-${s}`, tone: 'green' as const, what: 'stream janny', where: s, note: '', at: '' }))
+    ...d.mod_of.map((m) => ({ key: `j-${m.id}`, tone: 'green' as const, what: 'stream janny', where: m.name, note: '', at: '' }))
   ];
   return (
     <Section id="moderation" heading="bans, timeouts, roles" count={rows.length}>

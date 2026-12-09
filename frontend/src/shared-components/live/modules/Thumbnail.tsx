@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useRef } from 'react';
 
 import { api } from '@/infra/api';
-import { addStreamThumb, removeStreamThumb, streamNameAtom, streamThumbsAtom, thumbStatusAtom } from '@/infra/atoms/publish-atoms';
+import { addStreamThumb, removeStreamThumb, streamNameAtom, streamThumbsAtom, thumbBusyAtom, thumbStatusAtom } from '@/infra/atoms/publish-atoms';
 import { openRailAt } from '@/infra/live-dock';
 import { Button } from '@/shared-components/Button';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
@@ -19,7 +19,7 @@ export function ThumbnailsBody() {
   const thumbStatus = useAtomValue(thumbStatusAtom);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const full = thumbs.length >= MOST;
-  const saving = thumbStatus === 'saving';
+  const saving = useAtomValue(thumbBusyAtom);
   return (
     <div id="thumbs" className="flex flex-col gap-2">
       {thumbs.length > 0 ? (

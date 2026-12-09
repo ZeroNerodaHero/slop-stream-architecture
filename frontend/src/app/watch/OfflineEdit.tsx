@@ -1,4 +1,4 @@
-import { RiCheckLine, RiPencilLine } from '@remixicon/react';
+import { RiPencilLine } from '@remixicon/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -15,13 +15,6 @@ import { INPUT } from '@/shared-components/input';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
-
-const SAVED_HOLD_MS = 2500;
-const SAVED_FADE_MS = 300;
-
-type Saved = 'hidden' | 'shown' | 'fading';
-
-const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function OfflineEdit({
   name,
@@ -43,14 +36,12 @@ export function OfflineEdit({
   const [draft, setDraft] = useState(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState<Saved>('hidden');
   const [preview, setPreview] = useState<string | null>(null);
   const [broken, setBroken] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const file = useRef<HTMLInputElement | null>(null);
   const picking = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const url = useRef<string | null>(null);
   useStackedWindow(panel, 'offline-edit', open);
 
@@ -63,7 +54,6 @@ export function OfflineEdit({
 
   useEffect(
     () => () => {
-      if (timer.current) clearTimeout(timer.current);
       if (url.current) URL.revokeObjectURL(url.current);
     },
     []
@@ -74,19 +64,6 @@ export function OfflineEdit({
     button.current?.focus();
   }
 
-  function flash() {
-    if (timer.current) clearTimeout(timer.current);
-    setSaved('shown');
-    timer.current = setTimeout(() => {
-      if (still()) {
-        setSaved('hidden');
-        return;
-      }
-      setSaved('fading');
-      timer.current = setTimeout(() => setSaved('hidden'), SAVED_FADE_MS);
-    }, SAVED_HOLD_MS);
-  }
-
   function toggle() {
     if (open) {
       close();
@@ -95,7 +72,6 @@ export function OfflineEdit({
     setChange({ kind: 'keep' });
     setDraft(note);
     setError('');
-    setSaved('hidden');
     setOpen(true);
   }
 
@@ -171,7 +147,6 @@ export function OfflineEdit({
     }
     setChange({ kind: 'keep' });
     setDraft(result.screen.note);
-    flash();
   }
 
   return (
@@ -279,22 +254,7 @@ export function OfflineEdit({
             </section>
             <footer className="flex items-center justify-end gap-3">
               <span id="offline-edit-status" aria-live="polite" className="mr-auto inline-flex min-w-0 text-[13px] font-medium">
-                {error ? (
-                  <span className="text-decrease">{error}</span>
-                ) : (
-                  saved !== 'hidden' && (
-                    <span
-                      id="offline-edit-saved"
-                      className={cn(
-                        'inline-flex items-center gap-1 text-increase transition-opacity duration-300 ease-out motion-reduce:transition-none',
-                        saved === 'fading' ? 'opacity-0' : 'opacity-100'
-                      )}
-                    >
-                      <RiCheckLine aria-hidden size={14} />
-                      saved
-                    </span>
-                  )
-                )}
+                {error && <span className="text-decrease">{error}</span>}
               </span>
               <Button id="offline-edit-save" size="sm" variant="primary" disabled={busy || !dirty} onClick={() => void save()}>
                 save
