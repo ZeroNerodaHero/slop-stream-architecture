@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { store } from '@/infra/store';
+import { videoFailWord } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
 import { openVoiceCamera, voiceCameraAtom, type VoiceSeat } from './voice-atoms';
@@ -27,6 +28,7 @@ const ENCODING: Record<VideoKind, RTCRtpEncodingParameters> = {
   screen: { maxBitrate: 1_500_000, maxFramerate: 15 }
 };
 const ANSWER_MS = 10_000;
+const UNANSWERED = new Error('no answer');
 
 interface Wire {
   pc: RTCPeerConnection;
@@ -47,8 +49,7 @@ function vp8Only(t: RTCRtpTransceiver): void {
   if (codecs.length && 'setCodecPreferences' in t) {
     try {
       t.setCodecPreferences(codecs);
-    } catch {
-    }
+    } catch {}
   }
 }
 
@@ -97,18 +98,21 @@ function offer(): Promise<void> {
   const w = wire;
   chain = chain.then(async () => {
     if (!w || wire !== w) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await w.pc.setLocalDescription(await w.pc.createOffer());
       const answered = new Promise<string>((done, fail) => {
         waiting = done;
-        setTimeout(() => fail(new Error('no answer')), ANSWER_MS);
+        timer = setTimeout(() => fail(UNANSWERED), ANSWER_MS);
       });
       w.send({ sdp: trimOffer(w.pc.localDescription?.sdp ?? ''), video: labels() });
       const sdp = await answered;
       if (wire !== w) return;
       await w.pc.setRemoteDescription({ type: 'answer', sdp });
-    } catch {
-      if (wire === w) w.fail('video failed: no answer from the voice server');
+    } catch (err) {
+      if (wire === w) w.fail(videoFailWord(err === UNANSWERED));
+    } finally {
+      clearTimeout(timer);
     }
   });
   return chain;
