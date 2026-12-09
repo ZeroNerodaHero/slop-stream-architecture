@@ -652,8 +652,8 @@ async fn server_mute(State(s): State<AppState>, Path(group): Path<String>, Me(me
     tell_voice(&s, if body.muted { Order::Mute } else { Order::Unmute }, user, &server, None).await;
     if changed > 0 {
         log::info!("{}: {} {name} in {server}'s voice", who.name, if body.muted { "muted" } else { "unmuted" });
-        tell_room(&s, &server, "voice_mute",json!({ "who": name, "uid": user, "muted": body.muted })).await;
     }
+    tell_room(&s, &server, "voice_mute",json!({ "who": name, "uid": user, "muted": body.muted })).await;
     Ok(Json(json!({ "muted": body.muted })))
 }
 
@@ -673,28 +673,51 @@ async fn take_field(redis: &mut crate::timings::Redis, server: &str, user: Uuid,
     redis::cmd("EVAL").arg(TAKE).arg(1).arg(voice_key(server)).arg(user.to_string()).arg(older_than).arg(seats).query_async(redis).await
 }
 
-async fn leave(s: &AppState, server: &str, user: Uuid, take: Take<'_>) -> Result<bool, ApiError> {
-    let mut redis = s.redis.clone();
-    let taken = take_field(&mut redis, server, user, take).await?;
-    if take.kept(taken.as_deref()) {
-        return Ok(false);
-    }
+async fn close_session(db: &sqlx::PgPool, server: &str, user: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE voice_sessions SET left_at = now() WHERE user_id = $1 AND server = $2 AND left_at IS NULL")
         .bind(user)
         .bind(server)
-        .execute(&s.db)
+        .execute(db)
         .await?;
-    let Some(taken) = taken else { return Ok(false) };
+    Ok(())
+}
+
+async fn leave(s: &AppState, server: &str, user: Uuid, take: Take<'_>) -> Result<bool, ApiError> {
+    leave_seat(&mut s.redis.clone(), &s.db, server, user, take, |left| tell_room(s, server, "voice_left", left)).await
+}
+
+async fn leave_seat<F: std::future::Future<Output = ()>>(
+    redis: &mut crate::timings::Redis,
+    db: &sqlx::PgPool,
+    server: &str,
+    user: Uuid,
+    take: Take<'_>,
+    tell: impl FnOnce(Value) -> F,
+) -> Result<bool, ApiError> {
+    let taken = take_field(redis, server, user, take).await?;
+    if take.kept(taken.as_deref()) {
+        return Ok(false);
+    }
+    let Some(taken) = taken else {
+        close_session(db, server, user).await?;
+        return Ok(false);
+    };
     let seated = serde_json::from_str::<Value>(&taken).unwrap_or_default();
     let (name, channel) = (seated["name"].as_str().unwrap_or(""), seated["channel"].as_str().unwrap_or(""));
-    let _: i64 = redis::cmd("EVAL")
+    let forgot: Result<i64, redis::RedisError> = redis::cmd("EVAL")
         .arg(DEL_IF)
         .arg(1)
         .arg(voiceof_key(user))
         .arg(format!("{server}/{channel}"))
-        .query_async(&mut redis)
-        .await?;
-    tell_room(s, server, "voice_left", json!({ "who": name, "uid": user, "channel": channel })).await;
+        .query_async(redis)
+        .await;
+    if let Err(e) = forgot {
+        log::warn!("voice left {server} {user}: voiceof stays: {e}");
+    }
+    tell(json!({ "who": name, "uid": user, "channel": channel })).await;
+    if let Err(e) = close_session(db, server, user).await {
+        log::warn!("voice left {server} {user}: the session stays open: {e}");
+    }
     Ok(true)
 }
 
@@ -724,6 +747,13 @@ struct AttachedBody {
     seat: usize,
     #[serde(default)]
     id: Option<u64>,
+    #[serde(default)]
+    muted: Option<bool>,
+}
+
+async fn keep_muted(redis: &mut crate::timings::Redis, server: &str, user: Uuid) -> Result<bool, redis::RedisError> {
+    let added: i64 = redis::cmd("SADD").arg(muted_key(server)).arg(user.to_string()).query_async(redis).await?;
+    Ok(added > 0)
 }
 
 async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<AttachedBody>, JsonRejection>) -> ApiResult {
@@ -784,6 +814,13 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         .ignore()
         .query_async(&mut redis)
         .await?;
+    if !dm && body.muted == Some(true) {
+        match keep_muted(&mut redis, &server, user).await {
+            Ok(true) => log::info!("voice {server}: {user} sits muted and the set had lost them; they are back in it"),
+            Ok(false) => {}
+            Err(e) => log::warn!("voice {server}: {user} sits muted: {e}"),
+        }
+    }
     let muted = !dm && is_muted(&s, &server, user).await.unwrap_or(false);
     tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted })).await;
     Ok(Json(json!({ "session": session })))
@@ -1215,6 +1252,66 @@ mod tests {
         put(&mut redis, &server, user, &field(Some(42))).await;
         assert_eq!(take_field(&mut redis, &server, user, Take::Any).await.unwrap(), Some(field(Some(42))), "an older voice server's left, a kick, a move");
         assert!(!there(&mut redis, &server, user).await);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_leave_whose_session_write_fails_still_forgets_voiceof_and_tells_the_room() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let down = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_secs(1))
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        let server = format!("leave-{}-{}", std::process::id(), rand::random::<u32>());
+        let user = Uuid::from_u128(rand::random());
+        let field = json!(Seated { name: "a".into(), channel: "lounge".into(), seat: 0, since: 10, beat: 2_000, session: 5, id: Some(42) }).to_string();
+        let _: i64 = redis::cmd("HSET").arg(voice_key(&server)).arg(user.to_string()).arg(&field).query_async(&mut redis).await.unwrap();
+        let _: () = redis::cmd("SET").arg(voiceof_key(user)).arg(format!("{server}/lounge")).query_async(&mut redis).await.unwrap();
+        let told = std::sync::Mutex::new(Vec::new());
+        let tell = |left: Value| {
+            told.lock().unwrap().push(left);
+            std::future::ready(())
+        };
+
+        let left = leave_seat(&mut redis, &down, &server, user, Take::Seats(&[42]), tell).await;
+        assert!(matches!(left, Ok(true)), "the seat is gone whatever the database says: {:?}", left.err().map(|e| e.message().to_owned()));
+        assert_eq!(*told.lock().unwrap(), [json!({ "who": "a", "uid": user, "channel": "lounge" })], "the room hears voice_left");
+        let voiceof: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut redis).await.unwrap();
+        assert_eq!(voiceof, None, "and they are free to join again");
+        let there: bool = redis::cmd("HEXISTS").arg(voice_key(&server)).arg(user.to_string()).query_async(&mut redis).await.unwrap();
+        assert!(!there);
+
+        assert!(leave_seat(&mut redis, &down, &server, user, Take::Any, tell).await.is_err(), "no field taken: the error is the answer, and a retry loses nothing");
+        assert_eq!(told.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_seat_that_sits_muted_puts_a_forgotten_mute_back() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let server = format!("mute-{}-{}", std::process::id(), rand::random::<u32>());
+        let user = Uuid::from_u128(7);
+        let member = |redis: &mut crate::timings::Redis| {
+            let mut redis = redis.clone();
+            let key = muted_key(&server);
+            async move { redis::cmd("SISMEMBER").arg(key).arg(user.to_string()).query_async::<bool>(&mut redis).await.unwrap() }
+        };
+        assert!(!member(&mut redis).await);
+        assert!(keep_muted(&mut redis, &server, user).await.unwrap(), "redis forgot the set: the seat's word puts them back");
+        assert!(member(&mut redis).await);
+        assert!(!keep_muted(&mut redis, &server, user).await.unwrap(), "already there");
+        let _: i64 = redis::cmd("DEL").arg(muted_key(&server)).query_async(&mut redis).await.unwrap();
+    }
+
+    #[test]
+    fn an_attached_may_say_the_seat_is_muted() {
+        let user = Uuid::from_u128(7);
+        let old: AttachedBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "channel": "lounge", "seat": 2, "id": 41 })).unwrap();
+        assert_eq!(old.muted, None, "an older voice server does not say");
+        let new: AttachedBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "channel": "lounge", "seat": 2, "id": 41, "muted": true })).unwrap();
+        assert_eq!(new.muted, Some(true));
+        let not: AttachedBody = serde_json::from_value(json!({ "user_id": user, "server": "g", "channel": "lounge", "seat": 2, "muted": false })).unwrap();
+        assert_eq!(not.muted, Some(false));
     }
 
     #[test]

@@ -116,14 +116,6 @@ impl Api {
         Ok(who)
     }
 
-    async fn tell(&self, path: &str, body: serde_json::Value) {
-        match self.post(path, &body).await {
-            Ok(res) if res.status().is_success() => {}
-            Ok(res) => log::warn!("voice: api answered {} to {path}", res.status()),
-            Err(()) => {}
-        }
-    }
-
     async fn beat(&self, peers: Vec<serde_json::Value>) -> Vec<(String, String)> {
         #[derive(Deserialize)]
         struct Missing {
@@ -170,6 +162,7 @@ struct Presence {
     took: Mutex<Vec<u64>>,
     answered: AtomicBool,
     kick: Arc<Notify>,
+    muted: Arc<AtomicBool>,
     user_id: String,
     server: String,
     channel: Mutex<String>,
@@ -188,6 +181,7 @@ impl Presence {
             took: Mutex::default(),
             answered: AtomicBool::new(false),
             kick: Arc::new(Notify::new()),
+            muted: Arc::default(),
             user_id,
             server,
             channel: Mutex::new(channel),
@@ -215,12 +209,13 @@ impl Presence {
             return;
         }
         let channel = self.channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat, "id": self.id });
         let mut waits = ATTACH_RETRY.iter();
         loop {
             if self.gone.load(Ordering::SeqCst) || self.holding_off() {
                 return;
             }
+            let muted = self.muted.load(Ordering::SeqCst);
+            let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat, "id": self.id, "muted": muted });
             match self.api.post("/api/voice/attached", &body).await {
                 Ok(res) if res.status().is_success() => {
                     *last = Some(tokio::time::Instant::now());
@@ -263,10 +258,27 @@ impl Presence {
     async fn left(&self, voice: &Voice) {
         self.going();
         let _turn = self.turn.lock().await;
-        if !voice.sits_in(&self.user_id, &self.server) {
-            let took = self.took.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "id": self.id, "took": took });
-            self.api.tell("/api/voice/left", body).await;
+        let took = self.took.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "id": self.id, "took": took });
+        let mut waits = ATTACH_RETRY.iter();
+        loop {
+            if voice.sits_in(&self.user_id, &self.server) {
+                return;
+            }
+            match self.api.post("/api/voice/left", &body).await {
+                Ok(res) if res.status().is_success() => return,
+                Ok(res) if !res.status().is_server_error() => {
+                    log::warn!("voice: api answered {} to left", res.status());
+                    return;
+                }
+                Ok(res) => log::warn!("voice: api answered {} to left", res.status()),
+                Err(()) => {}
+            }
+            let Some(&wait) = waits.next() else {
+                log::warn!("voice: left failed {} times; the api's sweep takes them out", ATTACH_RETRY.len() + 1);
+                return;
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 }
@@ -289,6 +301,7 @@ struct Sitter {
     user: String,
     uid: Option<String>,
     tab: Option<String>,
+    ip: IpAddr,
     presence: Option<Arc<Presence>>,
     id: u64,
     mic: Arc<TrackLocalStaticRTP>,
@@ -759,6 +772,7 @@ struct Sat {
 struct Held {
     voice: Voice,
     ip: IpAddr,
+    over: bool,
     seat: Option<(usize, u64)>,
 }
 
@@ -781,11 +795,20 @@ impl Voice {
     fn hold_ip(&self, ip: IpAddr) -> Option<Held> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let n = state.per_ip.entry(ip).or_default();
-        if *n >= MAX_PEERS_PER_IP {
+        if *n > MAX_PEERS_PER_IP {
             return None;
         }
         *n += 1;
-        Some(Held { voice: self.clone(), ip, seat: None })
+        Some(Held { voice: self.clone(), ip, over: *n > MAX_PEERS_PER_IP, seat: None })
+    }
+
+    fn within_cap(&self, held: &Held, uid: Option<&str>) -> bool {
+        if !held.over {
+            return true;
+        }
+        let Some(uid) = uid else { return false };
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.rooms.values().any(|room| room.seats.0.iter().flatten().any(|s| s.ip == held.ip && s.uid.as_deref() == Some(uid)))
     }
 
     fn sit(&self, held: &mut Held, name: &str, user: &str, presence: Option<&Arc<Presence>>, tab: Option<&str>, muted: bool) -> Option<Sat> {
@@ -814,11 +837,15 @@ impl Voice {
         });
         let mic = Arc::new(TrackLocalStaticRTP::new(opus_voice_capability(), format!("mic{id}"), "voice".to_owned()));
         let kick = presence.map_or_else(|| Arc::new(Notify::new()), |p| p.kick.clone());
-        let (muted, replaced) = (Arc::new(AtomicBool::new(muted)), Arc::new(Notify::new()));
+        let said_muted = muted;
+        let muted = presence.map_or_else(Arc::default, |p| p.muted.clone());
+        muted.store(said_muted, Ordering::SeqCst);
+        let replaced = Arc::new(Notify::new());
         let sitter = Sitter {
             user: user.to_owned(),
             uid: uid.map(str::to_owned),
             tab: tab.map(str::to_owned),
+            ip: held.ip,
             presence: presence.cloned(),
             id,
             mic: mic.clone(),
@@ -994,6 +1021,9 @@ async fn handle(voice: Voice, mut socket: WebSocket, ip: IpAddr) {
             Err(e) => return refuse(&mut socket, e).await,
         },
     };
+    if !voice.within_cap(&held, presence.as_ref().map(|p| p.user_id.as_str())) {
+        return refuse(&mut socket, "too many voice peers from this address").await;
+    }
     let Some(mut sat) = voice.sit(&mut held, &room, &user, presence.as_ref(), tab.as_deref(), muted) else {
         return refuse(&mut socket, "room full").await;
     };
@@ -1531,6 +1561,7 @@ mod tests {
             user: user.to_owned(),
             uid: uid.map(str::to_owned),
             tab: None,
+            ip: IpAddr::from([10, 0, 0, 0]),
             presence: None,
             id: 0,
             mic,
@@ -1737,7 +1768,7 @@ mod tests {
         let (found, seat) = voice.presence_of("u1", "g").expect("answered");
         assert_eq!((found.id, seat), (p.id, sat.seat));
         found.attached(seat, None).await;
-        assert_eq!(bodies.lock().unwrap()[0], serde_json::json!({ "user_id": "u1", "server": "g", "channel": "lounge", "seat": sat.seat, "id": p.id }));
+        assert_eq!(bodies.lock().unwrap()[0], serde_json::json!({ "user_id": "u1", "server": "g", "channel": "lounge", "seat": sat.seat, "id": p.id, "muted": false }));
 
         assert_eq!(voice.state.lock().unwrap().moderate("u1", "g", Action::Disconnect, None), 1);
         assert!(voice.presence_of("u1", "g").is_none(), "a kicked seat is not offered to the beat while its socket closes");
@@ -1880,7 +1911,7 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), ["attached", "attached"], "once the wait is out a beat that misses them attaches again");
         assert!(p.turn.lock().await.is_some(), "and it went through");
         assert_eq!(p.refusals.load(Ordering::SeqCst), 0);
-        let (down, calls) = scripted_api(vec![503; 10]).await;
+        let (down, calls) = scripted_api(vec![503]).await;
         let p = presence(down);
         let trying = tokio::spawn(p.clone().attached(0, None));
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1892,6 +1923,98 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), ["attached", "left"]);
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
         assert_eq!(calls.lock().unwrap().len(), 2, "nothing after the seat is let go");
+    }
+
+    #[tokio::test]
+    async fn a_left_the_api_did_not_take_is_tried_again() {
+        let (api, calls, bodies) = told_api(vec![(503, serde_json::Value::Null)]).await;
+        let voice = bare_voice(api.clone()).await;
+        let p = presence(api);
+        tokio::time::timeout(Duration::from_secs(5), p.left(&voice)).await.unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["left", "left"], "a 503, then again 1s on");
+        let said = bodies.lock().unwrap().clone();
+        assert_eq!(said[0], said[1]);
+
+        let (api, calls) = scripted_api(vec![409, 503]).await;
+        let voice = bare_voice(api.clone()).await;
+        presence(api).left(&voice).await;
+        assert_eq!(*calls.lock().unwrap(), ["left"], "a 4xx is the api's answer");
+    }
+
+    #[tokio::test]
+    async fn a_rejoin_ends_the_tries_of_a_left_that_got_no_answer() {
+        let gone = Api { url: "http://127.0.0.1:9".into(), secret: Some(Arc::from("s")), http: reqwest::Client::builder().timeout(API_TIMEOUT).build().unwrap() };
+        let (api, calls) = scripted_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let old = Arc::new(Presence::new(gone, voice.next_id.fetch_add(1, Ordering::Relaxed), "u1".into(), "g".into(), "lounge".into()));
+        let mut h1 = held(&voice, 1);
+        voice.sit(&mut h1, "g/lounge", "al", Some(&old), Some("t1"), false).unwrap();
+        drop(h1);
+        let leaving = tokio::spawn({
+            let (old, voice) = (old.clone(), voice.clone());
+            async move { old.left(&voice).await }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!leaving.is_finished(), "no answer: it waits to try again");
+        let mut h2 = held(&voice, 2);
+        let new = granted(&voice, "u1", "g");
+        voice.sit(&mut h2, "g/lounge", "al", Some(&new), Some("t1"), false).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), leaving).await.expect("a rejoin ends the tries").unwrap();
+        assert!(calls.lock().unwrap().is_empty() && voice.sits_in("u1", "g"));
+    }
+
+    #[tokio::test]
+    async fn a_rejoin_from_a_full_address_takes_its_own_seat_and_no_one_else_gets_a_fifth() {
+        let (api, _, _) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let ip = IpAddr::from([10, 0, 0, 9]);
+        let count = |voice: &Voice| voice.state.lock().unwrap().per_ip.get(&ip).copied().unwrap_or(0);
+        let mut helds = Vec::new();
+        for i in 0..MAX_PEERS_PER_IP {
+            let mut h = voice.hold_ip(ip).unwrap();
+            assert!(voice.within_cap(&h, Some(&format!("u{i}"))));
+            let p = granted(&voice, &format!("u{i}"), "g");
+            voice.sit(&mut h, "g/lounge", "x", Some(&p), Some("t"), false).unwrap();
+            helds.push(h);
+        }
+        let mut elsewhere = held(&voice, 1);
+        let far = granted(&voice, "u9", "g");
+        voice.sit(&mut elsewhere, "g/lounge", "y", Some(&far), Some("t"), false).unwrap();
+
+        let fifth = voice.hold_ip(ip).expect("one join is let in to be looked at");
+        assert!(voice.hold_ip(ip).is_none(), "and only one");
+        assert!(!voice.within_cap(&fifth, Some("u7")), "a fifth account is refused");
+        assert!(!voice.within_cap(&fifth, None), "so is a join with no account");
+        assert!(!voice.within_cap(&fifth, Some("u9")), "a seat held from another address frees nothing here");
+        drop(fifth);
+        assert_eq!(count(&voice), MAX_PEERS_PER_IP);
+
+        let mut again = voice.hold_ip(ip).unwrap();
+        assert!(voice.within_cap(&again, Some("u0")), "a rejoin is not refused by the seat it replaces");
+        let p = granted(&voice, "u0", "g");
+        voice.sit(&mut again, "g/lounge", "x", Some(&p), Some("t"), false).unwrap();
+        assert!(voice.hold_ip(ip).is_none(), "nobody else gets in while the old socket closes");
+        helds.remove(0);
+        assert_eq!(count(&voice), MAX_PEERS_PER_IP);
+        assert_eq!(voice.seated().len(), MAX_PEERS_PER_IP + 1);
+        let sixth = voice.hold_ip(ip).unwrap();
+        assert!(!voice.within_cap(&sixth, Some("u7")), "the cap is as it was once the old seat is gone");
+    }
+
+    #[tokio::test]
+    async fn an_attached_says_whether_the_seat_is_muted() {
+        let (api, _, bodies) = told_api(Vec::new()).await;
+        let voice = bare_voice(api).await;
+        let mut h = held(&voice, 1);
+        let p = granted(&voice, "u1", "g");
+        let sat = voice.sit(&mut h, "g/lounge", "al", Some(&p), Some("t1"), true).unwrap();
+        assert!(sat.muted.load(Ordering::SeqCst));
+        p.clone().attached(sat.seat, None).await;
+        assert_eq!(bodies.lock().unwrap()[0]["muted"], true, "a seat the redeem muted");
+        assert_eq!(voice.state.lock().unwrap().moderate("u1", "g", Action::Unmute, None), 1);
+        assert!(!sat.muted.load(Ordering::SeqCst));
+        p.clone().attached(sat.seat, None).await;
+        assert_eq!(bodies.lock().unwrap()[1]["muted"], false, "a moderator's unmute is the seat's word from then on");
     }
 
     #[test]
