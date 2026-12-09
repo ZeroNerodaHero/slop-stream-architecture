@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -676,7 +676,12 @@ export function Friends({ open, side, onPick }: FriendsProps) {
         </p>
       );
     } else if (!me || choices.some((c) => c.on && c.list !== 'groups')) {
-      words = <p className={NOTE}>nobody yet</p>;
+      words = (
+        <div id="friends-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-3 text-center text-textTertiary">
+          <RiUserAddLine aria-hidden size={40} />
+          <p className="text-sm">no one added yet</p>
+        </div>
+      );
     } else {
       words = (
         <p className={NOTE}>
