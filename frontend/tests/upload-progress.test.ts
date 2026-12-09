@@ -118,7 +118,7 @@ test('the component carries the hooks and the marks', () => {
   assert.match(ui, /data-upload=\{kind\}/);
   assert.match(ui, /data-upload-phase=/);
   assert.match(ui, /aria-label="uploaded"/);
-  assert.match(ui, /<Tooltip content=\{error\}>/);
+  assert.match(ui, /<Tooltip content=\{error\} open=\{said\}>/);
   assert.match(ui, /pathLength=\{100\}/);
   assert.doesNotMatch(ui, /shadow|ring-\d|z-\d|zIndex|\/\/ |\{\/\*/);
   assert.equal(ui.includes(['title', '='].join('')), false);

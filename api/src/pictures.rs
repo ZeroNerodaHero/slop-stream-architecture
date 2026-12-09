@@ -26,6 +26,8 @@ const GIF_SLOW_MS: u32 = 20;
 const GIF_DEFAULT_MS: u32 = 100;
 
 pub(crate) const NOT_A_PICTURE: &str = "not a png, jpeg, gif or webp";
+pub(crate) const HEIC: &str = "heic not supported here. send a jpeg";
+pub(crate) const TOO_WIDE: &str = "picture too big. 4096px a side at most";
 pub(crate) const TOO_MANY_FRAMES: &str = "that animation is too long or too big";
 pub(crate) const UNREADABLE: &str = "could not read every frame of that picture";
 pub(crate) const NOT_ENCODED: &str = "could not make that picture a webp";
@@ -55,6 +57,29 @@ pub(crate) fn format_of(b: &[u8]) -> Option<Format> {
         return Some(Format::WebP);
     }
     None
+}
+
+pub(crate) fn is_heic(b: &[u8]) -> bool {
+    if b.len() < 12 || &b[4..8] != b"ftyp" {
+        return false;
+    }
+    let size = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    let end = b.len().min(size.max(16));
+    let brands: Vec<&[u8]> = std::iter::once(&b[8..12]).chain((16..end.saturating_sub(3)).step_by(4).map(|at| &b[at..at + 4])).collect();
+    let major = brands[0];
+    let heic: [&[u8]; 10] = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1", b"msf1"];
+    if !heic.contains(&major) {
+        return false;
+    }
+    !((major == b"mif1" || major == b"msf1") && brands.iter().any(|brand| *brand == b"avif" || *brand == b"avis"))
+}
+
+pub(crate) fn unknown(b: &[u8]) -> &'static str {
+    if is_heic(b) {
+        HEIC
+    } else {
+        NOT_A_PICTURE
+    }
 }
 
 pub(crate) fn mime_of(b: &[u8]) -> &'static str {
@@ -151,7 +176,7 @@ pub(crate) async fn store_animation(body: axum::body::Bytes, fit: Fit, max_store
 }
 
 pub(crate) fn to_webp(bytes: &[u8], fit: Fit) -> Result<Stored, &'static str> {
-    let format = format_of(bytes).ok_or(NOT_A_PICTURE)?;
+    let format = format_of(bytes).ok_or_else(|| unknown(bytes))?;
     if crate::moderate::is_animated(bytes) {
         let (w, h) = animation_size(bytes, format)?;
         if format == Format::WebP && fit.keeps(w, h) {
@@ -183,12 +208,19 @@ fn image_format(format: Format) -> ImageFormat {
     }
 }
 
+fn refused(err: image::ImageError) -> &'static str {
+    match err {
+        image::ImageError::Limits(_) => TOO_WIDE,
+        _ => NOT_A_PICTURE,
+    }
+}
+
 pub(crate) fn decode_still(bytes: &[u8], format: Format) -> Result<DynamicImage, &'static str> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image_format(format));
     reader.limits(limits());
-    let mut decoder = reader.into_decoder().map_err(|_| NOT_A_PICTURE)?;
+    let mut decoder = reader.into_decoder().map_err(refused)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|_| NOT_A_PICTURE)?;
+    let mut img = DynamicImage::from_decoder(decoder).map_err(refused)?;
     img.apply_orientation(orientation);
     if img.width() == 0 || img.height() == 0 {
         return Err(NOT_A_PICTURE);
@@ -547,6 +579,34 @@ pub(crate) mod tests {
             }
         }
         assert!(refused);
+    }
+
+    #[test]
+    fn heic_is_named_and_avif_is_not() {
+        let mut heic = vec![0, 0, 0, 24];
+        heic.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");
+        assert!(is_heic(&heic));
+        assert_eq!(unknown(&heic), HEIC);
+        assert_eq!(to_webp(&heic, Fit::Keep).err(), Some(HEIC));
+        let mut mif = vec![0, 0, 0, 24];
+        mif.extend_from_slice(b"ftypmif1\0\0\0\0mif1heic");
+        assert!(is_heic(&mif));
+        let mut avif = vec![0, 0, 0, 24];
+        avif.extend_from_slice(b"ftypavif\0\0\0\0mif1avif");
+        assert!(!is_heic(&avif));
+        let mut avif_mif = vec![0, 0, 0, 24];
+        avif_mif.extend_from_slice(b"ftypmif1\0\0\0\0mif1avif");
+        assert!(!is_heic(&avif_mif));
+        assert!(!is_heic(b"ftyp"));
+        assert_eq!(unknown(b"hello there friend"), NOT_A_PICTURE);
+    }
+
+    #[test]
+    fn a_still_past_the_side_cap_says_so() {
+        let img = DynamicImage::new_rgb8(MAX_SIDE + 1, 2);
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+        assert_eq!(decode_still(&png, Format::Png).err(), Some(TOO_WIDE));
     }
 
     #[test]

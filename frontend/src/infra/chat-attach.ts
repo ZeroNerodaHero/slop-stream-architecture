@@ -3,6 +3,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 import { api, messageOf } from '@/infra/api';
 import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/chat-audio';
 import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
+import { isHeic } from '@/infra/heic';
 import { compressChatImage } from '@/infra/picture';
 import { store } from '@/infra/store';
 
@@ -241,7 +242,10 @@ export class Attachments {
     const picture = this.pictures().find((p) => p.key === key);
     if (!picture) return;
     const run: Promise<void> = compressChatImage(picture.file)
-      .then((blob) => api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent)))
+      .then(async (blob) => {
+        if (await isHeic(picture.file)) this.showPicture(key, blob);
+        return api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent));
+      })
       .then(
         (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, error: undefined, sent: 1 }),
         (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
@@ -292,6 +296,13 @@ export class Attachments {
     const next = Math.max(picture.sent ?? 0, Math.min(Math.max(sent, 0), 1));
     if (next === picture.sent) return;
     this.patchPicture(key, { sent: next, fullAt: next >= 1 ? (picture.fullAt ?? Date.now()) : picture.fullAt });
+  }
+
+  private showPicture(key: string, blob: Blob) {
+    const picture = this.pictures().find((p) => p.key === key);
+    if (!picture) return;
+    URL.revokeObjectURL(picture.previewUrl);
+    this.patchPicture(key, { previewUrl: URL.createObjectURL(blob) });
   }
 
   private patchPicture(key: string, patch: Partial<PendingPicture>) {
