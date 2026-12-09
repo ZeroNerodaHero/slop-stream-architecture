@@ -152,6 +152,10 @@ fn unseats(status: u16, error: Option<&str>) -> bool {
     matches!(status, 403 | 404) && !matches!(error, Some("bad secret" | "no such route"))
 }
 
+fn renamed_under(status: u16, sent: &str, now: &str) -> bool {
+    status == 404 && sent != now
+}
+
 fn server_of(room: &str) -> &str {
     room.split_once('/').map_or(room, |(server, _)| server)
 }
@@ -212,12 +216,12 @@ impl Presence {
         if since.is_some_and(|since| last.is_some_and(|at| at >= since)) {
             return;
         }
-        let channel = self.channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut waits = ATTACH_RETRY.iter();
         loop {
             if self.gone.load(Ordering::SeqCst) || self.holding_off() {
                 return;
             }
+            let channel = self.channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let muted = self.muted.load(Ordering::SeqCst);
             let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat, "id": self.id, "muted": muted });
             match self.api.post("/api/voice/attached", &body).await {
@@ -232,6 +236,11 @@ impl Presence {
                     let status = res.status();
                     let said = res.json::<serde_json::Value>().await.ok().and_then(|v| v["error"].as_str().map(str::to_owned));
                     if unseats(status.as_u16(), said.as_deref()) {
+                        let now = self.channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        if renamed_under(status.as_u16(), &channel, &now) {
+                            log::warn!("voice: api answered {status} to attached for a channel renamed since, asking again");
+                            continue;
+                        }
                         log::warn!("voice: api answered {status} to attached, the seat is let go");
                         self.unseat();
                         return;
@@ -2034,6 +2043,69 @@ mod tests {
         assert_eq!(calls.lock().unwrap().len(), 2);
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
         assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn which_refusals_are_a_rename_under_the_attached() {
+        assert!(renamed_under(404, "lounge", "hall"));
+        assert!(!renamed_under(404, "lounge", "lounge"), "the name it has now was refused");
+        assert!(!renamed_under(403, "lounge", "hall"), "a member who may not talk is let go under any name");
+    }
+
+    #[tokio::test]
+    async fn an_attached_tried_again_names_the_channel_of_now() {
+        let (api, calls, bodies) = told_api(vec![(503, serde_json::Value::Null)]).await;
+        let p = presence(api);
+        let trying = tokio::spawn(p.clone().attached(0, None));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        *p.channel.lock().unwrap() = "hall".into();
+        tokio::time::timeout(Duration::from_secs(5), trying).await.unwrap().unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["attached", "attached"]);
+        let named: Vec<String> = bodies.lock().unwrap().iter().map(|b| b["channel"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(named, ["lounge", "hall"], "the retry carries the name the room has by then");
+        assert!(!p.gone.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_404_for_a_channel_renamed_since_is_asked_again_by_the_new_name() {
+        let slot: Arc<Mutex<Option<Arc<Presence>>>> = Arc::default();
+        let named: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (seat, seen) = (slot.clone(), named.clone());
+        let app = Router::new().route(
+            "/api/voice/attached",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let (seat, seen) = (seat.clone(), seen.clone());
+                async move {
+                    let channel = body["channel"].as_str().unwrap_or_default().to_owned();
+                    seen.lock().unwrap().push(channel.clone());
+                    if channel == "hall" {
+                        return (StatusCode::OK, Json(serde_json::Value::Null));
+                    }
+                    if let Some(p) = seat.lock().unwrap().as_ref() {
+                        *p.channel.lock().unwrap() = "hall".into();
+                    }
+                    (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "no such channel" })))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let api = Api { url, secret: Some(Arc::from("s")), http: reqwest::Client::builder().timeout(API_TIMEOUT).build().unwrap() };
+        let p = presence(api.clone());
+        *slot.lock().unwrap() = Some(p.clone());
+        tokio::time::timeout(Duration::from_secs(5), p.clone().attached(0, None)).await.unwrap();
+        assert_eq!(*named.lock().unwrap(), ["lounge", "hall"], "asked again at once, by the new name");
+        assert!(!p.gone.load(Ordering::SeqCst), "nobody is unseated by a rename");
+        assert!(p.turn.lock().await.is_some(), "and it went through");
+        assert!(tokio::time::timeout(Duration::from_millis(50), p.kick.notified()).await.is_err());
+
+        *slot.lock().unwrap() = None;
+        let gone = presence(api);
+        *gone.channel.lock().unwrap() = "den".into();
+        gone.clone().attached(0, None).await;
+        assert_eq!(named.lock().unwrap().last().map(String::as_str), Some("den"));
+        assert!(gone.gone.load(Ordering::SeqCst), "a 404 for the name it still has lets the seat go");
     }
 
     #[tokio::test]
