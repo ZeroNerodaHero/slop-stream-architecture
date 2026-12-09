@@ -25,6 +25,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
+import { groupPath } from '@/infra/group-slugs';
 
 const SQUARES = 'grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3 max-md:grid-cols-2';
 const SUB_TITLE = 'flex min-w-0 items-baseline gap-2 font-semibold text-textSecondary';
@@ -292,7 +293,7 @@ export function ExplorePage() {
               empty={
                 <EmptyBand id="public-empty" line="nothing public yet">
                   {ownPrivate ? (
-                    <Link id="public-empty-public" to={`/groups/${ownPrivate}?manage`} className={buttonClassName('secondary', 'gap-1.5', 'sm')}>
+                    <Link id="public-empty-public" to={`${groupPath(ownPrivate)}?manage`} className={buttonClassName('secondary', 'gap-1.5', 'sm')}>
                       <RiAddLine aria-hidden size={16} />
                       make one public
                     </Link>
@@ -330,7 +331,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
     setBusy(true);
     const ok = await joinGroup(group.name);
     setBusy(false);
-    if (ok) navigate(`/groups/${group.name}`);
+    if (ok) navigate(groupPath(group.name));
   }
 
   return (
@@ -354,7 +355,7 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
         )}
         <span className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-black/60 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-80" />
       </span>
-      <Link id="featured-open" to={`/groups/${group.name}`} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none" />
+      <Link id="featured-open" to={groupPath(group.name)} aria-label={`open ${words.title}`} className="absolute inset-0 outline-none" />
       <span
         id="featured-chip"
         className="pointer-events-none absolute right-3 top-3 z-10 flex items-center gap-1 rounded-control border border-black/15 bg-amber-400 px-2 py-0.5 text-[13px] font-semibold text-neutral-900 md:right-4 md:top-4"

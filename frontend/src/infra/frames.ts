@@ -32,7 +32,7 @@ export type GroupChange =
   | { what: 'channel_about'; channel: string; about: string }
   | { what: 'channel_order'; order: string[] }
   | { what: 'about'; about: string }
-  | { what: 'title'; title: string; renamed_at: number | null }
+  | { what: 'title'; title: string; renamed_at: number | null; slug?: string }
   | { what: 'tab_title'; tab_title: string | null }
   | { what: 'color'; color: string; text_color?: string | null }
   | { what: 'access'; public: boolean }
