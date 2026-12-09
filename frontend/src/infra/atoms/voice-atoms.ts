@@ -5,7 +5,7 @@ import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
 import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
 import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url';
 
-import { api, messageOf, statusOf } from '@/infra/api';
+import { api, type GroupRoom, messageOf, statusOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { socketUrl } from '@/infra/frames';
@@ -29,7 +29,9 @@ import {
 } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
-import '@/infra/atoms/call-room-atoms';
+import { callRoomAtom } from '@/infra/atoms/call-room-atoms';
+import { roomAtom } from '@/infra/atoms/room-atoms';
+import { selfSpeaks, serverMutedIn } from '@/infra/voice-call';
 
 import { HEARD_DEFAULT, heardLevelOf, IDLE, type VoiceCall, voiceCallAtom, voiceHeardAtom, voiceUidsAtom } from './voice-state';
 import { sayVoiceState, startVideo, stopVideo, switchVoiceCamera, takeVideoAnswer, type VideoKind, videoSeats } from './voice-video';
@@ -297,7 +299,7 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
     console.info(`voice: peer ${pc.connectionState}`);
     if (pc.connectionState === 'connected' && mine === attempt) {
       rejoinSince = null;
-      setCall({ linked: true });
+      setCall({ linked: true, everLinked: true });
     }
     if (pc.connectionState === 'failed') fail(mine, store.get(voiceCallAtom).linked ? 'voice lost its connection' : NO_AUDIO_PATH);
   };
@@ -358,6 +360,11 @@ function closedWord(call: VoiceCall, code: number): string {
   return code === 1006 ? 'voice dropped: connection broke' : `voice dropped: server closed the call (${code})`;
 }
 
+function callVoiceRows(): GroupRoom['voice'] {
+  const page = store.get(roomAtom);
+  return page && page.name === store.get(voiceCallAtom).server ? page.voice : store.get(callRoomAtom)?.voice;
+}
+
 async function readLevels(mine: number, me: string): Promise<void> {
   const call = live;
   if (!call || mine !== attempt) return;
@@ -372,7 +379,7 @@ async function readLevels(mine: number, me: string): Promise<void> {
   call.pc.getTransceivers().forEach((t, i) => lineOfTrack.set(t.receiver.track.id, i));
   const userOfLine = new Map(store.get(voiceSeatsAtom).map((s) => [s.line, s.user]));
   const speaking = new Set<string>();
-  const micOn = micOpen();
+  const micOn = selfSpeaks(micOpen(), serverMutedIn(callVoiceRows(), me));
   const entries: StatsEntry[] = [];
   report.forEach((s: StatsEntry) => {
     entries.push(s);

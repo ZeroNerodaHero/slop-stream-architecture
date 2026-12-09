@@ -2,6 +2,7 @@ import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState }
 import { createPortal } from 'react-dom';
 
 import { useIsMobile } from '@/infra/mobile';
+import { failTitle } from '@/infra/voice-call';
 import { voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
@@ -9,6 +10,7 @@ import { cn } from '@/utils/cn';
 
 interface VoiceFailDialogProps {
   error: string;
+  ended: boolean;
   onClose: () => void;
   onRetry: () => void;
 }
@@ -27,7 +29,7 @@ export function VoiceFailDialog(props: VoiceFailDialogProps) {
   );
 }
 
-function FailBox({ error, onClose, onRetry }: VoiceFailDialogProps) {
+function FailBox({ error, ended, onClose, onRetry }: VoiceFailDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const retrying = useRef(false);
   const pressedBackdrop = useRef(false);
@@ -73,7 +75,7 @@ function FailBox({ error, onClose, onRetry }: VoiceFailDialogProps) {
     >
       <SheetGrab onDismiss={close} />
       <h2 id="voice-fail-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
-        failed to join
+        {failTitle(ended)}
       </h2>
       <p id="voice-fail-reason" className="mt-4 text-sm text-textPrimary">
         {voiceFailWords(error)}

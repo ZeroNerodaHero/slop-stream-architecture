@@ -18,7 +18,9 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { type GroupRoom, isVoice, type VoiceMember } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
+import { callRoomAtom } from '@/infra/atoms/call-room-atoms';
 import { presenceOfAtom } from '@/infra/atoms/presence-atoms';
+import { roomAtom } from '@/infra/atoms/room-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import {
   joinVoice,
@@ -35,7 +37,8 @@ import {
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
-import { micLabel, seatMuted } from '@/infra/voice-mic';
+import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn } from '@/infra/voice-call';
+import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
@@ -57,7 +60,7 @@ export function useVoiceView(room: GroupRoom | null | undefined): { view: string
 
 export function VoiceRoom({ room, channel, className }: { room: GroupRoom; channel: string; className?: string }) {
   const call = useAtomValue(voiceCallAtom);
-  const here = call.phase !== 'idle' && call.server === room.name && call.channel === channel;
+  const here = callHere(call, room.name, channel);
   return here ? <Call room={room} channel={channel} className={className} /> : <JoinCard room={room} channel={channel} className={className} />;
 }
 
@@ -106,9 +109,9 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
         <Button id="voice-room-join" variant="primary" className="max-md:min-h-11" onClick={join}>
           {me ? 'join voice' : 'log in to join voice'}
         </Button>
-        {call.error && call.phase === 'idle' && (
+        {failedHere(call, room.name, channel) && (
           <p id="voice-room-error" role="status" className="text-xs text-textTertiary">
-            {call.error}
+            {voiceFailWords(call.error)}
           </p>
         )}
       </div>
@@ -187,6 +190,7 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
   const tiles = useCallTiles(room, channel);
   const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
   const focused = tiles.find((t) => t.key === focus) ?? null;
+  const wait = callWaitWord(call);
 
   const tile = (t: TileOf, size: 'grid' | 'big' | 'strip') => (
     <Tile
@@ -206,11 +210,7 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
         <RiVolumeUpLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
         <h2 className="min-w-0 truncate text-sm font-semibold text-textPrimary">{channel}</h2>
         <span id="voice-room-status" className="text-xs text-textTertiary">
-          {call.phase === 'joining' || !call.linked
-            ? 'connecting…'
-            : tiles.filter((t) => t.kind === 'person').length === 1
-              ? 'just you'
-              : `${tiles.filter((t) => t.kind === 'person').length} in the call`}
+          {wait ? wait : tiles.filter((t) => t.kind === 'person').length === 1 ? 'just you' : `${tiles.filter((t) => t.kind === 'person').length} in the call`}
         </span>
       </header>
       <div id="voice-room-tiles" className={cn('min-h-0 flex-1 overflow-y-auto p-3 max-md:p-2 max-md:pb-24', focused && 'flex flex-col gap-2 overflow-hidden')}>
@@ -234,6 +234,15 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
           className="shrink-0 px-3 pb-1 text-center text-xs text-textTertiary max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
         >
           {videoError}
+        </p>
+      )}
+      {mobile && wait && !videoError && (
+        <p
+          id="voice-room-wait"
+          role="status"
+          className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] px-3 pb-1 text-center text-xs text-textTertiary"
+        >
+          {wait}
         </p>
       )}
       <ControlBar mobile={mobile} />
@@ -471,11 +480,17 @@ export function CallControls({ at }: { at: string }) {
 }
 
 function MicControl({ id, icon, className }: { id: string; icon: number; className?: string }) {
+  const me = useAtomValue(meAtom) ?? '';
+  const callRoom = useAtomValue(callRoomAtom);
+  const pageRoom = useAtomValue(roomAtom);
+  const call = useAtomValue(voiceCallAtom);
+  const room = pageRoom?.name === call.server ? pageRoom : callRoom;
   const muted = useAtomValue(voiceMutedAtom);
   const lost = useAtomValue(voiceMicLostAtom);
-  const off = seatMuted(muted, lost);
+  const deaf = useAtomValue(voiceDeafAtom);
+  const { label, off, disabled } = micControlOf({ muted, lost, deaf, serverMuted: serverMutedIn(room?.voice, me) });
   return (
-    <Control id={id} className={className} label={micLabel(muted, lost)} pressed={off} onClick={lost ? retryVoiceMic : () => setVoiceMuted(!muted)}>
+    <Control id={id} className={className} label={label} pressed={off} disabled={disabled} onClick={lost ? retryVoiceMic : () => setVoiceMuted(!muted)}>
       {off ? <RiMicOffLine aria-hidden size={icon} /> : <RiMicLine aria-hidden size={icon} />}
     </Control>
   );
