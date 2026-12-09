@@ -12,11 +12,12 @@ import {
   turnOffShield,
   unlockShield
 } from '@/infra/atoms/shield-atoms';
-import { shieldMeAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
+import { shieldConfigAtom, shieldMeAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { confirmPositions, newPhrase, normalize, suggest, validate } from '@/infra/shield/phrase';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
-import { Block, Status } from '@/shared-components/user-modal/parts';
+import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'idle' } | { kind: 'words'; phrase: string; reset: boolean } | { kind: 'confirm'; phrase: string; reset: boolean; ask: number[] };
@@ -217,6 +218,8 @@ function Ready({ onReset }: { onReset: () => void }) {
   const error = useAtomValue(shieldErrorAtom);
   const storage = useAtomValue(shieldStorageAtom);
   const kid = useAtomValue(shieldMeAtom)?.key?.kid ?? '';
+  const unfurl = !!useAtomValue(shieldConfigAtom)?.enabled.unfurl;
+  const previews = useAtomValue(shieldPreviewsAtom);
   const [sure, setSure] = useState<'off' | 'new' | null>(null);
 
   return (
@@ -259,6 +262,12 @@ function Ready({ onReset }: { onReset: () => void }) {
           </>
         )}
       </div>
+      {unfurl && (
+        <div className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary">
+          <input id="shield-previews" type="checkbox" checked={previews} onChange={(e) => setShieldPreviews(e.target.checked)} className={CHECKBOX} />
+          <label htmlFor="shield-previews">link previews in private chats</label>
+        </div>
+      )}
       <Status id="shield-status" text={error} quiet />
     </div>
   );

@@ -254,6 +254,13 @@ export function setShowEmbeds(on: boolean) {
   store.set(storedShowEmbedsAtom, on);
 }
 
+const storedShieldPreviewsAtom = atomWithStorage<unknown>('settings.shieldPreviews', true, undefined, { getOnInit: true });
+export const shieldPreviewsAtom = atom((get) => get(storedShieldPreviewsAtom) !== false);
+
+export function setShieldPreviews(on: boolean) {
+  store.set(storedShieldPreviewsAtom, on);
+}
+
 const storedProfilePopupAtom = atomWithStorage<unknown>('settings.profilePopup', true, undefined, { getOnInit: true });
 export const profilePopupEnabledAtom = atom((get) => get(storedProfilePopupAtom) !== false);
 

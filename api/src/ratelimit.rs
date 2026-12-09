@@ -74,7 +74,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/names/{name}" if read => SEARCH,
         p if read && p != "/api/search" && p.ends_with("/search") => SEARCH,
         _ if read => READ,
-        "/api/chat-videos" => VIDEO_UPLOAD,
+        "/api/chat-videos" | "/api/shield/media/check/video" => VIDEO_UPLOAD,
         p if is_upload(method, p) => UPLOAD,
         p if is_moderation(method, p) => MODERATE,
         _ => WRITE,
@@ -94,12 +94,12 @@ fn is_upload(method: &Method, path: &str) -> bool {
                 | "/api/groups/{group}/icon"
                 | "/api/groups/{group}/banner"
         );
-    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/chat-audio" | "/api/groups/{group}/emotes");
+    let post_file = method == Method::POST && matches!(path, "/api/chat-images" | "/api/chat-audio" | "/api/groups/{group}/emotes" | "/api/shield/media/check" | "/api/shield/blobs");
     put_file || post_file
 }
 
 fn is_moderation(method: &Method, path: &str) -> bool {
-    if method == Method::DELETE && matches!(path, "/api/chat-images/{id}" | "/api/chat-videos/{id}" | "/api/chat-audio/{id}") {
+    if method == Method::DELETE && matches!(path, "/api/chat-images/{id}" | "/api/chat-videos/{id}" | "/api/chat-audio/{id}" | "/api/shield/blobs/{id}") {
         return true;
     }
     if path.starts_with("/api/jannies") {
@@ -393,6 +393,12 @@ mod tests {
         assert_eq!(api_rule(&del, "/api/shield/keys"), WRITE);
         assert_eq!(api_rule(&get, "/api/shield/keys/{name}"), READ);
         assert_eq!(api_rule(&get, "/api/shield/keys/history/{kid}"), READ);
+        assert_eq!(api_rule(&post, "/api/shield/media/check"), UPLOAD);
+        assert_eq!(api_rule(&post, "/api/shield/media/check/video"), VIDEO_UPLOAD);
+        assert_eq!(api_rule(&post, "/api/shield/blobs"), UPLOAD);
+        assert_eq!(api_rule(&get, "/api/shield/blobs/{id}"), READ);
+        assert_eq!(api_rule(&del, "/api/shield/blobs/{id}"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/shield/unfurl"), WRITE);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);

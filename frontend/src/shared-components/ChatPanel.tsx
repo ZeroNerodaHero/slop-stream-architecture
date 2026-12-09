@@ -28,6 +28,7 @@ import { FACE_SIZE } from '@/infra/chat-face';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
 import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, FOLLOW_AGE_MS, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
+import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -273,7 +274,7 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
   const openMedia = useOpenMedia();
   const [view, setView] = useState<{ at: number; host: HTMLElement } | null>(null);
   const [gone, setGone] = useState<Record<string, MediaGone>>({});
-  const [sensitive, setSensitive] = useState<Record<string, boolean>>({});
+  const [sensitive, setSensitive] = useState<Record<string, boolean>>(() => Object.fromEntries(ids.filter(sealedSensitive).map((id) => [id, false])));
   const srcOf = (id: string) => (id in sensitive ? shownSrc(pictureSrc(id)) : pictureSrc(id));
   const failed = (id: string) =>
     void whyGone(srcOf(id)).then((w) => {

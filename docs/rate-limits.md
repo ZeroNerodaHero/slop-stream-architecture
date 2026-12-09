@@ -80,6 +80,12 @@ load, per action), not a measurement.
 | ✅ | `POST /api/dm/{name}` with `kind: "sealed"` | Send a sealed (shield) DM | none (new) | the plaintext send's 60 / account (`rl:dm:name:<name>`, shared) **+ 120** (write tier) | account | 1 min | medium (per message) |
 | ✅ | `PUT /api/dm/{name}/shield` | Turn a DM thread's shield on or off | none (new) | **30 / account** (`rl:dmshield:<id>`) **+ 120** (write tier) | account | 1 h; 1 min | rare (a click each) |
 | ✅ | `POST /api/dm/{name}/shield/nudge` | Ask a friend to set up private messaging | none (new) | **1 / pair** (`shield:nudge:<lo>:<hi>`, `SET NX`; a repeat is a 204 that does nothing) **+ 120** (write tier) | pair; account | 24 h; 1 min | rare |
+| ✅ | `POST /api/shield/media/check?kind=image\|audio\|preview` | Moderate a sealed file before it is encrypted; nothing is kept but the `uploads` sha row | none (new) | the plaintext buckets, shared: `rl:chatimg:<id>` 30, `rl:chataudio:<id>` 20, `rl:unfurl:<id>` 20 (preview) **+ 60** (upload) | account | 10 min; 1 min; 1 h | low (per attached file in a shield chat) |
+| ✅ | `POST /api/shield/media/check/video` | Moderate a sealed video (poster and frames) | none (new) | `rl:chatvid:<id>` 5, shared **+ 12** (video-upload) | account | 10 min; 1 h | low (per video) |
+| ✅ | `POST /api/shield/blobs` | Upload an encrypted file, one per check ticket | none (new) | **200 MB / account** (`rl:shieldbytes:<id>`, `INCRBY` the body length) **+ 60** (upload) | account | 1 h | low (per attached file) |
+| ✅ | `GET /api/shield/blobs/{id}` | Fetch an encrypted file | none (new) | **600** (read tier) | account | 1 min | medium (per sealed file shown) |
+| ✅ | `DELETE /api/shield/blobs/{id}` | Site admin takedown of an encrypted file | none (new) | **120** (moderate) | account | 10 min | rare |
+| ✅ | `POST /api/shield/unfurl` | Link preview card for a sealed message, fetched by the sender | none (new) | `rl:unfurl:<id>` 20 (shared, on a page cache miss) **+ 120** (write tier) | account | 1 min | low (per sent link, off in settings) |
 | ✅ | `POST /api/groups/{group}/emotes` | Upload a group emote | 30 / account | same (Retry-After) **+ 60** (upload) | account | 1 h | rare (owner, emotes power) |
 | ✅ | `PATCH`, `DELETE /api/groups/{group}/emotes/{id}` | Rename, delete a group emote | none | **120** (moderate) | account | 10 min | rare |
 | ✅ | `POST /api/chat-images` | Upload a chat image | 30 / account | same (Retry-After) **+ 60** (upload) | account | 10 min; 1 h | low (per pasted image) |

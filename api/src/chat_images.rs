@@ -17,7 +17,7 @@ use crate::s3;
 use crate::{ApiError, ApiResult, AppState};
 
 const MAX_BYTES: usize = 1024 * 1024;
-const MAX_SOURCE_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_SOURCE_BYTES: usize = 10 * 1024 * 1024;
 const STILL_QUALITIES: [f32; 4] = [82.0, 70.0, 55.0, 40.0];
 const STILL_TOO_BIG: &str = "picture too big. 10 mb at most";
 const STILL_STORED_TOO_BIG: &str = "picture too big. 1 mb at most once it is a webp";
@@ -43,6 +43,12 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         }
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
+    let stored = processed(&s, &me, body).await?;
+    let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<pictures::Stored, ApiError> {
     if body.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty picture"));
     }
@@ -51,7 +57,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     }
     let animated = moderate::is_animated(&body);
     too_big(animated, body.len())?;
-    crate::auth::limit(&s, &format!("rl:chatimg:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    crate::auth::limit(s, &format!("rl:chatimg:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
     let stored = match tokio::task::spawn_blocking(move || if animated { pictures::to_webp(&body, FIT).map(Ok) } else { still_webp(&body) }).await {
         Ok(Ok(Ok(stored))) => stored,
         Ok(Ok(Err(()))) => return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, STILL_STORED_TOO_BIG)),
@@ -61,8 +67,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
     if stored.animated && stored.bytes.len() > MAX_STORED_ANIMATED_BYTES {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "animation too big. 1 mb at most once it is a webp"));
     }
-    let id = store(&s, &me, UploadKind::ChatImage, pictures::WEBP, &stored.bytes, crate::ratelimit::forwarded_ip(&headers).as_deref()).await?;
-    Ok(Json(json!({ "id": id })))
+    Ok(stored)
 }
 
 fn still_webp(body: &[u8]) -> Result<Result<pictures::Stored, ()>, &'static str> {

@@ -1,5 +1,9 @@
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const { execFileSync } = require('child_process');
 const { request } = require('playwright');
+const REPO = require('path').join(__dirname, '..');
+const LOCAL = process.env.LOCAL === '1';
 const BASE = process.env.BASE_URL || 'https://127.0.0.1';
 const RUN = Date.now().toString(36).slice(-5);
 const ANN = 'sha' + RUN;
@@ -132,6 +136,65 @@ function seal(me, peer, inner, opts = {}) {
   };
 }
 
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (b) => {
+  let c = 0xffffffff;
+  for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+function png(w, h, seed) {
+  const chunk = (type, data) => Buffer.concat([u32(data.length), Buffer.from(type), data, u32(crc32(Buffer.concat([Buffer.from(type), data])))]);
+  const ihdr = Buffer.concat([u32(w), u32(h), Buffer.from([8, 2, 0, 0, 0])]);
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(1 + w * 3);
+    for (let x = 0; x < w; x++) row.set([(x * 7 + seed) & 255, (y * 5 + seed * 3) & 255, (x + y + seed * 11) & 255], 1 + x * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+async function partsOf(res) {
+  const type = res.headers()['content-type'] || '';
+  const boundary = /boundary=([^;]+)/.exec(type)?.[1];
+  if (!boundary) return null;
+  const raw = await res.body();
+  const out = {};
+  const sep = Buffer.from(`--${boundary}`);
+  let at = raw.indexOf(sep);
+  while (at >= 0) {
+    const start = at + sep.length;
+    if (raw.slice(start, start + 2).toString() === '--') break;
+    const next = raw.indexOf(sep, start);
+    const part = raw.slice(start + 2, next - 2);
+    const split = part.indexOf('\r\n\r\n');
+    const head = part.slice(0, split).toString();
+    const name = /name="([^"]+)"/.exec(head)?.[1];
+    if (name) out[name] = part.slice(split + 4);
+    at = next;
+  }
+  return out;
+}
+const claimsOf = (token) => JSON.parse(fromB64u(token.split('.')[0]).toString());
+function sealBlob(id, kind, plain) {
+  const key = crypto.randomBytes(32);
+  const iv = crypto.randomBytes(12);
+  const aad = Buffer.concat([enc('nodentity/shield/v1/blob'), enc(uuid16(id)), enc(kind)]);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  c.setAAD(aad);
+  return Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
+}
+const checkMedia = (ctx, kind, bytes, type, place) =>
+  ctx.post(kind === 'video' ? `/api/shield/media/check/video?place=${encodeURIComponent(place)}` : `/api/shield/media/check?kind=${kind}&place=${encodeURIComponent(place)}`, {
+    headers: { 'content-type': type },
+    data: bytes
+  });
+const compose = (...args) => execFileSync('docker', ['compose', 'exec', '-T', ...args], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const sql = (query) => compose('database', 'psql', '-U', 'stream', '-d', 'stream', '-tAc', query);
+
 const textInner = (text) => ({ v: 1, kind: 'text', text, mentions: [], reply: null, images: [], video: null, audio: null, embed: null });
 const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: { shield } });
 
@@ -232,7 +295,7 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       const last = thread.lines.at(-1);
       expect(last.sealed?.mid === sentEnv.mid && last.text === '', `ben's copy: ${JSON.stringify(last)}`);
       const blobs = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')), blobs: ['00000000-0000-4000-8000-000000000000'] } });
-      expect(blobs.status() === 400, `blobs in phase 2 got ${blobs.status()}`);
+      expect(blobs.status() === 400, `a blob that does not exist got ${blobs.status()}`);
       return `line ${line.id}`;
     });
 
@@ -282,6 +345,141 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       const sealedOff = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')) } });
       expect(sealedOff.status() === 409, `a sealed line with the shield off got ${sealedOff.status()}`);
       return 'nudged once, off';
+    });
+
+    const media = !!config?.enabled?.media;
+    const pair = `dm:${BEN}`;
+    let blobId = null;
+    let blobLine = null;
+    const upload = async (ctx, place, seed) => {
+      const res = await checkMedia(ctx, 'image', png(48, 32, seed), 'image/png', place);
+      const parts = res.status() === 200 ? await partsOf(res) : null;
+      return { res, parts, claims: parts ? claimsOf(parts.token.toString()) : null };
+    };
+
+    if (!media) {
+      await step('media off: check and blob upload are 404, config says so', async () => {
+        const check = await checkMedia(ann, 'image', png(16, 16, 1), 'image/png', pair);
+        const blob = await ann.post(`/api/shield/blobs?id=${crypto.randomUUID()}&token=${b64u(crypto.randomBytes(16))}`, { data: Buffer.alloc(32) });
+        expect(check.status() === 404 && blob.status() === 404, `check ${check.status()}, blob ${blob.status()}`);
+        expect(config.enabled.media === false && config.moderation_keys.length === 0, `config: ${JSON.stringify(config)}`);
+        return 'off';
+      });
+    } else {
+      await step('I-10 check: token claims; reuse 400; wrong size 400; a stranger 403', async () => {
+        const { res, parts, claims } = await upload(ann, pair, 1);
+        expect(res.status() === 200 && res.headers()['cache-control'] === 'no-store', `check got ${res.status()} ${res.headers()['cache-control']}`);
+        expect(parts.file && parts.token && parts.meta, `parts: ${Object.keys(parts || {})}`);
+        const [lo, hi] = [ids[ANN], ids[BEN]].sort();
+        expect(claims.place === `dm:${lo}:${hi}` && claims.uploader === ids[ANN] && claims.kind === 'image' && claims.mime === 'image/webp', `claims: ${JSON.stringify(claims)}`);
+        expect(claims.bytes === parts.file.length && claims.sha256 === sha256(parts.file).toString('hex'), 'the token names the processed bytes');
+        expect(config.moderation_keys.some((k) => k.mkid === claims.mkid), 'the token key is published');
+        const pk = config.moderation_keys.find((k) => k.mkid === claims.mkid).pk;
+        const [payload, sig] = parts.token.toString().split('.');
+        const vk = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pk }, format: 'jwk' });
+        expect(crypto.verify(null, Buffer.concat([Buffer.from('nodentity/shield/v1/modtoken\0'), Buffer.from(payload)]), vk, fromB64u(sig)), 'the token signature verifies');
+        blobId = crypto.randomUUID();
+        const ct = sealBlob(blobId, 'image', parts.file);
+        const put = await ann.post(`/api/shield/blobs?id=${blobId}&token=${claims.tid}`, { headers: { 'content-type': 'application/octet-stream' }, data: ct });
+        expect(put.status() === 201, `the upload got ${put.status()}: ${JSON.stringify(await body(put))}`);
+        const reuse = await ann.post(`/api/shield/blobs?id=${crypto.randomUUID()}&token=${claims.tid}`, { headers: { 'content-type': 'application/octet-stream' }, data: ct });
+        expect(reuse.status() === 400, `a reused token got ${reuse.status()}`);
+        const second = await upload(ann, pair, 2);
+        const short = await ann.post(`/api/shield/blobs?id=${crypto.randomUUID()}&token=${second.claims.tid}`, { headers: { 'content-type': 'application/octet-stream' }, data: second.parts.file });
+        expect(short.status() === 400 && (await body(short))?.error === 'wrong size', `a plaintext-sized body got ${short.status()}`);
+        const third = await upload(ann, pair, 3);
+        const taken = await ann.post(`/api/shield/blobs?id=${blobId}&token=${third.claims.tid}`, { headers: { 'content-type': 'application/octet-stream' }, data: sealBlob(blobId, 'image', third.parts.file) });
+        expect(taken.status() === 409, `a taken id got ${taken.status()}`);
+        const stranger = await checkMedia(cat, 'image', png(16, 16, 4), 'image/png', `dm:${ANN}`);
+        expect(stranger.status() === 403, `a check in someone else's pair got ${stranger.status()}`);
+        const benTicket = await upload(ben, `dm:${ANN}`, 5);
+        const stolen = await ann.post(`/api/shield/blobs?id=${crypto.randomUUID()}&token=${benTicket.claims.tid}`, { data: sealBlob(crypto.randomUUID(), 'image', benTicket.parts.file) });
+        expect(stolen.status() === 403, `ben's ticket used by ann got ${stolen.status()}`);
+        return `blob ${blobId}`;
+      });
+
+      await step('I-8 blob access: uploader before posting, pair after, others 403, anon 401, headers', async () => {
+        const anon = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+        expect((await ann.get(`/api/shield/blobs/${blobId}`)).status() === 200, 'the uploader reads her unposted blob');
+        expect((await ben.get(`/api/shield/blobs/${blobId}`)).status() === 403, 'ben may not read it before it is posted');
+        expect((await anon.get(`/api/shield/blobs/${blobId}`)).status() === 401, 'logged out is 401');
+        const tooMany = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('x')), blobs: Array.from({ length: 11 }, () => crypto.randomUUID()) } });
+        expect(tooMany.status() === 400, `eleven blobs got ${tooMany.status()}`);
+        const sent = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('')), blobs: [blobId] } });
+        expect(sent.status() === 201, `the send got ${sent.status()}: ${JSON.stringify(await body(sent))}`);
+        blobLine = (await body(sent)).id;
+        const again = await ann.post(`/api/dm/${BEN}`, { data: { kind: 'sealed', sealed: seal(annKeys, benKeys, textInner('')), blobs: [blobId] } });
+        expect(again.status() === 400, `a posted blob sent again got ${again.status()}`);
+        const got = await ben.get(`/api/shield/blobs/${blobId}`);
+        expect(got.status() === 200, `ben after posting got ${got.status()}`);
+        const h = got.headers();
+        expect(h['content-type'] === 'application/octet-stream' && h['x-content-type-options'] === 'nosniff' && h['content-disposition'] === 'attachment', `headers: ${JSON.stringify(h)}`);
+        expect(h['cache-control'] === 'private, no-store' && h['cross-origin-resource-policy'] === 'same-origin', `cache headers: ${JSON.stringify(h)}`);
+        expect(!h['cf-cache-status'] || /DYNAMIC|BYPASS/.test(h['cf-cache-status']), `cf-cache-status ${h['cf-cache-status']}`);
+        expect((await cat.get(`/api/shield/blobs/${blobId}`)).status() === 403, 'cat may not read it');
+        expect((await anon.get(`/api/shield/blobs/${blobId}`)).status() === 401, 'logged out is still 401');
+        expect((await ben.get(`/api/shield/blobs/${crypto.randomUUID()}`)).status() === 404, 'an unknown id is 404');
+        await anon.dispose();
+        return `line ${blobLine}`;
+      });
+
+      await step('I-13 delete: the line and its blob go; the sweeper drops old unposted blobs', async () => {
+        const del = await ann.post(`/api/dm/${BEN}/delete`, { data: { id: blobLine } });
+        expect(del.status() === 204, `delete got ${del.status()}`);
+        expect((await ben.get(`/api/shield/blobs/${blobId}`)).status() === 404, 'ben gets 404 after the delete');
+        expect((await ann.get(`/api/shield/blobs/${blobId}`)).status() === 404, 'ann gets 404 after the delete');
+        if (!LOCAL) return 'sweeper needs LOCAL=1';
+        const { parts, claims } = await upload(ann, pair, 6);
+        const orphan = crypto.randomUUID();
+        const put = await ann.post(`/api/shield/blobs?id=${orphan}&token=${claims.tid}`, { data: sealBlob(orphan, 'image', parts.file) });
+        expect(put.status() === 201, `the orphan upload got ${put.status()}`);
+        sql(`UPDATE shield_blobs SET created_at = now() - interval '25 hours' WHERE id = '${orphan}'`);
+        for (let i = 0; i < 70 && sql(`SELECT count(*) FROM shield_blobs WHERE id = '${orphan}'`) !== '0'; i++) await new Promise((r) => setTimeout(r, 10000));
+        expect(sql(`SELECT count(*) FROM shield_blobs WHERE id = '${orphan}'`) === '0', 'the sweeper removed the orphan row');
+        expect((await ann.get(`/api/shield/blobs/${orphan}`)).status() === 404, 'the orphan is 404');
+        return 'swept';
+      });
+
+      await step('I-9 check never keeps plaintext: only uploads rows grow', async () => {
+        if (!LOCAL) return 'needs LOCAL=1 (psql, s3 and the api tmp dir)';
+        const count = () => ({
+          rows: sql("SELECT (SELECT count(*) FROM chat_images) || ',' || (SELECT count(*) FROM chat_videos) || ',' || (SELECT count(*) FROM chat_audio)"),
+          uploads: Number(sql("SELECT count(*) FROM uploads WHERE kind LIKE 'shield%'")),
+          tmp: compose('api', 'sh', '-c', 'ls -A ${TMPDIR:-/tmp} | grep -c chat- || true'),
+          s3: ['chat-images', 'chat-videos', 'chat-audio'].map((p) => compose('s3', 'sh', '-c', `echo "fs.ls /buckets/stream/${p}" | weed shell 2>/dev/null | wc -l`)).join(',')
+        });
+        const before = count();
+        const calls = [];
+        for (let i = 0; i < 8; i++) calls.push(checkMedia(ann, 'image', png(40 + i, 24, 20 + i), 'image/png', pair));
+        for (let i = 0; i < 3; i++) calls.push(checkMedia(ann, 'image', crypto.randomBytes(4000), 'image/png', pair));
+        calls.push(checkMedia(ann, 'image', Buffer.alloc(11 * 1024 * 1024, 7), 'image/png', pair));
+        for (let i = 0; i < 3; i++) calls.push(checkMedia(ann, 'video', crypto.randomBytes(9000), 'video/mp4', pair));
+        for (let i = 0; i < 3; i++) calls.push(checkMedia(ann, 'audio', crypto.randomBytes(5000), 'audio/webm', pair));
+        for (let i = 0; i < 2; i++) calls.push(checkMedia(ann, 'preview', png(64, 64, 40 + i), 'image/png', pair));
+        const answers = await Promise.all(calls);
+        const after = count();
+        expect(after.rows === before.rows, `chat_* rows ${before.rows} -> ${after.rows}`);
+        expect(after.tmp === before.tmp, `tmp ${before.tmp} -> ${after.tmp}`);
+        expect(after.s3 === before.s3, `s3 ${before.s3} -> ${after.s3}`);
+        expect(after.uploads >= before.uploads, 'uploads rows only grow');
+        return `${answers.length} checks: ${answers.map((a) => a.status()).join(' ')}`;
+      });
+    }
+
+    await step('I-19 unfurl: 404 when off; the log never has the full url', async () => {
+      const marker = `shieldpath${RUN}`;
+      const res = await ann.post('/api/shield/unfurl', { data: { url: `https://example.com/${marker}?q=${marker}`, place: pair } });
+      if (!config?.enabled?.unfurl) {
+        expect(res.status() === 404, `unfurl off got ${res.status()}`);
+        return 'off';
+      }
+      expect([200, 204].includes(res.status()), `unfurl got ${res.status()}`);
+      if (res.status() === 200) expect(res.headers()['cache-control'] === 'no-store', 'no-store');
+      if (LOCAL) {
+        const logs = execFileSync('docker', ['compose', 'logs', '--since', '2m', '--no-log-prefix', 'api'], { cwd: REPO, encoding: 'utf8' });
+        expect(!logs.includes(marker), 'the api log has no path or query from the link');
+      }
+      return `status ${res.status()}`;
     });
 
     await step('delete keys: threads with the shield on get a shield_off notice', async () => {

@@ -1,3 +1,5 @@
+import { sealedUrl } from './sealed-urls.ts';
+
 export interface ChatAudio {
   id: string;
   duration_ms: number;
@@ -21,7 +23,7 @@ export const VOICE_CONSTRAINTS: MediaStreamConstraints = {
 };
 
 export function audioSrc(id: string): string {
-  return `/api/chat-audio/${encodeURIComponent(id)}`;
+  return sealedUrl(id) ?? `/api/chat-audio/${encodeURIComponent(id)}`;
 }
 
 export function audioOf(raw: unknown): ChatAudio | undefined {

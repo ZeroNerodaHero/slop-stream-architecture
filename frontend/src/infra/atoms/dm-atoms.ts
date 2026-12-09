@@ -2,11 +2,11 @@ import { atom } from 'jotai';
 
 import { api, ApiError, type DmKeys, type DmLine, type DmShield, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { shieldConfigAtom, shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
-import { Attachments, wordsOf } from '@/infra/chat-attach';
+import { Attachments, type Sealing, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
@@ -52,6 +52,17 @@ const sealer = () => (sealing ??= import('@/infra/shield/dm-crypto').catch((err:
   throw err;
 }));
 const loadShield = () => import('@/infra/atoms/shield-atoms').then((m) => m.loadShield());
+let mediaLoad: Promise<typeof import('@/infra/shield/media')> | null = null;
+const mediaMod = () => (mediaLoad ??= import('@/infra/shield/media').catch((err: unknown) => {
+  mediaLoad = null;
+  throw err;
+}));
+
+export type SealedParts = { images: unknown[]; video: unknown; audio: unknown };
+
+export const shieldMediaAtom = atom((get) => get(shieldDmsAtom) && !!get(shieldConfigAtom)?.enabled.media);
+
+const RESEND = 'attach that again';
 
 export const dmsAtom = atom<Dm[]>([]);
 export const dmActiveAtom = atom<string | null>(null);
@@ -221,6 +232,7 @@ type RawLine = Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot' | 's
   mascot?: unknown;
   sealed?: unknown;
   notice?: unknown;
+  embed_hidden?: unknown;
 };
 
 export function lineOf(line: RawLine): DmLine {
@@ -232,7 +244,13 @@ function shieldedOf(line: RawLine): Partial<DmLine> | null {
   const notice = isNotice(line.notice) ? line.notice : null;
   const sealed = line.sealed && typeof line.sealed === 'object' && !Array.isArray(line.sealed) ? line.sealed : null;
   if (!notice && !sealed) return null;
-  return { text: '', reply: null, ...(notice ? { notice } : {}), ...(sealed ? { sealed, lock: 'pending' as SealedState } : {}) };
+  return {
+    text: '',
+    reply: null,
+    ...(notice ? { notice } : {}),
+    ...(sealed ? { sealed, lock: 'pending' as SealedState } : {}),
+    ...(sealed && line.embed_hidden === true ? { embedHidden: true } : {})
+  };
 }
 
 function plainLineOf(line: RawLine): DmLine {
@@ -348,13 +366,17 @@ export async function sendDm(
   images: string[] = [],
   reply: number | null = null,
   video: string | null = null,
-  audio: string | null = null
+  audio: string | null = null,
+  parts: SealedParts | null = null
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
-  if (!text && images.length === 0 && !video && !audio) return 'nothing to say';
-  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, images.length > 0 || !!video || !!audio);
+  const plainMedia = images.length > 0 || !!video || !!audio;
+  const sealedMedia = !!parts && (parts.images.length > 0 || !!parts.video || !!parts.audio);
+  if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
+  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, plainMedia || sealedMedia, store.get(shieldMediaAtom));
   if (route === 'refuse') return refused(NO_MEDIA);
-  if (route === 'sealed') return sendSealed(name, text, reply);
+  if (route === 'sealed') return plainMedia ? refused(RESEND) : sendSealed(name, text, reply, parts);
+  if (sealedMedia) return refused(RESEND);
   try {
     const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio);
     append(name, lineOf(line));
@@ -370,9 +392,9 @@ function refused(error: string): string {
   return error;
 }
 
-async function sendSealed(name: string, text: string, reply: number | null): Promise<string | null> {
+async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null): Promise<string | null> {
   try {
-    return await (await sealer()).sendSealed(name, text, reply);
+    return await (await sealer()).sendSealed(name, text, reply, parts);
   } catch (err) {
     return refused(messageOf(err));
   }
@@ -435,10 +457,19 @@ store.sub(shieldStateAtom, () => {
 
 const dmAttachments = new Map<string, Attachments>();
 
+function sealingFor(name: string): Sealing | null {
+  if (!store.get(dmThreadsAtom)[name]?.shield?.on || !store.get(shieldMediaAtom)) return null;
+  return {
+    picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, name, onProgress)),
+    video: (file, onProgress) => mediaMod().then((m) => m.sealVideo(file, name, onProgress)),
+    voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, name, onProgress))
+  };
+}
+
 export function dmAttach(name: string): Attachments {
   let attach = dmAttachments.get(name);
   if (!attach) {
-    attach = new Attachments(showDmNotice);
+    attach = new Attachments(showDmNotice, () => sealingFor(name));
     dmAttachments.set(name, attach);
   }
   return attach;
@@ -526,7 +557,7 @@ function touchLine(name: string, id: number, next: (now: Reaction[] | undefined)
 }
 
 function setDmEmbed(peer: string, id: number, embed: LinkEmbed | null) {
-  patchLine(peer, id, (l) => ({ ...l, embed }));
+  patchLine(peer, id, (l) => ({ ...l, embed, ...(l.sealed ? { embedHidden: embed === null } : {}) }));
 }
 
 function embeddedOn(frame: { id: number; from: string; to: string; embed?: unknown }) {

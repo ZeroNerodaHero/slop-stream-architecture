@@ -13,6 +13,7 @@ import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames'
 import { report } from '@/infra/report';
 import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
+import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
 import type { Reaction } from '@/shared-components/reaction-list';
 
@@ -81,6 +82,8 @@ export interface DmLine {
   notice?: DmNotice | null;
   lock?: SealedState;
   skew?: boolean;
+  sealedMedia?: SealedMedia;
+  embedHidden?: boolean;
 }
 
 export interface DmShield {
@@ -759,7 +762,7 @@ export interface RelayGrant {
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
 export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean };
-export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; pk?: string; ed25519?: string }[]; limits: Record<string, number> };
 export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
@@ -967,8 +970,8 @@ export const api = {
       'GET',
       `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
     ),
-  sendSealedDm: (name: string, sealed: DmWire) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs: [] }, { report: false }),
+  sendSealedDm: (name: string, sealed: DmWire, blobs: string[] = []) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false }),
   setDmShield: (name: string, on: boolean, sealed: DmWire) =>
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
   nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
