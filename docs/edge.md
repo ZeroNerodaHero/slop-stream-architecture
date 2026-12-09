@@ -22,7 +22,7 @@ browser ─ Cloudflare ─ edge caddy :443 ─┬─ signed-out GET /api/*, /wat
 - `fleet/edge.yml`: the edge overlay. `COMPOSE_FILE=docker-compose.yml:fleet/hub.yml:fleet/edge.yml`.
   database, redis, s3, api, chat, events, home and dummy are in the inactive `core` profile, fleet
   reads the node's postgres and redis at `CORE_IP`, video and voice reach the api through caddy's
-  internal `:8081` (voice's own redeem and beat, the ones with no forwarding headers, go on
+  internal `:8081` (voice's own redeem, attached, left and beat, the ones with no forwarding headers, go on
   without `X-Forwarded-For`, which the api refuses on them). voice listens on `10.66.7.1:7881` too, so the node's api reaches it at `VOICE_URL`.
   `FLEET_SCALE_REALTIME=1`, because the edge has no chat or events of its own.
 - `frontend/Caddyfile.edge`: the edge's caddy. `scripts/deploy.sh` picks it when `COMPOSE_FILE` has
