@@ -1,17 +1,20 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiDraggable, RiFileCopyLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine } from '@remixicon/react';
 import {
   type ChangeEvent,
+  type CSSProperties,
   type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import {
   type AboutBlock,
@@ -25,11 +28,13 @@ import {
   type Rect,
   biggest,
   blockWord,
+  cellAtPoint,
   cellPx,
   colsOf,
-  covering,
   editRows,
+  firstEmpty,
   fits,
+  fitsIn,
   freeRun,
   freeSpot,
   gapFor,
@@ -37,6 +42,9 @@ import {
   hMax,
   kindWord,
   newId,
+  type Occupancy,
+  occupancy,
+  occupant,
   presetOf,
   readingOrder,
   rectOf,
@@ -57,18 +65,17 @@ import { ABOUT_PICTURE_MAX, fitPicture } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { DropTarget } from '@/shared-components/FileDrop';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
-import { BlockTools, TOOL, type Upload } from './BlockTools';
+import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
+import { type CellHandlers, EditorCell } from './EditorCell';
 import { FormatDock } from './FormatDock';
-import { CellPicker, Footprint, KIND_ICON, Marker, Resize, SizePill, SpareLine, spareFade } from './GridParts';
+import { CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 import { PageView } from './PageView';
 
 type View = 'desktop' | 'phone';
@@ -82,6 +89,7 @@ const DENSITY = GRID_PRESET_NAMES.map((p) => ({ value: p, label: p }));
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
+const TOUCH_CELL = 28;
 const HISTORY = 50;
 const COALESCE_MS = 1000;
 const EDGE = 64;
@@ -93,6 +101,10 @@ const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
+}
+
+function justDropped(at: number): boolean {
+  return Date.now() - at < AFTER_DROP;
 }
 
 function inPop(t: EventTarget | null): boolean {
@@ -140,6 +152,7 @@ export function AboutEditor({
   const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
   const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
+  const [wideOnSmall, setWideOnSmall] = useState(false);
   const [preview, setPreview] = useState(false);
   const [changed, setChangedState] = useState(Boolean(start.changed));
   const changedRef = useRef(Boolean(start.changed));
@@ -181,7 +194,20 @@ export function AboutEditor({
   const published = useRef<AboutPage | null>(null);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+  const setGrid = useCallback((el: HTMLDivElement | null) => {
+    gridRef.current = el;
+    setGridEl(el);
+  }, []);
   const width = useWidth(frame);
+  const gridWidth = useWidth(gridEl);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const footRef = useRef<HTMLDivElement | null>(null);
+  const hoverRef = useRef<HTMLDivElement | null>(null);
+  const cursorRef = useRef<HTMLButtonElement | null>(null);
+  const occCache = useRef<{ list: AboutBlock[]; cols: number; occ: Occupancy } | null>(null);
+  const [dragReach, setDragReach] = useState(0);
+  const [cursorOn, setCursorOn] = useState(false);
   const dirty = useRef(false);
   const timer = useRef<number | null>(null);
   const saving = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -207,6 +233,13 @@ export function AboutEditor({
     latest.current = blocks;
     latestCols.current = cols;
   }, [blocks, cols]);
+  const occOf = (list: AboutBlock[] = latest.current, at: number = latestCols.current): Occupancy => {
+    const c = occCache.current;
+    if (c && c.list === list && c.cols === at) return c.occ;
+    const occ = occupancy(list, at);
+    occCache.current = { list, cols: at, occ };
+    return occ;
+  };
 
   const save = useCallback(
     (list: AboutBlock[], at: number) => {
@@ -460,7 +493,8 @@ export function AboutEditor({
     if (!file || id === null) return;
     await placePicture(id, file);
   };
-  const pictureAt = (target: EventTarget | null) => (target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null);
+  const pictureAt = (target: EventTarget | null) =>
+    target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null;
   const pictureDrop = {
     onDragOver: (e: DragEvent<HTMLDivElement>) => {
       if (!isFileDrag(e.dataTransfer)) return;
@@ -485,7 +519,7 @@ export function AboutEditor({
   };
 
   const small = width > 0 && width < PHONE_AT;
-  const phone = view === 'phone' || small;
+  const phone = view === 'phone' || (small && !wideOnSmall);
   const gridOn = !phone && !preview;
 
   useEffect(() => {
@@ -516,23 +550,44 @@ export function AboutEditor({
   const cellAt = (x: number, y: number) => {
     const g = gridRef.current?.getBoundingClientRect();
     if (!g) return null;
-    const p = pitchOf(g.width);
     const at = latestCols.current;
-    return { col: clamp(Math.floor((x - g.left) / p) + 1, 1, at), row: clamp(Math.floor((y - g.top) / p) + 1, 1, rowsMax(at)) };
+    return cellAtPoint(x - g.left, y - g.top, pitchOf(g.width), at, rowsMax(at));
   };
 
-  const reach = moving ? moving.rect.row + moving.rect.h - 1 : paint ? paint.rect.row + paint.rect.h - 1 : 0;
+  const bottom = (r: Rect) => r.row + r.h - 1;
+  const reach = Math.max(dragReach, moving ? bottom(moving.rect) : 0, paint ? bottom(paint.rect) : 0);
   const rows = editRows(blocks, cols, reach);
+  const rowsRef = useRef(rows);
   const base = Math.max(usedRows(blocks), rowsMin(cols));
   const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, cols, pickKind ? startRows(pickKind, cols) : 1)) : null;
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
+  const skip = moving && !moving.keys ? moving.id : undefined;
+  const occ = useMemo(() => occupancy(blocks, cols), [blocks, cols]);
+  useLayoutEffect(() => {
+    occCache.current = { list: blocks, cols, occ };
+  }, [blocks, cols, occ]);
+  const homeAt = (() => {
+    const [c = 0, r = 0] = (home ?? '').split(':').map(Number);
+    if (c >= 1 && c <= cols && r >= 1 && r <= rows && occupant(occ, c, r, skip) === null) return { col: c, row: r };
+    return firstEmpty(occ, rows, skip);
+  })();
+  const geo = geoOf(gridWidth, cols, rows);
+  const geoRef = useRef(geo);
+  useLayoutEffect(() => {
+    rowsRef.current = rows;
+    geoRef.current = geo;
+  });
 
   const focusAt = (col: number, row: number) => {
     const g = gridRef.current;
     if (!g || col < 1 || col > cols || row < 1 || row > rows) return;
-    const id = covering(latest.current, col, row);
-    const el = id ? g.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`) : g.querySelector<HTMLElement>(`[data-cell="${col}:${row}"]`);
-    el?.focus();
+    const id = occupant(occOf(), col, row);
+    if (id) {
+      g.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`)?.focus();
+      return;
+    }
+    flushSync(() => setHome(`${col}:${row}`));
+    cursorRef.current?.focus();
   };
   const stepFrom = (r: Rect, key: string): boolean => {
     const d = ARROWS[key];
@@ -569,7 +624,7 @@ export function AboutEditor({
     if (block && kind === 'image') pickPicture(block.id);
   };
 
-  const onCellDown = (e: PointerEvent<HTMLButtonElement>, col: number, row: number) => {
+  const onCellDown = (e: PointerEvent<HTMLElement>, col: number, row: number) => {
     if (press.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const pointer = e.pointerId;
     const touchy = e.pointerType === 'touch';
@@ -582,7 +637,7 @@ export function AboutEditor({
       painted = true;
       const now = latestCols.current;
       rect = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(hMax(now), Math.abs(at.row - row) + 1) };
-      setPaint({ rect, bad: !fits(latest.current, rect, now) });
+      setPaint({ rect, bad: !fitsIn(occOf(), rect) });
     };
     const done = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointer) return;
@@ -592,7 +647,7 @@ export function AboutEditor({
       setPaint(null);
       if (ev.type !== 'pointerup') return;
       if (!painted) openPick(col, row, null);
-      else if (fits(latest.current, rect, latestCols.current)) openPick(rect.col, rect.row, rect);
+      else if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', done);
@@ -607,6 +662,79 @@ export function AboutEditor({
     e.preventDefault();
     openPick(col, row, null);
   };
+
+  const hoverAt = useRef<{ x: number; y: number; target: EventTarget | null } | null>(null);
+  const hoverFrame = useRef(0);
+  const hoverOff = useRef(true);
+  const hideHover = () => {
+    hoverAt.current = null;
+    const el = hoverRef.current;
+    if (el && el.dataset.on !== undefined) delete el.dataset.on;
+    const g = gridRef.current;
+    if (g && g.style.cursor) g.style.cursor = '';
+    drawHoverKnock(svgRef.current, null, geoRef.current);
+  };
+  const drawHover = () => {
+    hoverFrame.current = 0;
+    const at = hoverAt.current;
+    const g = gridRef.current;
+    const el = hoverRef.current;
+    if (!at || !g || !el) return;
+    if (hoverOff.current || press.current || (at.target instanceof Element && at.target.closest('[data-block]'))) {
+      hideHover();
+      return;
+    }
+    const box = g.getBoundingClientRect();
+    const x = at.x - box.left;
+    const y = at.y - box.top;
+    const geo = geoRef.current;
+    if (x < 0 || y < 0 || x >= box.width || y >= box.height) {
+      hideHover();
+      return;
+    }
+    const cell = cellAtPoint(x, y, geo.pitch, geo.cols, geo.rows);
+    if (occupant(occOf(), cell.col, cell.row) !== null) {
+      hideHover();
+      return;
+    }
+    el.style.transform = `translate(${(cell.col - 1) * geo.pitch}px, ${(cell.row - 1) * geo.pitch}px)`;
+    if (el.dataset.on === undefined) el.dataset.on = '';
+    el.dataset.cell = `${cell.col}:${cell.row}`;
+    g.style.cursor = 'pointer';
+    drawHoverKnock(svgRef.current, cell, geo);
+  };
+  const onGridMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
+    hoverAt.current = { x: e.clientX, y: e.clientY, target: e.target };
+    if (!hoverFrame.current) hoverFrame.current = window.requestAnimationFrame(drawHover);
+  };
+  const onGridLeave = () => {
+    if (hoverFrame.current) window.cancelAnimationFrame(hoverFrame.current);
+    hoverFrame.current = 0;
+    hideHover();
+  };
+  const onGridDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.target instanceof Element && e.target.closest('[data-block]')) return;
+    const at = cellAt(e.clientX, e.clientY);
+    if (!at || at.row > rowsRef.current || occupant(occOf(), at.col, at.row) !== null) return;
+    if (e.pointerType === 'mouse') {
+      e.preventDefault();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== e.currentTarget && e.currentTarget.contains(active)) active.blur();
+    }
+    onCellDown(e, at.col, at.row);
+  };
+  useEffect(
+    () => () => {
+      if (hoverFrame.current) window.cancelAnimationFrame(hoverFrame.current);
+    },
+    []
+  );
+  const offNow = !gridOn || Boolean(moving || paint || resizing || quiet || pick || lifted);
+  useLayoutEffect(() => {
+    hoverOff.current = offNow;
+    if (offNow) hideHover();
+  }, [offNow]);
 
   const showPill = (id: string, on: boolean) => {
     if (pillTimer.current !== null) window.clearTimeout(pillTimer.current);
@@ -653,11 +781,11 @@ export function AboutEditor({
       : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: clamp(from.row + dy, 1, rowsMax(cols) - from.h + 1) };
     const word = e.shiftKey ? `${next.w}×${next.h}` : `column ${next.col} row ${next.row}`;
     if (m) {
-      setMoving({ ...m, rect: next, bad: !fits(latest.current, next, cols, b.id) });
+      setMoving({ ...m, rect: next, bad: !fitsIn(occOf(), next, b.id) });
       setSay(word);
       return;
     }
-    if (!fits(latest.current, next, cols, b.id)) {
+    if (!fitsIn(occOf(), next, b.id)) {
       setSay("can't drop here");
       return;
     }
@@ -687,6 +815,8 @@ export function AboutEditor({
     const held = e.pointerType === 'touch' && !grip;
     let timer: number | null = null;
     let frame = 0;
+    const pressedAt = e.timeStamp;
+    const longEnough = (at: number) => at - pressedAt >= LONG_PRESS;
     const footAt = (): Moving | null => {
       const b = latest.current.find((x) => x.id === id);
       if (!b) return null;
@@ -700,12 +830,21 @@ export function AboutEditor({
         w: b.w,
         h: b.h
       };
-      return { id, rect, bad: !fits(latest.current, rect, at, id), keys: false };
+      return { id, rect, bad: !fitsIn(occOf(), rect, id), keys: false };
     };
     const follow = () => {
       const m = footAt();
       const cur = movingRef.current;
-      if (m && (!cur || cur.rect.col !== m.rect.col || cur.rect.row !== m.rect.row || cur.bad !== m.bad)) setMoving(m);
+      if (!m) return;
+      if (!cur) {
+        setMoving(m);
+        return;
+      }
+      if (cur.rect.col === m.rect.col && cur.rect.row === m.rect.row && cur.bad === m.bad) return;
+      movingRef.current = m;
+      drawFoot(svgRef.current, footRef.current, geoRef.current, m);
+      const low = bottom(m.rect);
+      if (editRows(latest.current, latestCols.current, low) !== rowsRef.current) setDragReach(low);
     };
     const lift = () => {
       if (press.current !== p) return;
@@ -743,11 +882,19 @@ export function AboutEditor({
       if (!p.live) {
         const far = Math.hypot(ev.clientX - p.x, ev.clientY - p.y);
         if (held) {
-          if (far > 8) end(false);
-          return;
+          if (far <= 8) return;
+          if (!longEnough(ev.timeStamp)) {
+            end(false);
+            return;
+          }
+          if (timer !== null) window.clearTimeout(timer);
+          timer = null;
+          lift();
+          if (!p.live) return;
+        } else {
+          if (far < 4) return;
+          lift();
         }
-        if (far < 4) return;
-        lift();
       }
       liftAt.current = { ...liftAt.current, x: ev.clientX, y: ev.clientY };
       place();
@@ -763,7 +910,7 @@ export function AboutEditor({
       end(false);
     };
     const onTouch = (ev: TouchEvent) => {
-      if (p.live) ev.preventDefault();
+      if (p.live || (held && longEnough(ev.timeStamp))) ev.preventDefault();
     };
     const end = (commit: boolean) => {
       if (press.current !== p) return;
@@ -780,6 +927,7 @@ export function AboutEditor({
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
       const m = movingRef.current;
       setMoving(null);
+      setDragReach(0);
       if (!p.live || !m) return;
       if (!commit) {
         setSay('move cancelled');
@@ -826,7 +974,12 @@ export function AboutEditor({
   };
 
   useLayoutEffect(() => {
-    if (!gridOn || movingRef.current || press.current) return;
+    const m = movingRef.current;
+    if (m && !m.keys && gridOn) drawFoot(svgRef.current, footRef.current, geo, m);
+  });
+
+  useLayoutEffect(() => {
+    if (!gridOn || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
     const pt = pitchOf(g.getBoundingClientRect().width);
@@ -844,7 +997,7 @@ export function AboutEditor({
     if (grow.size === 0) return;
     const last = lastKey.current?.key;
     touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), last?.startsWith('density:') ? last : 'grow');
-  });
+  }, [blocks, cols, view, width, gridOn, resizing, moving]);
 
   useEffect(() => {
     if (!quiet) return;
@@ -871,222 +1024,170 @@ export function AboutEditor({
     toTools.current = true;
   };
 
+  const cellKey = (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => {
+    const picture = b.kind === 'image';
+    if (e.target !== e.currentTarget) {
+      if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
+        e.preventDefault();
+        setQuiet(false);
+        e.currentTarget.focus();
+      }
+      return;
+    }
+    if (e.key === 'Escape' && on) {
+      e.preventDefault();
+      setSel(null);
+      return;
+    }
+    if (gridOn ? stepFrom(b, e.key) : false) {
+      e.preventDefault();
+      return;
+    }
+    const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (by) {
+      e.preventDefault();
+      focusBy(e.currentTarget, by);
+      return;
+    }
+    if (picture && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      pickPicture(b.id);
+      return;
+    }
+    if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
+      e.preventDefault();
+      openTools(b.id);
+      return;
+    }
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    setSel(b.id);
+  };
+  const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
+    setSel(b.id);
+    if (b.kind !== 'image' || justDropped(dropped.current)) return;
+    if (e.target instanceof Element && e.target.closest(TYPING)) return;
+    pickPicture(b.id);
+  };
+  const sizePreview = (id: string, axis: 'w' | 'h', n: number) => {
+    const b = latest.current.find((x) => x.id === id);
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
+    if (!b || !el) return;
+    const r = { ...rectOf(b), [axis]: n };
+    el.style.gridColumn = `${r.col} / span ${r.w}`;
+    el.style.gridRow = `${r.row} / span ${r.h}`;
+    const tag = el.querySelector('#about-size-pill');
+    if (tag) tag.textContent = `${r.w}×${r.h}`;
+    drawKnock(svgRef.current, id, r, geoRef.current);
+  };
+  const sizeHeld = (id: string, held: boolean) => {
+    setResizing(held);
+    showPill(id, held);
+  };
+  const handlers: CellHandlers = {
+    startMove,
+    contextMenu: (e: MouseEvent<HTMLDivElement>) => {
+      if (press.current) e.preventDefault();
+    },
+    click: cellClick,
+    keyDown: cellKey,
+    gripKey,
+    gripBlur,
+    patch,
+    copy,
+    remove,
+    upload,
+    pitch,
+    sizePreview,
+    sizeHeld
+  };
+  const latestHandlers = useRef<CellHandlers | null>(null);
+  useLayoutEffect(() => {
+    latestHandlers.current = handlers;
+  });
+  const [h] = useState<CellHandlers>(() => {
+    const at = () => latestHandlers.current as CellHandlers;
+    return {
+      startMove: (...a) => at().startMove(...a),
+      contextMenu: (...a) => at().contextMenu(...a),
+      click: (...a) => at().click(...a),
+      keyDown: (...a) => at().keyDown(...a),
+      gripKey: (...a) => at().gripKey(...a),
+      gripBlur: (...a) => at().gripBlur(...a),
+      patch: (...a) => at().patch(...a),
+      copy: (...a) => at().copy(...a),
+      remove: (...a) => at().remove(...a),
+      upload: (...a) => at().upload(...a),
+      pitch: () => at().pitch(),
+      sizePreview: (...a) => at().sizePreview(...a),
+      sizeHeld: (...a) => at().sizeHeld(...a)
+    };
+  });
+
   const shown = phone ? readingOrder(blocks.filter((b) => shownOn(b, true))) : blocks;
   const blockNodes = shown.map((b) => {
     const keyMove = moving?.id === b.id && moving.keys;
     const ghost = moving?.id === b.id && !moving.keys;
     const on = b.id === sel && !ghost;
-    const picture = b.kind === 'image';
     const tools = on && (!quiet || phone);
-    const stacked = tools && phone;
-    const room = gridOn && on ? biggest(blocks, b, cols) : null;
+    const room = gridOn && tools ? biggest(blocks, b, cols) : null;
     return (
-      <div
+      <EditorCell
         key={b.id}
-        data-block={b.id}
-        data-kind={b.kind}
-        data-ghost={ghost || keyMove || undefined}
-        style={cellStyle(b, !gridOn, cols)}
-        className={cn(
-          'group/block relative min-w-0',
-          ghost && 'pointer-events-none opacity-0',
-          keyMove && 'opacity-40',
-          stacked && 'flex flex-col gap-1',
-          landed === b.id && 'motion-safe:animate-[about-land_160ms_ease-out]',
-          born === b.id && 'motion-safe:animate-[about-new_200ms_ease-out]'
-        )}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label={picture ? (b.file === 0 ? 'add picture' : 'replace picture') : `select ${blockWord(b)}`}
-          aria-pressed={on}
-          aria-keyshortcuts="e"
-          onPointerDown={(e) => startMove(e, b.id, false)}
-          onContextMenu={(e) => {
-            if (press.current) e.preventDefault();
-          }}
-          onClick={(e) => {
-            setSel(b.id);
-            if (!picture || Date.now() - dropped.current < AFTER_DROP) return;
-            if (e.target instanceof Element && e.target.closest(TYPING)) return;
-            pickPicture(b.id);
-          }}
-          onKeyDown={(e) => {
-            if (e.target !== e.currentTarget) {
-              if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
-                e.preventDefault();
-                setQuiet(false);
-                e.currentTarget.focus();
-              }
-              return;
-            }
-            if (e.key === 'Escape' && on) {
-              e.preventDefault();
-              setSel(null);
-              return;
-            }
-            if (gridOn ? stepFrom(b, e.key) : false) {
-              e.preventDefault();
-              return;
-            }
-            const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-            if (by) {
-              e.preventDefault();
-              focusBy(e.currentTarget, by);
-              return;
-            }
-            if (picture && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              pickPicture(b.id);
-              return;
-            }
-            if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
-              e.preventDefault();
-              openTools(b.id);
-              return;
-            }
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            setSel(b.id);
-          }}
-          className={cn(
-            'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
-            stacked ? 'min-h-0 flex-1' : 'h-full',
-            picture && 'cursor-pointer',
-            keyMove
-              ? 'outline-dashed outline-1 outline-primaryBlue'
-              : on
-                ? 'outline outline-2 outline-primaryBlue'
-                : 'hover:outline hover:outline-1 hover:outline-secondaryStroke'
-          )}
-        >
-          <div data-fit className={cn('pointer-events-none h-full', gridOn && 'overflow-hidden')}>
-            <UploadProgress kind="bucket" state={cellUpload(b.id)} className="h-full">
-              <BlockView
-                b={b}
-                name={name}
-                meta={meta}
-                phone={phone}
-                edit
-                ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
-              />
-            </UploadProgress>
-          </div>
-        </div>
-        <DropTarget id={`about-drop-${b.id}`} shown={dropOn === b.id} className="rounded-card" />
-        {gridOn && (
-          <Tooltip content={moving ? null : 'drag to move'}>
-            <button
-              id={`about-grip-${b.id}`}
-              type="button"
-              aria-label={`move ${blockWord(b)}`}
-              aria-roledescription="drag handle"
-              aria-pressed={keyMove}
-              onPointerDown={(e) => startMove(e, b.id, true)}
-              onKeyDown={(e) => gripKey(e, b)}
-              onBlur={() => gripBlur(b)}
-              className={cn(
-                TOOL,
-                'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
-                on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
-                keyMove && 'border-primaryBlue text-primaryBlue'
-              )}
-            >
-              <RiDraggable size={16} aria-hidden />
-            </button>
-          </Tooltip>
-        )}
-        {tools && (
-          <>
-            <div
-              role="toolbar"
-              aria-label="block"
-              className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
-            >
-              <BlockTools
-                block={b}
-                name={name}
-                onPatch={(part) => patch(b.id, part)}
-                upload={upload}
-                uploads={uploads.states}
-                size={room ? { w: b.w, h: b.h, maxW: room.w, maxH: room.h } : undefined}
-              />
-              <Tooltip content="copy">
-                <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
-                  <RiFileCopyLine size={14} aria-hidden />
-                </button>
-              </Tooltip>
-              <Tooltip content="delete">
-                <button
-                  id="about-delete"
-                  type="button"
-                  aria-label="delete"
-                  onClick={() => remove(b.id)}
-                  className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
-                >
-                  <RiDeleteBinLine size={14} aria-hidden />
-                </button>
-              </Tooltip>
-            </div>
-            {room && (
-              <>
-                <Resize
-                  axis="w"
-                  value={b.w}
-                  max={room.w}
-                  pitch={pitch}
-                  onSize={(w) => patch(b.id, { w })}
-                  onHeld={(held) => {
-                    setResizing(held);
-                    showPill(b.id, held);
-                  }}
-                />
-                <Resize
-                  axis="h"
-                  value={b.h}
-                  max={room.h}
-                  pitch={pitch}
-                  onSize={(h) => patch(b.id, { h })}
-                  onHeld={(held) => {
-                    setResizing(held);
-                    showPill(b.id, held);
-                  }}
-                />
-              </>
-            )}
-          </>
-        )}
-        {pill?.id === b.id && gridOn && <SizePill w={b.w} h={b.h} on={pill.on} />}
-      </div>
+        b={b}
+        name={name}
+        meta={meta}
+        phone={phone}
+        small={small}
+        gridOn={gridOn}
+        cols={cols}
+        on={on}
+        ghost={ghost}
+        keyMove={keyMove}
+        anyMoving={moving !== null}
+        tools={tools}
+        roomW={room?.w ?? 0}
+        roomH={room?.h ?? 0}
+        landed={landed === b.id}
+        born={born === b.id}
+        dropOn={dropOn === b.id}
+        busy={cellUpload(b.id)}
+        uploads={tools ? uploads.states : null}
+        pill={pill?.id === b.id ? pill.on : null}
+        h={h}
+      />
     );
   });
 
-  const markers: ReactNode[] = [];
-  if (gridOn) {
-    const skip = moving && !moving.keys ? moving.id : undefined;
-    const keys: string[] = [];
-    for (let row = 1; row <= rows; row += 1) for (let col = 1; col <= cols; col += 1) if (!covering(blocks, col, row, skip)) keys.push(`${col}:${row}`);
-    const homeKey = home && keys.includes(home) ? home : (keys[0] ?? '');
-    for (const key of keys) {
-      const [col = 1, row = 1] = key.split(':').map(Number);
-      const inFoot = foot && col >= foot.rect.col && col < foot.rect.col + foot.rect.w && row >= foot.rect.row && row < foot.rect.row + foot.rect.h;
-      markers.push(
-        <Marker
-          key={key}
-          col={col}
-          row={row}
-          fade={spareFade(row, base, cols)}
-          home={key === homeKey}
-          tint={inFoot ? (foot.bad ? 'bad' : 'ok') : null}
-          quiet={Boolean(moving || paint || resizing)}
-          onPointerDown={(e) => onCellDown(e, col, row)}
-          onKeyDown={(e) => onCellKey(e, col, row)}
-          onFocus={() => setHome(key)}
-        />
-      );
-    }
-  }
+  const quietCells = Boolean(moving || paint || resizing);
+  const marks = gridOn && gridWidth > 0 && (
+    <>
+      <MarkerLayer
+        g={geo}
+        base={base}
+        blocks={blocks}
+        skip={skip}
+        hole={cursorOn && homeAt && !quietCells ? { ...homeAt, w: 1, h: 1 } : null}
+        foot={foot}
+        svgRef={svgRef}
+      />
+      <HoverMark g={geo} markRef={hoverRef} />
+    </>
+  );
+  const cursor = gridOn && homeAt && (
+    <CellCursor
+      col={homeAt.col}
+      row={homeAt.row}
+      quiet={quietCells}
+      cursorRef={cursorRef}
+      onKeyDown={(e) => onCellKey(e, homeAt.col, homeAt.row)}
+      onFocus={() => {
+        setHome(`${homeAt.col}:${homeAt.row}`);
+        setCursorOn(true);
+      }}
+      onBlur={() => setCursorOn(false)}
+    />
+  );
 
   const canvasProps = {
     id: 'about-canvas',
@@ -1108,27 +1209,40 @@ export function AboutEditor({
     }
   };
 
+  const pickView = (next: View) => {
+    setView(next);
+    setWideOnSmall(next === 'desktop');
+  };
+  const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
+
   const canvas = (
     <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')} {...pictureDrop}>
       {gridOn ? (
-        <GridFrame
-          phone={false}
-          rows={rows}
-          cols={cols}
-          fixed
-          gridRef={gridRef}
-          role="group"
-          aria-label="page grid"
-          {...canvasProps}
-          className={cn('relative', moving && !moving.keys && 'cursor-grabbing [&_*]:cursor-grabbing')}
-        >
-          {markers}
-          {base < rows && <SpareLine row={base + 1} />}
-          {blockNodes}
-          {foot && <Footprint rect={foot.rect} bad={foot.bad} />}
-        </GridFrame>
+        <div className="[@media(pointer:coarse)]:-mx-4 [@media(pointer:coarse)]:-mb-3 [@media(pointer:coarse)]:overflow-x-auto [@media(pointer:coarse)]:overscroll-x-contain [@media(pointer:coarse)]:px-4 [@media(pointer:coarse)]:pb-3">
+          <div style={touchMin} className="[@media(pointer:coarse)]:min-w-[var(--grid-min)]">
+            <GridFrame
+              phone={false}
+              rows={rows}
+              cols={cols}
+              fixed
+              gridRef={setGrid}
+              role="group"
+              aria-label="page grid"
+              {...canvasProps}
+              onPointerDown={onGridDown}
+              onPointerMove={onGridMove}
+              onPointerLeave={onGridLeave}
+              className={cn('relative', moving && !moving.keys && 'cursor-grabbing [&_*]:cursor-grabbing')}
+            >
+              {marks}
+              {cursor}
+              {blockNodes}
+              {foot && <Footprint rect={foot.rect} bad={foot.bad} footRef={footRef} />}
+            </GridFrame>
+          </div>
+        </div>
       ) : (
-        <GridFrame phone rows={0} cols={cols} gridRef={gridRef} {...canvasProps} className="relative">
+        <GridFrame phone rows={0} cols={cols} gridRef={setGrid} {...canvasProps} className="relative">
           {blockNodes}
         </GridFrame>
       )}
@@ -1153,19 +1267,17 @@ export function AboutEditor({
   return (
     <div ref={setFrame} id="about-editor" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {!small && (
-          <Segmented
-            id="about-view"
-            label="preview size"
-            value={view}
-            options={[
-              { value: 'desktop', label: 'desktop' },
-              { value: 'phone', label: 'phone' }
-            ]}
-            onChange={setView}
-            className="[&_[aria-checked=true]]:text-primaryBlue"
-          />
-        )}
+        <Segmented
+          id="about-view"
+          label="preview size"
+          value={phone ? 'phone' : 'desktop'}
+          options={[
+            { value: 'desktop', label: 'desktop' },
+            { value: 'phone', label: 'phone' }
+          ]}
+          onChange={pickView}
+          className="[&_[aria-checked=true]]:text-primaryBlue"
+        />
         {!phone && (
           <Segmented
             id="about-density"

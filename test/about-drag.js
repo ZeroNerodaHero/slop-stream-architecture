@@ -16,7 +16,7 @@ async function step(name, fn) {
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
-const pageOf = (blocks) => ({ blocks, followers: 0, streams: 0, joined: '2026-01-02T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, changed: false });
+const pageOf = (blocks, cols = 16) => ({ blocks, cols, followers: 0, streams: 0, joined: '2026-01-02T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, changed: false });
 
 async function open(browser, viewport, mobile) {
   const host = new URL(BASE).host;
@@ -42,7 +42,7 @@ async function open(browser, viewport, mobile) {
     if (m === 'PUT' && p.endsWith('/about-blocks')) {
       const body = req.postDataJSON();
       saves.push(body);
-      return json({ ...pageOf(body.blocks || []), changed: true });
+      return json({ ...pageOf(body.blocks || [], body.cols || 16), changed: true });
     }
     return route.fulfill({ status: m === 'GET' ? 404 : 403, contentType: 'application/json', body: 'null' });
   });
@@ -60,6 +60,20 @@ const center = async (page, sel) => {
   const b = await page.locator(sel).first().boundingBox();
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 };
+const cellBox = (page, col, row) =>
+  page.$eval(
+    '#about-canvas',
+    (g, [c, r]) => {
+      const box = g.getBoundingClientRect();
+      const style = getComputedStyle(g);
+      const cols = style.gridTemplateColumns.split(' ').length;
+      const gap = parseFloat(style.columnGap) || 0;
+      const cell = (box.width - (cols - 1) * gap) / cols;
+      const pitch = cell + gap;
+      return { x: box.left + (c - 1) * pitch, y: box.top + (r - 1) * pitch, width: cell, height: cell };
+    },
+    [col, row]
+  );
 
 (async () => {
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
@@ -70,8 +84,15 @@ const center = async (page, sel) => {
     const { context, page, saves } = await open(browser, viewport, mobile);
     await step(`${label}: an empty page is a grid of cells to click`, async () => {
       expect((await kinds(page)).length === 0, 'the draft is not empty');
-      expect((await page.$$('[data-cell]')).length === 768, 'not 48 rows of 16 cells');
-      await page.click('[data-cell="3:2"]');
+      expect((await page.$$('[data-cell]')).length === 1, 'not one cell cursor');
+      expect((await page.$$('#about-canvas button')).length < 10, 'a button per empty cell');
+      expect(await page.$('#about-marks'), 'no marker layer');
+      const rows = await page.$eval('#about-canvas', (g) => getComputedStyle(g).gridTemplateRows.split(' ').length);
+      expect(rows === 48, `not 48 rows: ${rows}`);
+      const cell = await cellBox(page, 3, 2);
+      await page.mouse.move(cell.x + cell.width / 2, cell.y + cell.height / 2);
+      await page.waitForFunction(() => document.getElementById('about-hover')?.dataset.cell === '3:2', null, { timeout: 2000 });
+      await page.mouse.click(cell.x + cell.width / 2, cell.y + cell.height / 2);
       await page.click('#about-pick-heading');
       await page.waitForSelector('#about-editor [data-block]', { timeout: 3000 });
       const now = await kinds(page);
@@ -83,7 +104,7 @@ const center = async (page, sel) => {
       await page.$eval(`[data-block="${id}"]`, (el) => el.scrollIntoView({ block: 'start' }));
       await page.waitForTimeout(100);
       const grip = await center(page, `#about-grip-${id}`);
-      const to = await page.locator('[data-cell="1:12"]').boundingBox();
+      const to = await cellBox(page, 1, 12);
       const from = await page.locator(`[data-block="${id}"]`).boundingBox();
       await page.mouse.move(grip.x, grip.y);
       await page.mouse.down();
@@ -95,6 +116,21 @@ const center = async (page, sel) => {
       const b = last && last.blocks[0];
       expect(b && b.row === 12 && b.col === 1, `the draft saved ${JSON.stringify(b && [b.col, b.row, b.w, b.h])}`);
       return `${b.col},${b.row} ${b.w}x${b.h}`;
+    });
+    await step(`${label}: the cell cursor walks empty cells and opens the picker`, async () => {
+      await page.focus('#about-cell-cursor');
+      const from = await page.$eval('#about-cell-cursor', (el) => el.dataset.cell);
+      expect(from === '1:1', `the cursor starts at ${from}`);
+      await page.keyboard.press('ArrowRight');
+      const now = await page.$eval('#about-cell-cursor', (el) => [el.dataset.cell, document.activeElement === el]);
+      expect(now[0] === '2:1' && now[1], `after a step: ${JSON.stringify(now)}`);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#about-cell-picker', { timeout: 2000 });
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#about-cell-picker', { state: 'detached', timeout: 2000 });
+      const back = await page.evaluate(() => document.activeElement?.getAttribute('data-cell'));
+      expect(back === '2:1', `focus went back to ${back}`);
+      return back;
     });
     await context.close();
   }
