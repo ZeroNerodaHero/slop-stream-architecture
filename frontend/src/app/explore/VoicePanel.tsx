@@ -1,11 +1,15 @@
 import {
   RiAddLine,
+  RiArrowUpSLine,
+  RiCameraLine,
   RiCloseLine,
+  RiComputerLine,
   RiErrorWarningLine,
   RiHeadphoneLine,
   RiLogoutBoxRLine,
   RiMicFill,
   RiMicLine,
+  RiMicOffFill,
   RiMicOffLine,
   RiPencilLine,
   RiPictureInPicture2Line,
@@ -14,12 +18,14 @@ import {
   RiSignalWifiErrorLine,
   RiSignalWifiFill,
   RiSignalWifiLine,
+  RiVolumeMuteLine,
   RiVolumeUpLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 
 import { VoiceFailDialog, voiceFailWords } from '@/app/explore/VoiceFailDialog';
+import { foldVoiceList, VOICE_LIST_MAX, voiceList } from '@/app/explore/voice-list';
 import { useVoiceView } from '@/app/explore/VoiceRoom';
 import { canEditChannel, type Channel, type GroupRoom, isVoice, VOICE_CHANNEL_CAP, type VoiceMember } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
@@ -37,12 +43,14 @@ import {
   voicePttHeldAtom,
   voicePttKeyAtom,
   voiceQuality,
+  voiceSeatsAtom,
   voiceSpeakingAtom,
   type VoiceStats,
   voiceStatsAtom
 } from '@/infra/atoms/voice-atoms';
 import { hideVoicePip, pipCallKey, showVoicePip, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
 import { type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
+import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
 import { Face } from '@/shared-components/Face';
 import { useCardMod } from '@/shared-components/GroupMod';
@@ -86,6 +94,10 @@ export function VoicePanel({
   const muted = useAtomValue(voiceMutedAtom);
   const deaf = useAtomValue(voiceDeafAtom);
   const stats = useAtomValue(voiceStatsAtom);
+  const seats = useAtomValue(voiceSeatsAtom);
+  const pictures = useAtomValue(voicePicturesAtom);
+  const local = useAtomValue(voiceLocalVideoAtom);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const ptt = useAtomValue(voiceModeAtom) === 'ptt';
   const pttKey = keyName(useAtomValue(voicePttKeyAtom));
   const talking = useAtomValue(voicePttHeldAtom) && ptt && !muted && !deaf;
@@ -128,7 +140,11 @@ export function VoicePanel({
     <section
       id="group-voice"
       aria-label="voice"
-      className={cn('flex shrink-0 flex-col gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent', flat ? 'mx-3 px-3 py-2.5' : 'p-2', className)}
+      className={cn(
+        'flex shrink-0 flex-col gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm bubble:border-transparent',
+        flat ? 'mx-3 px-3 py-2.5' : 'p-2',
+        className
+      )}
     >
       <div className="flex min-h-6 items-center justify-between gap-2">
         <h3 className="pl-0.5 text-xs font-semibold uppercase tracking-wider text-textTertiary">voice</h3>
@@ -184,9 +200,30 @@ export function VoicePanel({
       {channels.length === 0 && !onAdd && <p className="px-1 text-xs text-textTertiary">no voice channel yet.</p>}
       <ul id="group-voice-channels" className="flex flex-col gap-0.5">
         {channels.map((item) => {
-          const people = room.voice?.[item.name] ?? [];
           const mine = here && call.channel === item.name;
+          const connected = mine && call.phase === 'connected';
+          const people = voiceList(room.voice?.[item.name] ?? [], me, connected && me ? [me, ...seats.map((s) => s.user)] : null);
           const pending = mine && !!me && (call.phase === 'joining' || failed) && !people.some((p) => p.name === me);
+          const open = unfolded.has(item.name);
+          const { shown, hidden } = foldVoiceList(people, open);
+          const fold = (next: boolean) =>
+            setUnfolded((was) => {
+              const now = new Set(was);
+              if (next) now.add(item.name);
+              else now.delete(item.name);
+              return now;
+            });
+          const stateOf = (name: string): VoiceState => {
+            if (!connected) return NO_STATE;
+            if (name === me) return { mute: muted, deaf, camera: !!local.camera, screen: !!local.screen };
+            const seat = seats.find((s) => s.user === name);
+            return {
+              mute: !!seat?.mute,
+              deaf: !!seat?.deaf,
+              camera: pictures.some((p) => p.user === name && p.kind === 'camera'),
+              screen: pictures.some((p) => p.user === name && p.kind === 'screen')
+            };
+          };
           return (
             <li key={item.name}>
               <div className={cn('group/voice flex items-center rounded-control', mine ? 'bg-primaryStroke/40' : 'hover:bg-primaryStroke/20')}>
@@ -218,7 +255,12 @@ export function VoicePanel({
                   </Tooltip>
                 )}
                 {mine && inCall && !mobile && middle !== item.name && (
-                  <BarButton id="group-voice-pip" label={pipHidden ? 'show the call window' : 'hide the call window'} pressed={!pipHidden} onClick={pipHidden ? showVoicePip : hideVoicePip}>
+                  <BarButton
+                    id="group-voice-pip"
+                    label={pipHidden ? 'show the call window' : 'hide the call window'}
+                    pressed={!pipHidden}
+                    onClick={pipHidden ? showVoicePip : hideVoicePip}
+                  >
                     <RiPictureInPicture2Line aria-hidden size={14} />
                   </BarButton>
                 )}
@@ -229,9 +271,17 @@ export function VoicePanel({
                   {pending && me && (
                     <PendingSeat name={me} avatar={avatarOf(me)} failed={failed} retrying={retrying} error={call.error} onWhy={() => setClosedFail(null)} />
                   )}
-                  {people.map((p) => (
-                    <VoicePerson key={p.uid} person={p} avatar={avatarOf(p.name)} talking={mine && speaking.has(p.name)} />
+                  {shown.map((p) => (
+                    <VoicePerson
+                      key={p.uid || `seat:${p.name}`}
+                      person={p}
+                      avatar={avatarOf(p.name)}
+                      talking={mine && speaking.has(p.name)}
+                      self={p.name === me}
+                      state={stateOf(p.name)}
+                    />
                   ))}
+                  {(hidden > 0 || open) && people.length > VOICE_LIST_MAX && <VoiceMore channel={item.name} count={hidden} open={open} onToggle={() => fold(!open)} />}
                 </ul>
               )}
             </li>
@@ -308,7 +358,51 @@ function PendingSeat({
   );
 }
 
-function VoicePerson({ person, avatar, talking }: { person: VoiceMember; avatar: number | null; talking: boolean }) {
+interface VoiceState {
+  mute: boolean;
+  deaf: boolean;
+  camera: boolean;
+  screen: boolean;
+}
+
+const NO_STATE: VoiceState = { mute: false, deaf: false, camera: false, screen: false };
+
+const ROW = 'flex min-h-6 min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent p-px max-md:min-h-11';
+
+function VoiceMore({ channel, count, open, onToggle }: { channel: string; count: number; open: boolean; onToggle: () => void }) {
+  return (
+    <li className="flex">
+      <button
+        id={`group-voice-more-${channel}`}
+        type="button"
+        aria-expanded={open}
+        aria-label={open ? 'less' : `${count} more`}
+        onClick={onToggle}
+        className={cn(ROW, 'text-left text-textTertiary hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none')}
+      >
+        <span
+          aria-hidden
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-avatar border border-primaryStroke bg-backgroundTertiary text-[10px] font-semibold text-textSecondary"
+        >
+          {open ? <RiArrowUpSLine size={12} /> : `+${count}`}
+        </span>
+        <span className="min-w-0 truncate">{open ? 'less' : 'more'}</span>
+      </button>
+    </li>
+  );
+}
+
+function StateMark({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <Tooltip content={label}>
+      <span role="img" aria-label={label} className={cn('flex shrink-0', className)}>
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+function VoicePerson({ person, avatar, talking, self, state }: { person: VoiceMember; avatar: number | null; talking: boolean; self: boolean; state: VoiceState }) {
   const presence = useAtomValue(presenceOfAtom(person.name));
   const peek = usePeek(PEEK_MS);
   const actions = useCardMod(person.name, peek.close);
@@ -319,7 +413,8 @@ function VoicePerson({ person, avatar, talking }: { person: VoiceMember; avatar:
       data-voice-member={person.name}
       data-speaking={talking || undefined}
       data-muted={person.muted || undefined}
-      className="flex text-textSecondary"
+      data-self={self || undefined}
+      className={cn('flex', self ? 'text-textPrimary' : 'text-textSecondary')}
       onPointerEnter={(e) => peek.show(e, column(e.currentTarget))}
       onPointerLeave={(e) => peek.leave(e.currentTarget)}
       onFocus={(e) => peek.focus(e, column(e.currentTarget))}
@@ -329,20 +424,42 @@ function VoicePerson({ person, avatar, talking }: { person: VoiceMember; avatar:
       <ProfileLink
         person={{ name: person.name, verified: true, avatar }}
         live={presence === 'streaming'}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent p-px outline-none hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue max-md:min-h-11"
+        className={cn(ROW, 'outline-none hover:border-primaryStroke hover:text-textPrimary focus-visible:border-primaryBlue')}
       >
         <span className={cn('flex shrink-0 rounded-avatar outline outline-2 outline-offset-1', talking ? 'outline-increase' : 'outline-transparent')}>
           <Face name={person.name} version={avatar} className="h-5 w-5 text-[10px]" />
         </span>
         <span className="min-w-0 flex-1 truncate">{person.name}</span>
-        {person.muted && (
-          <Tooltip content="server muted">
-            <span role="img" aria-label="server muted" className="flex shrink-0 pr-0.5 text-decrease">
-              <RiMicOffLine aria-hidden size={14} />
-            </span>
-          </Tooltip>
+        {(person.muted || state.mute || state.deaf || state.camera || state.screen || person.uid) && (
+          <span className="flex shrink-0 items-center gap-1 pr-0.5">
+            {person.muted && (
+              <StateMark label="server muted" className="text-decrease">
+                <RiMicOffFill aria-hidden size={14} />
+              </StateMark>
+            )}
+            {!person.muted && state.mute && !state.deaf && (
+              <StateMark label="muted" className="text-textTertiary">
+                <RiMicOffLine aria-hidden size={14} />
+              </StateMark>
+            )}
+            {state.deaf && (
+              <StateMark label="deafened" className="text-textTertiary">
+                <RiVolumeMuteLine aria-hidden size={14} />
+              </StateMark>
+            )}
+            {state.camera && (
+              <StateMark label="camera on" className="text-textTertiary">
+                <RiCameraLine aria-hidden size={14} />
+              </StateMark>
+            )}
+            {state.screen && (
+              <StateMark label="sharing screen" className="text-textTertiary">
+                <RiComputerLine aria-hidden size={14} />
+              </StateMark>
+            )}
+            {person.uid && <HeardMutedMark uid={person.uid} />}
+          </span>
         )}
-        <HeardMutedMark uid={person.uid} />
       </ProfileLink>
       {peek.at && (
         <PersonCard

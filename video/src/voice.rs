@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -50,6 +50,8 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const API_TIMEOUT: Duration = Duration::from_millis(1500);
 const BEAT_EVERY: Duration = Duration::from_secs(15);
 const ATTACH_RETRY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+const REFUSED_FIRST: Duration = Duration::from_secs(15);
+const REFUSED_MAX: Duration = Duration::from_secs(300);
 const PING_EVERY: Duration = Duration::from_secs(30);
 const IDLE_LIMIT: Duration = Duration::from_secs(90);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -150,6 +152,10 @@ impl Api {
     }
 }
 
+fn refused_wait(refusals: u32) -> Duration {
+    REFUSED_FIRST.saturating_mul(1 << refusals.saturating_sub(1).min(8)).min(REFUSED_MAX)
+}
+
 struct Presence {
     api: Api,
     user_id: String,
@@ -157,13 +163,14 @@ struct Presence {
     channel: Mutex<String>,
     gone: AtomicBool,
     bye: Notify,
-    refused: AtomicBool,
+    refusals: AtomicU32,
+    refused_until: Mutex<Option<tokio::time::Instant>>,
     turn: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Presence {
     fn new(api: Api, user_id: String, server: String, channel: String) -> Self {
-        Presence { api, user_id, server, channel: Mutex::new(channel), gone: AtomicBool::new(false), bye: Notify::new(), refused: AtomicBool::new(false), turn: Default::default() }
+        Presence { api, user_id, server, channel: Mutex::new(channel), gone: AtomicBool::new(false), bye: Notify::new(), refusals: AtomicU32::new(0), refused_until: Mutex::new(None), turn: Default::default() }
     }
 
     async fn attached(self: Arc<Self>, seat: usize, since: Option<tokio::time::Instant>) {
@@ -175,17 +182,20 @@ impl Presence {
         let body = serde_json::json!({ "user_id": self.user_id, "server": self.server, "channel": channel, "seat": seat });
         let mut waits = ATTACH_RETRY.iter();
         loop {
-            if self.gone.load(Ordering::SeqCst) || self.refused.load(Ordering::SeqCst) {
+            if self.gone.load(Ordering::SeqCst) || self.holding_off() {
                 return;
             }
             match self.api.post("/api/voice/attached", &body).await {
                 Ok(res) if res.status().is_success() => {
                     *last = Some(tokio::time::Instant::now());
+                    self.refusals.store(0, Ordering::SeqCst);
+                    *self.refused_until.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     return;
                 }
                 Ok(res) if res.status().is_client_error() => {
-                    log::warn!("voice: api answered {} to attached, not trying again", res.status());
-                    self.refused.store(true, Ordering::SeqCst);
+                    let wait = refused_wait(self.refusals.fetch_add(1, Ordering::SeqCst) + 1);
+                    log::warn!("voice: api answered {} to attached, a beat tries again in {}s", res.status(), wait.as_secs());
+                    *self.refused_until.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now() + wait);
                     return;
                 }
                 Ok(res) => log::warn!("voice: api answered {} to attached", res.status()),
@@ -200,6 +210,10 @@ impl Presence {
                 _ = self.bye.notified() => return,
             }
         }
+    }
+
+    fn holding_off(&self) -> bool {
+        self.refused_until.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|until| tokio::time::Instant::now() < until)
     }
 
     async fn left(&self, voice: &Voice) {
@@ -1623,12 +1637,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_attached_the_api_refused_or_a_seat_let_go_is_not_tried() {
+    async fn an_attached_the_api_refused_waits_and_a_seat_let_go_is_not_tried() {
         let (api, calls) = scripted_api(vec![403]).await;
         let p = presence(api.clone());
         p.clone().attached(0, None).await;
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
-        assert_eq!(*calls.lock().unwrap(), ["attached"], "a 4xx would come again");
+        assert_eq!(*calls.lock().unwrap(), ["attached"], "a 4xx is not asked again right away");
+        *p.refused_until.lock().unwrap() = Some(tokio::time::Instant::now() - Duration::from_millis(1));
+        p.clone().attached(0, Some(tokio::time::Instant::now())).await;
+        assert_eq!(*calls.lock().unwrap(), ["attached", "attached"], "once the wait is out a beat that misses them attaches again");
+        assert!(p.turn.lock().await.is_some(), "and it went through");
+        assert_eq!(p.refusals.load(Ordering::SeqCst), 0);
         let (down, calls) = scripted_api(vec![503; 10]).await;
         let p = presence(down);
         let trying = tokio::spawn(p.clone().attached(0, None));
@@ -1645,6 +1664,13 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), ["attached", "left"]);
         p.clone().attached(0, Some(tokio::time::Instant::now())).await;
         assert_eq!(calls.lock().unwrap().len(), 2, "nothing after the seat is let go");
+    }
+
+    #[test]
+    fn a_refusal_waits_longer_each_time_up_to_five_minutes() {
+        let secs: Vec<u64> = (1..=7).map(|n| refused_wait(n).as_secs()).collect();
+        assert_eq!(secs, [15, 30, 60, 120, 240, 300, 300]);
+        assert_eq!(refused_wait(u32::MAX), REFUSED_MAX);
     }
 
     #[tokio::test]

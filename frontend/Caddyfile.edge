@@ -343,7 +343,7 @@ https://relay.nodentity.xyz {
 
 http://:8081 {
 	@voice_api {
-		path /api/voice/redeem /api/voice/beat
+		path /api/voice/redeem /api/voice/attached /api/voice/left /api/voice/beat
 		not header X-Forwarded-For *
 		not header X-Forwarded-Proto *
 	}
