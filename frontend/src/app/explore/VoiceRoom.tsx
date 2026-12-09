@@ -23,9 +23,11 @@ import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import {
   joinVoice,
   leaveVoice,
+  retryVoiceMic,
   setVoiceDeaf,
   setVoiceMuted,
   voiceDeafAtom,
+  voiceMicLostAtom,
   voiceMutedAtom,
   voiceSeatsAtom,
   voiceSpeakingAtom
@@ -33,6 +35,7 @@ import {
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
+import { micLabel, seatMuted } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
@@ -58,7 +61,8 @@ export function VoiceRoom({ room, channel, className }: { room: GroupRoom; chann
   return here ? <Call room={room} channel={channel} className={className} /> : <JoinCard room={room} channel={channel} className={className} />;
 }
 
-const FRAME = 'flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary bubble:border-transparent max-md:rounded-none max-md:border-0 max-md:bg-background';
+const FRAME =
+  'flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary bubble:border-transparent max-md:rounded-none max-md:border-0 max-md:bg-background';
 
 function JoinCard({ room, channel, className }: { room: GroupRoom; channel: string; className?: string }) {
   const me = useAtomValue(meAtom) ?? null;
@@ -75,7 +79,10 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
 
   return (
     <section id="voice-room" aria-label={`voice: ${channel}`} className={cn(FRAME, 'items-center justify-center p-4', className)}>
-      <div id="voice-room-card" className="flex w-full max-w-sm flex-col items-center gap-4 rounded-card border border-primaryStroke bg-background p-6 text-center bubble:border-transparent">
+      <div
+        id="voice-room-card"
+        className="flex w-full max-w-sm flex-col items-center gap-4 rounded-card border border-primaryStroke bg-background p-6 text-center bubble:border-transparent"
+      >
         <span aria-hidden className="flex h-12 w-12 items-center justify-center rounded-control border border-primaryStroke text-textSecondary">
           <RiVolumeUpLine size={24} />
         </span>
@@ -143,7 +150,7 @@ export function useCallTiles(room: GroupRoom, channel: string): TileOf[] {
   const seats = useAtomValue(voiceSeatsAtom);
   const pictures = useAtomValue(voicePicturesAtom);
   const local = useAtomValue(voiceLocalVideoAtom);
-  const muted = useAtomValue(voiceMutedAtom);
+  const muted = seatMuted(useAtomValue(voiceMutedAtom), useAtomValue(voiceMicLostAtom));
   const deaf = useAtomValue(voiceDeafAtom);
   const people: Member[] = room.voice?.[channel] ?? [];
   const serverMuted = (name: string) => people.some((p) => p.name === name && p.muted);
@@ -275,7 +282,11 @@ export function Tile({
         'group/tile relative overflow-hidden rounded-card border bg-backgroundTertiary',
         size === 'big' ? 'h-full w-full' : 'aspect-video',
         size === 'strip' && 'w-36 shrink-0 max-md:w-28',
-        talking ? (thin ? 'border-increase' : 'border-increase outline outline-2 -outline-offset-2 outline-increase') : 'border-primaryStroke hover:border-secondaryStroke bubble:border-transparent bubble:hover:border-secondaryStroke'
+        talking
+          ? thin
+            ? 'border-increase'
+            : 'border-increase outline outline-2 -outline-offset-2 outline-increase'
+          : 'border-primaryStroke hover:border-secondaryStroke bubble:border-transparent bubble:hover:border-secondaryStroke'
       )}
     >
       {mini ? <Tooltip content={what}>{button}</Tooltip> : button}
@@ -380,7 +391,6 @@ const PIP_CONTROL = 'h-8 w-8';
 
 export function ControlBar({ mobile, pip = false }: { mobile: boolean; pip?: boolean }) {
   const call = useAtomValue(voiceCallAtom);
-  const muted = useAtomValue(voiceMutedAtom);
   const deaf = useAtomValue(voiceDeafAtom);
   const local = useAtomValue(voiceLocalVideoAtom);
   const ready = call.phase === 'connected';
@@ -399,9 +409,7 @@ export function ControlBar({ mobile, pip = false }: { mobile: boolean; pip?: boo
         mobile && 'fixed inset-x-0 bottom-0 z-30 rounded-none rounded-t-panel pb-[calc(0.5rem+env(safe-area-inset-bottom))]'
       )}
     >
-      <Control id={`${at}-mic`} className={size} label={muted ? 'unmute' : 'mute'} pressed={muted} onClick={() => setVoiceMuted(!muted)}>
-        {muted ? <RiMicOffLine aria-hidden size={icon} /> : <RiMicLine aria-hidden size={icon} />}
-      </Control>
+      <MicControl id={`${at}-mic`} className={size} icon={icon} />
       <Control id={`${at}-deafen`} className={size} label={deaf ? 'undeafen' : 'deafen'} pressed={deaf} onClick={() => setVoiceDeaf(!deaf)}>
         <RiHeadphoneLine aria-hidden size={icon} />
       </Control>
@@ -448,13 +456,10 @@ export function ControlBar({ mobile, pip = false }: { mobile: boolean; pip?: boo
 }
 
 export function CallControls({ at }: { at: string }) {
-  const muted = useAtomValue(voiceMutedAtom);
   const deaf = useAtomValue(voiceDeafAtom);
   return (
     <div id={`${at}-controls`} role="toolbar" aria-label="call" className="flex shrink-0 items-center gap-1.5">
-      <Control id={`${at}-mic`} label={muted ? 'unmute' : 'mute'} pressed={muted} onClick={() => setVoiceMuted(!muted)}>
-        {muted ? <RiMicOffLine aria-hidden size={18} /> : <RiMicLine aria-hidden size={18} />}
-      </Control>
+      <MicControl id={`${at}-mic`} icon={18} />
       <Control id={`${at}-deafen`} label={deaf ? 'undeafen' : 'deafen'} pressed={deaf} onClick={() => setVoiceDeaf(!deaf)}>
         <RiHeadphoneLine aria-hidden size={18} />
       </Control>
@@ -462,6 +467,17 @@ export function CallControls({ at }: { at: string }) {
         <RiPhoneFill aria-hidden size={18} className="rotate-[135deg]" />
       </Control>
     </div>
+  );
+}
+
+function MicControl({ id, icon, className }: { id: string; icon: number; className?: string }) {
+  const muted = useAtomValue(voiceMutedAtom);
+  const lost = useAtomValue(voiceMicLostAtom);
+  const off = seatMuted(muted, lost);
+  return (
+    <Control id={id} className={className} label={micLabel(muted, lost)} pressed={off} onClick={lost ? retryVoiceMic : () => setVoiceMuted(!muted)}>
+      {off ? <RiMicOffLine aria-hidden size={icon} /> : <RiMicLine aria-hidden size={icon} />}
+    </Control>
   );
 }
 
