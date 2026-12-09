@@ -10,6 +10,13 @@
 	}
 }
 
+(csp) {
+	header {
+		{$CSP_HEADER:Content-Security-Policy-Report-Only} "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://static-cdn.jtvnw.net https://files.kick.com https://i.ytimg.com; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' wss://nodentity.xyz https://relay.nodentity.xyz data: blob:; frame-src https://challenges.cloudflare.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.twitch.tv https://clips.twitch.tv https://streamable.com https://www.dailymotion.com https://www.tiktok.com; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests; report-uri /api/csp-report; report-to csp"
+		Reporting-Endpoints `csp="/api/csp-report"`
+	}
+}
+
 (real_ip) {
 	header_up X-Forwarded-For {client_ip}
 }
@@ -55,6 +62,7 @@ https://relay.nodentity.xyz {
 :443 {
 	tls /certs/cert.pem /certs/key.pem
 	log
+	import csp
 
 	handle /api/streams {
 		reverse_proxy home:4100 {
@@ -130,6 +138,7 @@ https://relay.nodentity.xyz {
 	}
 
 	handle_errors {
+		import csp
 		handle /watch/* {
 			@down expression `{err.status_code} in [502, 503, 504]`
 			handle @down {

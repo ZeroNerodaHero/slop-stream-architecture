@@ -1,7 +1,8 @@
 import react from '@vitejs/plugin-react';
 import autoprefixer from 'autoprefixer';
 import { transform as minifyCss } from 'lightningcss';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
@@ -103,7 +104,50 @@ const remixIcons = (): Plugin => {
   };
 };
 
-const preloadFirstPage = (pages: { path: string; module: string }[]): Plugin => {
+type BootParts = Map<'preload' | 'stylesheet', string>;
+
+const BOOT_FILES = ['theme.js', 'prefetch.js'];
+
+const bootScript = (dir: string, boot: BootParts): Plugin[] => {
+  let base = '/';
+  let emitted: { fileName: string; code: string } | null = null;
+  return [
+    {
+      name: 'boot-script-dev',
+      apply: 'serve',
+      transformIndexHtml() {
+        return BOOT_FILES.map((file) => ({ tag: 'script', attrs: { src: `/src/boot/${file}` }, injectTo: 'head-prepend' as const }));
+      }
+    },
+    {
+      name: 'boot-script',
+      apply: 'build',
+      configResolved(config) {
+        base = config.base;
+      },
+      transformIndexHtml: {
+        order: 'post',
+        handler(html, ctx) {
+          if (!ctx.bundle) return;
+          const parts = [...BOOT_FILES.map((file) => readFileSync(join(dir, file), 'utf8')), boot.get('preload') ?? '', boot.get('stylesheet') ?? ''];
+          const code = parts.filter((part) => part.trim()).map((part) => `(function(){\n${part.trim()}\n})();\n`).join('');
+          const hash = createHash('sha256').update(code).digest('hex').slice(0, 10);
+          emitted = { fileName: `assets/boot-${hash}.js`, code };
+          const anchor = /<style id="shell-css">[\s\S]*?<\/style>/.exec(html) ?? /<meta name="viewport"[^>]*>/.exec(html);
+          if (!anchor) throw new Error('index.html has no viewport meta');
+          return html.replace(anchor[0], `${anchor[0]}\n    <script src="${base}${emitted.fileName}"></script>`);
+        }
+      },
+      writeBundle(options) {
+        if (!options.dir || !emitted) return;
+        mkdirSync(join(options.dir, 'assets'), { recursive: true });
+        writeFileSync(join(options.dir, emitted.fileName), emitted.code);
+      }
+    }
+  ];
+};
+
+const preloadFirstPage = (boot: BootParts, pages: { path: string; module: string }[]): Plugin => {
   let base = '/';
   return {
     name: 'preload-first-page',
@@ -135,7 +179,7 @@ const preloadFirstPage = (pages: { path: string; module: string }[]): Plugin => 
           `(function(){var r=${JSON.stringify(routes)},p=location.pathname;` +
           `for(var i=0;i<r.length;i++)if(new RegExp(r[i][0]).test(p)){r[i][1].forEach(function(h){` +
           `var l=document.createElement('link');l.rel='modulepreload';l.crossOrigin='';l.href=h;document.head.appendChild(l)});break}})()`;
-        return [{ tag: 'script', children: code, injectTo: 'head' }];
+        boot.set('preload', code);
       }
     }
   };
@@ -154,7 +198,7 @@ const cssTargets = (target: ResolvedConfig['build']['cssTarget']) => {
   return Object.keys(targets).length > 0 ? targets : undefined;
 };
 
-const deferStylesheet = (stylesheet: string, path: string): Plugin => {
+const deferStylesheet = (boot: BootParts, stylesheet: string, path: string): Plugin => {
   let config: ResolvedConfig;
   return {
     name: 'defer-stylesheet',
@@ -191,7 +235,10 @@ const deferStylesheet = (stylesheet: string, path: string): Plugin => {
           `var l=document.createElement('link');l.rel='stylesheet';l.crossOrigin='';l.href=h;` +
           `window.__bootCss=new Promise(function(r){l.onload=l.onerror=r});document.head.appendChild(l)}` +
           `else document.write('<link rel="stylesheet" crossorigin href="'+h+'">')})()`;
-        return html.replace(link[0], '').replace('</head>', `  <style>${shell}</style>\n    <script>${loader}</script>\n  </head>`);
+        boot.set('stylesheet', loader);
+        const viewport = /<meta name="viewport"[^>]*>/.exec(html);
+        if (!viewport) throw new Error('index.html has no viewport meta');
+        return html.replace(link[0], '').replace(viewport[0], `${viewport[0]}\n    <style id="shell-css">${shell}</style>`);
       }
     }
   };
@@ -243,15 +290,17 @@ export default defineConfig(({ mode }) => {
     });
   };
 
+  const boot: BootParts = new Map();
   return {
     plugins: [
       remixIcons(),
       react(),
-      preloadFirstPage([
+      preloadFirstPage(boot, [
         { path: '^/(active)?$', module: '/src/app/home/HomePage.tsx' },
         { path: '^/watch/[^/]+/?$', module: '/src/app/watch/WatchPage.tsx' }
       ]),
-      deferStylesheet(join(here, 'src', 'app', 'globals.css'), '^/$'),
+      deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
+      bootScript(join(here, 'src', 'boot'), boot),
       versionFile(build),
       shareShellFile(),
       showDocs && techDocs(docsDir)

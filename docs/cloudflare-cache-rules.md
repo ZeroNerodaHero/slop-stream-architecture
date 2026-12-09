@@ -241,3 +241,14 @@ The same token serves the api (takedowns) and `scripts/deploy.sh` (html on deplo
 3. Unset `CF_PURGE_TOKEN` and `CF_ZONE_ID` on the api and restart it: purging becomes a no-op.
    Leave `PUBLIC_URL` set: OAuth callbacks need it too (`api/src/oauth.rs`).
 4. Revoke the token under My Profile > API Tokens if it is no longer wanted.
+
+## CSP
+
+The site sends a strict Content-Security-Policy (`docs/csp.md`). Cloudflare features that inject or rewrite script break it, so on `nodentity.xyz` these stay off:
+
+- Rocket Loader
+- Email Obfuscation
+- Automatic HTML minification
+- JavaScript detections and Bot Fight Mode's inline script
+
+If Web Analytics is on, either turn it off or add `https://static.cloudflareinsights.com` to `script-src` and `https://cloudflareinsights.com` to `connect-src`. The report-only reports (`csp report ... blocked https://static.cloudflareinsights.com`) show which applies. Changing any of these needs Billy's OK.

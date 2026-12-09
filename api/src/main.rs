@@ -7,6 +7,7 @@ mod analytics;
 mod architecture;
 mod auth;
 mod cf_purge;
+mod csp_report;
 mod chat;
 mod chat_audio;
 mod chat_images;
@@ -916,6 +917,7 @@ fn routes(state: AppState) -> Router {
         .merge(notify::routes())
         .merge(presence::routes())
         .merge(debug::routes())
+        .merge(csp_report::routes())
         .merge(voice::routes())
         .merge(janny::routes())
         .merge(analytics::routes())
