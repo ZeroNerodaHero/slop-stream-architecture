@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ACCOUNTS_ONLY, blockedWords, chatModeOf, FOLLOWERS_ONLY, standingClock, standingLeft, standingOf, standingWords } from '../src/infra/chat-standing.ts';
+import { ACCOUNTS_ONLY, blockedWords, chatModeOf, FOLLOW_AGE, FOLLOWERS_ONLY, standingClock, standingLeft, standingOf, standingWords } from '../src/infra/chat-standing.ts';
 
 test('a standing frame is banned, a timeout from now, or nothing', () => {
   assert.deepEqual(standingOf({ banned: true }, 1000), { banned: true, until: 0, reason: '' });
@@ -27,10 +27,23 @@ test('who is kept out by a chat mode, up front', () => {
   assert.equal(chatModeOf('followers'), 'followers');
   assert.equal(chatModeOf(undefined), 'everyone');
   assert.equal(chatModeOf('nonsense'), 'everyone');
-  assert.equal(blockedWords('everyone', false, false), null);
-  assert.equal(blockedWords('accounts', false, false), ACCOUNTS_ONLY);
-  assert.equal(blockedWords('accounts', true, false), null);
-  assert.equal(blockedWords('followers', false, true), ACCOUNTS_ONLY);
-  assert.equal(blockedWords('followers', true, false), FOLLOWERS_ONLY);
-  assert.equal(blockedWords('followers', true, true), null);
+  assert.equal(chatModeOf('followers_1h'), 'followers_1h');
+  assert.equal(blockedWords('everyone', false, null), null);
+  assert.equal(blockedWords('accounts', false, null), ACCOUNTS_ONLY);
+  assert.equal(blockedWords('accounts', true, null), null);
+  assert.equal(blockedWords('followers', false, 0), ACCOUNTS_ONLY);
+  assert.equal(blockedWords('followers', true, null), FOLLOWERS_ONLY);
+  assert.equal(blockedWords('followers', true, 0), null);
+});
+
+test('followers 1h+ waits out the first hour of a follow', () => {
+  const now = 10 * 3_600_000;
+  const ago = (mins: number) => now - mins * 60_000;
+  assert.equal(blockedWords('followers_1h', false, ago(120), now), ACCOUNTS_ONLY, 'a guest logs in first');
+  assert.equal(blockedWords('followers_1h', true, null, now), FOLLOW_AGE, 'not following');
+  assert.equal(blockedWords('followers_1h', true, ago(0), now), `${FOLLOW_AGE} · 60m left`);
+  assert.equal(blockedWords('followers_1h', true, ago(59), now), `${FOLLOW_AGE} · 1m left`);
+  assert.equal(blockedWords('followers_1h', true, ago(59.5), now), `${FOLLOW_AGE} · 1m left`, 'rounds up');
+  assert.equal(blockedWords('followers_1h', true, ago(60), now), null);
+  assert.equal(blockedWords('followers_1h', true, ago(61), now), null);
 });
