@@ -122,7 +122,7 @@ function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
             {d.stream.live && <Chip tone="red">live</Chip>}
             {u.janny_since && <Chip tone="green">site janny</Chip>}
             {u.test && <Chip>test</Chip>}
-            {d.primary && <Chip tone="blue">primary {d.primary}</Chip>}
+            <PrimaryBadge d={d} />
           </div>
           <span className="flex items-center gap-2">
             <code id="user-id" className="min-w-0 truncate font-code text-xs text-textSecondary">
@@ -214,6 +214,23 @@ function AuditWhat({ a }: { a: AuditLine }) {
       <span className="font-semibold">{a.group}</span>
       <span className="text-textSecondary">as {role.length > 12 ? 'role' : role}</span>
     </>
+  );
+}
+
+function PrimaryBadge({ d }: { d: UserDetail }) {
+  if (!d.primary) return null;
+  const g = d.groups.find((m) => m.primary);
+  const path = groupPath(d.primary);
+  return (
+    <a
+      id="primary-group"
+      href={path}
+      onClick={linkClick(path)}
+      className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-control border border-primaryBlue/50 pl-0.5 pr-2 text-xs font-semibold text-primaryBlue transition-[color,background-color,border-color] duration-100 hover:border-primaryBlue hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue"
+    >
+      {g && <GroupIcon badge={g.badge} color={g.color} src={groupIconUrl(g.name, g.icon)} size={18} />}
+      <span className="min-w-0 truncate">primary {d.primary}</span>
+    </a>
   );
 }
 
