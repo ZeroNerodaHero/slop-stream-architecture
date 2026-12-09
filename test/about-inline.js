@@ -128,7 +128,7 @@ const caretEnd = (page, sel) =>
       await page.waitForTimeout(1400);
       const b = saved(saves, 'b1');
       expect(b && b.items.length === 2 && b.items[1].label === 'twitch', `saved items ${JSON.stringify(b && b.items)}`);
-      expect(!(await page.$('#about-set-item-0-label')), 'the settings still list the items');
+      expect(!(await page.$('#about-tool-more')), 'the toolbar still offers the items');
     });
     await context.close();
   }
@@ -137,7 +137,7 @@ const caretEnd = (page, sel) =>
     await step('phone: tap selects, tap text types with the dock', async () => {
       await page.tap('[data-block="t1"] > [role=button]');
       expect((await pressed(page, 't1')) === 'true', 'tap did not select');
-      expect(!(await page.$('#about-settings-sheet[open]')), 'tap opened the sheet');
+      expect(!(await page.$('#about-pop-layout')), 'tap opened a popover');
       await page.tap('#about-ink-t1-md');
       expect((await focusedId(page)) === 'about-ink-t1-md', 'no caret after the second tap');
       await page.waitForSelector('#about-dock', { state: 'visible', timeout: 2000 });

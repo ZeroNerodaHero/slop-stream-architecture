@@ -14,12 +14,22 @@ import {
   RiImageLine,
   RiMusic2Line,
   RiSeparator,
-  RiSettings3Line,
   RiStackLine,
   RiText,
   RiVideoLine
 } from '@remixicon/react';
-import { type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react';
 
 import {
   type AboutBlock,
@@ -51,7 +61,7 @@ import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
-import { BlockSettings } from './BlockSettings';
+import { BlockTools, TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { FormatDock } from './FormatDock';
 import { PageView } from './PageView';
@@ -74,8 +84,6 @@ const KIND_ICON: Record<BlockKind, ReactNode> = {
 
 const DRAG_TYPE = 'application/x-about-kind';
 const LABEL = 'text-[11px] font-semibold uppercase tracking-wider text-textTertiary';
-const TOOL =
-  'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
 type View = 'desktop' | 'phone';
 type Drag = { id: string; at: number; add?: AboutBlock };
@@ -89,6 +97,12 @@ const EDGE = 64;
 const STARTERS: BlockKind[] = ['heading', 'text', 'buttons'];
 const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
+const POP = '[data-tool-pop]';
+const AFTER_DROP = 300;
+
+function inPop(t: EventTarget | null): boolean {
+  return t instanceof Element && t.closest(POP) !== null;
+}
 
 type Mark = { key: string; at: number } | null;
 
@@ -209,7 +223,7 @@ export function AboutEditor({
     setUnsavedState(next);
   }, []);
   const [asking, setAsking] = useState(false);
-  const [sheet, setSheet] = useState<'settings' | 'add' | null>(null);
+  const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [typing, setTyping] = useState<'rich' | 'plain' | null>(null);
   const [quiet, setQuiet] = useState(false);
@@ -220,7 +234,10 @@ export function AboutEditor({
   const focusTo = useRef<string | null>(null);
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
-  const toSettings = useRef(false);
+  const toTools = useRef(false);
+  const dropped = useRef(0);
+  const pictureFor = useRef<string | null>(null);
+  const pictureInput = useRef<HTMLInputElement | null>(null);
   const [lifted, setLifted] = useState<{ block: AboutBlock; w: number; h: number } | null>(null);
   const liftAt = useRef({ x: 0, y: 0, dx: 0, dy: 0 });
   const liftEl = useRef<HTMLDivElement | null>(null);
@@ -355,9 +372,9 @@ export function AboutEditor({
     const shown = reveal.current;
     reveal.current = null;
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
-    if (toSettings.current) {
-      toSettings.current = false;
-      document.querySelector<HTMLElement>('#about-settings :is(button, input, textarea, [tabindex="0"])')?.focus();
+    if (toTools.current) {
+      toTools.current = false;
+      document.getElementById('about-tool-layout')?.focus();
     }
   });
 
@@ -448,10 +465,28 @@ export function AboutEditor({
     const saved = await api.saveAboutFile(name, kind, file);
     return saved.id;
   };
+  const pickPicture = (id: string) => {
+    setSel(id);
+    pictureFor.current = id;
+    pictureInput.current?.click();
+  };
+  const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const id = pictureFor.current;
+    pictureFor.current = null;
+    if (!file || id === null) return;
+    setStatus('uploading picture…');
+    try {
+      const saved = await upload('image', file);
+      patch(id, { file: saved });
+      setStatus('');
+    } catch (err: unknown) {
+      setStatus(err instanceof Error ? err.message : 'could not upload');
+    }
+  };
 
   const reorder = useReorder({ keys: blocks.map((b) => b.id), name: (id) => blockWord(blocks.find((b) => b.id === id) ?? starterBlock('text')), onMove: move });
-  const selIndex = blocks.findIndex((b) => b.id === sel);
-  const selected = selIndex >= 0 ? blocks[selIndex] : undefined;
   const small = width > 0 && width < PHONE_AT;
   const phone = view === 'phone' || small;
 
@@ -554,6 +589,7 @@ export function AboutEditor({
     const end = (commit: boolean) => {
       if (press.current !== p) return;
       press.current = null;
+      if (p.live) dropped.current = Date.now();
       if (timer !== null) window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
       setLifted(null);
@@ -626,7 +662,7 @@ export function AboutEditor({
   const shown = drag ? placed(blocks, drag.id, drag.at, drag.add) : blocks;
 
   const palette = small ? (
-    <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet('add')}>
+    <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
       <RiAddLine size={16} aria-hidden />
       add
     </Button>
@@ -711,10 +747,9 @@ export function AboutEditor({
     const all = cells();
     all[all.indexOf(from) + by]?.focus();
   };
-  const openSettings = (id: string) => {
+  const openTools = (id: string) => {
     setSel(id);
-    if (small) setSheet('settings');
-    else toSettings.current = true;
+    toTools.current = true;
   };
 
   const canvas = (
@@ -725,16 +760,18 @@ export function AboutEditor({
         className={cn('relative', blocks.length === 0 && 'min-h-40', drag && !drag.add && 'cursor-grabbing [&_*]:cursor-grabbing')}
         onFocusCapture={(e) => {
           const t = e.target;
-          if (!(t instanceof HTMLElement) || !t.matches(TYPING)) return;
+          if (!(t instanceof HTMLElement) || !t.matches(TYPING) || inPop(t)) return;
           setTyping(t.closest('[data-rich]') ? 'rich' : 'plain');
         }}
         onBlurCapture={(e) => {
+          if (inPop(e.target)) return;
           const to = e.relatedTarget;
-          if (to instanceof Element && (to.closest('#about-dock') || to.matches(TYPING))) return;
+          if (to instanceof Element && (to.closest('#about-dock') || (to.matches(TYPING) && !inPop(to)))) return;
           setTyping(null);
           setQuiet(false);
         }}
         onKeyDownCapture={(e) => {
+          if (inPop(e.target)) return;
           if (!quiet && e.target instanceof Element && e.target.matches(TYPING) && e.key !== 'Escape') setQuiet(true);
         }}
         {...dropZone}
@@ -770,6 +807,9 @@ export function AboutEditor({
               if (!shownOn(b, phone)) return null;
               const ghost = drag?.id === b.id;
               const on = b.id === sel && !ghost;
+              const picture = b.kind === 'image';
+              const tools = on && (!quiet || phone);
+              const stacked = tools && phone;
               return (
                 <div
                   key={b.id}
@@ -777,19 +817,24 @@ export function AboutEditor({
                   data-kind={b.kind}
                   data-ghost={ghost || undefined}
                   style={cellStyle(b, phone)}
-                  className={cn('relative min-w-0', ghost && 'opacity-50')}
+                  className={cn('relative min-w-0', ghost && 'opacity-50', stacked && 'flex flex-col gap-1')}
                 >
                   <div
                     role="button"
                     tabIndex={0}
-                    aria-label={`select ${blockWord(b)}`}
+                    aria-label={picture ? (b.file === 0 ? 'add picture' : 'replace picture') : `select ${blockWord(b)}`}
                     aria-pressed={on}
                     aria-keyshortcuts="e"
                     onPointerDown={(e) => grab(e, b.id)}
                     onContextMenu={(e) => {
                       if (press.current) e.preventDefault();
                     }}
-                    onClick={() => setSel(b.id)}
+                    onClick={(e) => {
+                      setSel(b.id);
+                      if (!picture || Date.now() - dropped.current < AFTER_DROP) return;
+                      if (e.target instanceof Element && e.target.closest(TYPING)) return;
+                      pickPicture(b.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) {
                         if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
@@ -810,9 +855,14 @@ export function AboutEditor({
                         focusBy(e.currentTarget, by);
                         return;
                       }
+                      if (picture && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        pickPicture(b.id);
+                        return;
+                      }
                       if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
                         e.preventDefault();
-                        openSettings(b.id);
+                        openTools(b.id);
                         return;
                       }
                       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -820,7 +870,9 @@ export function AboutEditor({
                       setSel(b.id);
                     }}
                     className={cn(
-                      'h-full cursor-grab select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
+                      'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
+                      stacked ? 'min-h-0 flex-1' : 'h-full',
+                      picture ? 'cursor-pointer' : 'cursor-grab',
                       ghost
                         ? 'cursor-grabbing outline-dashed outline-1 outline-primaryBlue'
                         : on
@@ -839,18 +891,16 @@ export function AboutEditor({
                       />
                     </div>
                   </div>
-                  {on && !quiet && (
+                  {tools && (
                     <>
-                      <div role="toolbar" aria-label="block" className="absolute right-2 top-2 flex gap-1">
-                        {small && (
-                          <Tooltip content="settings">
-                            <button id="about-settings-open" type="button" aria-label="settings" onClick={() => setSheet('settings')} className={TOOL}>
-                              <RiSettings3Line size={14} aria-hidden />
-                            </button>
-                          </Tooltip>
-                        )}
+                      <div
+                        role="toolbar"
+                        aria-label="block"
+                        className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
+                      >
+                        <BlockTools block={b} name={name} onPatch={(part) => patch(b.id, part)} upload={upload} />
                         <Tooltip content="copy">
-                          <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={TOOL}>
+                          <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
                             <RiFileCopyLine size={14} aria-hidden />
                           </button>
                         </Tooltip>
@@ -860,7 +910,7 @@ export function AboutEditor({
                             type="button"
                             aria-label="delete"
                             onClick={() => remove(b.id)}
-                            className={cn(TOOL, 'text-decrease hover:border-decrease hover:text-decrease')}
+                            className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
                           >
                             <RiDeleteBinLine size={14} aria-hidden />
                           </button>
@@ -891,21 +941,6 @@ export function AboutEditor({
     </div>
   );
 
-  const inspector = selected && <BlockSettings key={selected.id} block={selected} name={name} onPatch={(part) => patch(selected.id, part)} upload={upload} />;
-  const inspectorBox = inspector && !small && (
-    <div
-      className="rounded-card border border-primaryStroke p-2.5"
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !selected) return;
-        e.preventDefault();
-        focusTo.current = selected.id;
-        setSel(selected.id);
-        gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(selected.id)}"] > [role=button]`)?.focus();
-      }}
-    >
-      {inspector}
-    </div>
-  );
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
 
   return (
@@ -988,27 +1023,22 @@ export function AboutEditor({
           {palette}
           {canvas}
           {layers}
-          {inspectorBox}
         </div>
       ) : layout === 'mid' ? (
         <div className="flex flex-col gap-3">
           {palette}
           <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-start gap-3">
             {canvas}
-            <div className="flex flex-col gap-3">
-              {inspectorBox}
-              {layers}
-            </div>
+            {layers}
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-[8rem_minmax(0,1fr)_15rem] items-start gap-3">
+        <div className="grid grid-cols-[8rem_minmax(0,1fr)] items-start gap-3">
           <div className="flex flex-col gap-3">
             {palette}
             {layers}
           </div>
           {canvas}
-          <div>{inspectorBox}</div>
         </div>
       )}
       {lifted && (
@@ -1023,23 +1053,9 @@ export function AboutEditor({
           <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
         </div>
       )}
-      {small && typing && !sheet && (
-        <FormatDock
-          rich={typing === 'rich'}
-          onSettings={() => {
-            stopTyping();
-            setSheet('settings');
-          }}
-          onDone={stopTyping}
-        />
-      )}
-      {small && sheet === 'settings' && inspector && (
-        <AboutSheet id="about-settings-sheet" label={kindWord(selected.kind)} onClose={() => setSheet(null)}>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2">{inspector}</div>
-        </AboutSheet>
-      )}
-      {small && sheet === 'add' && (
-        <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(null)}>
+      {small && typing && !sheet && <FormatDock rich={typing === 'rich'} onDone={stopTyping} />}
+      {small && sheet && (
+        <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
           <div className="grid grid-cols-3 gap-2 pb-2">
             {BLOCK_KINDS.map((kind) => (
               <Button
@@ -1049,7 +1065,7 @@ export function AboutEditor({
                 className="h-16 flex-col gap-1 px-1 text-xs font-normal"
                 onClick={() => {
                   add(kind);
-                  setSheet(null);
+                  setSheet(false);
                 }}
               >
                 <span className="text-textTertiary">{KIND_ICON[kind]}</span>
@@ -1072,6 +1088,7 @@ export function AboutEditor({
           onNo={() => setAsking(false)}
         />
       )}
+      <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );
 }

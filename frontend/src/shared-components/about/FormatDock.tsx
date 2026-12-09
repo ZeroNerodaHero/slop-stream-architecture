@@ -1,4 +1,4 @@
-import { RiCheckLine, RiSettings3Line } from '@remixicon/react';
+import { RiCheckLine } from '@remixicon/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -29,7 +29,7 @@ function useKeyboardInset(): number {
 const idle = () => undefined;
 const keep = (e: { preventDefault: () => void }) => e.preventDefault();
 
-export function FormatDock({ rich, onSettings, onDone }: { rich: boolean; onSettings: () => void; onDone: () => void }) {
+export function FormatDock({ rich, onDone }: { rich: boolean; onDone: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const inset = useKeyboardInset();
   const [state, setState] = useState<ToolState>(NONE);
@@ -60,11 +60,6 @@ export function FormatDock({ rich, onSettings, onDone }: { rich: boolean; onSett
     >
       {rich && <FormatTools state={state} big link={link} onChange={idle} />}
       <div className="ml-auto flex items-center gap-1">
-        <Tooltip content="settings">
-          <button id="about-dock-settings" type="button" aria-label="settings" onPointerDown={keep} onClick={onSettings} className={cn(TOOL_BUTTON, 'size-11')}>
-            <RiSettings3Line size={16} aria-hidden />
-          </button>
-        </Tooltip>
         <Tooltip content="done">
           <button id="about-dock-done" type="button" aria-label="done" onPointerDown={keep} onClick={onDone} className={cn(TOOL_BUTTON, 'size-11')}>
             <RiCheckLine size={16} aria-hidden />
