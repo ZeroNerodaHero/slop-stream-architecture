@@ -99,16 +99,22 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
     auth::too_many_fails(&app, &headers).await?;
     if !app.login.matches(&body.username, &body.password) {
         auth::count_fail(&app, &headers).await?;
+        app.audit.try_write(&audit::line("", &headers, "login.failed")).await;
         log::warn!("a failed admin login from {}", auth::client_ip(&headers));
         return Err(Refusal(StatusCode::UNAUTHORIZED, "wrong username or password", "login"));
     }
     let token = auth::open_session(&app).await?;
+    app.audit.try_write(&audit::line(&app.login.user, &headers, "login")).await;
     log::info!("{} logged in from {}", app.login.user, auth::client_ip(&headers));
     Ok(with_cookie(Json(json!({ "user": app.login.user })).into_response(), &cookie(Some(&token))))
 }
 
 async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
+    let user = auth::signed_in_as(&app, &headers).await?;
     auth::close_session(&app, &headers).await?;
+    if let Some(user) = user {
+        app.audit.try_write(&audit::line(&user, &headers, "logout")).await;
+    }
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)))
 }
 
@@ -123,6 +129,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/users/{id}", get(user::detail))
         .route("/api/users/{id}/groups-cap", put(cap::set))
         .route("/api/groups/{name}", get(group::detail))
+        .route("/api/audit", get(audit::list))
         .with_state(app)
 }
 

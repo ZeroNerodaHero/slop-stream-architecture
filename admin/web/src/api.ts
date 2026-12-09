@@ -73,6 +73,30 @@ export interface AuditLine {
   to?: number | null;
 }
 
+export type AuditKind = 'cap' | 'login' | 'changes';
+
+export interface AuditEntry {
+  id: number;
+  at?: string;
+  actor?: string;
+  action?: string;
+  target_id?: string;
+  target_name?: string;
+  group?: string;
+  from?: number | null;
+  to?: number | null;
+  default?: number;
+  owned?: number;
+}
+
+export interface AuditPage {
+  rows: AuditEntry[];
+  more: boolean;
+  actors: string[];
+}
+
+export const AUDIT_EVENT = 'admin:audit';
+
 export interface UserDetail {
   user: {
     id: string;
@@ -191,5 +215,14 @@ export const searchUsers = (q: string, page: number) => call<Page<UserRow>>(`/ap
 export const searchGroups = (q: string, page: number) => call<Page<GroupRow>>(`/api/groups?${new URLSearchParams({ q, page: String(page) })}`);
 export const getUser = (id: string) => call<UserDetail>(`/api/users/${encodeURIComponent(id)}`);
 export const setGroupsCap = (id: string, cap: number | null) =>
-  call<{ groups_cap: number | null; default: number }>(`/api/users/${encodeURIComponent(id)}/groups-cap`, { method: 'PUT', body: JSON.stringify({ cap }) });
+  call<{ groups_cap: number | null; default: number }>(`/api/users/${encodeURIComponent(id)}/groups-cap`, { method: 'PUT', body: JSON.stringify({ cap }) }).finally(() =>
+    window.dispatchEvent(new Event(AUDIT_EVENT))
+  );
+export const getAudit = (q: { before?: number; actor?: string; kind?: AuditKind }) => {
+  const p = new URLSearchParams();
+  if (q.before) p.set('before', String(q.before));
+  if (q.actor) p.set('actor', q.actor);
+  if (q.kind) p.set('kind', q.kind);
+  return call<AuditPage>(`/api/audit?${p}`);
+};
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);
