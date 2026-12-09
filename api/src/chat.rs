@@ -303,6 +303,8 @@ pub(crate) enum ChatMode {
     Everyone,
     Accounts,
     Followers,
+    #[serde(rename = "followers_1h")]
+    FollowersHour,
 }
 
 impl ChatMode {
@@ -311,6 +313,7 @@ impl ChatMode {
             "everyone" => Some(ChatMode::Everyone),
             "accounts" => Some(ChatMode::Accounts),
             "followers" => Some(ChatMode::Followers),
+            "followers_1h" => Some(ChatMode::FollowersHour),
             _ => None,
         }
     }
@@ -320,6 +323,7 @@ impl ChatMode {
             ChatMode::Everyone => "everyone",
             ChatMode::Accounts => "accounts",
             ChatMode::Followers => "followers",
+            ChatMode::FollowersHour => "followers_1h",
         }
     }
 }
@@ -1744,8 +1748,10 @@ const BANNED: &str = "you are banned from this chat";
 pub(crate) const IP_BAN_SECS: i64 = 24 * 3600;
 pub(crate) const ACCOUNTS_ONLY: &str = "chat is accounts only · log in";
 pub(crate) const FOLLOWERS_ONLY: &str = "chat is followers only · follow to talk";
+pub(crate) const FOLLOW_AGE: &str = "follow for 1h to chat";
+pub(crate) const FOLLOW_AGE_SECS: i64 = 3600;
 
-type StandingRow = (bool, Option<i64>, Option<String>, Option<String>, bool, bool);
+type StandingRow = (bool, Option<i64>, Option<String>, Option<String>, bool, Option<i64>);
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Chatter {
@@ -1853,9 +1859,9 @@ pub(crate) async fn standing_in(db: &PgPool, room: &str, w: &Who, admin: bool) -
     if let Some(ms) = standing.timeout_ms {
         return Ok(Some(Refused::Wait(TIMED_OUT, ms)));
     }
-    let (_, _, _, mode, moderates, follows) = row;
+    let (_, _, _, mode, moderates, followed_secs) = row;
     let mode = mode.as_deref().and_then(ChatMode::parse).unwrap_or(ChatMode::Everyone);
-    Ok(mode_refusal(mode, who.user.is_some(), admin || moderates, follows).map(Refused::from))
+    Ok(mode_refusal(mode, who.user.is_some(), admin || moderates, followed_secs).map(Refused::from))
 }
 
 async fn standing_row(db: &PgPool, room: &str, who: &Chatter) -> Result<Option<StandingRow>, sqlx::Error> {
@@ -1870,7 +1876,8 @@ async fn standing_row(db: &PgPool, room: &str, who: &Chatter) -> Result<Option<S
                     (EXISTS (SELECT 1 FROM streamers r WHERE r.name = $1 AND r.id = $2)
                       OR EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = $2)
                       OR EXISTS (SELECT 1 FROM stream_jannies j JOIN streamers r ON r.id = j.stream_id WHERE r.name = $1 AND j.user_id = $2)),
-                    EXISTS (SELECT 1 FROM follows f JOIN streamers r ON r.id = f.followed_id WHERE r.name = $1 AND f.follower_id = $2)",
+                    (SELECT floor(EXTRACT(EPOCH FROM (now() - f.followed_at)))::bigint FROM follows f JOIN streamers r ON r.id = f.followed_id
+                      WHERE r.name = $1 AND f.follower_id = $2)",
         )
         .bind(room)
         .bind(user)
@@ -1886,7 +1893,7 @@ async fn standing_row(db: &PgPool, room: &str, who: &Chatter) -> Result<Option<S
                       WHERE r.name = $1 AND (t.guest_id = $2 OR t.ip_hash = $3) AND t.until > now() ORDER BY t.until DESC LIMIT 1),
                     (SELECT r.chat_mode FROM streamers r WHERE r.name = $1),
                     false,
-                    false",
+                    NULL::bigint",
         )
         .bind(room)
         .bind(guest)
@@ -1900,14 +1907,15 @@ async fn standing_row(db: &PgPool, room: &str, who: &Chatter) -> Result<Option<S
     Ok(Some(row))
 }
 
-fn mode_refusal(mode: ChatMode, account: bool, moderates: bool, follows: bool) -> Option<&'static str> {
+fn mode_refusal(mode: ChatMode, account: bool, moderates: bool, followed_secs: Option<i64>) -> Option<&'static str> {
     if moderates {
         return None;
     }
     match mode {
         ChatMode::Everyone => None,
         _ if !account => Some(ACCOUNTS_ONLY),
-        ChatMode::Followers if !follows => Some(FOLLOWERS_ONLY),
+        ChatMode::Followers if followed_secs.is_none() => Some(FOLLOWERS_ONLY),
+        ChatMode::FollowersHour if followed_secs.is_none_or(|secs| secs < FOLLOW_AGE_SECS) => Some(FOLLOW_AGE),
         _ => None,
     }
 }
@@ -3644,10 +3652,10 @@ mod tests {
         assert!(!legacy.as_str().contains("h1") && !legacy.as_str().contains("g1"), "the target is never on the wire");
         let Event::Standing(_, cleared, _) = Event::standing(StandingPush { to: account(ann), is: Standing::default() }, "chat:bob") else { panic!() };
         assert_eq!(cleared.as_str(), r#"{"type":"standing"}"#, "an empty standing lifts it");
-        let banned = Standing::of_row(&(true, Some(5), Some("x".into()), None, false, false));
+        let banned = Standing::of_row(&(true, Some(5), Some("x".into()), None, false, None));
         assert_eq!(banned, Standing { banned: true, ..Standing::default() }, "a ban outranks a timeout");
-        assert_eq!(Standing::of_row(&(false, Some(0), None, None, false, false)).timeout_ms, Some(1));
-        assert!(Standing::of_row(&(false, None, None, None, false, false)).is_clear());
+        assert_eq!(Standing::of_row(&(false, Some(0), None, None, false, None)).timeout_ms, Some(1));
+        assert!(Standing::of_row(&(false, None, None, None, false, None)).is_clear());
 
         let streamer = Who { from: "room".into(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(ann), guest: None };
         assert_eq!(Chatter::of(&streamer), Chatter::default(), "the streamer is never banned");
@@ -3656,26 +3664,34 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_mode_is_one_of_three_words() {
-        for mode in [ChatMode::Everyone, ChatMode::Accounts, ChatMode::Followers] {
+    fn a_chat_mode_is_one_of_four_words() {
+        for mode in [ChatMode::Everyone, ChatMode::Accounts, ChatMode::Followers, ChatMode::FollowersHour] {
             assert_eq!(ChatMode::parse(mode.word()), Some(mode));
             assert_eq!(serde_json::to_value(mode).unwrap(), mode.word());
         }
-        for bad in ["", "Everyone", "account", "follower", " accounts", "off"] {
+        assert_eq!(ChatMode::FollowersHour.word(), "followers_1h");
+        for bad in ["", "Everyone", "account", "follower", " accounts", "off", "followershour", "followers_1"] {
             assert_eq!(ChatMode::parse(bad), None, "{bad:?}");
         }
     }
 
     #[test]
     fn who_may_talk_in_each_chat_mode() {
-        assert_eq!(mode_refusal(ChatMode::Everyone, false, false, false), None);
-        assert_eq!(mode_refusal(ChatMode::Accounts, false, false, false), Some(ACCOUNTS_ONLY));
-        assert_eq!(mode_refusal(ChatMode::Accounts, true, false, false), None);
-        assert_eq!(mode_refusal(ChatMode::Followers, false, false, true), Some(ACCOUNTS_ONLY), "a guest is told to log in first");
-        assert_eq!(mode_refusal(ChatMode::Followers, true, false, false), Some(FOLLOWERS_ONLY));
-        assert_eq!(mode_refusal(ChatMode::Followers, true, false, true), None);
-        for mode in [ChatMode::Accounts, ChatMode::Followers] {
-            assert_eq!(mode_refusal(mode, true, true, false), None, "a janny always talks");
+        assert_eq!(mode_refusal(ChatMode::Everyone, false, false, None), None);
+        assert_eq!(mode_refusal(ChatMode::Accounts, false, false, None), Some(ACCOUNTS_ONLY));
+        assert_eq!(mode_refusal(ChatMode::Accounts, true, false, None), None);
+        assert_eq!(mode_refusal(ChatMode::Followers, false, false, Some(0)), Some(ACCOUNTS_ONLY), "a guest is told to log in first");
+        assert_eq!(mode_refusal(ChatMode::Followers, true, false, None), Some(FOLLOWERS_ONLY));
+        assert_eq!(mode_refusal(ChatMode::Followers, true, false, Some(0)), None);
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, false, false, Some(7200)), Some(ACCOUNTS_ONLY), "a guest is told to log in first");
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, true, false, None), Some(FOLLOW_AGE));
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, true, false, Some(59 * 60)), Some(FOLLOW_AGE));
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, true, false, Some(FOLLOW_AGE_SECS - 1)), Some(FOLLOW_AGE));
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, true, false, Some(FOLLOW_AGE_SECS)), None);
+        assert_eq!(mode_refusal(ChatMode::FollowersHour, true, false, Some(61 * 60)), None);
+        for mode in [ChatMode::Accounts, ChatMode::Followers, ChatMode::FollowersHour] {
+            assert_eq!(mode_refusal(mode, true, true, None), None, "a janny always talks");
+            assert_eq!(mode_refusal(mode, true, true, Some(60)), None, "a janny always talks");
         }
         match serde_json::from_str::<In>(r#"{"type":"hello","nick":"bob","since":"1729000000000-3"}"#).unwrap() {
             In::Hello(hello) => assert_eq!(hello.since.as_deref(), Some("1729000000000-3")),
@@ -4181,6 +4197,61 @@ mod tests {
         let modes: Vec<&str> = log.as_array().unwrap().iter().filter(|e| e["action"] == "chat mode").map(|e| e["target"].as_str().unwrap()).collect();
         assert_eq!(modes, vec!["everyone", "followers", "accounts"], "each change logged once, newest first");
         for id in [owner, fan, stranger, janny] {
+            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn followers_1h_lets_a_follower_talk_only_after_an_hour_but_never_holds_the_streamer_or_a_janny() {
+        use crate::auth::tests::{row, test_db};
+        use crate::janny::{set_chat_mode, stream};
+
+        let pool = test_db().await;
+        let run = std::process::id();
+        let room = format!("cfage{run}");
+        let owner = row(&pool, &room, Some("h")).await;
+        let stream = stream(&pool, &room).await.unwrap().unwrap();
+        let me = crate::auth::Account { id: owner, name: room.clone() };
+        let names = [format!("cfnew{run}"), format!("cf59{run}"), format!("cf61{run}"), format!("cfstr{run}"), format!("cfjan{run}"), format!("cfjn{run}")];
+        let mut ids = Vec::new();
+        for name in &names {
+            ids.push(row(&pool, name, Some("h")).await);
+        }
+        let [fresh, at59, at61, stranger, janny, young_janny] = ids[..] else { panic!("six rows") };
+        for (fan, minutes) in [(fresh, 0), (at59, 59), (at61, 61), (young_janny, 1)] {
+            sqlx::query("INSERT INTO follows (follower_id, followed_id, followed_at) VALUES ($1, $2, now() - make_interval(mins => $3))")
+                .bind(fan)
+                .bind(owner)
+                .bind(minutes)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for j in [janny, young_janny] {
+            sqlx::query("INSERT INTO stream_jannies (stream_id, user_id) VALUES ($1, $2)").bind(owner).bind(j).execute(&pool).await.unwrap();
+        }
+        let guest = crate::guests::identify(&pool, None, "cfguest", "198.51.100.78").await.unwrap();
+        let guest = guest_who("cfguest", &guest);
+        let streamer = Who { from: room.clone(), streamer: true, verified: true, groups: Vec::new(), user_id: Some(owner), guest: None };
+
+        assert_eq!(set_chat_mode(&pool, &[], &stream, &me, "followers_1h").await.unwrap(), ChatMode::FollowersHour);
+        assert_eq!(chat_mode_of(&pool, &room).await.unwrap(), ChatMode::FollowersHour, "the check constraint takes the new word");
+        assert_eq!(standing(&pool, &room, &guest).await, Some((ACCOUNTS_ONLY, false)), "a guest is told to log in");
+        assert_eq!(standing(&pool, &room, &account_who(&names[3], stranger)).await, Some((FOLLOW_AGE, false)), "not following at all");
+        assert_eq!(standing(&pool, &room, &account_who(&names[0], fresh)).await, Some((FOLLOW_AGE, false)), "followed just now");
+        assert_eq!(standing(&pool, &room, &account_who(&names[1], at59)).await, Some((FOLLOW_AGE, false)), "59 minutes is not an hour");
+        assert_eq!(standing(&pool, &room, &account_who(&names[2], at61)).await, None, "61 minutes talks");
+        assert_eq!(standing(&pool, &room, &account_who(&names[4], janny)).await, None, "a janny who never followed talks");
+        assert_eq!(standing(&pool, &room, &account_who(&names[5], young_janny)).await, None, "a janny who just followed talks");
+        assert_eq!(standing(&pool, &room, &streamer).await, None, "the streamer always talks");
+        assert_eq!(standing(&pool, &room, &account_who(&room, owner)).await, None, "the streamer's account as a plain login too");
+        assert!(standing_in(&pool, &room, &account_who(&names[1], at59), true).await.unwrap().is_none(), "an admin always talks");
+
+        set_chat_mode(&pool, &[], &stream, &me, "followers").await.unwrap();
+        assert_eq!(standing(&pool, &room, &account_who(&names[0], fresh)).await, None, "plain followers only lets a new follower talk");
+
+        for id in std::iter::once(owner).chain(ids) {
             sqlx::query("DELETE FROM streamers WHERE id = $1").bind(id).execute(&pool).await.unwrap();
         }
     }

@@ -339,7 +339,8 @@ const ROWS = cn('rounded-control border border-primaryStroke bg-background bubbl
 const MODE_OPTIONS: readonly SegmentedOption<ChatMode>[] = [
   { value: 'everyone', label: 'everyone' },
   { value: 'accounts', label: 'accounts only' },
-  { value: 'followers', label: 'followers only' }
+  { value: 'followers', label: 'followers only' },
+  { value: 'followers_1h', label: 'followers 1h+' }
 ];
 
 function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run: Run }) {
@@ -357,7 +358,7 @@ function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run
       {mode.isError ? (
         <p className="text-sm text-decrease">{messageOf(mode.error)}</p>
       ) : (
-        <Segmented id="mod-chat-mode-pick" label="who may talk" options={MODE_OPTIONS} value={value} onChange={pick} className="self-start" />
+        <Segmented id="mod-chat-mode-pick" label="who may talk" options={MODE_OPTIONS} value={value} onChange={pick} className="self-start max-md:h-auto max-md:w-full max-md:leading-tight max-md:[&>button]:py-1" />
       )}
     </Card>
   );

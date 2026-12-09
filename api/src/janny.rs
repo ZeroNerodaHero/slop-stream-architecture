@@ -712,7 +712,7 @@ struct ChatModeIn {
 }
 
 pub(crate) async fn set_chat_mode(db: &PgPool, admins: &[Uuid], stream: &Stream, me: &Account, raw: &str) -> Result<ChatMode, ApiError> {
-    let mode = ChatMode::parse(raw.trim()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "chat mode: everyone, accounts or followers"))?;
+    let mode = ChatMode::parse(raw.trim()).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "chat mode: everyone, accounts, followers or followers_1h"))?;
     if !rank_on(db, admins, stream, me.id).await?.moderates() {
         return Err(no_power());
     }

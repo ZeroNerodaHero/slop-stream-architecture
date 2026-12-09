@@ -123,9 +123,9 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
             </button>
           </Tooltip>
         </div>
-        <div className="flex flex-col gap-2">
+        <div id="audit-filters" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div id="audit-actors" className="flex flex-wrap items-center gap-1.5">
-            <span className="w-12 text-xs font-semibold text-textTertiary">admin</span>
+            <span className="text-xs font-semibold text-textTertiary">admin</span>
             <Pick id="audit-actor-all" on={actor === null} onClick={() => setActor(null)}>
               all
             </Pick>
@@ -136,7 +136,7 @@ export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClos
             ))}
           </div>
           <div id="audit-kinds" className="flex flex-wrap items-center gap-1.5">
-            <span className="w-12 text-xs font-semibold text-textTertiary">action</span>
+            <span className="text-xs font-semibold text-textTertiary">action</span>
             {KINDS.map((k) => (
               <Pick key={k.label} id={`audit-kind-${k.kind ?? 'all'}`} on={kind === k.kind} onClick={() => setKind(k.kind)}>
                 {k.label}
