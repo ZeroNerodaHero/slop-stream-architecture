@@ -1,4 +1,7 @@
+import { isVideoFile } from './file-drop.ts';
 import { HERE } from './here.ts';
+
+export { isVideoFile };
 
 export interface ChatVideo {
   id: string;
@@ -52,10 +55,6 @@ async function errorWord(src: string): Promise<string | null> {
   if (res.ok) return null;
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
   return typeof body?.error === 'string' ? body.error : null;
-}
-
-export function isVideoFile(file: File): boolean {
-  return file.type.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv|avi)$/i.test(file.name);
 }
 
 function containerOf(file: File): 'video/mp4' | 'video/webm' | null {

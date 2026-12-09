@@ -298,6 +298,15 @@ every watched name (a tab attaching late gets it at once), and the inspector's r
 docs/status.md. No store, no react, no dom in here: frames.ts only (a worker has no
 localStorage, and the atoms would reach for it the moment they load).
 
+## `file-drop.ts`
+
+What a drag or a drop carries, with no React (`FileDrop.tsx` draws it): `isFileDrag` (files, not words or a link),
+`carriesMedia` and `carriesImages` (what the drag says it holds; a drag that does not say counts), `mediaFiles` and
+`imageFiles` (what a drop keeps).
+
+`export function installDropGuard`: Run once from `main.tsx`: a file dropped where nothing takes it (logged out, a
+voice channel, a page with no box) never opens in the tab, and the cursor says no. Areas that take files go first.
+
 ## `face-wasm.classic.ts`
 
 The face reader's wasm for a classic worker, which is what a build makes of
@@ -869,7 +878,7 @@ kept pick cannot be told from a gone one.
 
 `export function posterSrc`: The poster, a chat picture like any other (ChatPanel's `pictureSrc`, which this module does not import: the panel imports it).
 
-`export function isVideoFile`: A video the picker, a paste or a drop brought: anything the browser calls one, or a video's file name.
+`export function isVideoFile`: A video the picker, a paste or a drop brought: anything the browser calls one, or a video's file name. It lives in `file-drop.ts`.
 
 `export async function readVideo`: A video file checked before it goes up: an mp4 or a webm, 10 mb and 30 seconds at most, read
 by a `<video>` of the page's own, so a file the api would refuse is not sent. The api reads the
