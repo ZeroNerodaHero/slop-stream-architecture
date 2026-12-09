@@ -20,13 +20,13 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { type GroupBadge, type Owner } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { BOT_GROUP, type ChatLine, type ChatRoom, chatRoomFor, chatSpeakerAtom, isBotLine, MAX_CHAT_IMAGES, nickAtom, nickIsValidAtom, setNick } from '@/infra/atoms/chat-atoms';
-import { followingNamesAtom } from '@/infra/atoms/follow-atoms';
+import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
-import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, standingLeft, standingWords } from '@/infra/chat-standing';
+import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, FOLLOW_AGE_MS, standingLeft, standingWords } from '@/infra/chat-standing';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { pictureKey } from '@/infra/media-gallery';
 import { Badge } from '@/shared-components/Badge';
@@ -136,6 +136,24 @@ function useCountdown(until: number): number {
   return useSyncExternalStore(subscribe, () => {
     const left = until - Date.now();
     return left > 0 ? Math.ceil(left / 1000) : 0;
+  });
+}
+
+function useMinutesLeft(until: number): number {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (until <= Date.now()) return () => {};
+      const timer = setInterval(() => {
+        onChange();
+        if (Date.now() >= until) clearInterval(timer);
+      }, 1000);
+      return () => clearInterval(timer);
+    },
+    [until]
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const left = until - Date.now();
+    return left > 0 ? Math.ceil(left / 60_000) : 0;
   });
 }
 
@@ -1064,6 +1082,10 @@ export function ChatPanel({
   const mode = useAtomValue(room.modeAtom);
   const standing = useAtomValue(room.standingAtom);
   const follows = useAtomValue(followingNamesAtom).has(name);
+  const followedOn = useAtomValue(followingAtom)?.find((f) => f.name === name)?.followed_at;
+  const followedAt = follows ? (followedOn ? Date.parse(followedOn) || 0 : 0) : null;
+  const ageUntil = mode === 'followers_1h' && followedAt !== null ? followedAt + FOLLOW_AGE_MS : 0;
+  const ageLeft = useMinutesLeft(ageUntil);
   const draft = useAtomValue(room.draftAtom);
   const pictures = useAtomValue(room.picturesAtom);
   const video = useAtomValue(room.videoAtom);
@@ -1150,7 +1172,7 @@ export function ChatPanel({
   }
 
   const needsNick = !owner && !me && (me === null || server) && (phase === 'off' || reader);
-  const blocked = server || owner || moderates || asStreamer || me === undefined || me === name ? null : blockedWords(mode, typeof me === 'string', follows);
+  const blocked = server || owner || moderates || asStreamer || me === undefined || me === name ? null : blockedWords(mode, typeof me === 'string', followedAt, ageLeft > 0 ? ageUntil - ageLeft * 60_000 : ageUntil);
   const held = server || owner || asStreamer ? null : standing;
   const waiting = !loaded && total === 0;
   const emptyWords = elsewhere ? `nothing from ${elsewhere} yet.` : hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';

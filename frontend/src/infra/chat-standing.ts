@@ -1,6 +1,8 @@
-export type ChatMode = 'everyone' | 'accounts' | 'followers';
+export type ChatMode = 'everyone' | 'accounts' | 'followers' | 'followers_1h';
 export const ACCOUNTS_ONLY = 'chat is accounts only · log in';
 export const FOLLOWERS_ONLY = 'chat is followers only · follow to talk';
+export const FOLLOW_AGE = 'follow for 1h to chat';
+export const FOLLOW_AGE_MS = 3_600_000;
 export const BANNED_WORDS = "you're banned from this chat";
 
 export interface ChatStanding {
@@ -35,11 +37,20 @@ export function standingWords(standing: ChatStanding, now: number): string {
 }
 
 export function chatModeOf(raw: unknown): ChatMode {
-  return raw === 'accounts' || raw === 'followers' ? raw : 'everyone';
+  return raw === 'accounts' || raw === 'followers' || raw === 'followers_1h' ? raw : 'everyone';
 }
 
-export function blockedWords(mode: ChatMode, account: boolean, follows: boolean): string | null {
+export function followAgeLeft(followedAt: number | null, now: number): number | null {
+  if (followedAt === null || !Number.isFinite(followedAt)) return null;
+  return Math.max(0, followedAt + FOLLOW_AGE_MS - now);
+}
+
+export function blockedWords(mode: ChatMode, account: boolean, followedAt: number | null, now = Date.now()): string | null {
   if (mode === 'everyone') return null;
   if (!account) return ACCOUNTS_ONLY;
-  return mode === 'followers' && !follows ? FOLLOWERS_ONLY : null;
+  if (mode === 'followers') return followedAt === null ? FOLLOWERS_ONLY : null;
+  if (mode !== 'followers_1h') return null;
+  const left = followAgeLeft(followedAt, now);
+  if (left === null) return FOLLOW_AGE;
+  return left > 0 ? `${FOLLOW_AGE} · ${Math.ceil(left / 60_000)}m left` : null;
 }

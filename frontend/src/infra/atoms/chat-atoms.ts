@@ -18,7 +18,7 @@ import type { Release } from '@/infra/rt/refs';
 import { channelOf, chatTopicOf, HOLD_MS, restartDelay, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { fromWire, picturesOf } from '@/infra/chat-wire';
-import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
+import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
@@ -143,7 +143,8 @@ const TIERS: { anon: ChatTier; login: ChatTier } = {
 export type { ChatMode, ChatStanding } from '@/infra/chat-standing';
 const MODE_WORDS: Record<string, string> = {
   [ACCOUNTS_ONLY]: ACCOUNTS_ONLY,
-  [FOLLOWERS_ONLY]: FOLLOWERS_ONLY
+  [FOLLOWERS_ONLY]: FOLLOWERS_ONLY,
+  [FOLLOW_AGE]: FOLLOW_AGE
 };
 
 const NOTICE_WORDS: Record<string, string> = {
@@ -1149,7 +1150,7 @@ export class ChatRoom {
       this.refuse(ms);
     }
     if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0) this.refuse(wait);
-    if (unmatched && /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|no such line|image rejected|never checked|picture/.test(error)) {
+    if (unmatched && /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|follow for 1h to chat|no such line|image rejected|never checked|picture/.test(error)) {
       const lost = this.inFlight.shift();
       if (lost) this.restore(lost, error);
     }
