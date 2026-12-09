@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from
 
 import { clockOf } from '@/infra/chat-audio';
 import { type MediaGone, pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
 import { downloadMedia } from '@/infra/media-save';
@@ -38,7 +39,9 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBeside = useRef(false);
   const [ratios, setRatios] = useState<Record<string, number>>({});
-  const [status, setStatus] = useState<Record<string, Status>>({});
+  const [status, setStatus] = useState<Record<string, Status>>(() =>
+    Object.fromEntries(items.filter((i) => sealedSensitive(shownKey(i)) && !shownAtFirst.includes(shownKey(i))).map((i) => [mediaKey(i), 'sensitive' as const]))
+  );
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set(shownAtFirst));
   const [note, setNote] = useState<string | null>(null);
   const many = items.length > 1 && !!onStep;

@@ -71,36 +71,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
-    if body.is_empty() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty voice message"));
-    }
-    if body.len() > MAX_BYTES {
-        return Err(too_big());
-    }
-    let probe = probe(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
-    if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
-    }
-    crate::auth::limit(&s, &format!("rl:chataudio:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    let ready = {
-        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
-        let mime = probe.mime;
-        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
-            Ok(ready) => ready,
-            Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
-        }
-    };
-    let ready = match ready {
-        Ok(ready) => ready,
-        Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
-        Err(Failed::Broken(why)) => {
-            log::warn!("{}: chat audio: {why}", me.name);
-            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, UNREADABLE));
-        }
-    };
-    if ready.audio.len() > MAX_BYTES {
-        return Err(too_big());
-    }
+    let ready = processed(&s, &me, body).await?;
     let ip = crate::ratelimit::forwarded_ip(&headers);
     let id: Uuid = match sqlx::query_scalar(
         "INSERT INTO chat_audio (id, mime, bytes, duration_ms, created_by, sha256, uploader_ip, peaks)
@@ -137,6 +108,40 @@ async fn upload(State(s): State<AppState>, Me(me): Me, RawQuery(query): RawQuery
         if ready.encoded { ", encoded again" } else { "" }
     );
     Ok(Json(json!({ "id": id, "duration_ms": ready.duration_ms, "peaks": peaks })))
+}
+
+pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
+    if body.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty voice message"));
+    }
+    if body.len() > MAX_BYTES {
+        return Err(too_big());
+    }
+    let probe = probe(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
+    }
+    crate::auth::limit(s, &format!("rl:chataudio:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    let ready = {
+        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let mime = probe.mime;
+        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
+            Ok(ready) => ready,
+            Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
+        }
+    };
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(Failed::Broken(why)) => {
+            log::warn!("{}: chat audio: {why}", me.name);
+            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, UNREADABLE));
+        }
+    };
+    if ready.audio.len() > MAX_BYTES {
+        return Err(too_big());
+    }
+    Ok(ready)
 }
 
 fn too_big() -> ApiError {
@@ -259,12 +264,12 @@ fn demuxer_of(mime: &str) -> &'static str {
 }
 
 #[derive(Debug)]
-struct Ready {
-    mime: &'static str,
-    audio: Vec<u8>,
-    duration_ms: u64,
-    bytes_in: usize,
-    encoded: bool,
+pub(crate) struct Ready {
+    pub(crate) mime: &'static str,
+    pub(crate) audio: Vec<u8>,
+    pub(crate) duration_ms: u64,
+    pub(crate) bytes_in: usize,
+    pub(crate) encoded: bool,
 }
 
 const TOO_LONG: &str = "voice message too long. 2 minutes at most";

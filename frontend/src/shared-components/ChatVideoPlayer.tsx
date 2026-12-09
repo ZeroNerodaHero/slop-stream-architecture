@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { clockOf } from '@/infra/chat-audio';
 import { type ChatVideo, type MediaGone, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { sealedSensitive } from '@/infra/sealed-urls';
 import { FRAME_CLASS, frameOf, ratioOf, secondsOk } from '@/infra/chat-video-card';
 import { MEDIA_SIZED } from '@/infra/keyboard';
 import { videoKey } from '@/infra/media-gallery';
@@ -61,7 +62,7 @@ export function ChatVideoPlayer({ video, small = false }: { video: ChatVideo; sm
   const flush = useMediaFlush();
   const openMedia = useOpenMedia();
   const [gone, setGone] = useState<MediaGone | null>(null);
-  const [sensitive, setSensitive] = useState<boolean | null>(null);
+  const [sensitive, setSensitive] = useState<boolean | null>(() => (sealedSensitive(video.poster) || sealedSensitive(video.id) ? false : null));
   const [posterRatio, setPosterRatio] = useState<number | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const ratio = ratioOf(video.width, video.height) ?? posterRatio;

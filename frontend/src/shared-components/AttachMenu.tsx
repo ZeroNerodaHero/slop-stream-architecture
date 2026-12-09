@@ -48,8 +48,8 @@ export function AttachMenu({
   id: string;
   className: string;
   iconSize?: number;
-  onImage: () => void;
-  onVoice: () => void;
+  onImage?: () => void;
+  onVoice?: () => void;
   composer?: RefObject<ComposerElement | null>;
   group?: string | null;
   mood?: { me: string; onPick: (mood: Mood) => void };
@@ -87,10 +87,9 @@ export function AttachMenu({
     if (back) button.current?.focus({ preventScroll: true });
   };
 
-  const rows: Row[] = [
-    { key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage },
-    { key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice }
-  ];
+  const rows: Row[] = [];
+  if (onImage) rows.push({ key: 'image', label: 'image', icon: <RiImageLine aria-hidden size={16} />, onPick: onImage });
+  if (onVoice) rows.push({ key: 'voice', label: 'voice message', icon: <RiMicLine aria-hidden size={16} />, onPick: onVoice });
   if (mood) rows.push({ key: 'mood', label: 'mood', icon: <RiEmotionLine aria-hidden size={16} /> });
   if (composer && (flat.length > 0 || signedIn)) rows.push({ key: 'emotes', label: 'emotes', icon: <RiEmotionHappyLine aria-hidden size={16} /> });
 

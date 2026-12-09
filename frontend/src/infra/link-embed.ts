@@ -1,3 +1,5 @@
+import { sealedUrl } from './sealed-urls.ts';
+
 export interface LinkEmbedImage {
   id: string;
   width: number;
@@ -76,7 +78,7 @@ export function linkEmbedOf(raw: unknown): LinkEmbed | null {
 }
 
 export function embedImageSrc(image: LinkEmbedImage): string {
-  return `/api/chat-images/${encodeURIComponent(image.id)}`;
+  return sealedUrl(image.id) ?? `/api/chat-images/${encodeURIComponent(image.id)}`;
 }
 
 function count(s: string, c: string): number {

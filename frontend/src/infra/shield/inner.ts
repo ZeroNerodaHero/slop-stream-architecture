@@ -3,6 +3,8 @@ export type Mime = (typeof MIMES)[number];
 
 export type MediaRef = { id: string; key: string; iv: string; sha256: string; mime: Mime; bytes: number; w?: number; h?: number; token: string };
 export type EmbedCard = { url: string; site?: string; title?: string; description?: string; color?: string; image?: MediaRef };
+export type SealedPart = { ref: MediaRef; kind: 'image' | 'video' | 'poster' | 'audio' | 'preview' };
+export type SealedMedia = { place: string; from: string; parts: Record<string, SealedPart> };
 
 export type Inner = {
   v: 1;
@@ -42,7 +44,7 @@ const mediaRef = (x: unknown): MediaRef | null => {
   return { id, key, iv, sha256, mime: mime as Mime, bytes, token, ...(w === undefined ? {} : { w }), ...(h === undefined ? {} : { h }) };
 };
 
-const embedCard = (x: unknown): EmbedCard | null => {
+export const embedCard = (x: unknown): EmbedCard | null => {
   if (!isObj(x) || !isStr(x.url, 2048)) return null;
   let url: URL;
   try {

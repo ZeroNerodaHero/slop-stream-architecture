@@ -49,6 +49,7 @@ import {
   selectDm,
   sendDm,
   sendMascot,
+  shieldMediaAtom,
   showDmNotice
 } from '@/infra/atoms/dm-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
@@ -103,6 +104,7 @@ import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { noticeWords, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
+import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 
@@ -588,18 +590,30 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
       }
       media={
         line.images.length > 0 || line.video ? (
-          <MediaGallery line={{ ...line, avatar: person.avatar }}>
-            <ChatImages ids={line.images} />
-            {line.video && <ChatVideoPlayer video={line.video} />}
-          </MediaGallery>
+          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
+            <MediaGallery line={{ ...line, avatar: person.avatar }}>
+              <ChatImages ids={line.images} />
+              {line.video && <ChatVideoPlayer video={line.video} />}
+            </MediaGallery>
+          </SealedMedia>
         ) : undefined
       }
       pictures={
         line.audio || text || line.embed ? (
           <>
-            {line.audio && <ChatAudioPlayer audio={line.audio} />}
+            {line.audio && (
+              <SealedMedia media={line.sealedMedia} ids={[line.audio.id]}>
+                <ChatAudioPlayer audio={line.audio} />
+              </SealedMedia>
+            )}
             <ChatEmbeds text={text} />
-            <LinkEmbed embed={line.embed} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
+            <SealedMedia
+              media={line.sealedMedia}
+              ids={line.embed?.image ? [line.embed.image.id] : []}
+              fallback={<LinkEmbed embed={line.embed && { ...line.embed, image: undefined }} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />}
+            >
+              <LinkEmbed embed={line.embed} text={text} onHide={mine ? () => hideDmEmbed(peer, line) : undefined} />
+            </SealedMedia>
           </>
         ) : undefined
       }
@@ -768,6 +782,8 @@ export function FriendChat() {
   const voice = useAtomValue(attach.voiceAtom);
   const recorder = useVoiceRecorder(showDmNotice);
   const recording = recorder.phase !== 'idle';
+  const mediaOn = useAtomValue(shieldMediaAtom);
+  const noMedia = !!shieldOn && !mediaOn;
   const sending = sendingFor !== null && sendingFor === name;
   const replyTo = (name && replies[name]) || null;
   const latest = useRef({ drafts, replies });
@@ -954,7 +970,7 @@ export function FriendChat() {
   );
 
   const dropInto = useRef<(files: File[]) => void>(() => {});
-  const drop = useFileDrop(open && name && !recording ? (files) => dropInto.current(files) : null);
+  const drop = useFileDrop(open && name && !recording && !noMedia ? (files) => dropInto.current(files) : null);
 
   if (!open) return null;
 
@@ -972,7 +988,7 @@ export function FriendChat() {
   function pickFiles(list: FileList | File[] | null) {
     const { pictures: still, videos } = splitFiles(list ? [...list] : []);
     if (fileRef.current) fileRef.current.value = '';
-    if (!name) return;
+    if (!name || noMedia) return;
     const into = dmAttach(name);
     const [first] = videos;
     if (first) into.addVideo(first, videos.length > 1);
@@ -1004,7 +1020,8 @@ export function FriendChat() {
     const reply = latest.current.replies[forThread] ?? null;
     const taken = { pictures: into.pictures(), video: into.video(), voice: into.voice() };
     sentJump.current = forThread;
-    const failed = await sendDm(forThread, text, idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null);
+    const parts = { images: taken.pictures.flatMap((p) => (p.sealed ? [p.sealed] : [])), video: taken.video?.sealed ?? null, audio: taken.voice?.sealed ?? null };
+    const failed = await sendDm(forThread, text, idsOf(taken.pictures), reply?.id ?? null, taken.video?.video?.id ?? null, taken.voice?.audio?.id ?? null, parts);
     setSendingFor(null);
     if (failed) {
       sentJump.current = null;
@@ -1353,8 +1370,8 @@ export function FriendChat() {
                       FIELD_BUTTON,
                       FIELD_BUTTON_SQUARE
                     )}
-                    onImage={() => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
-                    onVoice={recorder.start}
+                    onImage={noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
+                    onVoice={noMedia ? undefined : recorder.start}
                     composer={input}
                     mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
                   />
