@@ -80,7 +80,6 @@ test('the popover stacks through the window stack with a 1px border and no shado
   assert.doesNotMatch(edit, /\bz-\[|\bz-\d|zIndex|shadow|\bring-|title=|<select|\/\/ |\/\*(?!")/);
   assert.match(edit, /placeholder="note"/);
   assert.match(edit, /aria-live="polite"/);
-  assert.match(edit, /motion-reduce:transition-none/);
 });
 
 test('settings no longer has the offline screen section, and keeps status and username', () => {
@@ -140,11 +139,10 @@ test('the note keeps the old 140 limit', () => {
   assert.match(edit, /maxLength=\{MAX_OFFLINE_NOTE_CHARS\}/);
 });
 
-test('a successful save updates the player in place and flashes saved for 2.5s then fades over 300ms', () => {
+test('a successful save updates the player in place with no saved label', () => {
   assert.match(edit, /store\.set\(offlineAtom, result\.screen\.offline\);\s*store\.set\(offlineNoteAtom, result\.screen\.note\);/);
-  assert.match(edit, /const SAVED_HOLD_MS = 2500;/);
-  assert.match(edit, /const SAVED_FADE_MS = 300;/);
-  assert.match(edit, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(edit, /offline-edit-saved/);
+  assert.doesNotMatch(edit, /SAVED_HOLD_MS/);
 });
 
 const urls = { offlineUrl: (name: string, v: number) => `offline/${name}/${v}`, streamThumbUrl: (name: string, id: number) => `thumb/${name}/${id}` };

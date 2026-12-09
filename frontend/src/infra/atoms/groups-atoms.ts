@@ -155,14 +155,13 @@ export function forgetMyServers() {
   store.set(publicServersAtom, undefined);
 }
 
-async function act(doing: string, call: () => Promise<unknown>, done: string, wearing: boolean): Promise<boolean> {
+async function act(doing: string, call: () => Promise<unknown>, wearing: boolean): Promise<boolean> {
   store.set(groupsBusyAtom, true);
   store.set(groupsStatusAtom, '');
   try {
     await call();
     await loadGroups();
     void loadMyServers();
-    store.set(groupsStatusAtom, done);
     if (wearing) {
       reconnectChat();
       void loadMyEmotes();
@@ -183,38 +182,36 @@ export async function createGroup(group: NewGroup): Promise<Group | null> {
     async () => {
       made = await api.createGroup(group);
     },
-    `made ${group.name}. you are in it`,
     true
   );
   return ok ? made : null;
 }
 
-export function setGroupListed(name: string, isPublic: boolean, label: string): Promise<boolean> {
-  return act(isPublic ? 'public' : 'private', () => api.setGroupPublic(name, isPublic), isPublic ? `${label} is public` : `${label} is private`, false);
+export function setGroupListed(name: string, isPublic: boolean): Promise<boolean> {
+  return act(isPublic ? 'public' : 'private', () => api.setGroupPublic(name, isPublic), false);
 }
 
 export async function joinGroup(name: string): Promise<boolean> {
   store.set(joinErrorAtom, '');
-  const ok = await act('joined', () => api.joinGroup(name), `joined ${name}`, true);
+  const ok = await act('joined', () => api.joinGroup(name), true);
   if (!ok) store.set(joinErrorAtom, store.get(groupsStatusAtom));
   return ok;
 }
 
 export function leaveGroup(name: string): Promise<boolean> {
-  return act('left', () => api.leaveGroup(name), `left ${name}`, true);
+  return act('left', () => api.leaveGroup(name), true);
 }
 
 export function setPrimaryGroup(name: string, on: boolean): Promise<boolean> {
   return act(
     on ? 'set' : 'cleared',
     () => (on ? api.setPrimaryGroup(name) : api.clearPrimaryGroup(name)),
-    on ? `${name} is your primary group` : 'no primary group: your first group\'s badge again',
     true
   );
 }
 
 export function deleteGroup(name: string, mine: boolean): Promise<boolean> {
-  return act('deleted', () => api.deleteGroup(name), `deleted ${name}`, mine);
+  return act('deleted', () => api.deleteGroup(name), mine);
 }
 
 export function clearGroupsStatus() {

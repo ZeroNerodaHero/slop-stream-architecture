@@ -30,7 +30,6 @@ export const myNameAtom = atom((get) => get(meAtom) ?? cleanName(get(nickAtom)))
 export const profileForAtom = atom('');
 export const profileBioAtom = atom('');
 export const profileBioStatusAtom = atom('');
-export const profileBioSavedAtom = atom({ n: 0, word: 'saved' });
 export const profileAvatarAtom = atom<number | null>(null);
 export const profileCustomAvatarAtom = atom<number | null>(null);
 export const profileAvatarStatusAtom = atom('');
@@ -120,7 +119,7 @@ export async function saveMyBio(): Promise<void> {
     store.set(profileBioStatusAtom, 'pick a name first');
     return;
   }
-  store.set(profileBioStatusAtom, 'saving');
+  store.set(profileBioStatusAtom, '');
   const typed = store.get(profileBioAtom);
   try {
     const saved = await api.saveBio(name, typed.trim());
@@ -128,9 +127,6 @@ export async function saveMyBio(): Promise<void> {
       loadedBio = saved.bio;
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
     }
-    const word = saved.bio ? 'saved' : 'cleared';
-    store.set(profileBioStatusAtom, word);
-    store.set(profileBioSavedAtom, { n: store.get(profileBioSavedAtom).n + 1, word });
   } catch (err) {
     store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
   }
@@ -146,12 +142,11 @@ export async function saveMyAvatar(picture: Blob): Promise<boolean> {
     store.set(profileAvatarStatusAtom, 'pick a name first');
     return false;
   }
-  store.set(profileAvatarStatusAtom, 'saving');
+  store.set(profileAvatarStatusAtom, '');
   try {
     const saved = await api.saveAvatar(name, picture);
     store.set(profileAvatarAtom, saved.avatar);
     store.set(profileCustomAvatarAtom, saved.avatar);
-    store.set(profileAvatarStatusAtom, 'saved');
     refaceLines(name, saved.avatar);
     return true;
   } catch (err) {
@@ -163,12 +158,11 @@ export async function saveMyAvatar(picture: Blob): Promise<boolean> {
 export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) return false;
-  store.set(profileAvatarStatusAtom, 'saving');
+  store.set(profileAvatarStatusAtom, '');
   try {
     const now = await api.useAvatar(name, pick);
     store.set(profileAvatarAtom, now.avatar);
     store.set(profileCustomAvatarAtom, now.custom_avatar);
-    store.set(profileAvatarStatusAtom, 'saved');
     refaceLines(name, now.avatar);
     return true;
   } catch (err) {
@@ -183,7 +177,7 @@ export async function saveMyWelcome(on: boolean, message: string): Promise<void>
     store.set(profileWelcomeStatusAtom, 'pick a name first');
     return;
   }
-  store.set(profileWelcomeStatusAtom, 'saving');
+  store.set(profileWelcomeStatusAtom, '');
   try {
     const saved = await api.saveWelcome(name, { on, message });
     const welcome = welcomeOf(saved);
@@ -192,7 +186,6 @@ export async function saveMyWelcome(on: boolean, message: string): Promise<void>
       if (store.get(profileWelcomeDraftAtom) === message) store.set(profileWelcomeDraftAtom, welcome.message);
       loadedWelcome = welcome.message;
     }
-    store.set(profileWelcomeStatusAtom, saved.welcome_on ? 'saved' : 'saved · off');
     if (welcome) alsoOnWatchPage(name, { welcome });
   } catch (err) {
     store.set(profileWelcomeStatusAtom, `not saved: ${messageOf(err)}`);
@@ -261,7 +254,7 @@ export async function saveMySocials(): Promise<boolean> {
     }
     links.push({ kind: link.kind, url, label: link.label.trim() });
   }
-  store.set(profileSocialsStatusAtom, 'saving');
+  store.set(profileSocialsStatusAtom, '');
   try {
     const saved = await api.saveSocials(name, { layout: draft.layout, size: draft.size, links });
     const kept = cleanSocials(saved.socials);
@@ -269,7 +262,6 @@ export async function saveMySocials(): Promise<boolean> {
       store.set(loadedSocialsAtom, socialsKey(kept));
       if (store.get(profileSocialsAtom) === draft) store.set(profileSocialsAtom, kept);
     }
-    store.set(profileSocialsStatusAtom, kept.links.length > 0 ? 'saved' : 'cleared');
     alsoOnWatchPage(name, { socials: kept });
     return true;
   } catch (err) {
