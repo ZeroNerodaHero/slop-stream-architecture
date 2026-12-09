@@ -125,6 +125,11 @@ test('blank blocks stay off the viewer page', () => {
   assert.equal(blockWord(blankBlock('buttons', { items: [{ file: 0, label: 'discord', href: '' }] })), 'links · discord');
 });
 
+test('an image block has no caption, even an old saved one', () => {
+  assert.equal(blockWord(blankBlock('image', { file: 3, title: 'my desk' })), 'image');
+  assert.equal(blockWord(blankBlock('panel', { title: 'setup' })), 'panel · setup');
+});
+
 test('colors are #rrggbb in lowercase or nothing', () => {
   assert.equal(cleanHex('#FF00AA'), '#ff00aa');
   assert.equal(cleanHex(' 1fa58c '), '#1fa58c');

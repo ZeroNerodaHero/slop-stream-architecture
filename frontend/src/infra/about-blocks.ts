@@ -138,7 +138,7 @@ export const WANTS: Record<BlockKind, Wants> = {
   heading: { title: true, sub: true, href: true },
   text: { md: true, href: true },
   panel: { title: true, md: true, href: true, button: true, file: 'image' },
-  image: { title: true, href: true, file: 'image' },
+  image: { href: true, file: 'image' },
   gallery: { items: true },
   buttons: { items: true },
   socials: { title: true },
@@ -507,7 +507,7 @@ export function blockWord(b: AboutBlock): string {
       .find((l) => l.trim())
       ?.replace(/^[#>*\-+\d.)\s]+/, '')
       .replace(/[*_~[\]]/g, '') ?? '';
-  const word = b.title || first || b.items.find((i) => i.label)?.label || '';
+  const word = (WANTS[b.kind].title ? b.title : '') || first || b.items.find((i) => i.label)?.label || '';
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 

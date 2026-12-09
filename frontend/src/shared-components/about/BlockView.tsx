@@ -307,7 +307,7 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
   );
 }
 
-function Picture({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture" /> : null;
   const img = (
     <img
@@ -325,11 +325,6 @@ function Picture({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bo
         </ExternalLink>
       ) : (
         img
-      )}
-      {titled(b, ink) && (
-        <p className="text-xs text-textTertiary">
-          <TitleText b={b} ink={ink} word="caption" />
-        </p>
       )}
     </Shell>
   );
@@ -707,7 +702,7 @@ export function BlockView({
     case 'panel':
       return <Panel b={b} name={name} ink={ink} />;
     case 'image':
-      return <Picture b={b} name={name} edit={edit} ink={ink} />;
+      return <Picture b={b} name={name} edit={edit} />;
     case 'gallery':
       return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
     case 'buttons':
