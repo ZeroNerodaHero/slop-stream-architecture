@@ -10,6 +10,7 @@ argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "rand_core"] }
 env_logger = "0.11"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

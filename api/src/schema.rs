@@ -44,6 +44,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0038-chat-mode-followers-1h", include_str!("../migrations/0038-chat-mode-followers-1h.sql")),
     ("0039-group-renamed-at", include_str!("../migrations/0039-group-renamed-at.sql")),
     ("0040-group-slugs", include_str!("../migrations/0040-group-slugs.sql")),
+    ("0041-shield-keys", include_str!("../migrations/0041-shield-keys.sql")),
+    ("0042-shield-dms", include_str!("../migrations/0042-shield-dms.sql")),
+    ("0043-shield-blobs", include_str!("../migrations/0043-shield-blobs.sql")),
+    ("0044-shield-groups", include_str!("../migrations/0044-shield-groups.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

@@ -21,11 +21,14 @@ import {
   passwordStatusAtom
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
+import { lastDeviceWarning, logoutWarningAtom } from '@/infra/atoms/shield-state';
+import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { newPasswordProblem } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { BUTTON, Block, PasswordInput, Status } from '@/shared-components/user-modal/parts';
@@ -54,6 +57,7 @@ function LoggedIn({ me }: { me: string }) {
   const [old, setOld] = useState('');
   const [fresh, setFresh] = useState('');
   const [sure, setSure] = useState(false);
+  const warn = useAtomValue(logoutWarningAtom);
   const problem = fresh ? newPasswordProblem(fresh) : null;
 
   useEffect(() => {
@@ -131,13 +135,37 @@ function LoggedIn({ me }: { me: string }) {
 
       <StreamDestinations />
 
+      <ShieldSettingsSection />
+
       <Block title="sessions">
+        {warn && (
+          <div id="sec-last-device" className="mb-2 flex flex-wrap items-center gap-1.5">
+            <p className="text-sm font-semibold text-decrease">last device. you'll need your 12 words</p>
+            <Button
+              id="sec-logout-anyway"
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                store.set(logoutWarningAtom, false);
+                void logout().then(() => identityChanged('login'));
+              }}
+            >
+              log out anyway
+            </Button>
+            <Button size="sm" onClick={() => store.set(logoutWarningAtom, false)}>
+              keep
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             id="sec-logout"
             size="sm"
             onClick={() => {
-              void logout().then(() => identityChanged('login'));
+              void lastDeviceWarning().then((last) => {
+                if (last) store.set(logoutWarningAtom, true);
+                else void logout().then(() => identityChanged('login'));
+              });
             }}
           >
             log out

@@ -387,6 +387,12 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/oauth/identities"), READ);
         assert_eq!(api_rule(&post, "/api/errors"), REPORT);
         assert_eq!(api_rule(&post, "/api/csp-report"), REPORT);
+        assert_eq!(api_rule(&get, "/api/shield/config"), READ);
+        assert_eq!(api_rule(&get, "/api/shield/me"), READ);
+        assert_eq!(api_rule(&put, "/api/shield/keys"), WRITE);
+        assert_eq!(api_rule(&del, "/api/shield/keys"), WRITE);
+        assert_eq!(api_rule(&get, "/api/shield/keys/{name}"), READ);
+        assert_eq!(api_rule(&get, "/api/shield/keys/history/{kid}"), READ);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
