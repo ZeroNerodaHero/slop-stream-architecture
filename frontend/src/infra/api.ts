@@ -567,11 +567,20 @@ async function request<T>(method: string, path: string, body?: unknown, options:
   return answerOf<T>(method, path, res, options);
 }
 
-function uploadWithProgress<T>(path: string, body: Blob, onProgress: ((sent: number) => void) | undefined, tooBig: string, failed: string): Promise<T> {
+type Progress = ((sent: number) => void) | undefined;
+
+function uploadWithProgress<T>(
+  method: 'PUT' | 'POST',
+  path: string,
+  body: Blob | FormData,
+  onProgress: Progress,
+  tooBig: string | null = null,
+  failed = 'could not reach the server'
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', path);
-    if (body.type) xhr.setRequestHeader('content-type', body.type);
+    xhr.open(method, path);
+    if (body instanceof Blob && body.type) xhr.setRequestHeader('content-type', body.type);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };
@@ -587,7 +596,10 @@ function uploadWithProgress<T>(path: string, body: Blob, onProgress: ((sent: num
         return;
       }
       const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
-      reject(new ApiError(said || (xhr.status === 413 ? tooBig : `http ${xhr.status}`), xhr.status));
+      if (xhr.status >= 500 && xhr.status !== 502 && xhr.status !== 504) {
+        report('api', `${method} ${new URL(path, location.origin).pathname}: http ${xhr.status}${said ? ` ${said}` : ''}`);
+      }
+      reject(new ApiError(said || (xhr.status === 413 && tooBig ? tooBig : `http ${xhr.status}`), xhr.status));
     };
     xhr.onerror = () => reject(new ApiError(failed, 0));
     xhr.send(body);
@@ -782,15 +794,16 @@ export const api = {
   setGroupAdult: (name: string, adult: boolean) => request<{ adult: boolean; locked: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/adult`, { adult }),
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),
   setMemberOrder: (name: string, order: 'name' | 'newest' | 'oldest') => request<{ order: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/order`, { order }),
-  saveGroupIcon: (name: string, jpeg: Blob) => request<{ icon: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/icon`, jpeg),
-  saveGroupBanner: (name: string, jpeg: Blob) => request<{ banner: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/banner`, jpeg),
+  saveGroupIcon: (name: string, jpeg: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ icon: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/icon`, jpeg, onProgress),
+  saveGroupBanner: (name: string, jpeg: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ banner: number }>('PUT', `/api/groups/${encodeURIComponent(name)}/banner`, jpeg, onProgress),
   groupEmotes: (group: string) => request<{ emotes: GroupEmote[]; max: number; manage: boolean }>('GET', `/api/groups/${encodeURIComponent(group)}/emotes`),
-  uploadEmote: (group: string, picture: Blob, name: string) => {
+  uploadEmote: (group: string, picture: Blob, name: string, onProgress?: Progress) => {
     const form = new FormData();
     form.set('name', name);
     form.set('image', picture, 'emote');
-    const path = `/api/groups/${encodeURIComponent(group)}/emotes`;
-    return answerOf<GroupEmote>('POST', path, fetch(path, { method: 'POST', body: form }));
+    return uploadWithProgress<GroupEmote>('POST', `/api/groups/${encodeURIComponent(group)}/emotes`, form, onProgress);
   },
   renameEmote: (group: string, id: string, name: string) =>
     request<GroupEmote>('PATCH', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`, { name }),
@@ -869,11 +882,19 @@ export const api = {
   search: (q: string) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
-  uploadChatImage: (picture: Blob) => request<{ id: string }>('POST', '/api/chat-images', picture),
-  uploadChatVideo: (video: Blob, onProgress?: (sent: number) => void) =>
-    uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>('/api/chat-videos', video, onProgress, 'video too big. 10 mb at most', 'could not send the video'),
-  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, onProgress?: (sent: number) => void) =>
+  uploadChatImage: (picture: Blob, onProgress?: Progress) => uploadWithProgress<{ id: string }>('POST', '/api/chat-images', picture, onProgress),
+  uploadChatVideo: (video: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
+      'POST',
+      '/api/chat-videos',
+      video,
+      onProgress,
+      'video too big. 10 mb at most',
+      'could not send the video'
+    ),
+  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, onProgress?: Progress) =>
     uploadWithProgress<{ id: string; duration_ms: number; peaks?: number[] | null }>(
+      'POST',
       `/api/chat-audio${peaksQuery(peaks)}`,
       audio,
       onProgress,
@@ -914,22 +935,25 @@ export const api = {
   aboutDraft: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/draft`),
   saveAboutDraft: (name: string, blocks: AboutBlock[]) => request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks }),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`),
-  saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob) =>
-    request<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file),
-  saveAvatar: (name: string, jpeg: Blob) => request<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg),
+  saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
+  saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ name: string; avatar: number }>('PUT', `/api/streamers/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string) => request<AvatarInUse>('GET', `/api/streamers/${name}/avatar/use`),
   useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/streamers/${name}/avatar/use`, { use: pick }),
-  saveStreamThumb: (name: string, jpeg: Blob) => request<{ id: number }>('PUT', `/api/streamers/${name}/thumbs`, jpeg),
+  saveStreamThumb: (name: string, jpeg: Blob, onProgress?: Progress) => uploadWithProgress<{ id: number }>('PUT', `/api/streamers/${name}/thumbs`, jpeg, onProgress),
   deleteStreamThumb: (name: string, id: number) => request<null>('DELETE', `/api/streamers/${name}/thumbs/${id}`),
   streamThumbUrl: (name: string, id: number) => `/api/streamers/${encodeURIComponent(name)}/thumbs/${id}`,
-  saveAsset: (name: string, file: Blob) => request<{ id: number; mime: string; bytes: number }>('PUT', `/api/streamers/${name}/assets`, file),
+  saveAsset: (name: string, file: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ id: number; mime: string; bytes: number }>('PUT', `/api/streamers/${name}/assets`, file, onProgress),
   deleteAsset: (name: string, id: number) => request<null>('DELETE', `/api/streamers/${name}/assets/${id}`),
   listAssets: (name: string) => request<{ assets: { id: number; mime: string; bytes: number }[] }>('GET', `/api/streamers/${name}/assets`),
   assetUrl: (name: string, id: number) => `/api/streamers/${encodeURIComponent(name)}/assets/${id}`,
   demoModels: () => request<{ models: DemoModel[] }>('GET', '/api/models'),
   demoModelUrl: (model: Pick<DemoModel, 'id' | 'v'>) => `/api/models/${encodeURIComponent(model.id)}?v=${encodeURIComponent(model.v)}`,
   demoModelThumbUrl: (model: Pick<DemoModel, 'id' | 'v'>) => `/api/models/${encodeURIComponent(model.id)}/thumb?v=${encodeURIComponent(model.v)}`,
-  saveOffline: (name: string, jpeg: Blob) => request<{ name: string; offline: number }>('PUT', `/api/streamers/${name}/offline`, jpeg),
+  saveOffline: (name: string, jpeg: Blob, onProgress?: Progress) =>
+    uploadWithProgress<{ name: string; offline: number }>('PUT', `/api/streamers/${name}/offline`, jpeg, onProgress),
   deleteOffline: (name: string) => request<null>('DELETE', `/api/streamers/${name}/offline`),
   offlineUrl: (name: string, version: number) => `/api/streamers/${encodeURIComponent(name)}/offline?v=${version}`,
   saveOfflineNote: (name: string, note: string) => request<{ name: string; offline_note: string }>('PUT', `/api/streamers/${name}/offline-note`, { note }),

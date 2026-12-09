@@ -9,9 +9,11 @@ import { offlineAtom, offlineNoteAtom } from '@/infra/atoms/watch-atoms';
 import { MAX_OFFLINE_NOTE_CHARS, offlineDirty, type PictureChange, pictureAfter, previewPictureUrl, saveOfflineScreen } from '@/infra/offline-edit';
 import { OFFLINE_PICTURE } from '@/infra/picture';
 import { store } from '@/infra/store';
+import { useUpload } from '@/infra/upload';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -43,6 +45,7 @@ export function OfflineEdit({
   const file = useRef<HTMLInputElement | null>(null);
   const picking = useRef(false);
   const url = useRef<string | null>(null);
+  const up = useUpload();
   useStackedWindow(panel, 'offline-edit', open);
 
   const before = { offline, note };
@@ -72,6 +75,7 @@ export function OfflineEdit({
     setChange({ kind: 'keep' });
     setDraft(note);
     setError('');
+    up.clear();
     setOpen(true);
   }
 
@@ -119,6 +123,7 @@ export function OfflineEdit({
     try {
       const jpeg = await cropPicture(picked, OFFLINE_PICTURE);
       if (jpeg) {
+        up.clear();
         if (url.current) URL.revokeObjectURL(url.current);
         url.current = URL.createObjectURL(jpeg);
         setPreview(url.current);
@@ -136,8 +141,16 @@ export function OfflineEdit({
     if (busy || !dirty) return;
     setBusy(true);
     setError('');
-    const result = await saveOfflineScreen(api, name, before, change, draft, messageOf);
+    const result =
+      change.kind === 'set'
+        ? await up.run(change.picture, async (onProgress) => {
+            const out = await saveOfflineScreen(api, name, before, change, draft, messageOf, onProgress);
+            if (out.pictureError !== undefined) throw new Error(out.pictureError);
+            return out;
+          })
+        : await saveOfflineScreen(api, name, before, change, draft, messageOf);
     setBusy(false);
+    if (!result) return;
     store.set(offlineAtom, result.screen.offline);
     store.set(offlineNoteAtom, result.screen.note);
     if (result.error) {
@@ -183,11 +196,13 @@ export function OfflineEdit({
             <section className="flex flex-col gap-2">
               <h3 className={SECTION_TITLE}>thumbnail</h3>
               <div id="offline-edit-preview" className="relative aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
-                {shownPicture ? (
-                  <img src={shownPicture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" onError={() => setBroken(shownPicture)} />
-                ) : (
-                  <BlurredPicture name={name} version={avatar} strong />
-                )}
+                <UploadProgress kind="bucket" state={up.state} onRetry={() => file.current?.click()} className="absolute inset-0">
+                  {shownPicture ? (
+                    <img src={shownPicture} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" onError={() => setBroken(shownPicture)} />
+                  ) : (
+                    <BlurredPicture name={name} version={avatar} strong />
+                  )}
+                </UploadProgress>
               </div>
               <div className="flex justify-between gap-1.5">
                 <Button id="offline-edit-upload" size="sm" disabled={busy} onClick={() => file.current?.click()}>
@@ -200,6 +215,7 @@ export function OfflineEdit({
                     variant="outline-danger"
                     disabled={busy}
                     onClick={() => {
+                      up.clear();
                       setChange({ kind: 'remove' });
                       setError('');
                     }}

@@ -24,9 +24,13 @@ import {
   addChat,
   addImage,
   addText,
+  assetPickAtom,
+  assetUploadAtom,
+  assetUploadedAtom,
   cameraAtom,
   cameraOn,
   canShareScreenAtom,
+  dropAssetUpload,
   hasAvatarAtom,
   hasCameraAtom,
   modelAtom,
@@ -60,6 +64,7 @@ import { livePanelsAtom, type Place } from '@/infra/live-dock';
 import { SCREEN_SLOTS } from '@/infra/relay';
 import type { Source } from '@/infra/scene';
 import { SOUND_MAX_BYTES, SOUNDS_MAX, type SoundSource } from '@/infra/source-settings';
+import { clickInput, uploadBusy } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
@@ -67,6 +72,7 @@ import { DockPanel } from '@/shared-components/live/Dock';
 import { NameEdit, SourceSettings, useSourceFacts } from '@/shared-components/live/SourceSettings';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { VideoFrame } from '@/shared-components/VideoFrame';
 import { cn } from '@/utils/cn';
 
@@ -329,14 +335,18 @@ function SourceThumb({ source }: { source: Source }) {
   const streamAtom = source.kind === 'camera' ? cameraAtom : screenStreamAtom((source.slot ?? 1) - 1);
   const name = useAtomValue(streamNameAtom);
   const avatar = useAtomValue(myAvatarVersionAtom);
+  const upload = useAtomValue(assetUploadAtom);
+  const uploaded = useAtomValue(assetUploadedAtom);
   if (source.kind === 'image')
     return (
-      <img
-        src={api.assetUrl(name, source.asset ?? 0)}
-        alt=""
-        draggable={false}
-        className="h-7 w-12 shrink-0 rounded-control border border-primaryStroke bg-black object-contain"
-      />
+      <UploadProgress kind="bucket" round="control" state={source.asset === uploaded ? upload : null} previewClassName="object-contain" className="shrink-0">
+        <img
+          src={api.assetUrl(name, source.asset ?? 0)}
+          alt=""
+          draggable={false}
+          className="h-7 w-12 shrink-0 rounded-control border border-primaryStroke bg-black object-contain"
+        />
+      </UploadProgress>
     );
   if (source.kind === 'text')
     return (
@@ -515,6 +525,34 @@ function SourceList({ sources, sounds }: { sources: Source[]; sounds: SoundSourc
   );
 }
 
+function AssetUpload() {
+  const upload = useAtomValue(assetUploadAtom);
+  const uploaded = useAtomValue(assetUploadedAtom);
+  const pick = useAtomValue(assetPickAtom);
+  const placed = useAtomValue(sourcesAtom).some((s) => s.kind === 'image' && s.asset === uploaded);
+  if (!uploadBusy(upload) || (uploaded !== null && placed)) return null;
+  return (
+    <div id="asset-upload" className="flex items-center gap-2 px-3 py-2">
+      <UploadProgress kind="bucket" round="control" state={upload} onRetry={() => clickInput(pick)} previewClassName="object-contain" className="shrink-0">
+        <span className="block h-7 w-12 rounded-control border border-primaryStroke bg-black" />
+      </UploadProgress>
+      {upload?.phase === 'fail' && (
+        <Tooltip content="remove">
+          <button
+            id="asset-upload-remove"
+            type="button"
+            aria-label="remove"
+            onClick={dropAssetUpload}
+            className="flex h-7 w-7 items-center justify-center rounded-control border border-transparent text-textTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
+          >
+            <RiCloseLine aria-hidden size={14} />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
 function SourcesBody({ onModel, place, inline }: { onModel: () => void; place: Place; inline: boolean }) {
   const sources = useAtomValue(sourcesAtom);
   const sounds = useAtomValue(soundsAtom);
@@ -542,6 +580,7 @@ function SourcesBody({ onModel, place, inline }: { onModel: () => void; place: P
         </div>
       )}
       {(sources.length > 0 || sounds.length > 0) && <SourceList sources={sources} sounds={sounds} />}
+      <AssetUpload />
       <AddMenu onModel={onModel} />
       {(status || soundStatus) && (
         <p id="source-status" className="px-3 pb-2 text-xs text-textSecondary" aria-live="polite">

@@ -28,6 +28,8 @@ export interface PendingPicture {
   status: AttachStatus;
   id?: string;
   error?: string;
+  sent?: number;
+  fullAt?: number;
 }
 
 export interface PendingClip {
@@ -239,9 +241,9 @@ export class Attachments {
     const picture = this.pictures().find((p) => p.key === key);
     if (!picture) return;
     const run: Promise<void> = compressChatImage(picture.file)
-      .then((blob) => api.uploadChatImage(blob))
+      .then((blob) => api.uploadChatImage(blob, (sent) => this.sentPicture(key, sent)))
       .then(
-        (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, error: undefined }),
+        (saved) => this.patchPicture(key, { status: 'ready', id: saved.id, error: undefined, sent: 1 }),
         (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
       )
       .finally(() => {
@@ -282,6 +284,14 @@ export class Attachments {
     const voice = this.voice();
     if (!voice || voice.key !== key) return;
     store.set(this.voiceAtom, { ...voice, ...patch });
+  }
+
+  private sentPicture(key: string, sent: number) {
+    const picture = this.pictures().find((p) => p.key === key);
+    if (!picture || picture.status !== 'uploading') return;
+    const next = Math.max(picture.sent ?? 0, Math.min(Math.max(sent, 0), 1));
+    if (next === picture.sent) return;
+    this.patchPicture(key, { sent: next, fullAt: next >= 1 ? (picture.fullAt ?? Date.now()) : picture.fullAt });
   }
 
   private patchPicture(key: string, patch: Partial<PendingPicture>) {

@@ -136,23 +136,14 @@ export function cropAvatar(file: File): Promise<Blob | null> {
   return cropPicture(file, AVATAR_PICTURE);
 }
 
-export async function saveMyAvatar(picture: Blob): Promise<boolean> {
+export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) => void): Promise<void> {
   const name = store.get(myNameAtom);
-  if (!isValidName(name)) {
-    store.set(profileAvatarStatusAtom, 'pick a name first');
-    return false;
-  }
+  if (!isValidName(name)) throw new Error('pick a name first');
   store.set(profileAvatarStatusAtom, '');
-  try {
-    const saved = await api.saveAvatar(name, picture);
-    store.set(profileAvatarAtom, saved.avatar);
-    store.set(profileCustomAvatarAtom, saved.avatar);
-    refaceLines(name, saved.avatar);
-    return true;
-  } catch (err) {
-    store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
-    return false;
-  }
+  const saved = await api.saveAvatar(name, picture, onProgress);
+  store.set(profileAvatarAtom, saved.avatar);
+  store.set(profileCustomAvatarAtom, saved.avatar);
+  refaceLines(name, saved.avatar);
 }
 
 export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
