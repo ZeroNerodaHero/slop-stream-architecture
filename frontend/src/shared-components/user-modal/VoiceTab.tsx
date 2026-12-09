@@ -129,7 +129,7 @@ export function VoiceTab() {
                   value={shownOf(input, devices.inputs)}
                   options={optionsOf(devices.inputs)}
                   onChange={setVoiceInput}
-                  className="w-full min-w-0"
+                  className="w-full min-w-0 px-4"
                 />
               </div>
               {held && <InputMeter />}
@@ -153,7 +153,7 @@ export function VoiceTab() {
                     options={optionsOf(SINK_SUPPORTED ? devices.outputs : [])}
                     onChange={setVoiceOutput}
                     disabled={!SINK_SUPPORTED}
-                    className="min-w-0 flex-1"
+                    className="min-w-0 flex-1 px-4"
                   />
                 </Tooltip>
                 <Button id="voice-test-output" size="sm" onClick={() => void playTestTone().catch(() => undefined)}>
