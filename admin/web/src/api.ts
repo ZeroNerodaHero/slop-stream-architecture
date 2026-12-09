@@ -73,7 +73,7 @@ export interface AuditLine {
   to?: number | null;
 }
 
-export type AuditKind = 'cap' | 'login' | 'changes';
+export type AuditKind = 'cap' | 'login';
 
 export interface AuditEntry {
   id: number;

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { RiCloseLine } from '@remixicon/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, AUDIT_EVENT, type AuditEntry, type AuditKind, getAudit } from './api';
 import { actionWords, actorOf, ago, exact, refused } from './audit-words';
 import { cn } from './cn';
 import { go, linkClick, userPath } from './nav';
+import { ICON_BUTTON } from './theme';
 import { Button, Chip, Face, Tooltip } from './ui';
 
 const KINDS: { kind: AuditKind | null; label: string }[] = [
@@ -44,7 +46,8 @@ function rowClick(path: string) {
   };
 }
 
-export function Audit({ onRefused }: { onRefused: () => void }) {
+export function AuditPanel({ open, onClose, onRefused }: { open: boolean; onClose: () => void; onRefused: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
   const [actor, setActor] = useState<string | null>(null);
   const [kind, setKind] = useState<AuditKind | null>(null);
   const [rows, setRows] = useState<AuditEntry[] | null>(null);
@@ -75,71 +78,107 @@ export function Audit({ onRefused }: { onRefused: () => void }) {
   );
 
   useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) {
+      el.showModal();
+      el.focus();
+    }
+    if (!open && el.open) el.close();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     fetchPage(undefined);
     const fresh = () => fetchPage(undefined);
     window.addEventListener(AUDIT_EVENT, fresh);
     return () => window.removeEventListener(AUDIT_EVENT, fresh);
-  }, [fetchPage]);
+  }, [open, fetchPage]);
 
   const last = rows?.[rows.length - 1]?.id;
 
   return (
-    <div id="audit-page" className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <div id="audit-actors" className="flex flex-wrap items-center gap-1.5">
-          <span className="w-12 text-xs font-semibold text-textTertiary">admin</span>
-          <Pick id="audit-actor-all" on={actor === null} onClick={() => setActor(null)}>
-            all
-          </Pick>
-          {actors.map((a) => (
-            <Pick key={a} id={`audit-actor-${a}`} on={actor === a} onClick={() => setActor(actor === a ? null : a)}>
-              {a}
-            </Pick>
-          ))}
+    <dialog
+      ref={ref}
+      id="audit-panel"
+      tabIndex={-1}
+      aria-labelledby="audit-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border-0 border-secondaryStroke bg-background p-0 text-textPrimary backdrop:bg-background/70 focus:outline-none md:w-[min(44rem,calc(100vw-4rem))] md:border-l"
+    >
+      <div className="flex min-h-full flex-col gap-4 p-4 md:p-5">
+        <div className="flex items-center gap-2">
+          <h2 id="audit-title" className="flex-1 text-base font-semibold">
+            audit log
+          </h2>
+          <Tooltip content="close">
+            <button id="audit-close" type="button" aria-label="close" onClick={onClose} className={ICON_BUTTON}>
+              <RiCloseLine aria-hidden size={16} />
+            </button>
+          </Tooltip>
         </div>
-        <div id="audit-kinds" className="flex flex-wrap items-center gap-1.5">
-          <span className="w-12 text-xs font-semibold text-textTertiary">action</span>
-          {KINDS.map((k) => (
-            <Pick key={k.label} id={`audit-kind-${k.kind ?? 'all'}`} on={kind === k.kind} onClick={() => setKind(k.kind)}>
-              {k.label}
+        <div className="flex flex-col gap-2">
+          <div id="audit-actors" className="flex flex-wrap items-center gap-1.5">
+            <span className="w-12 text-xs font-semibold text-textTertiary">admin</span>
+            <Pick id="audit-actor-all" on={actor === null} onClick={() => setActor(null)}>
+              all
             </Pick>
-          ))}
-        </div>
-      </div>
-
-      <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-        {error}
-      </p>
-
-      <section aria-busy={busy} className={cn('transition-opacity', busy && 'opacity-60')}>
-        {rows && !rows.length && <p className="py-10 text-center text-sm text-textTertiary">nothing logged yet</p>}
-        {rows && rows.length > 0 && (
-          <div className="overflow-x-auto rounded-card border border-primaryStroke">
-            <table id="audit" className="w-full text-sm md:min-w-[640px]">
-              <thead className="border-b border-primaryStroke bg-backgroundSecondary">
-                <tr>
-                  <th className={TH}>when</th>
-                  <th className={TH}>admin</th>
-                  <th className={TH}>action</th>
-                  <th className={cn(TH, 'max-md:hidden')}>target</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((a) => (
-                  <Row key={a.id} a={a} now={now} />
-                ))}
-              </tbody>
-            </table>
+            {actors.map((a) => (
+              <Pick key={a} id={`audit-actor-${a}`} on={actor === a} onClick={() => setActor(actor === a ? null : a)}>
+                {a}
+              </Pick>
+            ))}
           </div>
-        )}
-      </section>
+          <div id="audit-kinds" className="flex flex-wrap items-center gap-1.5">
+            <span className="w-12 text-xs font-semibold text-textTertiary">action</span>
+            {KINDS.map((k) => (
+              <Pick key={k.label} id={`audit-kind-${k.kind ?? 'all'}`} on={kind === k.kind} onClick={() => setKind(k.kind)}>
+                {k.label}
+              </Pick>
+            ))}
+          </div>
+        </div>
 
-      <footer className="flex items-center justify-end gap-2 pb-2">
-        <Button id="audit-more" disabled={!more || busy} onClick={() => fetchPage(last)}>
-          load more
-        </Button>
-      </footer>
-    </div>
+        <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
+          {error}
+        </p>
+
+        <section aria-busy={busy} className={cn('transition-opacity', busy && 'opacity-60')}>
+          {rows && !rows.length && <p className="py-10 text-center text-sm text-textTertiary">nothing logged yet</p>}
+          {rows && rows.length > 0 && (
+            <div className="overflow-x-auto rounded-card border border-primaryStroke">
+              <table id="audit" className="w-full text-sm md:min-w-[640px]">
+                <thead className="border-b border-primaryStroke bg-backgroundSecondary">
+                  <tr>
+                    <th className={TH}>when</th>
+                    <th className={TH}>admin</th>
+                    <th className={TH}>action</th>
+                    <th className={cn(TH, 'max-md:hidden')}>target</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((a) => (
+                    <Row key={a.id} a={a} now={now} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <footer className="flex items-center justify-end gap-2 pb-2">
+          <Button id="audit-more" disabled={!more || busy} onClick={() => fetchPage(last)}>
+            load more
+          </Button>
+        </footer>
+      </div>
+    </dialog>
   );
 }
 
