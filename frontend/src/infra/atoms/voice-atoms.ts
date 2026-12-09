@@ -12,7 +12,21 @@ import { socketUrl } from '@/infra/frames';
 import { FLOOR_DB, type Level, levelAnalyser, levelOf } from '@/infra/mic-level';
 import { store } from '@/infra/store';
 import gateWorkletUrl from '@/infra/voice-gate-worklet.js?url';
-import { isolationFailed, micLostAfter, micOpenOf, noMic, plainMic, retryable, seatMuted } from '@/infra/voice-mic';
+import { uidOfLine } from '@/infra/voice-heard';
+import {
+  dropped,
+  isolationFailed,
+  micLostAfter,
+  micOpenOf,
+  noMic,
+  plainMic,
+  RETRY_MS,
+  retryable,
+  rejoinsAfterPark,
+  retryDelay,
+  retryStep,
+  seatMuted
+} from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
 import '@/infra/atoms/call-room-atoms';
@@ -26,7 +40,6 @@ const LEVEL_MS = 150;
 const SPEAKING = 0.03;
 const STATS_MS = 2000;
 const ANSWER_MS = 15000;
-export const RETRY_MS: readonly number[] = [1000, 2000, 4000, 8000];
 const MOVE_MS = 5000;
 const MOVE_ASK_MS = 200;
 const REJOIN_GAP_MS = 30000;
@@ -34,6 +47,7 @@ const REJOIN_GAP_MS = 30000;
 export interface VoiceSeat {
   seat: number;
   user: string;
+  uid?: string;
   line: number;
   mute?: boolean;
   deaf?: boolean;
@@ -69,6 +83,8 @@ interface Heard {
 let live: Live | null = null;
 let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let parked: (() => void) | null = null;
+let rejoinSince: number | null = null;
 let joiningAs = '';
 let putDownAt = 0;
 let rejoinedAt = 0;
@@ -106,48 +122,72 @@ function teardown(): void {
   void was.ctx?.close().catch(() => undefined);
 }
 
-export { retryable };
-
-export function retryDelay(retry: number): number | null {
-  return RETRY_MS[retry - 1] ?? null;
-}
+export { dropped, RETRY_MS, retryable, retryDelay };
 
 function clearRetry(): void {
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
+  if (parked) window.removeEventListener('online', parked);
+  parked = null;
 }
 
-export function dropped(error: string): boolean {
-  return error.startsWith('voice dropped') || error === 'voice lost its connection';
+function joinAgain(next: number): void {
+  const now = store.get(voiceCallAtom);
+  if (next === attempt && now.phase === 'joining') void tryJoin(now.server, now.channel, joiningAs);
 }
 
 function fail(mine: number, error: string, status?: number): void {
   if (mine !== attempt) return;
   teardown();
+  clearRetry();
   let call = store.get(voiceCallAtom);
   if (call.linked && dropped(error) && Date.now() - rejoinedAt > REJOIN_GAP_MS) {
     rejoinedAt = Date.now();
+    rejoinSince = rejoinedAt;
     console.info(`voice: dropped (${error}), joining again`);
     call = { ...call, linked: false, retry: 0 };
   }
   const retry = call.retry + 1;
-  const wait = retryDelay(retry);
-  if (!call.linked && wait !== null && retryable(error, status)) {
-    console.info(`voice: try ${retry} failed (${error}), again in ${wait}ms`);
+  const step = call.linked
+    ? ({ kind: 'fail' } as const)
+    : retryStep({ error, status, retry, rejoin: rejoinSince !== null, online: navigator.onLine, since: Date.now() - (rejoinSince ?? 0) });
+  if (step.kind === 'wait') {
+    console.info(`voice: try ${retry} failed (${error}), again in ${step.ms}ms`);
     const next = ++attempt;
     store.set(voiceCallAtom, { ...call, phase: 'joining', linked: false, error, retry });
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      const now = store.get(voiceCallAtom);
-      if (next === attempt && now.phase === 'joining') void tryJoin(now.server, now.channel, joiningAs);
-    }, wait);
+      joinAgain(next);
+    }, step.ms);
     return;
   }
+  if (step.kind === 'park') {
+    console.info(`voice: offline (${error}), joining again when the network is back`);
+    const next = ++attempt;
+    store.set(voiceCallAtom, { ...call, phase: 'joining', linked: false, error, retry: Math.max(1, call.retry) });
+    const parkedAt = Date.now();
+    parked = () => {
+      clearRetry();
+      if (next !== attempt) return;
+      if (!rejoinsAfterPark(Date.now() - parkedAt)) {
+        rejoinSince = null;
+        setCall({ phase: 'failed', linked: false, error });
+        return;
+      }
+      rejoinSince = Date.now();
+      setCall({ retry: 0 });
+      joinAgain(next);
+    };
+    window.addEventListener('online', parked);
+    return;
+  }
+  rejoinSince = null;
   store.set(voiceCallAtom, { ...call, phase: 'failed', linked: false, error });
 }
 
 export function leaveVoice(): void {
   clearRetry();
+  rejoinSince = null;
   attempt++;
   teardown();
   store.set(voiceCallAtom, IDLE);
@@ -255,7 +295,10 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
   pc.oniceconnectionstatechange = () => console.info(`voice: ice ${pc.iceConnectionState}`);
   pc.onconnectionstatechange = () => {
     console.info(`voice: peer ${pc.connectionState}`);
-    if (pc.connectionState === 'connected' && mine === attempt) setCall({ linked: true });
+    if (pc.connectionState === 'connected' && mine === attempt) {
+      rejoinSince = null;
+      setCall({ linked: true });
+    }
     if (pc.connectionState === 'failed') fail(mine, store.get(voiceCallAtom).linked ? 'voice lost its connection' : NO_AUDIO_PATH);
   };
 
@@ -357,10 +400,9 @@ function applyHeard(): void {
   const deaf = store.get(voiceDeafAtom);
   const levels = store.get(voiceHeardAtom);
   const uids = store.get(voiceUidsAtom);
-  const userOfLine = new Map(store.get(voiceSeatsAtom).map((s) => [s.line, s.user]));
+  const seats = store.get(voiceSeatsAtom);
   call.audios.forEach((audio, i) => {
-    const user = userOfLine.get(i + 1);
-    const uid = user === undefined ? undefined : uids.get(user);
+    const uid = uidOfLine(seats, i + 1, uids);
     const level = uid === undefined ? HEARD_DEFAULT : heardLevelOf(levels, uid);
     audio.muted = deaf || level.muted;
     const gain = level.volume / 100;

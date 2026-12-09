@@ -617,6 +617,8 @@ struct SelfState {
 struct SeatInfo<'a> {
     seat: usize,
     user: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uid: Option<&'a str>,
     line: usize,
     mute: bool,
     deaf: bool,
@@ -1461,7 +1463,7 @@ fn seats_event(seats: &[Option<Sitter>], own: usize, mids: &HashMap<(u64, Kind),
                 .filter(|&k| s.show.on[k as usize])
                 .map(|k| Shown { kind: k.word(), mid: mids.get(&(s.id, k)).cloned() })
                 .collect();
-            Some(SeatInfo { seat, user: &s.user, line: line_of(seat, own), mute: s.show.mute, deaf: s.show.deaf, video })
+            Some(SeatInfo { seat, user: &s.user, uid: s.uid.as_deref(), line: line_of(seat, own), mute: s.show.mute, deaf: s.show.deaf, video })
         })
         .collect();
     serde_json::json!({ "event": "seats", "seats": list })
@@ -2186,6 +2188,20 @@ mod tests {
             serde_json::json!({ "event": "seats", "seats": [
                 { "seat": 1, "user": "b", "line": 1, "mute": false, "deaf": false, "video": [{ "kind": "camera", "mid": "20" }, { "kind": "screen", "mid": null }] },
                 { "seat": 3, "user": "c", "line": 3, "mute": false, "deaf": false, "video": [] },
+            ] })
+        );
+    }
+
+    #[test]
+    fn the_seats_frame_carries_each_uid() {
+        let named = |user: &str, uid: &str, id: u64| Sitter { uid: Some(uid.to_owned()), ..seated(user, id, [false, false]) };
+        let seats = vec![Some(named("a", "ua", 1)), Some(named("b", "ub", 2)), Some(seated("c", 3, [false, false]))];
+        let frame = seats_event(&seats, 0, &HashMap::new());
+        assert_eq!(
+            frame,
+            serde_json::json!({ "event": "seats", "seats": [
+                { "seat": 1, "user": "b", "uid": "ub", "line": 1, "mute": false, "deaf": false, "video": [] },
+                { "seat": 2, "user": "c", "line": 2, "mute": false, "deaf": false, "video": [] },
             ] })
         );
     }
