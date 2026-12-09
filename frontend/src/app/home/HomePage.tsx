@@ -1,7 +1,7 @@
 import { RiArrowRightSLine, RiTimeLine, RiUserLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { freshCount, HOME_WALL, justStarted, mosaic, oddLast, type Tile, type TileSize, wall as wallTiles } from '@/app/home/arrange';
@@ -27,6 +27,7 @@ import { api, messageOf, type LiveStream, type Recent, type Server } from '@/inf
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { enterHome, homeErrorAtom, homeGroups, homeNowAtom, homeStreamsAtom, homeViewersAtom, leaveHome, shareOfAtom } from '@/infra/atoms/home-atoms';
+import { useIsMobile } from '@/infra/mobile';
 import { Face as PersonFace } from '@/shared-components/Face';
 import { GroupSquare } from '@/shared-components/GroupSquare';
 import { buttonClassName } from '@/shared-components/Button';
@@ -550,6 +551,60 @@ function ActiveStats({ list }: { list: LiveStream[] }) {
   );
 }
 
+function JustStartedRail({ children }: { children: ReactNode }) {
+  const mobile = useIsMobile();
+  const rail = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState<{ left: number; width: number; height: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = rail.current;
+    const column = el?.closest('main')?.parentElement;
+    if (!el || !column) return;
+    const measure = () => {
+      const { left, width } = column.getBoundingClientRect();
+      const height = el.getBoundingClientRect().height;
+      setBox((was) => (was && was.left === left && was.width === width && was.height === height ? was : { left, width, height }));
+    };
+    measure();
+    const sized = new ResizeObserver(measure);
+    sized.observe(el);
+    sized.observe(column);
+    window.addEventListener('resize', measure);
+    return () => {
+      sized.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+
+  return (
+    <>
+      <div aria-hidden id="just-started-space" style={{ height: box?.height ?? 0 }} />
+      <div
+        ref={rail}
+        id="just-started-rail"
+        style={box ? { left: box.left, width: box.width } : undefined}
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-primaryStroke bg-background pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3"
+      >
+        <div className={cn('mx-auto max-w-[1360px]', mobile ? 'px-4' : 'px-5 bubble:px-2')}>
+          <Carousel
+            id="just-started"
+            label="just started"
+            title={
+              <>
+                just started
+                <span className="text-sm font-normal text-textTertiary">catch them early</span>
+              </>
+            }
+            trackClassName="[&>li]:w-[280px] max-md:[&>li]:w-[260px]"
+          >
+            {children}
+          </Carousel>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function Mosaic({ live, wall = false }: { live: Live; wall?: boolean }) {
   const { list, ranked, cardHover } = live;
   const tiles = useMemo(() => {
@@ -565,24 +620,13 @@ function Mosaic({ live, wall = false }: { live: Live; wall?: boolean }) {
         ))}
       </ul>
       {fresh.length > 0 && (
-        <Carousel
-          id="just-started"
-          label="just started"
-          title={
-            <>
-              just started
-              <span className="text-sm font-normal text-textTertiary">catch them early</span>
-            </>
-          }
-          className="mt-6"
-          trackClassName="[&>li]:w-[280px] max-md:[&>li]:w-[260px]"
-        >
+        <JustStartedRail>
           {fresh.map((stream) => (
             <li key={stream.name}>
               <MiniCard stream={stream} idPrefix="fresh-" fresh {...hoverOf(cardHover, stream.name)} />
             </li>
           ))}
-        </Carousel>
+        </JustStartedRail>
       )}
     </LiveState>
   );
