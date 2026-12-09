@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -55,6 +55,10 @@ const REFUSED_MAX: Duration = Duration::from_secs(300);
 const PING_EVERY: Duration = Duration::from_secs(30);
 const IDLE_LIMIT: Duration = Duration::from_secs(90);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const REFUSE_TIMEOUT: Duration = Duration::from_secs(2);
+const FRAME_WINDOW: Duration = Duration::from_secs(10);
+const MAX_STATE_FRAMES: usize = 30;
+const MAX_SDP_FRAMES: usize = MAX_VIDEO_LINES + 8;
 
 #[derive(Clone)]
 struct Voice {
@@ -599,7 +603,7 @@ fn sending_kinds(offer: &[Section], labels: &HashMap<String, String>) -> Option<
     Some(kinds)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Said {
     sdp: Option<String>,
     state: Option<SelfState>,
@@ -913,8 +917,33 @@ impl Voice {
 }
 
 async fn refuse(socket: &mut WebSocket, error: &str) {
-    let _ = send(socket, &serde_json::json!({ "error": error })).await;
-    let _ = socket.send(Message::Close(None)).await;
+    let _ = tokio::time::timeout(REFUSE_TIMEOUT, async {
+        let _ = send(socket, &serde_json::json!({ "error": error })).await;
+        let _ = socket.send(Message::Close(None)).await;
+    })
+    .await;
+}
+
+struct Budget {
+    most: usize,
+    at: VecDeque<tokio::time::Instant>,
+}
+
+impl Budget {
+    fn new(most: usize) -> Self {
+        Budget { most, at: VecDeque::new() }
+    }
+
+    fn take(&mut self, now: tokio::time::Instant) -> bool {
+        while self.at.front().is_some_and(|&t| now.saturating_duration_since(t) >= FRAME_WINDOW) {
+            self.at.pop_front();
+        }
+        if self.at.len() >= self.most {
+            return false;
+        }
+        self.at.push_back(now);
+        true
+    }
 }
 
 async fn send(socket: &mut WebSocket, msg: &serde_json::Value) -> anyhow::Result<()> {
@@ -938,7 +967,7 @@ enum Media {
     Other,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Section {
     kind: Media,
     mid: Option<String>,
@@ -991,6 +1020,19 @@ fn check_offer(sdp: &str) -> Option<Vec<Section>> {
 fn same_audio(first: &[Section], next: &[Section]) -> bool {
     let mids = |offer: &[Section]| offer.iter().filter(|s| s.kind == Media::Audio).map(|s| s.mid.clone()).collect::<Vec<_>>();
     mids(first) == mids(next) && next[0].sends
+}
+
+fn keeps_lines(last: &[Section], next: &[Section]) -> bool {
+    next.len() >= last.len() && last.iter().zip(next).all(|(was, now)| was.kind == now.kind && was.mid == now.mid)
+}
+
+fn fresh_video_lines(have: &[&str], offer: &[Section]) -> Option<usize> {
+    let new = offer
+        .iter()
+        .filter(|s| s.kind == Media::Video && s.receives && !s.sends)
+        .filter(|s| !have.iter().any(|&mid| s.mid.as_deref() == Some(mid)))
+        .count();
+    (have.len() + new <= MAX_VIDEO_LINES).then_some(new)
 }
 
 async fn handle(voice: Voice, mut socket: WebSocket, ip: IpAddr) {
@@ -1174,6 +1216,7 @@ async fn talk(
         let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
         let mut heard = tokio::time::Instant::now();
         let mut tell = true;
+        let (mut states, mut offers) = (Budget::new(MAX_STATE_FRAMES), Budget::new(MAX_SDP_FRAMES));
         loop {
             if tell {
                 rebind(tag, &mut lines, &current, seat).await;
@@ -1197,11 +1240,20 @@ async fn talk(
                 msg = socket.recv() => match { heard = tokio::time::Instant::now(); msg } {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(Message::Text(text))) => {
-                        let Ok(said) = serde_json::from_str::<Said>(&text) else { continue };
+                        let said = serde_json::from_str::<Said>(&text).unwrap_or_default();
+                        let budget = if said.sdp.is_some() { &mut offers } else { &mut states };
+                        if !budget.take(heard) {
+                            log::warn!("{tag}: too many frames");
+                            refuse(socket, "too many frames").await;
+                            break;
+                        }
                         if let Some(state) = said.state {
                             voice.show(seat, me.id, |s| (s.mute, s.deaf) = (state.mute, state.deaf));
                         }
-                        let Some(sdp) = said.sdp else { continue };
+                        let Some(sdp) = said.sdp else {
+                            tell = false;
+                            continue;
+                        };
                         match renegotiate(tag, &peer, offer, &text, sdp, &shown, &mut video).await {
                             Ok((answer, kinds)) => {
                                 voice.show(seat, me.id, |s| s.on = on_of(&kinds));
@@ -1219,6 +1271,7 @@ async fn talk(
                 },
                 _ = sat.kick.notified() => {
                     log::info!("{tag}: disconnected by the api");
+                    let _ = peer.close().await;
                     refuse(socket, "disconnected").await;
                     break;
                 }
@@ -1261,7 +1314,9 @@ async fn renegotiate(
     shown: &Shower,
     video: &mut Video,
 ) -> Result<(String, HashMap<String, Kind>), &'static str> {
-    let offer = check_offer(&sdp).filter(|next| same_audio(first, next)).ok_or("bad offer")?;
+    let offer = check_offer(&sdp).filter(|next| same_audio(first, next) && keeps_lines(&video.offered, next)).ok_or("bad offer")?;
+    let have: Vec<&str> = video.lines.iter().map(|l| l.mid.as_str()).collect();
+    fresh_video_lines(&have, &offer).ok_or("bad offer")?;
     let kinds = sending_kinds(&offer, &read_labels(text)).ok_or("bad offer")?;
     *shown.kinds.lock().unwrap_or_else(|e| e.into_inner()) = kinds.clone();
     let idles = video.add_lines(peer, &offer).await.map_err(|e| {
@@ -1327,15 +1382,13 @@ struct Screen {
 struct Video {
     lines: Vec<Screen>,
     made: usize,
+    offered: Vec<Section>,
 }
 
 impl Video {
     async fn add_lines(&mut self, peer: &RTCPeerConnection, offer: &[Section]) -> anyhow::Result<Vec<Arc<TrackLocalStaticRTP>>> {
-        let new = offer
-            .iter()
-            .filter(|s| s.kind == Media::Video && s.receives && !s.sends)
-            .filter(|s| !self.lines.iter().any(|l| s.mid.as_deref() == Some(l.mid.as_str())))
-            .count();
+        let have: Vec<&str> = self.lines.iter().map(|l| l.mid.as_str()).collect();
+        let Some(new) = fresh_video_lines(&have, offer) else { anyhow::bail!("bad offer") };
         let mut idles = Vec::new();
         for _ in 0..new {
             self.made += 1;
@@ -1347,6 +1400,7 @@ impl Video {
     }
 
     async fn collect(&mut self, peer: &RTCPeerConnection, offer: &[Section], idles: &[Arc<TrackLocalStaticRTP>]) {
+        self.offered = offer.to_vec();
         for t in peer.get_transceivers().await {
             let Some(mid) = t.mid().map(|m| m.to_string()) else { continue };
             if self.lines.iter().any(|l| l.mid == mid) || !offer.iter().any(|s| s.kind == Media::Video && s.mid.as_deref() == Some(mid.as_str())) {
@@ -2169,6 +2223,76 @@ mod tests {
         lines.push(("audio", "recvonly"));
         assert!(!same_audio(&first, &check_offer(&offer(&lines)).unwrap()));
         assert!(!same_audio(&first, &check_offer(&voice_offer(2)).unwrap()));
+    }
+
+    #[test]
+    fn a_later_offer_keeps_every_line_it_had() {
+        let lines = |extra: &[(&'static str, &'static str)]| {
+            let mut lines = vec![("audio", "sendrecv"), ("audio", "recvonly")];
+            lines.extend_from_slice(extra);
+            check_offer(&offer(&lines)).unwrap()
+        };
+        let join = lines(&[]);
+        let camera = lines(&[("video", "sendonly")]);
+        assert!(keeps_lines(&join, &join));
+        assert!(keeps_lines(&join, &camera));
+        let off = lines(&[("video", "inactive")]);
+        assert!(keeps_lines(&camera, &off));
+        let seeing = lines(&[("video", "inactive"), ("video", "recvonly"), ("video", "recvonly")]);
+        assert!(keeps_lines(&off, &seeing));
+        let screen = lines(&[("video", "sendonly"), ("video", "recvonly"), ("video", "recvonly"), ("video", "sendonly")]);
+        assert!(keeps_lines(&seeing, &screen));
+        assert!(!keeps_lines(&screen, &seeing));
+        assert!(!keeps_lines(&camera, &join));
+        let renamed = |mid: &str| {
+            let mut next = lines(&[("video", "recvonly"), ("video", "recvonly")]);
+            next[3].mid = Some(mid.to_owned());
+            next
+        };
+        assert!(keeps_lines(&renamed("3"), &renamed("3")));
+        assert!(!keeps_lines(&renamed("3"), &renamed("k-1")));
+        let mut swapped = lines(&[("video", "recvonly"), ("video", "recvonly")]);
+        swapped.swap(2, 3);
+        assert!(!keeps_lines(&renamed("3"), &swapped));
+        let mut other = lines(&[("video", "recvonly")]);
+        other[2].kind = Media::Audio;
+        assert!(!keeps_lines(&lines(&[("video", "recvonly")]), &other));
+    }
+
+    #[test]
+    fn video_lines_stop_at_the_cap() {
+        let seeing = |n: usize| {
+            let mut lines = vec![("audio", "sendrecv"), ("video", "sendonly"), ("video", "inactive")];
+            lines.extend(std::iter::repeat_n(("video", "recvonly"), n));
+            check_offer(&offer(&lines)).unwrap()
+        };
+        assert_eq!(fresh_video_lines(&[], &seeing(0)), Some(0));
+        assert_eq!(fresh_video_lines(&[], &seeing(30)), Some(30));
+        assert_eq!(fresh_video_lines(&["3", "4"], &seeing(3)), Some(1));
+        let full: Vec<String> = (0..MAX_VIDEO_LINES).map(|i| format!("old{i}")).collect();
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        assert_eq!(fresh_video_lines(&full, &seeing(0)), Some(0));
+        assert_eq!(fresh_video_lines(&full, &seeing(1)), None);
+        assert_eq!(fresh_video_lines(&full[..MAX_VIDEO_LINES - 2], &seeing(2)), Some(2));
+        assert_eq!(fresh_video_lines(&full[..MAX_VIDEO_LINES - 2], &seeing(3)), None);
+    }
+
+    #[test]
+    fn a_socket_has_a_frame_budget() {
+        let start = tokio::time::Instant::now();
+        let mut budget = Budget::new(3);
+        assert!((0..3).all(|i| budget.take(start + Duration::from_secs(i))));
+        assert!(!budget.take(start + Duration::from_secs(3)));
+        assert!(!budget.take(start + FRAME_WINDOW - Duration::from_millis(1)));
+        assert!(budget.take(start + FRAME_WINDOW));
+        assert!(!budget.take(start + FRAME_WINDOW));
+        assert!(budget.take(start + FRAME_WINDOW + Duration::from_secs(1)));
+        assert!(budget.take(start + FRAME_WINDOW + Duration::from_secs(2)));
+        assert!(!budget.take(start + FRAME_WINDOW + Duration::from_secs(2)));
+        let mut page = Budget::new(MAX_STATE_FRAMES);
+        assert!((0..1000u32).all(|i| page.take(start + Duration::from_millis(400) * i)));
+        let mut seeing = Budget::new(MAX_SDP_FRAMES);
+        assert!((0..MAX_VIDEO_LINES + 4).all(|_| seeing.take(start)));
     }
 
     fn seated(user: &str, id: u64, on: [bool; 2]) -> Sitter {
