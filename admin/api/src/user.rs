@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -12,7 +10,6 @@ use crate::search::private;
 use crate::{signed_in, App, Refusal};
 
 const MAX_ABOUT_CHARS: usize = 2000;
-const MAX_FOLLOWS: i64 = 600;
 
 pub(crate) fn user_id(raw: &str) -> Result<Uuid, Refusal> {
     Uuid::parse_str(raw.trim()).map_err(|_| Refusal(StatusCode::BAD_REQUEST, "not a user id", "user"))
@@ -27,22 +24,6 @@ fn clip(s: String, n: usize) -> String {
         s
     } else {
         s.chars().take(n).collect()
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Tie {
-    Friend,
-    Sent,
-    Received,
-}
-
-pub(crate) fn tie(they_follow: bool, follows_them: bool) -> Option<Tie> {
-    match (they_follow, follows_them) {
-        (true, true) => Some(Tie::Friend),
-        (true, false) => Some(Tie::Sent),
-        (false, true) => Some(Tie::Received),
-        (false, false) => None,
     }
 }
 
@@ -150,10 +131,17 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     .map(|r| json!({ "stream": r.get::<String, _>("name"), "until": r.get::<DateTime<Utc>, _>("until"), "reason": r.get::<String, _>("reason") }))
     .collect();
 
-    let janny_on: Vec<String> = sqlx::query_scalar("SELECT st.name FROM stream_jannies sj JOIN streamers st ON st.id = sj.stream_id WHERE sj.user_id = $1 ORDER BY st.name")
-        .bind(id)
-        .fetch_all(&app.db)
-        .await?;
+    let mod_of: Vec<Value> = sqlx::query(
+        "SELECT st.id, st.name, (EXTRACT(EPOCH FROM st.avatar_at))::bigint AS avatar
+         FROM stream_jannies sj JOIN streamers st ON st.id = sj.stream_id
+         WHERE sj.user_id = $1 ORDER BY st.name",
+    )
+    .bind(id)
+    .fetch_all(&app.db)
+    .await?
+    .iter()
+    .map(|r| json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "avatar": r.get::<Option<i64>, _>("avatar") }))
+    .collect();
 
     let stream = sqlx::query(
         "SELECT count(*) AS sessions, max(started_at) AS last_started, COALESCE(max(peak_viewers), 0) AS peak,
@@ -181,35 +169,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
     .bind(id)
     .fetch_one(&app.db)
     .await?;
-
-    let follows = sqlx::query(
-        "WITH o AS (SELECT followed_id AS id, followed_at AS at FROM follows WHERE follower_id = $1),
-              i AS (SELECT follower_id AS id, followed_at AS at FROM follows WHERE followed_id = $1)
-         SELECT s.id, s.name, (EXTRACT(EPOCH FROM s.avatar_at))::bigint AS avatar, o.at AS out_at, i.at AS in_at
-         FROM (SELECT id FROM o UNION SELECT id FROM i) ids
-         JOIN streamers s ON s.id = ids.id
-         LEFT JOIN o ON o.id = s.id
-         LEFT JOIN i ON i.id = s.id
-         ORDER BY s.name
-         LIMIT $2",
-    )
-    .bind(id)
-    .bind(MAX_FOLLOWS)
-    .fetch_all(&app.db)
-    .await?;
-    let mut ties: BTreeMap<&'static str, Vec<Value>> = BTreeMap::from([("friends", vec![]), ("sent", vec![]), ("received", vec![])]);
-    for r in &follows {
-        let out_at: Option<DateTime<Utc>> = r.get("out_at");
-        let in_at: Option<DateTime<Utc>> = r.get("in_at");
-        let Some(t) = tie(out_at.is_some(), in_at.is_some()) else { continue };
-        let since = out_at.max(in_at);
-        let key = match t {
-            Tie::Friend => "friends",
-            Tie::Sent => "sent",
-            Tie::Received => "received",
-        };
-        ties.entry(key).or_default().push(json!({ "id": r.get::<Uuid, _>("id"), "name": r.get::<String, _>("name"), "avatar": r.get::<Option<i64>, _>("avatar"), "since": since }));
-    }
 
     let audit = app.audit.for_target(id).await;
 
@@ -241,7 +200,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
         "timeouts": timeouts,
         "stream_bans": stream_bans,
         "stream_timeouts": stream_timeouts,
-        "janny_on": janny_on,
+        "mod_of": mod_of,
         "stream": {
             "live": stream.get::<bool, _>("live"),
             "sessions": stream.get::<i64, _>("sessions"),
@@ -257,10 +216,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             "following": counts.get::<i64, _>("following"),
             "groups": groups.len(),
         },
-        "friends": ties.remove("friends").unwrap_or_default(),
-        "requests_sent": ties.remove("sent").unwrap_or_default(),
-        "requests_received": ties.remove("received").unwrap_or_default(),
-        "follows_capped": follows.len() as i64 >= MAX_FOLLOWS,
         "audit": audit,
     })))
 }
@@ -268,14 +223,6 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn follows_both_ways_make_a_friend_one_way_is_a_request() {
-        assert_eq!(tie(true, true), Some(Tie::Friend));
-        assert_eq!(tie(true, false), Some(Tie::Sent));
-        assert_eq!(tie(false, true), Some(Tie::Received));
-        assert_eq!(tie(false, false), None);
-    }
 
     #[test]
     fn ids_are_checked() {

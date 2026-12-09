@@ -61,7 +61,6 @@ export interface Person {
   id: string;
   name: string;
   avatar: number | null;
-  since: string | null;
 }
 
 export interface AuditLine {
@@ -102,13 +101,9 @@ export interface UserDetail {
   timeouts: { group: string; until: string; reason: string }[];
   stream_bans: { stream: string; reason: string; at: string }[];
   stream_timeouts: { stream: string; until: string; reason: string }[];
-  janny_on: string[];
+  mod_of: Person[];
   stream: { live: boolean; sessions: number; last_started: string | null; peak_viewers: number; destinations: { platform: string; name: string | null; enabled: boolean }[] };
   counts: { messages: number; dms_sent: number; dms_received: number; followers: number; following: number; groups: number };
-  friends: Person[];
-  requests_sent: Person[];
-  requests_received: Person[];
-  follows_capped: boolean;
   audit: AuditLine[];
 }
 
