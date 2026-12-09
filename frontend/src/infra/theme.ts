@@ -92,19 +92,64 @@ export const MIDNIGHT: Palette = {
   decrease: [255, 92, 84]
 };
 
-export const BSOD: Palette = {
-  background: [0, 0, 170],
-  backgroundSecondary: [0, 0, 140],
-  backgroundTertiary: [0, 0, 120],
-  textPrimary: [255, 255, 255],
-  textSecondary: [208, 208, 236],
-  textTertiary: [170, 170, 255],
-  primaryColor: [255, 255, 85],
-  primaryColorHover: [255, 255, 170],
-  primaryStroke: [85, 85, 255],
-  secondaryStroke: [170, 170, 255],
-  increase: [85, 255, 85],
-  decrease: [255, 120, 120]
+export const LATTE: Palette = {
+  background: [239, 241, 245],
+  backgroundSecondary: [230, 233, 239],
+  backgroundTertiary: [220, 224, 232],
+  textPrimary: [76, 79, 105],
+  textSecondary: [92, 95, 119],
+  textTertiary: [124, 127, 147],
+  primaryColor: [136, 57, 239],
+  primaryColorHover: [117, 48, 208],
+  primaryStroke: [204, 208, 218],
+  secondaryStroke: [188, 192, 204],
+  increase: [56, 143, 37],
+  decrease: [210, 15, 57]
+};
+
+export const FRAPPE: Palette = {
+  background: [48, 52, 70],
+  backgroundSecondary: [41, 44, 60],
+  backgroundTertiary: [35, 38, 52],
+  textPrimary: [198, 208, 245],
+  textSecondary: [181, 191, 226],
+  textTertiary: [148, 156, 187],
+  primaryColor: [140, 170, 238],
+  primaryColorHover: [158, 184, 242],
+  primaryStroke: [65, 69, 89],
+  secondaryStroke: [81, 87, 109],
+  increase: [166, 209, 137],
+  decrease: [231, 130, 132]
+};
+
+export const MACCHIATO: Palette = {
+  background: [36, 39, 58],
+  backgroundSecondary: [30, 32, 48],
+  backgroundTertiary: [24, 25, 38],
+  textPrimary: [202, 211, 245],
+  textSecondary: [184, 192, 224],
+  textTertiary: [147, 154, 183],
+  primaryColor: [138, 173, 244],
+  primaryColorHover: [156, 186, 247],
+  primaryStroke: [54, 58, 79],
+  secondaryStroke: [73, 77, 100],
+  increase: [166, 218, 149],
+  decrease: [237, 135, 150]
+};
+
+export const MOCHA: Palette = {
+  background: [30, 30, 46],
+  backgroundSecondary: [24, 24, 37],
+  backgroundTertiary: [17, 17, 27],
+  textPrimary: [205, 214, 244],
+  textSecondary: [186, 194, 222],
+  textTertiary: [147, 153, 178],
+  primaryColor: [137, 180, 250],
+  primaryColorHover: [156, 192, 252],
+  primaryStroke: [49, 50, 68],
+  secondaryStroke: [69, 71, 90],
+  increase: [166, 227, 161],
+  decrease: [243, 139, 168]
 };
 
 export const YOTSUBA: Palette = {
@@ -137,10 +182,22 @@ export const STAWBURY: Palette = {
   decrease: [200, 28, 60]
 };
 
-export const PRESETS = { dark: DARK, light: LIGHT, paper: PAPER, midnight: MIDNIGHT, bsod: BSOD, yotsuba: YOTSUBA, stawbury: STAWBURY } as const;
+export const PRESETS = {
+  dark: DARK,
+  light: LIGHT,
+  paper: PAPER,
+  midnight: MIDNIGHT,
+  latte: LATTE,
+  frappe: FRAPPE,
+  macchiato: MACCHIATO,
+  mocha: MOCHA,
+  yotsuba: YOTSUBA,
+  stawbury: STAWBURY
+} as const;
 export type PresetName = keyof typeof PRESETS;
 export const PRESET_NAMES = Object.keys(PRESETS) as PresetName[];
-export const PRESET_LABELS: Partial<Record<PresetName, string>> = { bsod: 'BSOD' };
+export const PRESET_LABELS: Partial<Record<PresetName, string>> = { frappe: 'frappé' };
+export const RETIRED_PRESETS: Readonly<Record<string, PresetName>> = { bsod: 'mocha' };
 
 export const READABLE = 4.5;
 
@@ -326,7 +383,6 @@ export function parseHex(s: string): string | null {
   if (!digits) return null;
   return '#' + (digits.length === 3 ? digits.replace(/./g, (ch) => ch + ch) : digits).toLowerCase();
 }
-
 
 export function contrastWords(ratio: number): { text: string; readable: boolean } {
   const readable = ratio >= READABLE;
