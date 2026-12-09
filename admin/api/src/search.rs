@@ -41,18 +41,16 @@ pub(crate) fn private(v: serde_json::Value) -> Response {
     res
 }
 
-type UserRow = (Uuid, String, DateTime<Utc>, bool, i64, i64, bool, Vec<String>, Vec<String>, Option<i64>);
+type UserRow = (Uuid, String, DateTime<Utc>, bool, bool, Vec<String>, Option<DateTime<Utc>>, Option<i64>);
 
 pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
     let s = search_from(q)?;
     let rows: Vec<UserRow> = sqlx::query_as(
         "SELECT s.id, s.name, s.created_at, s.is_test,
-            (SELECT count(*) FROM memberships m WHERE m.user_id = s.id AND m.owner),
-            (SELECT count(*) FROM memberships m WHERE m.user_id = s.id),
             EXISTS (SELECT 1 FROM site_jannies j WHERE j.user_id = s.id),
-            COALESCE((SELECT array_agg(DISTINCT o.provider) FROM oauth_identities o WHERE o.user_id = s.id), '{}'::text[]),
-            COALESCE((SELECT array_agg(DISTINCT o.email) FROM oauth_identities o WHERE o.user_id = s.id AND o.email IS NOT NULL), '{}'::text[]),
+            COALESCE((SELECT array_agg(DISTINCT o.provider ORDER BY o.provider) FROM oauth_identities o WHERE o.user_id = s.id), '{}'::text[]),
+            (SELECT max(l.last_seen) FROM logins l WHERE l.user_id = s.id),
             (EXTRACT(EPOCH FROM s.avatar_at))::bigint
          FROM streamers s
          WHERE $1 = ''
@@ -69,14 +67,25 @@ pub(crate) async fn users(State(app): State<App>, headers: HeaderMap, Query(q): 
     .fetch_all(&app.db)
     .await?;
     let more = rows.len() as i64 > PAGE;
+    let rows: Vec<UserRow> = rows.into_iter().take(PAGE as usize).collect();
+    let names: Vec<String> = rows.iter().map(|r| r.1.clone()).collect();
+    let seen = crate::site::latest_seen(&app.redis, &names).await?;
+    let now = crate::site::now_ms();
     let list: Vec<_> = rows
         .into_iter()
-        .take(PAGE as usize)
-        .map(|(id, name, created_at, is_test, owned, joined, janny, providers, emails, avatar)| {
-            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "owned_groups": owned, "groups": joined, "janny": janny, "providers": providers, "emails": emails, "avatar": avatar })
+        .map(|(id, name, created_at, is_test, janny, providers, last_login, avatar)| {
+            let here_at = seen.get(&name).copied();
+            let here = crate::site::is_here(here_at, now);
+            let last_active = last_active(last_login, here_at);
+            json!({ "id": id, "name": name, "created_at": created_at, "test": is_test, "janny": janny, "providers": providers, "last_active": last_active, "here": here, "avatar": avatar })
         })
         .collect();
     Ok(private(json!({ "rows": list, "page": s.page, "more": more })))
+}
+
+pub(crate) fn last_active(last_login: Option<DateTime<Utc>>, here_ms: Option<i64>) -> Option<DateTime<Utc>> {
+    let here = here_ms.and_then(DateTime::<Utc>::from_timestamp_millis);
+    last_login.max(here)
 }
 
 type GroupRow = (String, Option<String>, Option<i32>, String, String, DateTime<Utc>, bool, bool, i64, Vec<String>, Option<i64>);
@@ -126,6 +135,15 @@ mod tests {
         assert_eq!(s.exact, "bi%l_l\\");
         assert_eq!(s.like, "%bi\\%l\\_l\\\\%");
         assert_eq!(s.page, 1);
+    }
+
+    #[test]
+    fn last_active_is_the_later_of_login_and_presence() {
+        let login = DateTime::<Utc>::from_timestamp(1_000, 0);
+        assert_eq!(last_active(login, Some(2_000_000)), DateTime::<Utc>::from_timestamp(2_000, 0));
+        assert_eq!(last_active(login, Some(500_000)), login);
+        assert_eq!(last_active(None, Some(2_000_000)), DateTime::<Utc>::from_timestamp(2_000, 0));
+        assert_eq!(last_active(None, None), None);
     }
 
     #[test]

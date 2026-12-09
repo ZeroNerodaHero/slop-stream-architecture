@@ -1,10 +1,10 @@
-import { RiFileCopyLine, RiSearchLine } from '@remixicon/react';
+import { RiDiscordLine, RiFileCopyLine, RiGoogleLine, RiKey2Line, RiKickLine, RiLoginBoxLine, type RemixiconComponentType, RiSearchLine, RiTwitchLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 
 import { ApiError, avatarUrl, groupIconUrl, type GroupRow, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
 import { go, groupPath, linkClick, userPath } from './nav';
-import { Button, Chip, Face, GroupIcon, Tooltip } from './ui';
+import { Button, Chip, Face, GroupIcon, HereDot, Tooltip } from './ui';
 
 export type Kind = 'users' | 'groups';
 
@@ -12,6 +12,67 @@ const DEBOUNCE_MS = 250;
 
 function day(at: string): string {
   return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function exact(at: string): string {
+  return new Date(at).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+const STEPS: [number, string][] = [
+  [60, 's'],
+  [60, 'm'],
+  [24, 'h'],
+  [30, 'd'],
+  [12, 'mo'],
+  [Infinity, 'y']
+];
+
+export function ago(at: string, now = Date.now()): string {
+  let n = Math.max(0, Math.floor((now - new Date(at).getTime()) / 1000));
+  if (n < 60) return 'just now';
+  for (const [size, unit] of STEPS) {
+    if (n < size) return `${n}${unit} ago`;
+    n = Math.floor(n / size);
+  }
+  return `${n}y ago`;
+}
+
+const METHOD_ICONS: Record<string, RemixiconComponentType> = {
+  password: RiKey2Line,
+  twitch: RiTwitchLine,
+  discord: RiDiscordLine,
+  google: RiGoogleLine,
+  kick: RiKickLine
+};
+
+function Method({ name }: { name: string }) {
+  const Icon = METHOD_ICONS[name] ?? RiLoginBoxLine;
+  return (
+    <Tooltip content={name}>
+      <span tabIndex={0} role="img" aria-label={name} className="login-method inline-flex h-6 w-6 items-center justify-center rounded-control border border-primaryStroke text-textSecondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue">
+        <Icon aria-hidden size={14} />
+      </span>
+    </Tooltip>
+  );
+}
+
+function LastActive({ at, here }: { at: string | null; here: boolean }) {
+  if (here) {
+    return (
+      <span className="flex items-center gap-2">
+        <HereDot />
+        <Tooltip content={at ? exact(at) : null}>
+          <span tabIndex={0} className="text-increase">now</span>
+        </Tooltip>
+      </span>
+    );
+  }
+  if (!at) return <span className="text-textTertiary">never</span>;
+  return (
+    <Tooltip content={exact(at)}>
+      <span tabIndex={0} className="last-active">{ago(at)}</span>
+    </Tooltip>
+  );
 }
 
 export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () => void; hidden?: boolean }) {
@@ -145,15 +206,14 @@ function Users({ page }: { page: Page<UserRow> | null }) {
   if (!page.rows.length) return <Empty />;
   return (
     <div className="overflow-x-auto rounded-card border border-primaryStroke">
-      <table id="users" className="w-full min-w-[760px] text-sm">
+      <table id="users" className="w-full min-w-[680px] text-sm">
         <thead className="border-b border-primaryStroke bg-backgroundSecondary">
           <tr>
             <th className={TH}>name</th>
             <th className={TH}>id</th>
             <th className={TH}>joined</th>
-            <th className={TH}>owns</th>
-            <th className={TH}>in</th>
-            <th className={TH}>login</th>
+            <th className={TH}>last active</th>
+            <th className={cn(TH, 'w-px whitespace-nowrap')}>login</th>
             <th className={TH}>flags</th>
           </tr>
         </thead>
@@ -173,15 +233,15 @@ function Users({ page }: { page: Page<UserRow> | null }) {
                 </span>
               </td>
               <td className={cn(TD, 'whitespace-nowrap text-textSecondary')}>{day(u.created_at)}</td>
-              <td className={cn(TD, 'tabular-nums')}>{u.owned_groups}</td>
-              <td className={cn(TD, 'tabular-nums')}>{u.groups}</td>
-              <td className={cn(TD, 'text-textSecondary')}>
-                <span className="block">{u.providers.length ? u.providers.join(', ') : 'password'}</span>
-                {u.emails.map((e) => (
-                  <span key={e} className="block max-w-[14rem] truncate text-xs text-textTertiary">
-                    {e}
-                  </span>
-                ))}
+              <td className={cn(TD, 'whitespace-nowrap text-textSecondary')}>
+                <LastActive at={u.last_active} here={u.here} />
+              </td>
+              <td className={cn(TD, 'w-px')}>
+                <span className="flex gap-1">
+                  {(u.providers.length ? u.providers : ['password']).map((p) => (
+                    <Method key={p} name={p} />
+                  ))}
+                </span>
               </td>
               <td className={TD}>
                 <span className="flex flex-wrap gap-1">

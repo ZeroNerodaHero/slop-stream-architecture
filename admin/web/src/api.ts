@@ -9,12 +9,18 @@ export interface UserRow {
   name: string;
   created_at: string;
   test: boolean;
-  owned_groups: number;
-  groups: number;
   janny: boolean;
   providers: string[];
-  emails: string[];
+  last_active: string | null;
+  here: boolean;
   avatar: number | null;
+}
+
+export interface SiteStats {
+  online: number;
+  live: number | null;
+  watching: number | null;
+  voice: number | null;
 }
 
 export interface GroupRow {
@@ -225,4 +231,5 @@ export const getAudit = (q: { before?: number; actor?: string; kind?: AuditKind 
   if (q.kind) p.set('kind', q.kind);
   return call<AuditPage>(`/api/audit?${p}`);
 };
+export const getSite = () => call<SiteStats>('/api/site');
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);
