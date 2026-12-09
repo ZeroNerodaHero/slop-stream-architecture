@@ -43,6 +43,7 @@ mod monitor_gate;
 mod notify;
 mod og;
 mod share;
+mod shield;
 mod oauth;
 mod pictures;
 mod pins;
@@ -125,6 +126,7 @@ pub(crate) struct AppState {
     pub(crate) destinations: Arc<destinations::Config>,
     pub(crate) relay: Arc<relay::Config>,
     pub(crate) turnstile: Arc<turnstile::Config>,
+    pub(crate) shield: Arc<shield::Config>,
     pub(crate) replica: Option<Arc<replica::Replica>>,
 }
 
@@ -918,6 +920,7 @@ fn routes(state: AppState) -> Router {
         .merge(presence::routes())
         .merge(debug::routes())
         .merge(csp_report::routes())
+        .merge(shield::routes())
         .merge(voice::routes())
         .merge(janny::routes())
         .merge(analytics::routes())
@@ -1184,6 +1187,7 @@ async fn main() {
         destinations: Arc::new(destinations::Config::from_env()),
         relay: Arc::new(relay::Config::from_env()),
         turnstile: Arc::new(turnstile::Config::from_env()),
+        shield: Arc::new(shield::Config::from_env()),
         replica: replica::Replica::from_env(),
     };
 

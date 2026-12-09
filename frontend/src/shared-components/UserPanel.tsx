@@ -12,6 +12,7 @@ import { forgetNotifications, loadNotifications, toggleNotifications, unreadNoti
 import { myPresenceAtom, type Presence, PRESENCE_TEXT, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { identityChanged, loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
+import { lastDeviceWarning, logoutWarningAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
@@ -114,7 +115,19 @@ function NotificationsOpener() {
 function LogoutButton() {
   return (
     <Tooltip content="log out">
-      <button id="logout" type="button" aria-label="log out" onClick={() => void logout().then(() => identityChanged('login'))} className={ACTION}>
+      <button
+        id="logout"
+        type="button"
+        aria-label="log out"
+        onClick={() =>
+          void lastDeviceWarning().then((last) => {
+            if (!last) return logout().then(() => identityChanged('login'));
+            store.set(logoutWarningAtom, true);
+            openUserModal('security');
+          })
+        }
+        className={ACTION}
+      >
         <RiLogoutBoxRLine aria-hidden size={ICON} />
       </button>
     </Tooltip>

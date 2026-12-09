@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 
 import { api, ApiError, type MeInfo, messageOf, type OAuthProvider } from '@/infra/api';
+import { wipe as wipeShield } from '@/infra/shield/db';
 import { store } from '@/infra/store';
 
 export const meAtom = atom<string | null | undefined>(undefined);
@@ -50,6 +51,7 @@ export function loadMe(): Promise<void> {
 }
 
 export function forgetMe() {
+  void wipeShield();
   store.set(meAtom, null);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);
@@ -116,6 +118,7 @@ export async function logout(): Promise<void> {
     await api.logout();
   } catch {
   }
+  await wipeShield();
   store.set(meAtom, null);
   store.set(myIdAtom, null);
   store.set(renamedAtAtom, null);
