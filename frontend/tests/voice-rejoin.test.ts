@@ -2,12 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  type DropAsk,
   dropped,
+  dropPlan,
   PARK_FOR_MS,
+  rejoinHold,
   rejoinsAfterPark,
+  rejoinWord,
   REJOIN_EVERY_MS,
   REJOIN_FOR_MS,
+  REJOIN_GAP_MS,
+  REJOIN_UNLINKED,
   RETRY_MS,
+  SLEPT,
+  sleptThrough,
   retryable,
   retryDelay,
   retryStep,
@@ -103,4 +111,84 @@ test('a call parked offline for long does not rejoin by itself', () => {
   assert.equal(rejoinsAfterPark(30_000), true);
   assert.equal(rejoinsAfterPark(PARK_FOR_MS), true);
   assert.equal(rejoinsAfterPark(PARK_FOR_MS + 1), false);
+});
+
+const NOW = 1_800_000_000_000;
+const BROKE = 'voice dropped: connection broke';
+const NO_PATH = 'no audio path: udp blocked';
+const drop = (ask: Partial<DropAsk>) =>
+  dropPlan({ error: BROKE, retry: 0, linked: true, online: true, now: NOW, aliveAt: NOW - 150, rejoinedAt: 0, rejoinSince: null, ...ask });
+
+test('a live call that drops joins again at once', () => {
+  const plan = drop({});
+  assert.deepEqual(plan, { step: { kind: 'wait', ms: RETRY_MS[0] }, again: true, word: BROKE, retry: 1, rejoinedAt: NOW, rejoinSince: NOW });
+  assert.deepEqual(drop({ online: false }).step, { kind: 'park' });
+  assert.deepEqual(drop({ error: 'disconnected' }), { step: { kind: 'fail' }, again: false, word: 'disconnected', retry: 1, rejoinedAt: 0, rejoinSince: null });
+});
+
+test('a device that slept through the park limit does not rejoin', () => {
+  assert.equal(sleptThrough(0, NOW), false);
+  assert.equal(sleptThrough(NOW - PARK_FOR_MS, NOW), false);
+  assert.equal(sleptThrough(NOW - PARK_FOR_MS - 1, NOW), true);
+  const aliveAt = NOW - 8 * 3_600_000;
+  for (const error of [BROKE, 'voice lost its connection', SLEPT]) {
+    for (const online of [true, false]) {
+      const plan = drop({ error, online, aliveAt });
+      assert.deepEqual(plan.step, { kind: 'fail' });
+      assert.equal(plan.again, false);
+      assert.equal(plan.rejoinSince, null);
+    }
+  }
+  assert.deepEqual(drop({ linked: false, rejoinSince: aliveAt, error: 'voice dropped before audio connected', aliveAt }).step, { kind: 'fail' });
+  assert.equal(drop({ aliveAt: NOW - 60_000 }).again, true);
+  assert.equal(drop({ aliveAt: 0 }).again, true);
+});
+
+test('a second drop inside the gap waits it out instead of ending the call', () => {
+  assert.equal(rejoinHold(NOW - 10_000, NOW), REJOIN_GAP_MS - 10_000);
+  assert.equal(rejoinHold(NOW - REJOIN_GAP_MS, NOW), 0);
+  assert.equal(rejoinHold(0, NOW), 0);
+  assert.equal(rejoinHold(NOW + 5_000, NOW), REJOIN_GAP_MS);
+  const plan = drop({ rejoinedAt: NOW - 10_000 });
+  assert.equal(plan.again, true);
+  assert.deepEqual(plan.step, { kind: 'wait', ms: REJOIN_GAP_MS - 10_000 });
+  assert.equal(plan.rejoinedAt, NOW + REJOIN_GAP_MS - 10_000);
+  assert.equal(plan.rejoinSince, NOW);
+  assert.equal(plan.retry, 1);
+  assert.deepEqual(drop({ rejoinedAt: NOW - REJOIN_GAP_MS + 500 }).step, { kind: 'wait', ms: RETRY_MS[0] });
+  const offline = drop({ rejoinedAt: NOW - 10_000, online: false });
+  assert.deepEqual(offline.step, { kind: 'park' });
+  assert.equal(offline.rejoinedAt, NOW + REJOIN_GAP_MS - 10_000);
+  const later = drop({ linked: false, retry: 1, rejoinedAt: plan.rejoinedAt, rejoinSince: NOW - 21_000, error: UNREACHABLE });
+  assert.deepEqual(later.step, { kind: 'wait', ms: RETRY_MS[1] });
+  assert.equal(later.rejoinedAt, plan.rejoinedAt);
+});
+
+test('an ice failure inside a rejoin run is a drop, not a blocked network', () => {
+  assert.equal(rejoinWord(NO_PATH, true), REJOIN_UNLINKED);
+  assert.equal(rejoinWord(NO_PATH, false), NO_PATH);
+  assert.equal(rejoinWord(UNREACHABLE, true), UNREACHABLE);
+  assert.equal(retryable(REJOIN_UNLINKED), true);
+  const run = { linked: false, retry: 1, rejoinSince: NOW - 5_000 };
+  for (const error of [NO_PATH, 'no audio path: nothing reached the voice server over udp 7883, a firewall is closing it']) {
+    assert.deepEqual(drop({ ...run, error }), {
+      step: { kind: 'wait', ms: RETRY_MS[1] },
+      again: false,
+      word: REJOIN_UNLINKED,
+      retry: 2,
+      rejoinedAt: 0,
+      rejoinSince: NOW - 5_000
+    });
+    assert.deepEqual(drop({ ...run, error, online: false }).step, { kind: 'park' });
+  }
+  const spent = drop({ ...run, retry: 14, rejoinSince: NOW - REJOIN_FOR_MS, error: NO_PATH });
+  assert.deepEqual(spent, { step: { kind: 'fail' }, again: false, word: NO_PATH, retry: 15, rejoinedAt: 0, rejoinSince: null });
+  assert.deepEqual(drop({ linked: false, error: NO_PATH }).step, { kind: 'fail' });
+  assert.equal(drop({ linked: false, error: NO_PATH }).word, NO_PATH);
+});
+
+test('a refused rejoin is final', () => {
+  const plan = drop({ linked: false, retry: 0, rejoinSince: NOW - 1_000, error: 'replaced', status: 409 });
+  assert.deepEqual(plan.step, { kind: 'fail' });
+  assert.equal(voiceFailWords(plan.word), 'you joined voice somewhere else.');
 });

@@ -23,6 +23,9 @@ export const RETRY_MS: readonly number[] = [1000, 2000, 4000, 8000];
 export const REJOIN_EVERY_MS = 10_000;
 export const REJOIN_FOR_MS = 120_000;
 export const PARK_FOR_MS = 600_000;
+export const REJOIN_GAP_MS = 30_000;
+export const REJOIN_UNLINKED = 'voice dropped before the audio connected';
+export const SLEPT = 'voice dropped: the device slept';
 export const VIDEO_UNANSWERED = 'voice dropped: no answer to a video offer';
 export const VIDEO_FAILED = 'video failed: the offer was not taken';
 
@@ -60,6 +63,56 @@ export function retryStep(ask: RetryAsk): RetryStep {
   if (fast !== null) return { kind: 'wait', ms: fast };
   if (ask.rejoin && ask.since < REJOIN_FOR_MS) return { kind: 'wait', ms: REJOIN_EVERY_MS };
   return { kind: 'fail' };
+}
+
+export function sleptThrough(aliveAt: number, now: number): boolean {
+  return aliveAt > 0 && now - aliveAt > PARK_FOR_MS;
+}
+
+export function rejoinHold(rejoinedAt: number, now: number): number {
+  return Math.min(REJOIN_GAP_MS, Math.max(0, REJOIN_GAP_MS - (now - rejoinedAt)));
+}
+
+export function rejoinWord(error: string, rejoin: boolean): string {
+  return rejoin && error.toLowerCase().includes('no audio path') ? REJOIN_UNLINKED : error;
+}
+
+export interface DropAsk {
+  error: string;
+  status?: number;
+  retry: number;
+  linked: boolean;
+  online: boolean;
+  now: number;
+  aliveAt: number;
+  rejoinedAt: number;
+  rejoinSince: number | null;
+}
+
+export interface DropPlan {
+  step: RetryStep;
+  again: boolean;
+  word: string;
+  retry: number;
+  rejoinedAt: number;
+  rejoinSince: number | null;
+}
+
+export function dropPlan(ask: DropAsk): DropPlan {
+  const asleep = sleptThrough(ask.aliveAt, ask.now);
+  const again = !asleep && ask.linked && dropped(ask.error);
+  const hold = again ? rejoinHold(ask.rejoinedAt, ask.now) : 0;
+  const rejoinedAt = again ? ask.now + hold : ask.rejoinedAt;
+  const since = again ? ask.now : ask.rejoinSince;
+  const retry = (again ? 0 : ask.retry) + 1;
+  const tried = rejoinWord(ask.error, since !== null);
+  const asked: RetryStep =
+    asleep || (ask.linked && !again)
+      ? { kind: 'fail' }
+      : retryStep({ error: tried, status: ask.status, retry, rejoin: since !== null, online: ask.online, since: ask.now - (since ?? 0) });
+  const step: RetryStep = asked.kind === 'wait' ? { kind: 'wait', ms: Math.max(asked.ms, hold) } : asked;
+  const failed = step.kind === 'fail';
+  return { step, again, word: failed ? ask.error : tried, retry, rejoinedAt, rejoinSince: failed ? null : since };
 }
 
 export function noMic(err: unknown): string {
