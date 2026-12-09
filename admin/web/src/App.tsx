@@ -1,9 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, getMe, logIn, logOut } from './api';
+import { Audit } from './Audit';
 import { GroupPage } from './GroupPage';
-import { go, useRoute } from './nav';
-import { Search } from './Search';
+import { AUDIT_PATH, go, useRoute } from './nav';
+import { type Kind, Search } from './Search';
+import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
 import { Button } from './ui';
 import { UserPage } from './UserPage';
@@ -13,6 +15,7 @@ type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out' } | { kind
 export function App() {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const route = useRoute();
+  const [kind, setKind] = useState<Kind>('users');
 
   const refresh = useCallback(() => {
     getMe()
@@ -44,12 +47,19 @@ export function App() {
     );
   }
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
+  const tab: Tab = route.kind === 'audit' ? 'audit' : route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : kind;
+  const pick = (t: Tab) => {
+    if (t === 'audit') return go(AUDIT_PATH);
+    setKind(t);
+    go('/');
+  };
   return (
-    <>
-      <Search name={state.user} onOut={out} onRefused={refresh} hidden={route.kind !== 'search'} />
-      {route.kind === 'user' && <UserPage id={route.id} name={state.user} onOut={out} onRefused={refresh} onBack={() => go('/')} />}
-      {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} name={state.user} onOut={out} onRefused={refresh} onBack={() => go('/')} />}
-    </>
+    <Shell name={state.user} tab={tab} onTab={pick} onOut={out} onBack={route.kind === 'user' || route.kind === 'group' ? () => go('/') : undefined} onRefused={refresh} showFeed={route.kind !== 'audit'}>
+      <Search kind={kind} onRefused={refresh} hidden={route.kind !== 'search'} />
+      {route.kind === 'audit' && <Audit onRefused={refresh} />}
+      {route.kind === 'user' && <UserPage id={route.id} onRefused={refresh} />}
+      {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
+    </Shell>
   );
 }
 

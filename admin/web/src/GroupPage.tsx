@@ -3,7 +3,6 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, avatarUrl, emoteUrl, getGroup, type GroupDetail, groupIconUrl, MAIN_SITE } from './api';
 import { cn } from './cn';
-import { Header } from './Header';
 import { linkClick, userPath } from './nav';
 import { CopyId } from './Search';
 import { Chip, Face, GroupIcon, Tooltip } from './ui';
@@ -66,7 +65,7 @@ function Stat({ label, value, note }: { label: string; value: ReactNode; note?: 
 const ROW_LINK =
   'flex min-h-11 items-center gap-2 rounded-control px-2 py-1 text-sm transition-[color,background-color] duration-100 hover:bg-backgroundTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:min-h-9';
 
-export function GroupPage({ slug, name, onOut, onRefused, onBack }: { slug: string; name: string; onOut: () => void; onRefused: () => void; onBack: () => void }) {
+export function GroupPage({ slug, onRefused }: { slug: string; onRefused: () => void }) {
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,8 +87,7 @@ export function GroupPage({ slug, name, onOut, onRefused, onBack }: { slug: stri
   }, [load]);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6">
-      <Header name={name} onOut={onOut} onBack={onBack} />
+    <div className="flex flex-col gap-4">
       {error && (
         <p id="group-error" role="alert" className="text-sm text-decrease">
           {error}
