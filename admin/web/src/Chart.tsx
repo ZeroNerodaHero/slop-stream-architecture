@@ -18,7 +18,7 @@ function niceMax(v: number): number {
 function compact(v: number): string {
   if (Math.abs(v) >= 1_000_000) return `${+(v / 1_000_000).toFixed(1)}m`;
   if (Math.abs(v) >= 1000) return `${+(v / 1000).toFixed(1)}k`;
-  return String(Math.round(v));
+  return Number.isInteger(v) ? String(v) : String(+v.toFixed(1));
 }
 
 export function whenLabel(ms: number, step: number, long = false): string {

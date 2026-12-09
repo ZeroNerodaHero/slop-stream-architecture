@@ -15,6 +15,7 @@ import {
   PRESET_NAMES,
   PRESETS,
   type PresetName,
+  RETIRED_PRESETS,
   schemeOf,
   toCssVars
 } from '@/infra/theme';
@@ -280,6 +281,9 @@ function validTheme(raw: unknown): ThemeChoice {
   const t = raw as Record<string, unknown>;
   if (t.kind === 'preset' && typeof t.name === 'string' && (PRESET_NAMES as string[]).includes(t.name)) {
     return { kind: 'preset', name: t.name as PresetName };
+  }
+  if (t.kind === 'preset' && typeof t.name === 'string' && Object.hasOwn(RETIRED_PRESETS, t.name)) {
+    return { kind: 'preset', name: RETIRED_PRESETS[t.name]! };
   }
   if (t.kind === 'custom' && isHex(t.background) && isHex(t.accent) && (t.text === null || isHex(t.text))) {
     return { kind: 'custom', background: t.background, accent: t.accent, text: t.text };
