@@ -23,6 +23,39 @@ default when unset). OAuth with the main site's accounts comes later and replace
 Every data call (`/api/users`, `/api/groups`) checks the session server-side; without one it is
 `403 log in needed`. There is no signup.
 
+## admin accounts
+
+Next to the env login, admins can have their own accounts, in `admin_accounts` (migration
+`0045-admin-accounts`): username, an argon2id hash (the main api's params: m=19456 KiB, t=2, p=1),
+a `generation`, who made it, last login, revoked at and by, and a `streamer_id` left empty for a
+later sign-in through the main site. Rows are never deleted.
+
+- the admins page (`/admins`) lists them with the env login on top. add admin, new password and
+  revoke each go through a confirm. add and new password show a 32-byte random password
+  (base64url, 43 characters) once in a modal with a copy button. it is not stored, logged or sent
+  again, only its hash is kept.
+- `POST /api/login` tries the env pair first, then the account. a missing or revoked account still
+  runs one argon2 check against a dummy hash. fails count per ip and per username
+  (`adminsite:fails:u:<sha256 of the name>`), 10 in 10 min each.
+- an account session keeps `acct:<id>:<generation>` in redis and is checked against the row on
+  every call. new password and revoke both change the generation, and revoke sets `revoked_at`,
+  so that account's open sessions end on their next call. a new password for yourself sets you a
+  fresh cookie.
+- `409` refusals: `you can't revoke yourself`, `can't revoke the last admin` (active accounts in
+  the table; the env login doesn't count and can't be revoked), `already revoked`,
+  `that admin is revoked`, `that name is taken` (the env username is taken too). revokes take
+  an advisory lock so two at once can't drop the last one.
+- the audit log gets `admin.created`, `admin.password_reset`, `admin.revoked` and `admin.refused`
+  (with `attempt` and `reason`), each with `target_name` and `admin_id`. `login`, `login.failed`
+  and `logout` carry `username`.
+- break glass, on the node: `./scripts/deploy.sh admin add <name>` runs `admin-api add <name>` in
+  the container and prints the new password once.
+
+admin_rw may `SELECT (id, revoked_at)`, `INSERT (id, username, password_hash, created_by)` and
+`UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at)` on
+`admin_accounts`, never `DELETE`. admin_ro reads its columns. `scripts/admin.sh` grants them once
+the table exists.
+
 The first version's gate password plus main-site handoff (`ADMIN_GATE_PASSWORD`, `ADMIN_NAMES`) is
 gone from the admin service. `GET /api/admin-site/enter` is still in the main api, unused, so the
 api did not need a roll; it goes when the main api next changes for OAuth.

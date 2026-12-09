@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { Admins } from './Admins';
 import { ApiError, getMe, logIn, logOut } from './api';
 import { AuditPanel } from './Audit';
 import { GroupPage } from './GroupPage';
@@ -65,10 +66,10 @@ export function App() {
     );
   }
   if (state.kind === 'out') return <LoginForm onIn={(user) => setState({ kind: 'in', user })} />;
-  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : 'overview';
+  const tab: Tab = route.kind === 'group' ? 'groups' : route.kind === 'user' ? 'users' : route.kind === 'search' ? route.list : route.kind === 'admins' ? 'admins' : 'overview';
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
-    if (t !== 'overview') setKind(t);
+    if (t === 'users' || t === 'groups') setKind(t);
     go(t === 'overview' ? '/' : `/${t}`);
   };
   return (
@@ -85,6 +86,7 @@ export function App() {
       <Search kind={shownKind} onRefused={refresh} hidden={route.kind !== 'search'} />
       {route.kind === 'user' && <UserPage id={route.id} onRefused={refresh} />}
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
+      {route.kind === 'admins' && <Admins onRefused={refresh} />}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
     </Shell>
   );

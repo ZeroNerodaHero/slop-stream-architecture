@@ -11,7 +11,8 @@ import { Button, Chip, Face, Tooltip } from './ui';
 const KINDS: { kind: AuditKind | null; label: string }[] = [
   { kind: null, label: 'all' },
   { kind: 'cap', label: 'group cap' },
-  { kind: 'login', label: 'logins' }
+  { kind: 'login', label: 'logins' },
+  { kind: 'admins', label: 'admins' }
 ];
 
 const TH = 'px-3 py-2 text-left text-xs font-semibold text-textTertiary';
@@ -202,7 +203,7 @@ function Row({ a, now }: { a: AuditEntry; now: number }) {
       <td className={TD}>
         <span className="flex flex-wrap items-center gap-2">
           <span className={cn('audit-action', refused(a) && 'text-decrease')}>{actionWords(a)}</span>
-          {a.action === 'groups_cap.refused' && <Chip tone="red">refused</Chip>}
+          {(a.action === 'groups_cap.refused' || a.action === 'admin.refused') && <Chip tone="red">refused</Chip>}
         </span>
         {a.target_name && <span className="block text-xs text-textSecondary md:hidden">{a.target_name}</span>}
       </td>
@@ -212,6 +213,8 @@ function Row({ a, now }: { a: AuditEntry; now: number }) {
             <Face name={a.target_name} src={null} />
             <span className="truncate">{a.target_name}</span>
           </a>
+        ) : a.target_name ? (
+          <span className="font-semibold">{a.target_name}</span>
         ) : (
           <span className="text-textTertiary">none</span>
         )}
