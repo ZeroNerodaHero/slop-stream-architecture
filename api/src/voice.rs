@@ -19,6 +19,7 @@ use crate::groups::{channel_names, may_see, member, sees_sql, tell};
 use crate::{ApiError, ApiResult, AppState};
 
 const GRANT_TTL: u64 = 30;
+const CUT_TTL: u64 = 60;
 const DEFAULT_LIMIT: usize = 16;
 const SWEEP_EVERY: i64 = 15_000;
 const STALE_AFTER: i64 = 45_000;
@@ -102,6 +103,8 @@ struct Grant {
     channel: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tab: Option<String>,
+    #[serde(default)]
+    at: i64,
 }
 
 #[derive(Deserialize, Default)]
@@ -130,6 +133,33 @@ fn tab_of(tab: Option<String>) -> Result<Option<String>, ApiError> {
 
 fn grant_key(grant: &str) -> String {
     format!("voicegrant:{grant}")
+}
+
+fn cut_key(user: Uuid) -> String {
+    format!("voicecut:{user}")
+}
+
+fn cut_of(kept: Option<&str>) -> Option<i64> {
+    kept.map(|k| k.parse().unwrap_or(i64::MAX))
+}
+
+fn grant_cut(at: i64, cut: Option<i64>) -> bool {
+    cut.is_some_and(|cut| at <= cut)
+}
+
+async fn write_cut(redis: &mut crate::timings::Redis, user: Uuid, now: i64) -> Result<(), redis::RedisError> {
+    redis::cmd("SET").arg(cut_key(user)).arg(now).arg("EX").arg(CUT_TTL).query_async(redis).await
+}
+
+async fn read_cut(redis: &mut crate::timings::Redis, user: Uuid) -> Result<Option<i64>, redis::RedisError> {
+    let kept: Option<String> = redis::cmd("GET").arg(cut_key(user)).query_async(redis).await?;
+    Ok(cut_of(kept.as_deref()))
+}
+
+pub(crate) async fn cut_grants(s: &AppState, user: Uuid) {
+    if let Err(e) = write_cut(&mut s.redis.clone(), user, now_ms()).await {
+        log::warn!("voice cut {user}: {e}");
+    }
 }
 
 pub(crate) fn voiceof_key(user: Uuid) -> String {
@@ -425,7 +455,7 @@ async fn join(
     }
     voice_on(secret())?;
     let grant = new_grant();
-    let kept = json!(Grant { user_id: who.id, name: who.name, server, channel, tab }).to_string();
+    let kept = json!(Grant { user_id: who.id, name: who.name, server, channel, tab, at: now_ms() }).to_string();
     let set: Option<String> = redis::cmd("SET")
         .arg(grant_key(&grant))
         .arg(kept)
@@ -467,8 +497,13 @@ async fn redeem(State(s): State<AppState>, headers: HeaderMap, body: Result<Json
     if body.grant.len() != 64 || !body.grant.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(bad_grant());
     }
-    let kept: Option<String> = redis::cmd("GETDEL").arg(grant_key(&body.grant)).query_async(&mut s.redis.clone()).await?;
+    let mut redis = s.redis.clone();
+    let kept: Option<String> = redis::cmd("GETDEL").arg(grant_key(&body.grant)).query_async(&mut redis).await?;
     let grant: Grant = kept.and_then(|k| serde_json::from_str(&k).ok()).ok_or_else(bad_grant)?;
+    if grant_cut(grant.at, read_cut(&mut redis, grant.user_id).await?) {
+        log::info!("voice redeem: {}'s grant is older than their logout", grant.user_id);
+        return Err(bad_grant());
+    }
     let (server, channel, gate) = gate(&s, grant.user_id, &grant.server, &grant.channel).await?;
     free_to_sit(&s, grant.user_id, &format!("{server}/{channel}"), grant.tab.as_deref()).await?;
     let muted = match gate {
@@ -1342,7 +1377,7 @@ mod tests {
 
     #[test]
     fn a_grant_round_trips() {
-        let g = Grant { user_id: Uuid::from_u128(7), name: "a".into(), server: "s".into(), channel: "c".into(), tab: None };
+        let g = Grant { user_id: Uuid::from_u128(7), name: "a".into(), server: "s".into(), channel: "c".into(), tab: None, at: 1_700_000_000_123 };
         let back: Grant = serde_json::from_str(&json!(g).to_string()).unwrap();
         assert_eq!(back, g);
         assert!(!json!(g).to_string().contains("tab"), "no tab, none said");
@@ -1350,6 +1385,41 @@ mod tests {
         assert_eq!(json!(g)["tab"], "t1");
         let old: Grant = serde_json::from_str(r#"{"user_id":"00000000-0000-0000-0000-000000000007","name":"a","server":"s","channel":"c"}"#).unwrap();
         assert_eq!(old.tab, None);
+        assert_eq!(old.at, 0, "a grant of the older api has no time");
+        assert_eq!(json!(g)["at"], 1_700_000_000_123i64);
+    }
+
+    #[test]
+    fn a_logout_voids_the_grants_made_before_it() {
+        assert!(!grant_cut(1000, None), "no cut, every grant redeems");
+        assert!(grant_cut(999, Some(1000)));
+        assert!(grant_cut(1000, Some(1000)), "the same millisecond is before the cut");
+        assert!(!grant_cut(1001, Some(1000)), "a grant made after the logout redeems");
+        assert!(grant_cut(0, Some(1000)), "a grant of the older api has no time and is cut");
+        assert!(!grant_cut(0, None));
+        assert_eq!(cut_of(None), None);
+        assert_eq!(cut_of(Some("1700000000123")), Some(1_700_000_000_123));
+        assert_eq!(cut_of(Some("junk")), Some(i64::MAX), "a cut that does not read voids every grant");
+        assert!(grant_cut(now_ms(), cut_of(Some(""))));
+        assert_eq!(cut_key(Uuid::from_u128(7)), "voicecut:00000000-0000-0000-0000-000000000007");
+        assert!(CUT_TTL > GRANT_TTL, "the cut outlives every grant made before it");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_cut_is_kept_for_a_minute_and_read_back() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let user = Uuid::from_u128(rand::random::<u128>());
+        assert_eq!(read_cut(&mut redis, user).await.unwrap(), None);
+        write_cut(&mut redis, user, 5000).await.unwrap();
+        let cut = read_cut(&mut redis, user).await.unwrap();
+        assert_eq!(cut, Some(5000));
+        assert!(grant_cut(5000, cut) && !grant_cut(5001, cut));
+        let ttl: i64 = redis::cmd("TTL").arg(cut_key(user)).query_async(&mut redis).await.unwrap();
+        assert!(ttl > GRANT_TTL as i64 && ttl <= CUT_TTL as i64, "ttl {ttl}");
+        write_cut(&mut redis, user, 7000).await.unwrap();
+        assert_eq!(read_cut(&mut redis, user).await.unwrap(), Some(7000));
+        let _: i64 = redis::cmd("DEL").arg(cut_key(user)).query_async(&mut redis).await.unwrap();
     }
 
     #[test]

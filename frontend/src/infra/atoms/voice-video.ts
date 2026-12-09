@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { store } from '@/infra/store';
-import { videoFailWord } from '@/infra/voice-mic';
+import { type SeatState, stateToSend, stateWait, videoFailWord } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
 import { openVoiceCamera, voiceCameraAtom, type VoiceSeat } from './voice-atoms';
@@ -43,6 +43,12 @@ let chain: Promise<void> = Promise.resolve();
 let waiting: ((sdp: string) => void) | null = null;
 const streams = new Map<string, MediaStream>();
 const opening: Record<VideoKind, boolean> = { camera: false, screen: false };
+let stating: { latest: SeatState | null; sent: SeatState | null; sentAt: number | null; timer: ReturnType<typeof setTimeout> | undefined } = {
+  latest: null,
+  sent: null,
+  sentAt: null,
+  timer: undefined
+};
 
 function vp8Only(t: RTCRtpTransceiver): void {
   const codecs = (RTCRtpReceiver.getCapabilities?.('video')?.codecs ?? []).filter((c) => /^video\/vp8$/i.test(c.mimeType));
@@ -57,10 +63,12 @@ export function startVideo(pc: RTCPeerConnection, send: (frame: object) => void,
   wire = { pc, send, fail };
   chain = Promise.resolve();
   waiting = null;
+  forgetState();
 }
 
 export function stopVideo(): void {
   wire = null;
+  forgetState();
   waiting = null;
   chain = Promise.resolve();
   seeing = [];
@@ -149,8 +157,28 @@ export function videoSeats(seats: readonly VoiceSeat[]): void {
   if (!same) store.set(voicePicturesAtom, pictures);
 }
 
+function forgetState(): void {
+  clearTimeout(stating.timer);
+  stating = { latest: null, sent: null, sentAt: null, timer: undefined };
+}
+
+function sendState(): void {
+  stating.timer = undefined;
+  const next = stateToSend(stating.sent, stating.latest);
+  stating.latest = null;
+  if (!wire || !next) return;
+  wire.send({ state: next });
+  stating.sent = next;
+  stating.sentAt = Date.now();
+}
+
 export function sayVoiceState(mute: boolean, deaf: boolean): void {
-  wire?.send({ state: { mute, deaf } });
+  if (!wire) return;
+  stating.latest = { mute, deaf };
+  clearTimeout(stating.timer);
+  const wait = stateWait(Date.now(), stating.sentAt);
+  if (wait <= 0) sendState();
+  else stating.timer = setTimeout(sendState, wait);
 }
 
 function refusal(err: unknown, kind: VideoKind): string {
