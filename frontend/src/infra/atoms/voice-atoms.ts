@@ -17,6 +17,7 @@ import {
   ctxStalled,
   dropped,
   dropPlan,
+  keepsScreen,
   isolationFailed,
   linesToWake,
   micLostAfter,
@@ -98,19 +99,19 @@ let joiningAs = '';
 let putDownAt = 0;
 let rejoinedAt = 0;
 let aliveAt = 0;
-const TAB = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+export const TAB = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 function setCall(next: Partial<VoiceCall>): void {
   store.set(voiceCallAtom, { ...store.get(voiceCallAtom), ...next });
 }
 
-function teardown(): void {
+function teardown(keepScreen = false): void {
   const was = live;
   live = null;
   store.set(voiceSeatsAtom, []);
   store.set(voiceSpeakingAtom, new Set<string>());
   store.set(voiceStatsAtom, null);
-  stopVideo();
+  stopVideo(keepScreen);
   syncPtt();
   if (!was) return;
   releaseVoiceMic();
@@ -149,8 +150,6 @@ function joinAgain(next: number): void {
 
 function fail(mine: number, error: string, status?: number): void {
   if (mine !== attempt) return;
-  teardown();
-  clearRetry();
   const call = store.get(voiceCallAtom);
   const plan = dropPlan({
     error,
@@ -164,6 +163,8 @@ function fail(mine: number, error: string, status?: number): void {
     rejoinSince
   });
   const { step, word, retry } = plan;
+  teardown(keepsScreen(step));
+  clearRetry();
   rejoinedAt = plan.rejoinedAt;
   rejoinSince = plan.rejoinSince;
   if (plan.again) console.info(`voice: dropped (${error}), joining again`);
@@ -184,6 +185,7 @@ function fail(mine: number, error: string, status?: number): void {
       if (next !== attempt) return;
       if (!rejoinsAfterPark(Date.now() - parkedAt)) {
         rejoinSince = null;
+        stopVideo();
         setCall({ phase: 'failed', linked: false, error: word });
         return;
       }

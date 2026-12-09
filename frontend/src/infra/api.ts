@@ -947,8 +947,9 @@ export const api = {
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
   deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
-  startDmCall: (name: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, undefined, { report: false }),
-  acceptDmCall: (name: string, id: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id }, { report: false }),
+  startDmCall: (name: string, tab: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { tab }, { report: false }),
+  acceptDmCall: (name: string, id: string, tab: string) =>
+    request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id, tab }, { report: false }),
   declineDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/decline`, { id }, { report: false }),
   endDmCall: (name: string, id: string) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/call/end`, { id }, { report: false }),
   searchDm: (name: string, q: string) => request<{ lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}/search?q=${encodeURIComponent(q)}`),

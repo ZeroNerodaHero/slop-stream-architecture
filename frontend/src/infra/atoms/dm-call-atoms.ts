@@ -5,7 +5,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { dmsAtom, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
-import { BRIEF_MS, briefPhase, type DmCallPhase, RING_MS } from '@/infra/dm-call';
+import { BRIEF_MS, briefPhase, callExit, type DmCallPhase, inCallRoom, RING_MS } from '@/infra/dm-call';
 import { onEvents } from '@/infra/events';
 import type { CallChange } from '@/infra/frames';
 import { store } from '@/infra/store';
@@ -63,8 +63,7 @@ export function dmCallRoom(call: Pick<DmCall, 'server' | 'channel' | 'peer'>, me
 }
 
 function inRoom(call: Pick<DmCall, 'server'>): boolean {
-  const now = store.get(voiceCallAtom);
-  return now.server === call.server && (now.phase === 'joining' || now.phase === 'connected');
+  return inCallRoom(call.server, store.get(voiceCallAtom));
 }
 
 function setCall(next: DmCall | null) {
@@ -95,7 +94,8 @@ export async function startDmCall(peer: string): Promise<void> {
   if (store.get(dmCallBusyAtom)) return;
   store.set(dmCallBusyAtom, true);
   try {
-    const answer = await api.startDmCall(peer);
+    const { TAB } = await voice();
+    const answer = await api.startDmCall(peer, TAB);
     if (store.get(dmRingAtom)?.id === answer.id) stopRing();
     await enter(answer, answer.state === 'accepted' ? 'live' : 'calling');
   } catch (err) {
@@ -110,7 +110,8 @@ export async function acceptDmCall(): Promise<void> {
   if (!ring) return;
   stopRing();
   try {
-    const answer = await api.acceptDmCall(ring.from, ring.id);
+    const { TAB } = await voice();
+    const answer = await api.acceptDmCall(ring.from, ring.id, TAB);
     await enter(answer, 'live');
   } catch (err) {
     showDmNotice(messageOf(err));
@@ -194,10 +195,19 @@ onEvents((event) => {
 
 store.sub(voiceCallAtom, () => {
   const call = store.get(dmCallAtom);
-  if (!call || briefPhase(call.phase) || inRoom(call)) return;
+  if (!call) return;
+  const exit = callExit(call, store.get(voiceCallAtom));
+  if (!exit) return;
+  if (exit.notice) showDmNotice(exit.notice);
   setCall(null);
-  lastId = '';
-  api.endDmCall(call.peer, call.id).catch(() => undefined);
+  if (exit.forget) lastId = '';
+  if (exit.end) api.endDmCall(call.peer, call.id).catch(() => undefined);
+  if (exit.leave) {
+    void voice().then((v) => {
+      const now = store.get(voiceCallAtom);
+      if (now.phase === 'failed' && now.server === call.server) v.leaveVoice();
+    });
+  }
 });
 
 store.sub(meAtom, () => {

@@ -115,6 +115,35 @@ export function dropPlan(ask: DropAsk): DropPlan {
   return { step, again, word: failed ? ask.error : tried, retry, rejoinedAt, rejoinSince: failed ? null : since };
 }
 
+export function keepsScreen(step: RetryStep): boolean {
+  return step.kind !== 'fail';
+}
+
+export function videoLabels<K extends string>(lines: Record<K, { mid: string | null } | null>): Record<string, K> {
+  const out: Record<string, K> = {};
+  for (const kind of Object.keys(lines) as K[]) {
+    const mid = lines[kind]?.mid;
+    if (mid) out[mid] = kind;
+  }
+  return out;
+}
+
+export type VideoAsk = 'hold' | 'keep' | 'off' | 'on' | 'none';
+
+export function videoAsk(opening: boolean, on: boolean, shown: boolean): VideoAsk {
+  if (opening) return on ? 'keep' : 'hold';
+  if (on === shown) return 'none';
+  return on ? 'on' : 'off';
+}
+
+export function cameraOpensAgain(err: unknown): boolean {
+  return (err as { name?: string } | null)?.name !== 'NotAllowedError';
+}
+
+export function cameraMoved(opened: string, picked: string): boolean {
+  return opened !== picked;
+}
+
 export function noMic(err: unknown): string {
   const name = (err as { name?: string } | null)?.name || 'Error';
   if (name === 'NotFoundError') return `no microphone (${name}): none was found`;
