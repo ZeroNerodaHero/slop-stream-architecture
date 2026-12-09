@@ -45,7 +45,7 @@ const METHOD_ICONS: Record<string, RemixiconComponentType> = {
   kick: RiKickLine
 };
 
-function Method({ name }: { name: string }) {
+export function Method({ name }: { name: string }) {
   const Icon = METHOD_ICONS[name] ?? RiLoginBoxLine;
   return (
     <Tooltip content={name}>

@@ -4,7 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, type Person, setGroupsCap, type UserDetail } from './api';
 import { cn } from './cn';
 import { groupPath, linkClick, userPath } from './nav';
-import { CopyId } from './Search';
+import { CopyId, Method } from './Search';
 import { Button, buttonClass, Chip, Confirm, Face, GroupIcon, Tooltip } from './ui';
 
 function when(at: string | null): string {
@@ -158,7 +158,7 @@ function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
             <ul className="flex flex-col gap-2">
               {d.oauth.map((o) => (
                 <li key={`${o.provider}-${o.linked_at}`} className="flex flex-wrap items-center gap-2 text-sm">
-                  <Chip tone="blue">{o.provider}</Chip>
+                  <Method name={o.provider} />
                   <span className="text-textPrimary">{o.display_name ?? 'no name'}</span>
                   {o.email && <span className="truncate text-textSecondary">{o.email}</span>}
                   <span className="ml-auto text-xs text-textTertiary">{day(o.linked_at)}</span>
