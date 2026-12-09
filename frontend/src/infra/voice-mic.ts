@@ -9,7 +9,8 @@ const FINAL = [
   'notreadableerror',
   'unauthorized',
   'disconnected',
-  'replaced'
+  'replaced',
+  'too many frames'
 ];
 
 export function retryable(error: string, status?: number): boolean {
@@ -71,11 +72,14 @@ export function noMic(err: unknown): string {
 export function voiceFailWords(error: string): string {
   const said = error.toLowerCase();
   if (said.includes('bad offer')) return "the voice server couldn't set up your call.";
-  if (said.includes('room full')) return 'this channel is full.';
+  if (said.includes('full')) return 'this channel is full.';
   if (said.includes('no audio path')) return 'your network blocks voice. try another wifi';
   if (said.includes('too many voice peers')) return 'your network has too many in voice.';
   if (said.includes('unreachable')) return "the voice server didn't answer.";
   if (said.includes('replaced')) return 'you joined voice somewhere else.';
+  if (said.startsWith('timed out')) return 'you are timed out here.';
+  if (said.includes('already in voice')) return 'you are in voice elsewhere.';
+  if (said.includes('disconnected')) return 'a moderator disconnected you.';
   if (said.includes('notfounderror')) return 'no microphone found.';
   if (said.includes('notreadableerror')) return 'another app is using your mic.';
   if (said.includes('notallowederror') || said.includes('permission')) return 'your browser blocked the mic.';

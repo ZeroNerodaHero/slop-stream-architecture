@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { callHere, callWaitWord, failedHere, failTitle, failUnseen, micControlOf, selfSpeaks, serverMutedIn, voiceAfterRename } from '../src/infra/voice-call.ts';
+import { voiceFailWords } from '../src/infra/voice-mic.ts';
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+const at = (phase: 'idle' | 'joining' | 'connected' | 'failed') => ({ phase, server: 'cats', channel: 'voice' });
+const mic = { muted: false, lost: false, deaf: false, serverMuted: false };
+
+test('a failed call is not the in-call view', () => {
+  assert.equal(callHere(at('joining'), 'cats', 'voice'), true);
+  assert.equal(callHere(at('connected'), 'cats', 'voice'), true);
+  assert.equal(callHere(at('failed'), 'cats', 'voice'), false);
+  assert.equal(callHere(at('idle'), 'cats', 'voice'), false);
+  assert.equal(callHere(at('connected'), 'cats', 'lounge'), false);
+  assert.equal(callHere(at('connected'), 'dogs', 'voice'), false);
+});
+
+test('the join card says why only for a failed call of its channel', () => {
+  assert.equal(failedHere(at('failed'), 'cats', 'voice'), true);
+  assert.equal(failedHere(at('failed'), 'cats', 'lounge'), false);
+  assert.equal(failedHere(at('failed'), 'dogs', 'voice'), false);
+  assert.equal(failedHere(at('joining'), 'cats', 'voice'), false);
+  assert.equal(failedHere(at('idle'), 'cats', 'voice'), false);
+});
+
+test('a call that is not through names its wait', () => {
+  assert.equal(callWaitWord({ phase: 'joining', linked: false, retry: 0 }), 'connecting…');
+  assert.equal(callWaitWord({ phase: 'joining', linked: false, retry: 2 }), 'retrying…');
+  assert.equal(callWaitWord({ phase: 'connected', linked: false, retry: 0 }), 'connecting…');
+  assert.equal(callWaitWord({ phase: 'connected', linked: true, retry: 0 }), null);
+});
+
+test('the voice view follows a rename of its channel', () => {
+  assert.equal(voiceAfterRename('voice', { from: 'voice', to: 'lounge' }), 'lounge');
+  assert.equal(voiceAfterRename('other', { from: 'voice', to: 'lounge' }), null);
+  assert.equal(voiceAfterRename(null, { from: 'voice', to: 'lounge' }), null);
+  assert.equal(voiceAfterRename('voice', null), null);
+  assert.equal(voiceAfterRename('voice', { from: 'voice', to: 'voice' }), null);
+});
+
+test('a closed fail dialog stays closed with its call', () => {
+  const failed = { phase: 'failed' as const, acked: false };
+  assert.equal(failUnseen(failed), true);
+  assert.equal(failUnseen({ ...failed, acked: true }), false);
+  const closed = { ...failed, acked: true, channel: 'voice' };
+  assert.equal(failUnseen({ ...closed, channel: 'lounge' }), false);
+  assert.equal(failUnseen({ phase: 'joining', acked: false }), false);
+  assert.equal(failUnseen({ phase: 'idle', acked: false }), false);
+});
+
+test('a call that had connected ends, one that had not failed to join', () => {
+  assert.equal(failTitle(true), 'call ended');
+  assert.equal(failTitle(false), 'failed to join');
+});
+
+test('a server mute is read from my voice rows', () => {
+  const voice = { voice: [{ name: 'ann', muted: true }, { name: 'bob' }], lounge: [{ name: 'cy', muted: false }] };
+  assert.equal(serverMutedIn(voice, 'ann'), true);
+  assert.equal(serverMutedIn(voice, 'bob'), false);
+  assert.equal(serverMutedIn(voice, 'cy'), false);
+  assert.equal(serverMutedIn(voice, 'dee'), false);
+  assert.equal(serverMutedIn(undefined, 'ann'), false);
+  assert.equal(serverMutedIn(voice, ''), false);
+});
+
+test('the mic button is shut by a server mute and off while deaf', () => {
+  assert.deepEqual(micControlOf(mic), { label: 'mute', off: false, disabled: false });
+  assert.deepEqual(micControlOf({ ...mic, muted: true }), { label: 'unmute', off: true, disabled: false });
+  assert.deepEqual(micControlOf({ ...mic, deaf: true }), { label: 'mute', off: true, disabled: false });
+  assert.deepEqual(micControlOf({ ...mic, lost: true }), { label: 'mic lost', off: true, disabled: false });
+  assert.deepEqual(micControlOf({ ...mic, serverMuted: true }), { label: 'server muted', off: true, disabled: true });
+  assert.deepEqual(micControlOf({ ...mic, serverMuted: true, lost: true, deaf: true }), { label: 'server muted', off: true, disabled: true });
+});
+
+test('a server-muted mic never marks its owner speaking', () => {
+  assert.equal(selfSpeaks(true, false), true);
+  assert.equal(selfSpeaks(true, true), false);
+  assert.equal(selfSpeaks(false, false), false);
+});
+
+test("the api's refusals have their own words", () => {
+  assert.equal(voiceFailWords('room full'), 'this channel is full.');
+  assert.equal(voiceFailWords('channel full'), 'this channel is full.');
+  assert.equal(voiceFailWords('timed out'), 'you are timed out here.');
+  assert.equal(voiceFailWords('already in voice'), 'you are in voice elsewhere.');
+  assert.equal(voiceFailWords('disconnected'), 'a moderator disconnected you.');
+  assert.equal(voiceFailWords('voice timed out: no answer'), 'something went wrong.');
+  assert.equal(voiceFailWords('no audio path: nothing reached the voice server'), 'your network blocks voice. try another wifi');
+  assert.equal(voiceFailWords('voice is unreachable: no answer'), "the voice server didn't answer.");
+  for (const said of ['channel full', 'timed out', 'already in voice', 'disconnected']) assert.ok(words(voiceFailWords(said)) <= 8);
+});

@@ -122,6 +122,7 @@ import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
 import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
+import { voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
@@ -987,6 +988,12 @@ export function ServerPage({ server }: { server: string }) {
 
   useLayoutEffect(() => {
     if (!renamed) return;
+    const voice = voiceAfterRename(search.get('voice'), renamed);
+    if (voice !== null) {
+      const next = new URLSearchParams(search);
+      next.set('voice', voice);
+      setSearch(next, { replace: true });
+    }
     if (renamed.from === channel && params.channel !== undefined)
       navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
     else store.set(channelRenamedAtom, null);

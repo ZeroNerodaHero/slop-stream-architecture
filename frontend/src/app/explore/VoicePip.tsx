@@ -4,6 +4,7 @@ import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEv
 import { createPortal } from 'react-dom';
 import { useLocation, useMatch, useNavigate } from 'react-router-dom';
 
+import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
 import { CallControls, ControlBar, Tile, type TileOf, useCallTiles, useVoiceView } from '@/app/explore/VoiceRoom';
 import { type GroupRoom, isVoice } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -13,13 +14,14 @@ import { openDmWith } from '@/infra/atoms/dm-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { voiceSpeakingAtom } from '@/infra/atoms/voice-atoms';
+import { joinVoice, voiceSpeakingAtom } from '@/infra/atoms/voice-atoms';
 import { callBarSlotAtom, hideVoicePip, pipCallKey, voicePipAtAtom, voicePipCollapsedAtom, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
-import { voiceCallAtom } from '@/infra/atoms/voice-state';
-import { briefPhase, callStatus } from '@/infra/dm-call';
+import { ackVoiceFail, voiceCallAtom } from '@/infra/atoms/voice-state';
+import { briefPhase, callStatus, isDmRoom } from '@/infra/dm-call';
 import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
+import { failUnseen } from '@/infra/voice-call';
 import {
   bigFit,
   clampPip,
@@ -52,7 +54,8 @@ const HANDLES = [
     sx: true,
     sy: true,
     tip: true,
-    className: '-left-px -top-px h-4 w-4 cursor-nwse-resize rounded-tl-panel border-l-2 border-t-2 border-primaryBlue opacity-0 transition-opacity duration-150 group-hover/pip:opacity-100 group-data-[resizing]/pip:opacity-100'
+    className:
+      '-left-px -top-px h-4 w-4 cursor-nwse-resize rounded-tl-panel border-l-2 border-t-2 border-primaryBlue opacity-0 transition-opacity duration-150 group-hover/pip:opacity-100 group-data-[resizing]/pip:opacity-100'
   },
   { id: 'left', sx: true, sy: false, tip: false, className: '-left-px bottom-0 top-4 w-1.5 cursor-ew-resize' },
   { id: 'top', sx: false, sy: true, tip: false, className: '-top-px left-4 right-0 h-1.5 cursor-ns-resize' }
@@ -82,9 +85,12 @@ export function VoicePip() {
     if (mobile) return <CallBar key={pathname} room={dmRoom} channel={dm.channel} open={chat} dm={dm} />;
     return createPortal(<PipWindow room={dmRoom} channel={dm.channel} page={false} open={chat} dm={dm} />, document.body);
   }
+  if (failUnseen(call) && !page && !isDmRoom(call.server))
+    return (
+      <VoiceFailDialog error={call.error} ended={call.everLinked} onClose={() => ackVoiceFail(true)} onRetry={() => void joinVoice(call.server, call.channel, me)} />
+    );
   if (!live || !room || room.name !== call.server || !(room.channels ?? []).some((c) => isVoice(c) && c.name === call.channel)) return null;
-  const open = () =>
-    page ? view.open(call.channel) : navigate(`${groupPath(room.name)}?voice=${encodeURIComponent(call.channel)}`);
+  const open = () => (page ? view.open(call.channel) : navigate(`${groupPath(room.name)}?voice=${encodeURIComponent(call.channel)}`));
   if (mobile) return page ? null : <CallBar key={pathname} room={room} channel={call.channel} open={open} />;
   if ((page && hidden === pipCallKey(call)) || view.view === call.channel) return null;
   return createPortal(<PipWindow room={room} channel={call.channel} page={page} open={open} />, document.body);

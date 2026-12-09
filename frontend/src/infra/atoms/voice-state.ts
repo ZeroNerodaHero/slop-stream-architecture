@@ -8,13 +8,20 @@ export interface VoiceCall {
   server: string;
   channel: string;
   linked: boolean;
+  everLinked: boolean;
+  acked: boolean;
   error: string;
   retry: number;
 }
 
-export const IDLE: VoiceCall = { phase: 'idle', server: '', channel: '', linked: false, error: '', retry: 0 };
+export const IDLE: VoiceCall = { phase: 'idle', server: '', channel: '', linked: false, everLinked: false, acked: false, error: '', retry: 0 };
 
 export const voiceCallAtom = atom<VoiceCall>(IDLE);
+
+export function ackVoiceFail(acked: boolean): void {
+  const call = store.get(voiceCallAtom);
+  if (call.phase === 'failed' && call.acked !== acked) store.set(voiceCallAtom, { ...call, acked });
+}
 
 export interface HeardLevel {
   volume: number;

@@ -51,9 +51,10 @@ import {
   voiceStatsAtom
 } from '@/infra/atoms/voice-atoms';
 import { hideVoicePip, pipCallKey, showVoicePip, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
-import { type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
+import { ackVoiceFail, type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
+import { failUnseen, serverMutedIn } from '@/infra/voice-call';
 import { micLabel, voiceFailWords } from '@/infra/voice-mic';
 import { Face } from '@/shared-components/Face';
 import { useCardMod } from '@/shared-components/GroupMod';
@@ -110,15 +111,14 @@ export function VoicePanel({
   const failed = here && call.phase === 'failed';
   const retrying = here && call.phase === 'joining' && call.retry > 0;
   const inCall = here && !failed && !retrying;
-  const serverMuted = inCall && !!me && Object.values(room.voice ?? {}).some((people) => people.some((p) => p.name === me && p.muted));
+  const serverMuted = inCall && !!me && serverMutedIn(room.voice, me);
   const avatarOf = (name: string) => room.roster?.find((m) => m.name === name)?.avatar ?? null;
   const micButton = useRef<HTMLButtonElement>(null);
   const metering = inCall && !muted && !deaf && !serverMuted && !micLost && (!ptt || talking);
-  const [closedFail, setClosedFail] = useState<VoiceCall | null>(null);
   const mobile = useIsMobile();
   const middle = useVoiceView(room).view;
   const pipHidden = useAtomValue(voicePipHiddenAtom) === pipCallKey(call);
-  const failOpen = failed && closedFail !== call;
+  const failOpen = failed && failUnseen(call);
 
   useEffect(() => {
     const el = micButton.current;
@@ -277,7 +277,7 @@ export function VoicePanel({
               {(people.length > 0 || pending) && (
                 <ul aria-label={`in ${item.name}`} className="flex flex-col gap-0.5 py-0.5 pl-6">
                   {pending && me && (
-                    <PendingSeat name={me} avatar={avatarOf(me)} failed={failed} retrying={retrying} error={call.error} onWhy={() => setClosedFail(null)} />
+                    <PendingSeat name={me} avatar={avatarOf(me)} failed={failed} retrying={retrying} error={call.error} onWhy={() => ackVoiceFail(false)} />
                   )}
                   {shown.map((p) => (
                     <VoicePerson
@@ -318,7 +318,7 @@ export function VoicePanel({
           </li>
         )}
       </ul>
-      {failOpen && <VoiceFailDialog error={call.error} onClose={() => setClosedFail(call)} onRetry={() => join(call.channel)} />}
+      {failOpen && <VoiceFailDialog error={call.error} ended={call.everLinked} onClose={() => ackVoiceFail(true)} onRetry={() => join(call.channel)} />}
     </section>
   );
 }
