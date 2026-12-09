@@ -7,7 +7,7 @@ const all = fs.readdirSync(path.join(ROOT, 'src'), { recursive: true }).map((f) 
 const PSEUDO = '(?:hover|focus|focus-visible|active|aria-selected|aria-pressed|aria-current|aria-checked|data-\\[[^\\]]+\\]|aria-\\[[^\\]]+\\]|group-hover(?:/[\\w-]+)?)';
 const ANY = '(?:[\\w\\[\\]&=\'"-]+:)*';
 const HL = new RegExp(`^${ANY}${PSEUDO}:${ANY}(bg-(?!transparent)|border-(?!transparent|0$|[blrtxy]-|[blrtxy]$)|outline(?!-none|-offset|-0|-transparent))`);
-const SHAPE = /^(?:[\w-]+:)*rounded(?:-[trbl]{1,2})?-(control|card|panel|avatar|bubble|bubble-outer|bubble-join|emote|\[inherit\])$/;
+const SHAPE = /^(?:[\w-]+:)*rounded(?:-[trbl]{1,2})?-(control|card|panel|avatar|bubble|bubble-outer|bubble-join|emote|cell|\[inherit\])$/;
 const HARD = /^(?:(?:hover|focus|focus-visible|active|max-md|md|sm):)*rounded(?:-[trbl]{1,2})?(?:-none|-\[(?!inherit\])[^\]]+\])?$/;
 
 const parsed = new Map();

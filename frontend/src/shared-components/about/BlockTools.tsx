@@ -1,4 +1,4 @@
-import { RiAddLine, RiDeleteBinLine, RiEqualizerLine, RiLayoutColumnLine, RiLink, RiPaletteLine } from '@remixicon/react';
+import { RiAddLine, RiDeleteBinLine, RiEqualizerLine, RiLayoutColumnLine, RiLink, RiPaletteLine, RiSubtractLine } from '@remixicon/react';
 import { type ChangeEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -17,8 +17,7 @@ import {
   PHONES,
   WANTS,
   cleanLink,
-  fileSrc,
-  spanOptions
+  fileSrc
 } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -40,7 +39,7 @@ const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
 const SMALL_INPUT = cn(INPUT, 'py-1 text-sm');
 const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary';
+  'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
 const FALLBACK: Record<ColorKey, string> = {
   accent: '#5b3ea6',
@@ -69,6 +68,41 @@ const SHORTEST = 160;
 const FOCUSABLE = 'button:not(:disabled):not([tabindex="-1"]), input, textarea, [tabindex="0"]';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
+export type Size = { w: number; h: number; maxW: number; maxH: number };
+
+function Stepper({ id, word, value, max, onChange }: { id: string; word: string; value: number; max: number; onChange: (n: number) => void }) {
+  return (
+    <div className="flex items-center gap-1">
+      <Tooltip content={`less ${word}`}>
+        <button
+          id={`${id}-less`}
+          type="button"
+          aria-label={`less ${word}`}
+          disabled={value <= 1}
+          onClick={() => onChange(value - 1)}
+          className={cn(ICON_BUTTON, 'active:scale-[0.97]')}
+        >
+          <RiSubtractLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
+      <span id={id} aria-label={word} className="min-w-7 text-center text-sm tabular-nums text-textPrimary">
+        {value}
+      </span>
+      <Tooltip content={`more ${word}`}>
+        <button
+          id={`${id}-more`}
+          type="button"
+          aria-label={`more ${word}`}
+          disabled={value >= max}
+          onClick={() => onChange(value + 1)}
+          className={cn(ICON_BUTTON, 'active:scale-[0.97]')}
+        >
+          <RiAddLine size={14} aria-hidden />
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
 
 function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -264,13 +298,15 @@ export function BlockTools({
   name,
   onPatch,
   upload,
-  uploads
+  uploads,
+  size
 }: {
   block: AboutBlock;
   name: string;
   onPatch: (part: Partial<AboutBlock>) => void;
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
+  size?: Size;
 }) {
   const [open, setOpen] = useState<Tool | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -330,18 +366,16 @@ export function BlockTools({
 
   const layout = (
     <>
-      <Row label="width">
-        <div className="flex items-center gap-2">
-          <Segmented
-            id={id('span')}
-            label="width"
-            value={String(b.span)}
-            options={spanOptions(b.span).map((n) => ({ value: String(n), label: String(n) }))}
-            onChange={(v) => onPatch({ span: Number(v) })}
-            className="min-w-0 flex-1"
-          />
-        </div>
-      </Row>
+      {size && (
+        <>
+          <Row label="width">
+            <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
+          </Row>
+          <Row label="height">
+            <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
+          </Row>
+        </>
+      )}
       <Row label="phone">
         <Segmented
           id={id('phone')}

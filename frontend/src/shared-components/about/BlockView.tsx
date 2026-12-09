@@ -115,7 +115,7 @@ function htmlOf(b: AboutBlock): string {
 
 function Missing({ icon, word }: { icon: ReactNode; word: string }) {
   return (
-    <div className="flex min-h-20 items-center justify-center gap-2 rounded-card border border-dashed border-secondaryStroke text-sm text-textTertiary">
+    <div className="flex h-full min-h-12 items-center justify-center gap-2 rounded-card border border-dashed border-secondaryStroke text-sm text-textTertiary">
       {icon}
       {word}
     </div>
@@ -314,13 +314,13 @@ function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
       src={fileSrc(name, b.file)}
       alt={b.title}
       draggable={false}
-      className="block h-auto max-h-[28rem] w-full rounded-card border border-primaryStroke bg-black object-cover"
+      className="block h-full min-h-0 w-full rounded-card border border-primaryStroke bg-black object-cover"
     />
   );
   return (
     <Shell b={b} name={name}>
       {b.href ? (
-        <ExternalLink href={b.href} from={FROM} className="block">
+        <ExternalLink href={b.href} from={FROM} className="block h-full">
           {img}
         </ExternalLink>
       ) : (

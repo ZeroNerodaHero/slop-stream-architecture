@@ -68,10 +68,13 @@ export function inkOn(hex: string): string {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
 }
 
-export const GRID = 12;
-export const SPAN_MIN = 3;
-export const SPAN_MAX = 12;
-export const SPAN_CHOICES: readonly number[] = [3, 4, 6, 8, 12];
+export const COLS = 10;
+export const SPARE = 20;
+export const ROWS_MIN = 10;
+export const ROWS_MAX = 100;
+export const H_MAX = 20;
+const OLD_COLS = 12;
+const OLD_MIN = 3;
 export const BLOCKS_MAX = 60;
 export const TITLE_MAX = 80;
 export const SUB_MAX = 160;
@@ -89,7 +92,10 @@ export interface BlockItem {
 export interface AboutBlock {
   id: string;
   kind: BlockKind;
-  span: number;
+  col: number;
+  row: number;
+  w: number;
+  h: number;
   phone: Phone;
   fill: Fill;
   accent: string;
@@ -152,10 +158,161 @@ export const WANTS: Record<BlockKind, Wants> = {
 
 export const FONT_WORD: Record<Font, string> = { geist: 'geist', mono: 'geist mono', serif: 'serif', display: 'display' };
 
-export function defaultSpan(kind: BlockKind): number {
+function oldSpan(kind: BlockKind): number {
   if (kind === 'heading' || kind === 'gallery' || kind === 'divider') return 12;
   if (kind === 'buttons' || kind === 'socials' || kind === 'schedule' || kind === 'sound' || kind === 'stats') return 4;
   return 6;
+}
+
+export function defaultRows(kind: BlockKind): number {
+  if (kind === 'panel' || kind === 'image' || kind === 'gallery' || kind === 'schedule' || kind === 'clip') return 3;
+  if (kind === 'socials' || kind === 'sound' || kind === 'stats' || kind === 'divider') return 1;
+  return 2;
+}
+
+export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 'schedule']);
+
+function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number): number {
+  const per = Math.max(8, w * 9);
+  let lines = ((b.kind === 'panel' || b.kind === 'schedule') && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
+  for (const l of b.md.split(/\r\n|\r|\n/)) {
+    const n = [...l.trim()].length;
+    if (n > 0) lines += Math.ceil(n / per);
+  }
+  return Math.floor((lines * 20 + 28 + 65) / 66);
+}
+
+function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number): number {
+  const d = defaultRows(b.kind);
+  return GROWS.has(b.kind) ? Math.min(H_MAX, Math.max(d, textRows(b, w))) : d;
+}
+
+export interface Rect {
+  col: number;
+  row: number;
+  w: number;
+  h: number;
+}
+
+export function rectOf(b: Rect): Rect {
+  return { col: b.col, row: b.row, w: b.w, h: b.h };
+}
+
+export function overlaps(a: Rect, b: Rect): boolean {
+  return a.col < b.col + b.w && b.col < a.col + a.w && a.row < b.row + b.h && b.row < a.row + a.h;
+}
+
+export function onGrid(r: Rect): boolean {
+  return r.col >= 1 && r.w >= 1 && r.col + r.w - 1 <= COLS && r.row >= 1 && r.h >= 1 && r.h <= H_MAX && r.row + r.h - 1 <= ROWS_MAX;
+}
+
+export function fits(blocks: readonly (Rect & { id: string })[], r: Rect, skip?: string): boolean {
+  return onGrid(r) && !blocks.some((b) => b.id !== skip && overlaps(b, r));
+}
+
+export function usedRows(blocks: readonly Rect[]): number {
+  return blocks.reduce((m, b) => Math.max(m, b.row + b.h - 1), 0);
+}
+
+export function editRows(blocks: readonly Rect[], reach = 0): number {
+  return Math.min(ROWS_MAX, Math.max(usedRows(blocks), ROWS_MIN, reach) + SPARE);
+}
+
+export function covering(blocks: readonly (Rect & { id: string })[], col: number, row: number, skip?: string): string | null {
+  return blocks.find((b) => b.id !== skip && col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h)?.id ?? null;
+}
+
+export function freeRun(blocks: readonly (Rect & { id: string })[], col: number, row: number, want = 1): Rect | null {
+  const free = (c: number) => c >= 1 && c <= COLS && covering(blocks, c, row) === null;
+  if (!free(col) || row < 1 || row > ROWS_MAX) return null;
+  let a = col;
+  let z = col;
+  while (free(a - 1)) a -= 1;
+  while (free(z + 1)) z += 1;
+  for (let h = Math.min(want, H_MAX, ROWS_MAX - row + 1); h > 1; h -= 1) {
+    const r = { col: a, row, w: z - a + 1, h };
+    if (fits(blocks, r)) return r;
+  }
+  return { col: a, row, w: z - a + 1, h: 1 };
+}
+
+export function biggest(blocks: readonly (Rect & { id: string })[], b: Rect & { id: string }): { w: number; h: number } {
+  let w = b.w;
+  while (fits(blocks, { ...b, w: w + 1 }, b.id)) w += 1;
+  let h = b.h;
+  while (fits(blocks, { ...b, h: h + 1 }, b.id)) h += 1;
+  return { w, h };
+}
+
+export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, h: number, from = 1): Rect {
+  for (let row = Math.max(1, from); row + h - 1 <= ROWS_MAX; row += 1) {
+    for (let col = 1; col + w - 1 <= COLS; col += 1) {
+      const r = { col, row, w, h };
+      if (fits(blocks, r)) return r;
+    }
+  }
+  return { col: 1, row: usedRows(blocks) + 1, w, h };
+}
+
+export function readingOrder<T extends Rect>(blocks: readonly T[]): T[] {
+  return [...blocks].sort((a, b) => a.row - b.row || a.col - b.col);
+}
+
+function toTen(x: number): number {
+  return Math.floor((x * COLS * 2 + OLD_COLS) / (OLD_COLS * 2));
+}
+
+type Loose = Omit<AboutBlock, 'col' | 'row' | 'w' | 'h'> & Partial<Rect> & { span?: number };
+
+export function flowed(blocks: readonly Loose[]): AboutBlock[] {
+  const out: AboutBlock[] = [];
+  let x = 0;
+  let row = 1;
+  let tallest = 0;
+  for (const b of blocks) {
+    const span = b.span && b.span > 0 ? Math.min(OLD_COLS, Math.max(OLD_MIN, Math.round(b.span))) : oldSpan(b.kind);
+    if (x + span > OLD_COLS) {
+      row += tallest;
+      x = 0;
+      tallest = 0;
+    }
+    const start = toTen(x);
+    const w = Math.max(1, toTen(x + span) - start);
+    const h = rowsFor(b, w);
+    const { span: _span, ...rest } = b;
+    out.push({ ...rest, col: start + 1, row, w, h });
+    x += span;
+    tallest = Math.max(tallest, h);
+  }
+  return out;
+}
+
+export function gridded(blocks: readonly Loose[]): AboutBlock[] {
+  const placed = blocks.length > 0 && blocks.every((b) => !b.col && !b.row && !b.w && !b.h) ? flowed(blocks) : (blocks as AboutBlock[]);
+  const out: AboutBlock[] = [];
+  let used = 0;
+  for (const raw of placed) {
+    const w = raw.w > 0 ? Math.min(COLS, raw.w) : COLS;
+    const b = {
+      ...raw,
+      w,
+      h: raw.h > 0 ? Math.min(H_MAX, raw.h) : defaultRows(raw.kind),
+      col: Math.min(COLS - w + 1, Math.max(1, raw.col || 1)),
+      row: Math.max(1, raw.row || 1)
+    };
+    if (!fits(out, b)) {
+      b.row = used + 1;
+      b.h = Math.min(b.h, ROWS_MAX - b.row + 1);
+      if (b.h < 1) continue;
+    }
+    out.push(b);
+    used = Math.max(used, b.row + b.h - 1);
+  }
+  return out;
+}
+
+export function cellPx(width: number): number {
+  return Math.max(1, (width - (COLS - 1) * 8) / COLS);
 }
 
 export function defaultFill(kind: BlockKind): Fill {
@@ -174,7 +331,10 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
   return {
     id: newId(),
     kind,
-    span: defaultSpan(kind),
+    col: 1,
+    row: 1,
+    w: COLS,
+    h: defaultRows(kind),
     phone: 'full',
     fill: defaultFill(kind),
     accent: '',
@@ -250,14 +410,6 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     link: cleanLink(b.link) ?? '',
     items: b.items.slice(0, ITEMS_MAX).map((item) => ({ ...item, href: cleanLink(item.href) ?? '' }))
   };
-}
-
-export function spanOptions(span: number): number[] {
-  return SPAN_CHOICES.includes(span) ? [...SPAN_CHOICES] : [...SPAN_CHOICES, span].sort((a, b) => a - b);
-}
-
-export function clampSpan(n: number): number {
-  return Math.min(SPAN_MAX, Math.max(SPAN_MIN, Math.round(n)));
 }
 
 export function phoneColumns(phone: Phone): number {
@@ -511,52 +663,35 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-export interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-export function placed<T extends { id: string }>(list: readonly T[], id: string, at: number, extra?: T): T[] {
-  const item = extra ?? list.find((b) => b.id === id);
-  if (!item) return [...list];
-  const rest = list.filter((b) => b.id !== item.id);
-  rest.splice(Math.max(0, Math.min(rest.length, at)), 0, item);
-  return rest;
-}
-
-export function slotAt(cells: readonly Box[], x: number, y: number): number {
-  let best = -1;
-  let far = Infinity;
-  cells.forEach((c, i) => {
-    const dx = x < c.left ? c.left - x : x > c.right ? x - c.right : 0;
-    const dy = y < c.top ? c.top - y : y > c.bottom ? y - c.bottom : 0;
-    const d = dx * dx + dy * dy;
-    if (d < far) {
-      far = d;
-      best = i;
-    }
-  });
-  const c = cells[best];
-  if (!c) return 0;
-  const level = y >= c.top && y <= c.bottom;
-  const after = level ? x > (c.left + c.right) / 2 : y > (c.top + c.bottom) / 2;
-  return best + (after ? 1 : 0);
-}
-
-export function slotIn(rest: readonly string[], shown: readonly string[], slot: number): number {
-  if (shown.length === 0) return rest.length;
-  if (slot < shown.length) return Math.max(0, rest.indexOf(shown[slot] as string));
-  return rest.indexOf(shown[shown.length - 1] as string) + 1;
-}
-
 type HNode = string | { tag: string; href: string; kids: HNode[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
 const SKIP_TAGS = new Set(['script', 'style', 'template', 'head', 'title']);
-const BLOCK_TAGS = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'table', 'tr', 'figure']);
+const BLOCK_TAGS = new Set([
+  'p',
+  'div',
+  'section',
+  'article',
+  'header',
+  'footer',
+  'main',
+  'aside',
+  'pre',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'table',
+  'tr',
+  'figure'
+]);
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
 
 function decodeEntities(s: string): string {
@@ -611,7 +746,10 @@ function inlineMd(nodes: HNode[]): string {
   let out = '';
   for (const n of nodes) {
     if (typeof n === 'string') {
-      out += n.replace(/\u200b/g, '').replace(/\u00a0/g, ' ').replace(/[\t\n\r]+/g, ' ');
+      out += n
+        .replace(/\u200b/g, '')
+        .replace(/\u00a0/g, ' ')
+        .replace(/[\t\n\r]+/g, ' ');
       continue;
     }
     if (n.tag === 'br') {
