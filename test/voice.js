@@ -459,10 +459,71 @@ window.packets = async (n) => {
     return `the first ask ${said}, a grant after ${ms} ms; the room ${JSON.stringify(Object.keys(moved.voice))}`;
   });
 
+  const ofBackroom = async () => (await Promise.all(['voice', 'voice_left'].map(frames))).flat().filter((f) => f.channel === 'backroom');
+  const inBackroom = async () => ((await room(owner)).voice.backroom || []).map((x) => x.name);
+
+  await step('voice: the signed-out watcher hears nothing of the kept backroom', async () => {
+    if (!VOICE) return skipVoice;
+    await sleep(1000);
+    const leaked = await ofBackroom();
+    expect(leaked.length === 0, `the watcher heard of backroom: ${JSON.stringify(leaked)}`);
+    return 'no voice fact names backroom';
+  });
+
+  await step('voice: a role taken away takes its holder out of the kept backroom', async () => {
+    if (!VOICE) return skipVoice;
+    const held = await owner.post(`/api/groups/${slug}/roles/${hidden.id}/members`, { data: { name: MEMBER } });
+    expect(held.status() === 204, `giving insiders got ${held.status()}`);
+    const p = await talk(MEMBER, ctx.member, 'backroom');
+    expect(!p.error, `${MEMBER} in backroom: ${p.error}`);
+    await pollUntil(inBackroom, (n) => n.includes(MEMBER), { timeout: 5000, label: `${MEMBER} in the room's backroom` });
+    const mutes = async () => (await frames('voice_mute')).filter((f) => f.who === MEMBER).length;
+    const before = await mutes();
+    for (const muted of [true, false]) {
+      const res = await owner.post(`/api/groups/${slug}/voice-mute`, { data: { name: MEMBER, muted } });
+      expect(res.status() === 200, `voice-mute ${muted} got ${res.status()}`);
+    }
+    await sleep(1000);
+    expect((await mutes()) === before, `the watcher heard a voice_mute for ${MEMBER} in backroom`);
+    const taken = await owner.delete(`/api/groups/${slug}/roles/${hidden.id}/members/${MEMBER}`);
+    expect(taken.status() === 204, `taking insiders got ${taken.status()}`);
+    const error = await pollUntil(() => p.page.evaluate(() => v.error), (e) => e, { timeout: 5000, label: `${MEMBER} dropped from backroom` });
+    expect(error === 'disconnected', `${MEMBER} got ${JSON.stringify(error)}`);
+    const after = await pollUntil(inBackroom, (n) => !n.includes(MEMBER), { timeout: 5000, label: `${MEMBER} out of the room's backroom` });
+    await p.page.close();
+    const leaked = await ofBackroom();
+    expect(leaked.length === 0, `the watcher heard of backroom: ${JSON.stringify(leaked)}`);
+    return `"${error}", backroom has ${after.join(', ')}`;
+  });
+
+  await step('voice: logout-all ends the call', async () => {
+    if (!VOICE) return skipVoice;
+    const p = await talk(MEMBER, ctx.member, 'lounge');
+    expect(!p.error, `${MEMBER} in lounge: ${p.error}`);
+    await pollUntil(inLounge, (n) => n.includes(MEMBER), { timeout: 5000, label: `${MEMBER} in the room's lounge` });
+    const out = await member.post('/api/logout-all');
+    expect(out.status() === 204, `logout-all got ${out.status()}`);
+    const error = await pollUntil(() => p.page.evaluate(() => v.error), (e) => e, { timeout: 5000, label: `${MEMBER} dropped by logout-all` });
+    expect(error === 'disconnected', `${MEMBER} got ${JSON.stringify(error)}`);
+    const after = await pollUntil(inLounge, (n) => !n.includes(MEMBER), { timeout: 5000, label: `${MEMBER} out of the room's lounge` });
+    await p.page.close();
+    return `"${error}", lounge has ${after.length}`;
+  });
+
   if (people[OWNER]) {
     await people[OWNER].page.close().catch(() => {});
-    await pollUntil(() => frames('voice_left'), (f) => f.some((x) => x.who === OWNER), { timeout: 20000, label: `voice_left for ${OWNER}` }).catch(() => {});
+    await pollUntil(inBackroom, (n) => !n.includes(OWNER), { timeout: 20000, label: `${OWNER} out of the room's backroom` }).catch(() => {});
   }
+
+  await step('local: deleting the group forgets its voice mute set', async () => {
+    if (!LOCAL) return { skip: 'reads and writes redis here' };
+    redis('SADD', `voicemuted:${slug}`, uid[MEMBER]);
+    const gone = await owner.delete(`/api/groups/${slug}`);
+    expect(gone.status() === 204, `deleting the group got ${gone.status()}`);
+    const left = redis('EXISTS', `voicemuted:${slug}`);
+    expect(left === '0', `voicemuted:${slug} exists: ${left}`);
+    return 'voicemuted is gone';
+  });
   await owner.delete(`/api/groups/${slug}`).catch(() => {});
   if (LOCAL) {
     try {

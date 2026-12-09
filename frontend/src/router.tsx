@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Navigate, Outlet, createBrowserRouter, useParams } from 'react-router-dom';
+import { Navigate, Outlet, createBrowserRouter, useLocation, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
@@ -15,7 +15,10 @@ import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { connectLanding } from '@/infra/destination-connect';
+import { keyIn, pathIn, slugIn } from '@/infra/group-slug-map';
+import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
+import { cleanName } from '@/infra/names';
 import { loadHomePage, loadServerPage, loadWatchPage } from '@/infra/prefetch';
 import { MiniPlayer } from '@/shared-components/MiniPlayer';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -201,7 +204,12 @@ const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ defa
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
-  const { server } = useParams<{ server: string }>();
+  const { server, channel } = useParams<{ server: string; channel?: string }>();
+  const { search, hash } = useLocation();
+  const slugs = useAtomValue(groupSlugsAtom);
+  const asked = cleanName(server);
+  const key = keyIn(slugs, asked);
+  const canonical = slugIn(slugs, key);
   const mobile = useIsMobile();
   useEffect(() => {
     if (mobile) return;
@@ -211,7 +219,8 @@ function ServerRoute() {
       root.style.scrollSnapType = '';
     };
   }, [mobile]);
-  return <ServerPage key={server} />;
+  if (canonical !== asked) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
+  return <ServerPage key={key} server={key} />;
 }
 
 function LiveRoute() {

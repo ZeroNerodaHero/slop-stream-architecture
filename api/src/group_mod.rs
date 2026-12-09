@@ -183,12 +183,7 @@ pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiEr
     if name == BOT_GROUP {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&name).fetch_one(db).await?;
-    if exists {
-        Ok(name)
-    } else {
-        Err(missing())
-    }
+    groups::key_of(db, &name).await?.ok_or_else(missing)
 }
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
@@ -415,6 +410,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     .fetch_one(&s.db)
     .await?;
     let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color, tab_title, renamed_at) = row;
+    let slug = groups::slug_of(&s.db, &group).await?.unwrap_or_else(|| group.clone());
     let mine = match user {
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
@@ -451,6 +447,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let bans = if powers & BAN != 0 { Some(bans_of(&s.db, &group).await?) } else { None };
     Ok(Json(json!({
         "name": group,
+        "slug": slug,
         "badge": badge,
         "color": color,
         "text_color": text_color,
@@ -620,10 +617,10 @@ async fn put_name(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
-    let (title, renamed_at) = groups::rename_group(&s.db, &group, &body.name).await?;
-    log::info!("{}: renamed the group {group} to {title}", who.name);
-    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at })).await;
-    Ok(Json(json!({ "title": title, "renamed_at": renamed_at })))
+    let groups::Renamed { title, renamed_at, slug } = groups::rename_group(&s.db, &group, &body.name).await?;
+    log::info!("{}: renamed the group {group} to {title} at /groups/{slug}", who.name);
+    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at, "slug": slug })).await;
+    Ok(Json(json!({ "title": title, "renamed_at": renamed_at, "slug": slug })))
 }
 
 async fn put_tab_title(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TabTitleIn>, JsonRejection>) -> ApiResult {
@@ -830,6 +827,7 @@ async fn update_role(
     tx.commit().await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", json!({ "role": role })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(Json(role))
 }
 
@@ -846,6 +844,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     }
     log::info!("{}: removed a role from {group}", who.name);
     groups::tell(&s, &group, "unrole", json!({ "id": id })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -919,6 +918,7 @@ async fn set_channel_roles(
         .await?;
     tx.commit().await?;
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
+    crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
     if !changed.is_empty() {
         for role in roles_of(&s.db, &group).await? {
             if role["id"].as_str().and_then(|id| id.parse::<uuid::Uuid>().ok()).is_some_and(|id| changed.contains(&id)) {
@@ -970,6 +970,7 @@ async fn take_role(State(s): State<AppState>, Path((group, id, name)): Path<(Str
     let taken = sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id = $2").bind(id).bind(user).execute(&s.db).await?;
     if taken.rows_affected() > 0 {
         groups::tell(&s, &group, "unheld", json!({ "who": name, "id": id })).await;
+        crate::voice::drop_unseeing(&s, &group, None).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1074,6 +1075,7 @@ async fn revoke_owner(State(s): State<AppState>, Path((group, name)): Path<(Stri
     sqlx::query("UPDATE memberships SET owner = false WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
     log::info!("{}: {name} is no longer an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": false })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

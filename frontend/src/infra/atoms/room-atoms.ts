@@ -1,3 +1,4 @@
+import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 
 import { api, type Channel, type GroupMember, type GroupRole, type GroupRoom, isVoice, messageOf, statusOf } from '@/infra/api';
@@ -394,7 +395,8 @@ function apply(change: GroupChange): void {
       store.set(roomAtom, { ...room, about: change.about });
       return;
     case 'title':
-      store.set(roomAtom, { ...room, title: change.title, renamed_at: change.renamed_at });
+      if (change.slug) learnSlugs([{ name: room.name, slug: change.slug }]);
+      store.set(roomAtom, { ...room, title: change.title, renamed_at: change.renamed_at, slug: change.slug ?? room.slug });
       return;
     case 'tab_title':
       store.set(roomAtom, { ...room, tab_title: change.tab_title });

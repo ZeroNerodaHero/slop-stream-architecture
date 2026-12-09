@@ -40,6 +40,7 @@ import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-compon
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
+import { groupKey, groupPath } from '@/infra/group-slugs';
 
 const EDGE = 24;
 const GAP = 6;
@@ -69,7 +70,7 @@ export function VoicePip() {
   const navigate = useNavigate();
   const match = useMatch('/groups/:server/*');
   const { pathname } = useLocation();
-  const page = !!match && cleanName(match.params.server) === call.server;
+  const page = !!match && groupKey(cleanName(match.params.server)) === call.server;
   const view = useVoiceView(page ? room : null);
   const dm = useAtomValue(dmCallAtom);
   const me = useAtomValue(meAtom) ?? '';
@@ -83,7 +84,7 @@ export function VoicePip() {
   }
   if (!live || !room || room.name !== call.server || !(room.channels ?? []).some((c) => isVoice(c) && c.name === call.channel)) return null;
   const open = () =>
-    page ? view.open(call.channel) : navigate(`/groups/${encodeURIComponent(room.name)}?voice=${encodeURIComponent(call.channel)}`);
+    page ? view.open(call.channel) : navigate(`${groupPath(room.name)}?voice=${encodeURIComponent(call.channel)}`);
   if (mobile) return page ? null : <CallBar key={pathname} room={room} channel={call.channel} open={open} />;
   if ((page && hidden === pipCallKey(call)) || view.view === call.channel) return null;
   return createPortal(<PipWindow room={room} channel={call.channel} page={page} open={open} />, document.body);

@@ -116,6 +116,7 @@ import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
+import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, renameWait, renameWords } from '@/infra/group-rename';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
@@ -930,9 +931,8 @@ function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }
   );
 }
 
-export function ServerPage() {
+export function ServerPage({ server }: { server: string }) {
   const params = useParams<{ server: string; channel?: string }>();
-  const server = cleanName(params.server);
   const me = useAtomValue(meAtom);
   const room = useAtomValue(roomAtom);
   const home = homeChannel(room?.name === server ? room.channels : undefined);
@@ -988,7 +988,7 @@ export function ServerPage() {
   useLayoutEffect(() => {
     if (!renamed) return;
     if (renamed.from === channel && params.channel !== undefined)
-      navigate(renamed.to === home ? `/groups/${server}` : `/groups/${server}/${renamed.to}`, { replace: true });
+      navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
     else store.set(channelRenamedAtom, null);
   }, [renamed, channel]);
 
@@ -1344,7 +1344,7 @@ export function ServerPage() {
               <GroupName words={words} />
             ) : (
               <>
-                <Link to={`/groups/${server}`} className="hover:text-primaryBlue">
+                <Link to={groupPath(server)} className="hover:text-primaryBlue">
                   <GroupName words={words} />
                 </Link>
                 <span className="text-textTertiary"> / {channel}</span>
@@ -1358,7 +1358,7 @@ export function ServerPage() {
       {noChannel ? (
         <p className="text-textSecondary">
           no such channel.{' '}
-          <Link to={`/groups/${server}`} className="text-primaryBlue hover:underline">
+          <Link to={groupPath(server)} className="text-primaryBlue hover:underline">
             back to #{home}
           </Link>
         </p>
@@ -1382,7 +1382,7 @@ export function ServerPage() {
                     <ChatPanel
                       name={server}
                       channel={channel}
-                      onChannel={(to) => navigate(to === home ? `/groups/${server}` : `/groups/${server}/${to}`)}
+                      onChannel={(to) => navigate(to === home ? groupPath(server) : groupPath(server, to))}
                       headerEnd={mobile ? undefined : <ChannelPins server={server} channel={channel} room={room} />}
                       lineMark={(line) => (pinnedHere.has(line.id) ? <PinMark /> : null)}
                       lineActions={room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined}
@@ -1494,7 +1494,7 @@ function ChannelList({
               ) : (
                 <Link
                   id={`group-channel-${item.name}`}
-                  to={item.home ? `/groups/${server}` : `/groups/${server}/${item.name}`}
+                  to={item.home ? groupPath(server) : groupPath(server, item.name)}
                   className={cn('min-w-0 flex-1 truncate px-2 text-textSecondary group-hover/channel:text-textPrimary max-md:py-2.5', row)}
                 >
                   #{item.name}
@@ -1621,7 +1621,7 @@ function ChannelDialog({
       }
       const made = await api.createChannel(server, clean, about.trim(), kind);
       close();
-      if (!isVoice(made)) navigate(`/groups/${server}/${made.name}`);
+      if (!isVoice(made)) navigate(groupPath(server, made.name));
     } catch (err) {
       setStatus(messageOf(err));
       setSending(false);
@@ -2508,7 +2508,7 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
       )}
       <div id="manage-share" className="flex flex-col gap-2 max-md:basis-full">
         <h3 className={SECTION_TITLE}>share</h3>
-        <GroupShareCopy id="group-share-copy" url={groupShareUrl(window.location.origin, server)} className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full">
+        <GroupShareCopy id="group-share-copy" url={groupShareUrl(window.location.origin, groupSlug(server))} className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full">
           <GroupSharePreview
             id="group-share-preview"
             slug={server}
@@ -2565,7 +2565,8 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
 async function renameGroup(server: string, name: string): Promise<void> {
   const done = await api.saveGroupName(server, name);
   const now = store.get(roomAtom);
-  if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at });
+  learnSlugs([{ name: server, slug: done.slug }]);
+  if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at, slug: done.slug });
 }
 
 function NameSection({ server, room, run }: ManageProps) {
@@ -3177,7 +3178,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   async function remove(name: string) {
     await run(async () => {
       await api.deleteChannel(server, name);
-      if (name === channel) navigate(`/groups/${server}`);
+      if (name === channel) navigate(groupPath(server));
     });
   }
 

@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -280,6 +280,7 @@ pub(crate) fn site_head(origin: &str) -> Head {
 #[derive(Clone, Debug)]
 pub(crate) struct GroupCard {
     pub(crate) name: String,
+    pub(crate) slug: String,
     pub(crate) title: Option<String>,
     pub(crate) tag: Option<i32>,
     pub(crate) color: String,
@@ -323,7 +324,7 @@ impl GroupCard {
     fn version(&self) -> String {
         let (members, icon, banner, accent) = (self.members.to_string(), format!("{:?}", self.icon), format!("{:?}", self.banner), css(accent_of(&self.color)));
         let ink = self.ink().map_or_else(|| "auto".to_owned(), css);
-        fingerprint(&["group", GROUP_RENDER, &self.name, &self.title(), &accent, &ink, &members, &icon, &banner, &flat(&self.about)])
+        fingerprint(&["group", GROUP_RENDER, &self.name, &self.slug, &self.title(), &accent, &ink, &members, &icon, &banner, &flat(&self.about)])
     }
 }
 
@@ -338,8 +339,8 @@ pub(crate) fn group_head(origin: &str, card: Option<&GroupCard>) -> Head {
         title: format!("join {title} · {SITE}"),
         og_title: format!("join {title}"),
         description: clip(&lead, ABOUT_MAX),
-        url: format!("{origin}/groups/{}", card.name),
-        image: format!("{origin}/api/og/groups/{}.png?v={}", card.name, card.version()),
+        url: format!("{origin}/groups/{}", card.slug),
+        image: format!("{origin}/api/og/groups/{}.png?v={}", card.slug, card.version()),
         sized: true,
         theme: hex_color(&card.color),
     }
@@ -406,18 +407,19 @@ pub(crate) fn route_of(path: &str) -> Route {
 
 async fn load_group(db: &PgPool, name: &str) -> Result<Option<GroupCard>, sqlx::Error> {
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, Option<String>, Option<i32>, String, Option<String>, String, i64, Option<i64>, Option<i64>, bool, bool)> = sqlx::query_as(
-        "SELECT g.name, g.title, g.tag, g.color, g.text_color, g.about,
+    let row: Option<(String, String, Option<String>, Option<i32>, String, Option<String>, String, i64, Option<i64>, Option<i64>, bool, bool)> = sqlx::query_as(
+        "SELECT g.name, COALESCE(g.slug, g.name), g.title, g.tag, g.color, g.text_color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name),
                 (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 (EXTRACT(EPOCH FROM g.banner_at))::bigint,
                 g.public, g.adult_content
-         FROM groups g WHERE g.name = $1",
+         FROM groups g WHERE g.name = $1 OR g.name = (SELECT a.group_name FROM group_slugs a WHERE a.slug = $1)
+         ORDER BY g.name = $1 DESC LIMIT 1",
     )
     .bind(name)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(name, title, tag, color, text_color, about, members, icon, banner, public, adult)| GroupCard { name, title, tag, color, text_color, about, members, icon, banner, public, adult }))
+    Ok(row.map(|(name, slug, title, tag, color, text_color, about, members, icon, banner, public, adult)| GroupCard { name, slug, title, tag, color, text_color, about, members, icon, banner, public, adult }))
 }
 
 fn head_out(head: &Head, cache: &'static str) -> Response {
@@ -426,8 +428,42 @@ fn head_out(head: &Head, cache: &'static str) -> Response {
     res
 }
 
-async fn head_for(s: &AppState, headers: &HeaderMap, path: &str) -> Response {
+pub(crate) fn group_slug_in(path: &str) -> Option<(String, String)> {
+    let path = path.trim_start_matches('/');
+    let rest = path.strip_prefix("groups/")?;
+    let (slug, tail) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
+    let slug = slug.to_lowercase();
+    (valid_name(&slug) && slug != crate::groups::BOT_GROUP).then(|| (slug, tail.to_owned()))
+}
+
+pub(crate) fn moved_url(origin: &str, slug: &str, tail: &str, query: Option<&str>) -> String {
+    let tail = tail.trim_end_matches('/');
+    let mut url = if tail.is_empty() { format!("{origin}/groups/{slug}") } else { format!("{origin}/groups/{slug}/{tail}") };
+    if let Some(q) = query.filter(|q| !q.is_empty()) {
+        url.push('?');
+        url.push_str(q);
+    }
+    url
+}
+
+async fn moved(s: &AppState, origin: &str, path: &str, query: Option<&str>) -> Option<Response> {
+    let (slug, tail) = group_slug_in(path)?;
+    let key = crate::groups::key_of(&s.db, &slug).await.ok()??;
+    let canonical = crate::groups::slug_of(&s.db, &key).await.ok()??;
+    if canonical == slug {
+        return None;
+    }
+    let to = moved_url(origin, &canonical, &tail, query);
+    let mut res = (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.as_str()), (header::CACHE_CONTROL, HEAD_CACHE)]).into_response();
+    res.headers_mut().remove(header::SET_COOKIE);
+    Some(res)
+}
+
+async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&str>) -> Response {
     let origin = profile::origin(profile::public_url(), headers);
+    if let Some(res) = moved(s, &origin, path, query).await {
+        return res;
+    }
     match route_of(path) {
         Route::Group(name) => match load_group(&s.db, &name).await {
             Ok(card) => head_out(&group_head(&origin, card.as_ref()), HEAD_CACHE),
@@ -441,11 +477,11 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str) -> Response {
 }
 
 async fn head_root(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    head_for(&s, &headers, "").await
+    head_for(&s, &headers, "", None).await
 }
 
-async fn head_at(State(s): State<AppState>, headers: HeaderMap, Path(rest): Path<String>) -> Response {
-    head_for(&s, &headers, &rest).await
+async fn head_at(State(s): State<AppState>, headers: HeaderMap, Path(rest): Path<String>, RawQuery(query): RawQuery) -> Response {
+    head_for(&s, &headers, &rest, query.as_deref()).await
 }
 
 pub(crate) struct Art {
@@ -813,13 +849,14 @@ async fn group_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
             return busy();
         }
     };
+    let name = card.name.clone();
     let key = format!("group:{name}:{}", card.version());
     if let Some(png) = recall(&key) {
         return png_out(&png);
     }
     let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
     let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
-    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), slug: name };
+    let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), slug: card.slug.clone() };
     draw(key, move || render_group(&art)).await
 }
 
@@ -868,6 +905,7 @@ mod tests {
     fn group(public: bool) -> GroupCard {
         GroupCard {
             name: "t4t-7236".into(),
+            slug: "t4t-7236".into(),
             title: Some("t4t".into()),
             tag: Some(7236),
             color: "#E91E63".into(),
@@ -971,6 +1009,34 @@ mod tests {
             assert_eq!(line.matches('"').count() % 2, 0, "{line}");
         }
         assert_eq!(attr("a\u{7}b"), "a b");
+    }
+
+    #[test]
+    fn a_renamed_group_card_points_at_its_new_slug() {
+        let mut g = group(true);
+        g.title = Some("gay".into());
+        g.slug = "gay-7236".into();
+        let html = group_head("https://nodentity.xyz", Some(&g)).html();
+        assert!(html.contains(r#"<meta property="og:title" content="join gay">"#));
+        assert!(html.contains(r#"<meta name="twitter:title" content="join gay">"#));
+        assert!(html.contains(r#"<meta property="og:url" content="https://nodentity.xyz/groups/gay-7236">"#));
+        assert!(html.contains(r#"<link rel="canonical" href="https://nodentity.xyz/groups/gay-7236">"#));
+        assert!(html.contains("https://nodentity.xyz/api/og/groups/gay-7236.png?v="));
+        assert!(!html.contains("t4t"));
+        assert_ne!(g.version(), group(true).version());
+    }
+
+    #[test]
+    fn a_group_path_names_its_slug_and_the_rest() {
+        assert_eq!(group_slug_in("groups/t4t-7236"), Some(("t4t-7236".into(), String::new())));
+        assert_eq!(group_slug_in("/groups/T4T-7236/general"), Some(("t4t-7236".into(), "general".into())));
+        assert_eq!(group_slug_in("groups/bot"), None);
+        assert_eq!(group_slug_in("groups/%3Cx%3E"), None);
+        assert_eq!(group_slug_in("watch/bob"), None);
+        assert_eq!(group_slug_in("groups"), None);
+        assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "", None), "https://nodentity.xyz/groups/gay-7236");
+        assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "general/", Some("manage")), "https://nodentity.xyz/groups/gay-7236/general?manage");
+        assert_eq!(moved_url("https://nodentity.xyz", "gay-7236", "", Some("")), "https://nodentity.xyz/groups/gay-7236");
     }
 
     #[test]

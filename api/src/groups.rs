@@ -24,6 +24,7 @@ pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
 pub(crate) const RENAME_DAYS: i32 = 180;
 const GROUPS_PER_MEMBER: i64 = 100;
 const MEMBERSHIP_LOCK: i32 = 839_202;
+const SLUG_LOCK: i64 = 839_203;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
 const TEXT_CHANNELS_PER_SERVER: i64 = 20;
 const VOICE_CHANNELS_PER_SERVER: i64 = 4;
@@ -203,38 +204,99 @@ fn rename_wait(days: i64) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, format!("rename in {days}d")).code("rename_cooldown")
 }
 
-pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<(String, Option<i64>), ApiError> {
+pub(crate) struct Renamed {
+    pub(crate) title: String,
+    pub(crate) renamed_at: Option<i64>,
+    pub(crate) slug: String,
+}
+
+pub(crate) fn slug_for(title: &str, tag: Option<i32>) -> String {
+    match tag {
+        Some(tag) => tagged(title, tag),
+        None => title.to_string(),
+    }
+}
+
+async fn lock_slugs(tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(SLUG_LOCK).execute(&mut *tx).await.map(|_| ())
+}
+
+pub(crate) async fn key_of(db: &PgPool, slug: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM groups WHERE name = $1 UNION ALL SELECT group_name FROM group_slugs WHERE slug = $1 LIMIT 1").bind(slug).fetch_optional(db).await
+}
+
+pub(crate) async fn alias_of(db: &PgPool, slug: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT group_name FROM group_slugs WHERE slug = $1 AND group_name <> $1").bind(slug).fetch_optional(db).await
+}
+
+pub(crate) async fn slug_of(db: &PgPool, group: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE(slug, name) FROM groups WHERE name = $1").bind(group).fetch_optional(db).await
+}
+
+pub(crate) fn group_segment(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix("/api/groups/")?;
+    let (slug, tail) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    (valid_name(slug) && slug != BOT_GROUP).then_some((slug, tail))
+}
+
+pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    if let Some((slug, tail)) = group_segment(req.uri().path()) {
+        if let Ok(Some(key)) = alias_of(&s.db, slug).await {
+            let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+            if let Ok(uri) = format!("/api/groups/{key}{tail}{query}").parse() {
+                *req.uri_mut() = uri;
+            }
+        }
+    }
+    next.run(req).await
+}
+
+pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<Renamed, ApiError> {
     let title = group_name(raw)?;
     if title == BOT_GROUP {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
-    let (now, at): (Option<String>, Option<i64>) = sqlx::query_as("SELECT title, (EXTRACT(EPOCH FROM renamed_at))::bigint FROM groups WHERE name = $1")
-        .bind(group)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(no_such_group)?;
-    if shown_title(group, now.as_deref()) == title {
-        return Ok((title, at));
-    }
-    let renamed: Option<i64> = sqlx::query_scalar(
-        "UPDATE groups SET title = $2, renamed_at = now()
-         WHERE name = $1 AND (renamed_at IS NULL OR renamed_at <= now() - make_interval(days => $3))
-         RETURNING (EXTRACT(EPOCH FROM renamed_at))::bigint",
+    let mut tx = db.begin().await?;
+    lock_slugs(&mut tx).await?;
+    let (now, tag, slug, at, wait): (Option<String>, Option<i32>, String, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT title, tag, COALESCE(slug, name), (EXTRACT(EPOCH FROM renamed_at))::bigint,
+                CASE WHEN renamed_at > now() - make_interval(days => $2)
+                     THEN GREATEST(1, ceil(EXTRACT(EPOCH FROM (renamed_at + make_interval(days => $2) - now())) / 86400))::bigint END
+         FROM groups WHERE name = $1 FOR UPDATE",
     )
     .bind(group)
-    .bind(&title)
     .bind(RENAME_DAYS)
-    .fetch_optional(db)
-    .await?;
-    if let Some(at) = renamed {
-        return Ok((title, Some(at)));
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(no_such_group)?;
+    if shown_title(group, now.as_deref()) == title {
+        return Ok(Renamed { title, renamed_at: at, slug });
     }
-    let days: i64 = sqlx::query_scalar("SELECT GREATEST(1, ceil(EXTRACT(EPOCH FROM (renamed_at + make_interval(days => $2) - now())) / 86400))::bigint FROM groups WHERE name = $1")
+    if let Some(days) = wait {
+        return Err(rename_wait(days));
+    }
+    let next = slug_for(&title, tag);
+    if next != group {
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1) OR EXISTS (SELECT 1 FROM group_slugs WHERE slug = $1 AND group_name <> $2)",
+        )
+        .bind(&next)
         .bind(group)
-        .bind(RENAME_DAYS)
-        .fetch_one(db)
+        .fetch_one(&mut *tx)
         .await?;
-    Err(rename_wait(days))
+        if taken || next == BOT_GROUP {
+            return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
+        }
+        sqlx::query("INSERT INTO group_slugs (slug, group_name) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING").bind(&next).bind(group).execute(&mut *tx).await?;
+    }
+    let at: i64 = sqlx::query_scalar("UPDATE groups SET title = $2, renamed_at = now(), slug = NULLIF($3, name) WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM renamed_at))::bigint")
+        .bind(group)
+        .bind(&title)
+        .bind(&next)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Renamed { title, renamed_at: Some(at), slug: next })
 }
 
 async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
@@ -358,11 +420,12 @@ pub(crate) async fn tell(s: &AppState, group: &str, what: &str, data: Value) {
     presence::publish_group(&mut s.redis.clone(), group, what, &data).await;
 }
 
-type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool, Option<String>);
+type GroupRow = (String, String, String, String, Option<String>, i64, bool, bool, Option<String>, Option<i32>, Option<i64>, bool, bool, Option<String>, String);
 
-fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite, text_color): GroupRow) -> Value {
+fn group_json((name, badge, color, about, made_by, members, mine, public, title, tag, icon, primary, favorite, text_color, slug): GroupRow) -> Value {
     json!({
         "name": name,
+        "slug": slug,
         "badge": badge,
         "color": color,
         "text_color": text_color,
@@ -393,7 +456,7 @@ async fn listed(db: &PgPool, me: Option<Uuid>) -> Result<Vec<GroupRow>, sqlx::Er
                 g.public, g.title, g.tag, (EXTRACT(EPOCH FROM g.icon_at))::bigint,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1 AND m.is_primary),
                 EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1),
-                g.text_color
+                g.text_color, COALESCE(g.slug, g.name)
          FROM groups g
          LEFT JOIN streamers maker ON maker.id = g.created_by_id
          WHERE (g.public AND NOT g.adult_content) OR g.name = $2
@@ -449,13 +512,15 @@ pub(crate) async fn make_group(
     if held >= GROUPS_PER_MEMBER {
         return Err(too_many_groups());
     }
+    lock_slugs(&mut tx).await?;
     for _ in 0..8 {
         let tag = random_tag();
         let slug = tagged(title, tag);
         let made: Option<String> = sqlx::query_scalar(
             "WITH g AS (
                 INSERT INTO groups (name, badge, color, about, created_by, created_by_id, public, title, tag)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+                WHERE NOT EXISTS (SELECT 1 FROM group_slugs WHERE slug = $1)
                 ON CONFLICT (name) DO NOTHING RETURNING name
              ),
              c AS (
@@ -506,7 +571,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
         sqlx::query("UPDATE groups SET text_color = $2 WHERE name = $1").bind(&slug).bind(&text_color).execute(&s.db).await?;
     }
     log::info!("{}: made the group {slug} ({badge})", maker.name);
-    Ok((StatusCode::CREATED, Json(group_json((slug, badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color)))))
+    Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color, slug)))))
 }
 
 async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -618,6 +683,7 @@ pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sql
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner(s, group).await;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&s.db).await?;
+    crate::voice::forget_group(s, group).await;
     log::info!("deleted {group}: nobody left");
     tell(s, group, "deleted", json!({})).await;
     Ok(())
@@ -639,11 +705,11 @@ async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me
     if made_by != Some(who.id) && !owner && !s.admins.iter().any(|a| a.id == who.id) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your group"));
     }
-    crate::voice::drop_channel_from_voice(&s, &group, None).await;
     crate::emotes::drop_group(&s, &group).await;
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner(&s, &group).await;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&s.db).await?;
+    crate::voice::forget_group(&s, &group).await;
     log::info!("{}: deleted the group {group}", who.name);
     tell(&s, &group, "deleted", json!({})).await;
     Ok(StatusCode::NO_CONTENT)
@@ -772,6 +838,7 @@ pub(crate) async fn live_in(s: &AppState, group: &str) -> Result<Vec<String>, Ap
 #[derive(Serialize)]
 struct ServerView {
     name: String,
+    slug: String,
     badge: String,
     color: String,
     text_color: Option<String>,
@@ -822,6 +889,7 @@ async fn live_members(db: &PgPool, names: &[String]) -> Result<HashMap<String, V
 
 struct ExploreRow {
     name: String,
+    slug: String,
     badge: String,
     color: String,
     text_color: Option<String>,
@@ -852,6 +920,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
         use sqlx::Row;
         Ok(Self {
             name: row.try_get("name")?,
+            slug: row.try_get("slug")?,
             badge: row.try_get("badge")?,
             color: row.try_get("color")?,
             text_color: row.try_get("text_color")?,
@@ -891,7 +960,7 @@ fn favorites_first(mut servers: Vec<ServerView>) -> Vec<ServerView> {
 
 async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Vec<ExploreRow>, sqlx::Error> {
     let sql = format!(
-        "SELECT g.name, g.badge, g.color, g.text_color, g.about,
+        "SELECT g.name, COALESCE(g.slug, g.name) AS slug, g.badge, g.color, g.text_color, g.about,
                 (SELECT count(*) FROM memberships m WHERE m.group_name = g.name) AS members,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = g.name AND m.user_id = $1) AS mine,
                 g.public, g.title, g.tag,
@@ -948,6 +1017,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
             let muted = if row.mine { mutes.remove(&row.name).unwrap_or_default() } else { Vec::new() };
             servers.push(ServerView {
                 name: row.name,
+                slug: row.slug,
                 badge: row.badge,
                 color: row.color,
                 text_color: row.text_color,
@@ -1711,6 +1781,25 @@ mod tests {
         assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
     }
 
+    #[test]
+    fn only_a_group_path_names_a_segment() {
+        assert_eq!(group_segment("/api/groups/t4t-7236"), Some(("t4t-7236", "")));
+        assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
+        assert_eq!(group_segment("/api/groups/bot/join"), None);
+        assert_eq!(group_segment("/api/groups/"), None);
+        assert_eq!(group_segment("/api/groups/A%20B"), None);
+        assert_eq!(group_segment("/api/groupsx/a"), None);
+        assert_eq!(group_segment("/api/explore"), None);
+    }
+
+    #[test]
+    fn a_slug_keeps_the_tag() {
+        assert_eq!(slug_for("gay", Some(7236)), "gay-7236");
+        assert_eq!(slug_for("gay", Some(7)), "gay-0007");
+        assert_eq!(slug_for("bunni", None), "bunni");
+        assert_eq!(slug_for(&"x".repeat(32), Some(1)).len(), 32);
+    }
+
     #[tokio::test]
     #[ignore]
     async fn a_group_renames_once_per_180_days() {
@@ -1719,35 +1808,76 @@ mod tests {
         let prefix = format!("ren{run}-");
         let name = format!("ren{run}");
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
-        let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}old"), "T", "#ffffff", "", true, 2).await.expect("made");
+        let (slug, tag) = make_group(&pool, who, &name, &format!("{prefix}old"), "T", "#ffffff", "", true, 2).await.expect("made");
         let (other, _) = make_group(&pool, who, &name, &format!("{prefix}new"), "T", "#ffffff", "", true, 2).await.expect("made another");
-        assert_eq!(rename_group(&pool, &slug, "BAD NAME!").await.unwrap_err().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, &"x".repeat(33)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, "").await.unwrap_err().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, "bot").await.unwrap_err().status(), StatusCode::CONFLICT);
-        assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine").await.unwrap_err().status(), StatusCode::NOT_FOUND);
-        let (same, at) = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("same name is a no-op");
-        assert_eq!(same, format!("{prefix}old"));
-        assert_eq!(at, None);
-        let (title, at) = rename_group(&pool, &slug, &format!(" {}New ", prefix.to_uppercase())).await.expect("first rename");
-        assert_eq!(title, format!("{prefix}new"));
-        assert!(at.is_some());
-        let stored: (String, Option<String>) = sqlx::query_as("SELECT name, title FROM groups WHERE name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
-        assert_eq!(stored, (slug.clone(), Some(format!("{prefix}new"))));
+        assert_eq!(rename_group(&pool, &slug, "BAD NAME!").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, &"x".repeat(33)).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "bot").await.err().unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine").await.err().unwrap().status(), StatusCode::NOT_FOUND);
+        let same = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("same name is a no-op");
+        assert_eq!((same.title.as_str(), same.renamed_at, same.slug.as_str()), (format!("{prefix}old").as_str(), None, slug.as_str()));
+        let first = rename_group(&pool, &slug, &format!(" {}New ", prefix.to_uppercase())).await.expect("first rename");
+        assert_eq!(first.title, format!("{prefix}new"));
+        assert!(first.renamed_at.is_some());
+        assert_eq!(first.slug, tagged(&format!("{prefix}new"), tag));
+        let stored: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT name, title, slug FROM groups WHERE name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
+        assert_eq!(stored, (slug.clone(), Some(format!("{prefix}new")), Some(first.slug.clone())));
         assert!(member(&pool, who, &slug).await.unwrap());
+        assert_eq!(key_of(&pool, &first.slug).await.unwrap().as_deref(), Some(slug.as_str()));
+        assert_eq!(key_of(&pool, &slug).await.unwrap().as_deref(), Some(slug.as_str()));
+        assert_eq!(alias_of(&pool, &first.slug).await.unwrap().as_deref(), Some(slug.as_str()));
+        assert_eq!(alias_of(&pool, &slug).await.unwrap(), None);
+        assert_eq!(slug_of(&pool, &slug).await.unwrap().as_deref(), Some(first.slug.as_str()));
+        assert_eq!(crate::group_mod::server(&pool, &first.slug).await.unwrap(), slug);
         assert_eq!(badges_named(&pool, std::slice::from_ref(&slug)).await.unwrap()[0].title.as_deref(), Some(format!("{prefix}new").as_str()));
-        let err = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect_err("second rename too soon");
+        let err = rename_group(&pool, &slug, &format!("{prefix}again")).await.err().expect("second rename too soon");
         assert_eq!(err.status(), StatusCode::CONFLICT);
         assert_eq!(err.message(), "rename in 180d");
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '179 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        assert_eq!(rename_group(&pool, &slug, &format!("{prefix}again")).await.expect_err("a day short").message(), "rename in 1d");
+        assert_eq!(rename_group(&pool, &slug, &format!("{prefix}again")).await.err().expect("a day short").message(), "rename in 1d");
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '180 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        let (title, _) = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect("after 180 days");
-        assert_eq!(title, format!("{prefix}again"));
-        let (shared, _) = rename_group(&pool, &other, &format!("{prefix}again")).await.expect("titles are not unique, slugs are");
-        assert_eq!(shared, format!("{prefix}again"));
-        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM groups WHERE name = ANY($1) ORDER BY name").bind([slug.clone(), other.clone()]).fetch_all(&pool).await.unwrap();
-        assert_eq!(names.len(), 2);
+        let again = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect("after 180 days");
+        assert_eq!(again.title, format!("{prefix}again"));
+        for old in [&slug, &first.slug, &again.slug] {
+            assert_eq!(key_of(&pool, old).await.unwrap().as_deref(), Some(slug.as_str()), "{old} still opens the group");
+        }
+        assert_eq!(slug_of(&pool, &slug).await.unwrap().as_deref(), Some(again.slug.as_str()));
+        sqlx::query("UPDATE groups SET renamed_at = now() - interval '200 days' WHERE name = $1").bind(&other).execute(&pool).await.unwrap();
+        let other_tag: i32 = sqlx::query_scalar("SELECT tag FROM groups WHERE name = $1").bind(&other).fetch_one(&pool).await.unwrap();
+        if other_tag != tag {
+            let shared = rename_group(&pool, &other, &format!("{prefix}again")).await.expect("titles are not unique, slugs are");
+            assert_ne!(shared.slug, again.slug);
+        }
+        sqlx::query("UPDATE groups SET tag = $2, title = 'placeholder', renamed_at = now() - interval '200 days' WHERE name = $1").bind(&other).bind(tag).execute(&pool).await.unwrap();
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}new")).await.err().expect("an old slug is kept").message(), "name taken");
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}again")).await.err().expect("a live slug is kept").message(), "name taken");
+        sqlx::query("UPDATE groups SET renamed_at = now() - interval '200 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        let back = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("back to the first name");
+        assert_eq!(back.slug, slug);
+        let col: Option<String> = sqlx::query_scalar("SELECT slug FROM groups WHERE name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
+        assert_eq!(col, None);
+        assert_eq!(key_of(&pool, &again.slug).await.unwrap().as_deref(), Some(slug.as_str()));
+        let held: i64 = sqlx::query_scalar("SELECT count(*) FROM group_slugs WHERE group_name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
+        assert_eq!(held, 2);
+        clean_up(&pool, &prefix, who).await;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM group_slugs WHERE slug LIKE $1").bind(format!("{prefix}%")).fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_group_never_takes_an_old_slug() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("cl{run}-");
+        let name = format!("cl{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}a"), "T", "#ffffff", "", true, 2).await.expect("made");
+        let taken: Vec<String> = (0..10_000).map(|t| tagged(&format!("{prefix}b"), t)).collect();
+        sqlx::query("INSERT INTO group_slugs (slug, group_name) SELECT s, $2 FROM unnest($1::text[]) AS s").bind(&taken).bind(&slug).execute(&pool).await.unwrap();
+        let err = make_group(&pool, who, &name, &format!("{prefix}b"), "T", "#ffffff", "", true, 2).await.expect_err("every slug for it is kept");
+        assert_eq!(err.message(), "name taken");
         clean_up(&pool, &prefix, who).await;
     }
 
