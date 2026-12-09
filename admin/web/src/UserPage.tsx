@@ -283,51 +283,49 @@ function GroupsTile({ d, onChanged }: { d: UserDetail; onChanged: () => void }) 
 
   return (
     <div id="group-cap" className="col-span-2 flex min-w-0 flex-col gap-1 border-t border-primaryStroke pt-2">
-      <dt className="text-xs font-semibold text-textTertiary">groups</dt>
-      <dd className="flex min-w-0 flex-col gap-1.5 text-sm text-textPrimary">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="tabular-nums">{d.counts.groups}</span>
-          <span id="group-cap-now" className="text-textSecondary">
-            owns {d.owned_groups} of {now}
-          </span>
-          <Chip tone={current == null ? 'plain' : 'blue'}>{current == null ? 'default' : 'custom'}</Chip>
+      <dt className="text-xs font-semibold text-textTertiary">owned groups</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-textPrimary">
+        <span id="group-cap-now" className="tabular-nums">
+          {d.owned_groups}
         </span>
-        <span className="flex items-center gap-2">
-          <label htmlFor="group-cap-input" className="text-xs font-semibold text-textTertiary">
-            cap
-          </label>
-          <input
-            id="group-cap-input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={100}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && changed && !busy) setAsk(wanted);
-            }}
-            aria-invalid={!valid || undefined}
-            className={CAP_FIELD}
-          />
-          <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
-            save
-          </Button>
-          {current != null && (
-            <Tooltip content={`reset to default ${fallback}`}>
-              <button
-                id="group-cap-reset"
-                type="button"
-                aria-label={`reset to default ${fallback}`}
-                disabled={busy}
-                onClick={() => setAsk(null)}
-                className={cn(buttonClass('secondary', 'sm'), 'w-8 px-0 max-md:w-11')}
-              >
-                <RiArrowGoBackLine aria-hidden size={14} />
-              </button>
-            </Tooltip>
-          )}
+        <span aria-hidden className="text-textTertiary">
+          /
         </span>
+        <label htmlFor="group-cap-input" className="sr-only">
+          group cap
+        </label>
+        <input
+          id="group-cap-input"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={100}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && changed && !busy) setAsk(wanted);
+          }}
+          aria-invalid={!valid || undefined}
+          className={CAP_FIELD}
+        />
+        <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
+          save
+        </Button>
+        <Chip tone={current == null ? 'plain' : 'blue'}>{current == null ? 'default' : 'custom'}</Chip>
+        {current != null && (
+          <Tooltip content={`reset to default ${fallback}`}>
+            <button
+              id="group-cap-reset"
+              type="button"
+              aria-label={`reset to default ${fallback}`}
+              disabled={busy}
+              onClick={() => setAsk(null)}
+              className={cn(buttonClass('secondary', 'sm'), 'w-8 px-0 max-md:w-11')}
+            >
+              <RiArrowGoBackLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
+        )}
       </dd>
       <Confirm id="group-cap-ask" open={ask !== undefined} text={words} error={error} busy={busy} onConfirm={() => save(ask ?? null)} onCancel={cancel} />
     </div>

@@ -30,6 +30,14 @@ pub(crate) fn clean(cap: Option<i64>) -> Result<Option<i32>, Refusal> {
     }
 }
 
+pub(crate) fn too_low(owned: i64, cap: i64) -> Option<Response> {
+    if owned <= cap {
+        return None;
+    }
+    let body = json!({ "error": format!("owns {owned} groups, cap can't be {cap}"), "need": "cap", "owned": owned });
+    Some(private((StatusCode::CONFLICT, Json(body)).into_response()))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct CapBody {
     cap: Option<i64>,
@@ -42,11 +50,19 @@ pub(crate) async fn set(State(app): State<App>, headers: HeaderMap, Path(id): Pa
         return Err(Refusal(StatusCode::BAD_REQUEST, "cap needed", "cap"));
     };
     let cap = clean(body.cap)?;
-    let Some(row) = sqlx::query("SELECT name, groups_cap FROM streamers WHERE id = $1").bind(id).fetch_optional(&app.db).await? else {
+    let Some(row) = sqlx::query("SELECT s.name, s.groups_cap, (SELECT count(*) FROM memberships m WHERE m.user_id = s.id AND m.owner) AS owned FROM streamers s WHERE s.id = $1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+    else {
         return Err(no_user());
     };
     let name: String = row.get("name");
     let before: Option<i32> = row.get("groups_cap");
+    let owned: i64 = row.get("owned");
+    if let Some(refused) = too_low(owned, cap.map(i64::from).unwrap_or(app.groups_per_owner)) {
+        return Ok(refused);
+    }
     let done = sqlx::query("UPDATE streamers SET groups_cap = $2 WHERE id = $1").bind(id).bind(cap).execute(&app.rw).await?;
     if done.rows_affected() == 0 {
         return Err(no_user());
@@ -79,6 +95,19 @@ mod tests {
         assert!(clean(Some(0)).is_err());
         assert!(clean(Some(101)).is_err());
         assert!(clean(Some(-3)).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_cap_below_the_owned_groups_is_refused_with_409() {
+        assert!(too_low(2, 2).is_none());
+        assert!(too_low(0, 1).is_none());
+        let res = too_low(3, 2).expect("refused");
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        assert_eq!(res.headers()[axum::http::header::CACHE_CONTROL], "private, no-store");
+        let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"], "owns 3 groups, cap can't be 2");
+        assert_eq!(body["need"], "cap");
     }
 
     #[test]
