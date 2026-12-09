@@ -4,7 +4,6 @@ import {
   RiCalendarLine,
   RiCheckboxBlankLine,
   RiDoubleQuotesL,
-  RiEyeOffLine,
   RiGalleryView2,
   RiGroupLine,
   RiHeading,
@@ -15,10 +14,23 @@ import {
   RiText,
   RiVideoLine
 } from '@remixicon/react';
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react';
 import { createPortal } from 'react-dom';
 
-import { BLOCK_KINDS, type BlockKind, kindWord, LEGACY_COLS, type Rect } from '@/infra/about-blocks';
+import { BLOCK_KINDS, type BlockKind, cellPx, gapFor, kindWord, LEGACY_COLS, type Rect } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -49,89 +61,201 @@ export function spareFade(row: number, base: number, cols: number): number {
   return row <= base ? 1 : Math.max(0.1, 0.5 - ((0.09 * LEGACY_COLS) / cols) * (row - base - 1));
 }
 
-export function Marker({
+export type Foot = { rect: Rect; bad: boolean };
+export type Geo = { pitch: number; cell: number; gap: number; cols: number; rows: number };
+
+export function geoOf(width: number, cols: number, rows: number): Geo {
+  const gap = gapFor(cols);
+  const cell = cellPx(width, cols);
+  return { pitch: cell + gap, cell, gap, cols, rows };
+}
+
+function box(r: Rect, g: Geo) {
+  return { x: (r.col - 1) * g.pitch, y: (r.row - 1) * g.pitch, width: Math.max(0, r.w * g.pitch - g.gap), height: Math.max(0, r.h * g.pitch - g.gap) };
+}
+
+const NONE = { x: 0, y: 0, width: 0, height: 0 };
+
+export function restPath(g: Geo, r: Rect | null): string {
+  const w = g.cols * g.pitch - g.gap;
+  const h = g.rows * g.pitch - g.gap;
+  const all = `M0 0H${w}V${h}H0Z`;
+  if (!r) return all;
+  const b = box(r, g);
+  return `${all}M${b.x} ${b.y}h${b.width}v${b.height}h${-b.width}Z`;
+}
+
+function setBox(el: Element | null | undefined, b: { x: number; y: number; width: number; height: number }) {
+  if (!el) return;
+  el.setAttribute('x', String(b.x));
+  el.setAttribute('y', String(b.y));
+  el.setAttribute('width', String(b.width));
+  el.setAttribute('height', String(b.height));
+}
+
+export function footClass(bad: boolean): string {
+  return cn(
+    'pointer-events-none relative rounded-card border-[1.5px] border-dashed',
+    bad ? 'border-decrease bg-decrease/[0.16]' : 'border-primaryBlue bg-primaryBlue/[0.07]'
+  );
+}
+
+export function drawFoot(svg: SVGSVGElement | null, el: HTMLElement | null, g: Geo, foot: Foot) {
+  if (el) {
+    el.style.gridColumn = `${foot.rect.col} / span ${foot.rect.w}`;
+    el.style.gridRow = `${foot.rect.row} / span ${foot.rect.h}`;
+    el.className = footClass(foot.bad);
+    if (foot.bad) el.dataset.bad = 'true';
+    else delete el.dataset.bad;
+  }
+  if (!svg) return;
+  svg.querySelector('[data-rest]')?.setAttribute('d', restPath(g, foot.rect));
+  setBox(svg.querySelector('[data-foot="ok"]'), foot.bad ? NONE : box(foot.rect, g));
+  setBox(svg.querySelector('[data-foot="bad"]'), foot.bad ? box(foot.rect, g) : NONE);
+}
+
+export function drawKnock(svg: SVGSVGElement | null, id: string, r: Rect, g: Geo) {
+  setBox(svg?.querySelector(`[data-knock="${CSS.escape(id)}"]`), box(r, g));
+}
+
+export function drawHoverKnock(svg: SVGSVGElement | null, at: { col: number; row: number } | null, g: Geo) {
+  setBox(svg?.querySelector('[data-hover-knock]'), at ? box({ ...at, w: 1, h: 1 }, g) : NONE);
+}
+
+const TONE = {
+  n: { tile: 'fill-textPrimary/[0.055]', dot: 'fill-secondaryStroke', k: 0.12, max: 5 },
+  ok: { tile: 'fill-primaryBlue/[0.14]', dot: 'fill-primaryBlue', k: 0.17, max: 7 },
+  bad: { tile: 'fill-decrease/[0.16]', dot: 'fill-decrease', k: 0.17, max: 7 }
+} as const;
+
+function Tiles({ id, g, tone }: { id: string; g: Geo; tone: keyof typeof TONE }) {
+  const t = TONE[tone];
+  return (
+    <pattern id={id} patternUnits="userSpaceOnUse" width={g.pitch} height={g.pitch}>
+      <rect width={g.cell} height={g.cell} className={cn(t.tile, 'soft:hidden bubble:hidden')} />
+      <rect width={g.cell} height={g.cell} rx={0.22 * g.cell} className={cn(t.tile, 'hidden soft:inline')} />
+      <circle cx={g.cell / 2} cy={g.cell / 2} r={Math.min(t.k * g.cell, t.max)} className={cn(t.dot, 'hidden bubble:inline')} />
+    </pattern>
+  );
+}
+
+export const MarkerLayer = memo(function MarkerLayer({ g, base, blocks, skip, hole, foot, svgRef }: MarkProps) {
+  const id = `about-marks-${useId().replace(/[^\w-]/g, '')}`;
+  const w = Math.max(0, g.cols * g.pitch - g.gap);
+  const h = Math.max(0, g.rows * g.pitch - g.gap);
+  const spare: ReactNode[] = [];
+  for (let row = base + 1; row <= g.rows; row += 1)
+    spare.push(<rect key={row} y={(row - 1) * g.pitch} width={w} height={g.pitch} fill="white" fillOpacity={spareFade(row, base, g.cols)} />);
+  return (
+    <svg ref={svgRef} id="about-marks" aria-hidden width={w} height={h} className="pointer-events-none absolute left-0 top-0">
+      <defs>
+        <Tiles id={`${id}-n`} g={g} tone="n" />
+        <Tiles id={`${id}-ok`} g={g} tone="ok" />
+        <Tiles id={`${id}-bad`} g={g} tone="bad" />
+        <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={0} y={0} width={w} height={h}>
+          <rect width={w} height={Math.min(base, g.rows) * g.pitch} fill="white" />
+          {spare}
+          {blocks.map((b) => (b.id === skip ? null : <rect key={b.id} data-knock={b.id} {...box(b, g)} fill="black" />))}
+          {hole && <rect {...box(hole, g)} fill="black" />}
+          <rect data-hover-knock="" {...NONE} fill="black" />
+        </mask>
+      </defs>
+      <g mask={`url(#${id}-m)`}>
+        <path data-rest="" d={restPath(g, foot?.rect ?? null)} fillRule="evenodd" fill={`url(#${id}-n)`} />
+        <rect data-foot="ok" {...(foot && !foot.bad ? box(foot.rect, g) : NONE)} fill={`url(#${id}-ok)`} />
+        <rect data-foot="bad" {...(foot?.bad ? box(foot.rect, g) : NONE)} fill={`url(#${id}-bad)`} />
+      </g>
+    </svg>
+  );
+}, sameMarks);
+
+function sameRect(a: Rect | null | undefined, b: Rect | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.col === b.col && a.row === b.row && a.w === b.w && a.h === b.h;
+}
+
+type MarkProps = {
+  g: Geo;
+  base: number;
+  blocks: readonly (Rect & { id: string })[];
+  skip: string | undefined;
+  hole: Rect | null;
+  foot: Foot | null;
+  svgRef: Ref<SVGSVGElement>;
+};
+
+function sameMarks(a: MarkProps, b: MarkProps): boolean {
+  return (
+    a.g.pitch === b.g.pitch &&
+    a.g.cols === b.g.cols &&
+    a.g.rows === b.g.rows &&
+    a.base === b.base &&
+    a.blocks === b.blocks &&
+    a.skip === b.skip &&
+    a.svgRef === b.svgRef &&
+    sameRect(a.hole, b.hole) &&
+    sameRect(a.foot?.rect, b.foot?.rect) &&
+    Boolean(a.foot?.bad) === Boolean(b.foot?.bad)
+  );
+}
+
+export function HoverMark({ g, markRef }: { g: Geo; markRef: Ref<HTMLDivElement> }) {
+  return (
+    <div ref={markRef} aria-hidden id="about-hover" style={{ width: g.cell, height: g.cell }} className="group pointer-events-none absolute left-0 top-0">
+      <span className="absolute inset-0 scale-100 rounded-cell border border-primaryBlue bg-primaryBlue/10 opacity-0 transition-[transform,opacity] duration-[120ms] ease-out group-data-[on]:scale-[1.15] group-data-[on]:opacity-100 bubble:inset-[calc(50%_-_min(12%,5px))] bubble:border-transparent bubble:bg-primaryBlue bubble:group-data-[on]:scale-[1.6] motion-reduce:!scale-100 motion-reduce:transition-none" />
+    </div>
+  );
+}
+
+export function CellCursor({
   col,
   row,
-  fade,
-  home,
-  tint,
   quiet,
-  onPointerDown,
+  cursorRef,
   onKeyDown,
-  onFocus
+  onFocus,
+  onBlur
 }: {
   col: number;
   row: number;
-  fade: number;
-  home: boolean;
-  tint: 'ok' | 'bad' | null;
   quiet: boolean;
-  onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void;
+  cursorRef: Ref<HTMLButtonElement>;
   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void;
   onFocus: () => void;
+  onBlur: (e: FocusEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
+      ref={cursorRef}
       type="button"
+      id="about-cell-cursor"
       data-cell={`${col}:${row}`}
-      tabIndex={home ? 0 : -1}
+      tabIndex={0}
       aria-label={`add block, column ${col} row ${row}`}
-      onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
-      style={{ gridColumn: col, gridRow: row, '--fade': fade } as CSSProperties}
-      className="group relative min-w-0 cursor-pointer rounded-cell border border-transparent opacity-[var(--fade)] transition-opacity duration-300 ease-out hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:outline-none"
+      onBlur={onBlur}
+      style={{ gridColumn: col, gridRow: row }}
+      className={cn(
+        'group pointer-events-none relative min-w-0 rounded-cell border border-transparent opacity-0 focus:pointer-events-auto focus-visible:outline-none',
+        !quiet && 'focus-visible:opacity-100'
+      )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          'absolute inset-0 rounded-cell border transition-[inset,background-color,border-color] duration-[140ms] ease-out',
-          tint === 'bad'
-            ? 'border-transparent bg-decrease/[0.16] bubble:inset-[calc(50%_-_min(17%,7px))] bubble:bg-decrease'
-            : tint === 'ok'
-              ? 'border-transparent bg-primaryBlue/[0.14] bubble:inset-[calc(50%_-_min(17%,7px))] bubble:bg-primaryBlue'
-              : 'border-transparent bg-textPrimary/[0.055] bubble:inset-[calc(50%_-_min(12%,5px))] bubble:bg-secondaryStroke',
-          !quiet &&
-            'group-hover:!inset-0 group-hover:border-primaryBlue group-hover:bg-primaryBlue/10 group-focus-visible:!inset-0 group-focus-visible:border-primaryBlue group-focus-visible:bg-primaryBlue/10 bubble:group-hover:bg-primaryBlue/10 bubble:group-focus-visible:bg-primaryBlue/10'
-        )}
-      />
       {!quiet && (
-        <RiAddLine
-          size={18}
-          aria-hidden
-          className="pointer-events-none absolute inset-0 m-auto size-[min(18px,60%)] text-primaryBlue opacity-0 transition-opacity duration-[140ms] ease-out group-hover:opacity-100 group-focus-visible:opacity-100"
-        />
+        <>
+          <span
+            aria-hidden
+            className="absolute inset-0 rounded-cell border border-transparent group-focus-visible:border-primaryBlue group-focus-visible:bg-primaryBlue/10"
+          />
+          <RiAddLine size={18} aria-hidden className="pointer-events-none absolute inset-0 m-auto size-[min(18px,60%)] text-primaryBlue" />
+        </>
       )}
     </button>
   );
 }
 
-export function Footprint({ rect, bad }: { rect: Rect; bad: boolean }) {
-  return (
-    <div
-      aria-hidden
-      id="about-footprint"
-      data-bad={bad || undefined}
-      style={area(rect)}
-      className={cn(
-        'pointer-events-none relative rounded-card border-[1.5px] border-dashed',
-        bad ? 'border-decrease bg-decrease/[0.16]' : 'border-primaryBlue bg-primaryBlue/[0.07]'
-      )}
-    />
-  );
-}
-
-export function SpareLine({ row }: { row: number }) {
-  return (
-    <div id="about-spare-line" style={{ gridColumn: '1 / -1', gridRow: row }} className="pointer-events-none relative">
-      <div aria-hidden className="absolute inset-x-0 -top-[4.5px] border-t border-dashed border-secondaryStroke" />
-      <Tooltip content="hidden on page">
-        <span role="img" aria-label="hidden on page" className="pointer-events-auto absolute -top-[11px] right-0 flex bg-background px-0.5 text-textTertiary">
-          <RiEyeOffLine size={14} aria-hidden />
-        </span>
-      </Tooltip>
-    </div>
-  );
+export function Footprint({ rect, bad, footRef }: { rect: Rect; bad: boolean; footRef?: Ref<HTMLDivElement> }) {
+  return <div ref={footRef} aria-hidden id="about-footprint" data-bad={bad || undefined} style={area(rect)} className={footClass(bad)} />;
 }
 
 export function CellPicker({
@@ -242,6 +366,7 @@ export function Resize({
   max,
   pitch,
   onSize,
+  onPreview,
   onHeld
 }: {
   axis: 'w' | 'h';
@@ -249,9 +374,10 @@ export function Resize({
   max: number;
   pitch: () => number;
   onSize: (n: number) => void;
+  onPreview: (n: number) => void;
   onHeld: (on: boolean) => void;
 }) {
-  const grab = useRef<{ at: number; value: number; pitch: number; max: number } | null>(null);
+  const grab = useRef<{ at: number; value: number; pitch: number; max: number; shown: number } | null>(null);
   const [held, setHeldState] = useState(false);
   const setHeld = (on: boolean) => {
     setHeldState(on);
@@ -262,17 +388,28 @@ export function Resize({
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    grab.current = { at: across ? e.clientX : e.clientY, value, pitch: pitch(), max };
+    grab.current = { at: across ? e.clientX : e.clientY, value, pitch: pitch(), max, shown: value };
     setHeld(true);
   };
   const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
     if (!g) return;
     const next = Math.max(1, Math.min(g.max, Math.round(g.value + ((across ? e.clientX : e.clientY) - g.at) / g.pitch)));
-    if (next !== value) onSize(next);
+    if (next === g.shown) return;
+    g.shown = next;
+    e.currentTarget.setAttribute('aria-valuenow', String(next));
+    onPreview(next);
   };
-  const end = () => {
+  const end = (e: PointerEvent<HTMLButtonElement>) => {
+    const g = grab.current;
     grab.current = null;
+    if (g && g.shown !== g.value) {
+      if (e.type === 'pointerup') onSize(g.shown);
+      else {
+        e.currentTarget.setAttribute('aria-valuenow', String(g.value));
+        onPreview(g.value);
+      }
+    }
     setHeld(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -321,7 +458,7 @@ export function SizePill({ w, h, on }: { w: number; h: number; on: boolean }) {
         on ? 'opacity-100' : 'opacity-0'
       )}
     >
-      {w}×{h}
+      {`${w}×${h}`}
     </span>
   );
 }
