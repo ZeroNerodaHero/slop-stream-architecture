@@ -555,7 +555,7 @@ pub(crate) async fn drop_channel_from_voice(s: &AppState, server: &str, channel:
     }
 }
 
-fn seats_of(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(Uuid, String)> {
+fn sitting_in(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(Uuid, String)> {
     fields
         .iter()
         .filter_map(|(uid, field)| Some((Uuid::parse_str(uid).ok()?, seat_channel(field)?)))
@@ -575,7 +575,7 @@ pub(crate) async fn drop_unseeing(s: &AppState, server: &str, channel: Option<&s
             return;
         }
     };
-    for (user, seat) in seats_of(&fields, channel) {
+    for (user, seat) in sitting_in(&fields, channel) {
         match may_see(&s.db, server, &seat, Some(user), is_admin(s, user)).await {
             Ok(true) => {}
             Ok(false) => {
@@ -1086,9 +1086,9 @@ mod tests {
         f.insert(Uuid::from_u128(4).to_string(), "not json".to_owned());
         f.insert(Uuid::from_u128(5).to_string(), r#"{"name":"c"}"#.to_owned());
         f.insert("not a uuid".to_owned(), r#"{"name":"d","channel":"staff"}"#.to_owned());
-        assert_eq!(seats_of(&f, Some("staff")), vec![(Uuid::from_u128(2), "staff".to_owned())]);
-        assert!(seats_of(&f, Some("gone")).is_empty());
-        let mut all = seats_of(&f, None);
+        assert_eq!(sitting_in(&f, Some("staff")), vec![(Uuid::from_u128(2), "staff".to_owned())]);
+        assert!(sitting_in(&f, Some("gone")).is_empty());
+        let mut all = sitting_in(&f, None);
         all.sort();
         assert_eq!(all, vec![(Uuid::from_u128(2), "staff".to_owned()), (Uuid::from_u128(3), "lounge".to_owned())]);
         assert_eq!(seat_channel(r#"{"channel":"staff"}"#).as_deref(), Some("staff"));
