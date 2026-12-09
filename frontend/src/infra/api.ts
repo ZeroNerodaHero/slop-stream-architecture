@@ -11,13 +11,16 @@ import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
 import { report } from '@/infra/report';
+import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
+import type { DmWire } from '@/infra/shield/envelope';
 import type { Socials } from '@/infra/socials';
 import type { Reaction } from '@/shared-components/reaction-list';
 
 export class ApiError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    readonly data: unknown = null
   ) {
     super(message);
   }
@@ -74,6 +77,21 @@ export interface DmLine {
   embed?: LinkEmbed | null;
   kind?: 'mascot';
   mascot?: string;
+  sealed?: unknown;
+  notice?: DmNotice | null;
+  lock?: SealedState;
+  skew?: boolean;
+}
+
+export interface DmShield {
+  on: boolean;
+  by: string | null;
+  at: number | null;
+}
+
+export interface DmKeys {
+  me: string | null;
+  them: ShieldKey | null;
 }
 
 export interface DmCallAnswer {
@@ -106,6 +124,7 @@ export interface DmThread {
   presence: Presence;
   last: DmLine;
   unread: number;
+  shield_on?: boolean;
 }
 
 export interface Notification {
@@ -121,6 +140,7 @@ export interface Notification {
   session: number | null;
   room?: string | null;
   badge?: GroupBadge | null;
+  sealed?: boolean;
 }
 
 export function roomOf(n: { kind: NotificationKind; room?: string | null }): { server: string; channel: string } | null {
@@ -642,7 +662,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
   if (options.report !== false && res.status >= 500 && res.status !== 502 && res.status !== 504) {
     report('api', `${method} ${new URL(path, location.origin).pathname}: http ${res.status}${said ? ` ${said}` : ''}`);
   }
-  if (!res.ok) throw new ApiError(said || `http ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(said || `http ${res.status}`, res.status, data);
   return data as T;
 }
 
@@ -943,7 +963,15 @@ export const api = {
   recent: () => request<Recent[]>('GET', '/api/recent'),
   dms: () => request<DmThread[]>('GET', '/api/dms'),
   dmThread: (name: string, before?: number) =>
-    request<{ name: string; friends: boolean; lines: DmLine[] }>('GET', `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`),
+    request<{ name: string; friends: boolean; lines: DmLine[]; shield?: DmShield; keys?: DmKeys }>(
+      'GET',
+      `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
+    ),
+  sendSealedDm: (name: string, sealed: DmWire) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs: [] }, { report: false }),
+  setDmShield: (name: string, on: boolean, sealed: DmWire) =>
+    request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
+  nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
   sendDm: (name: string, text: string, images: string[] = [], reply: number | null = null, video: string | null = null, audio: string | null = null) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {
       text,

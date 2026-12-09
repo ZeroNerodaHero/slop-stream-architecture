@@ -110,6 +110,7 @@ struct Made {
     text: String,
     session: Option<i64>,
     room: Option<String>,
+    sealed: bool,
 }
 
 async fn clip(db: &PgPool, users: &[Uuid]) -> Result<(), sqlx::Error> {
@@ -145,6 +146,7 @@ async fn tell(redis: &Redis, kind: Kind, actor: &Actor, made: &Made) {
         &made.text,
         made.session,
         made.room.as_deref(),
+        made.sealed,
     )
     .await;
 }
@@ -187,6 +189,7 @@ async fn live_rows(s: &AppState, name: &str, session: i64) -> Result<(), ApiErro
         text: String::new(),
         session: Some(session),
         room: None,
+        sealed: false,
     };
     log::info!("notify: {name} live, {} told", rows.len());
     tell(&s.redis, Kind::Live, &actor, &made).await;
@@ -218,18 +221,24 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     .await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[followed]).await?;
-    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), session: None, room: None };
+    let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), session: None, room: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
     Ok(())
 }
 
 pub(crate) async fn messaged(s: &AppState, to: &Account, from: &Account, text: &str) {
-    if let Err(e) = dm_row(s, to, from, text).await {
+    if let Err(e) = dm_row(s, to, from, text, false).await {
         log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
     }
 }
 
-async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str) -> Result<(), ApiError> {
+pub(crate) async fn messaged_sealed(s: &AppState, to: &Account, from: &Account) {
+    if let Err(e) = dm_row(s, to, from, "", true).await {
+        log::warn!("notify: {} wrote to {}: {}", from.name, to.name, e.message());
+    }
+}
+
+async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str, sealed: bool) -> Result<(), ApiError> {
     let Some(actor) = actor_by_id(&s.db, from.id).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let mut tx = s.db.begin().await?;
@@ -246,8 +255,8 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str) -> Resul
                 WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
               )
          )
-         INSERT INTO notifications (user_id, kind, actor_id, text)
-         SELECT u.id, 'dm', $2, $3 FROM streamers u
+         INSERT INTO notifications (user_id, kind, actor_id, text, sealed)
+         SELECT u.id, 'dm', $2, $3, $4 FROM streamers u
          WHERE u.id = $1 AND COALESCE((u.notify->>'dm')::boolean, true)
            AND EXISTS (SELECT 1 FROM locked)
          RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
@@ -255,12 +264,13 @@ async fn dm_row(s: &AppState, to: &Account, from: &Account, text: &str) -> Resul
     .bind(to.id)
     .bind(actor.id)
     .bind(&words)
+    .bind(sealed)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
     let Some((id, at_ms)) = row else { return Ok(()) };
     clip(&s.db, &[to.id]).await?;
-    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, session: None, room: None };
+    let made = Made { to: HashMap::from([(to.name.clone(), id)]), at_ms, text: words, session: None, room: None, sealed };
     tell(&s.redis, Kind::Dm, &actor, &made).await;
     Ok(())
 }
@@ -353,6 +363,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         text: words,
         session: None,
         room: Some(room),
+        sealed: false,
     };
     tell(redis, Kind::Chat, &actor, &made).await;
     Ok(())
@@ -477,6 +488,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid
         text: words,
         session: None,
         room: Some(room),
+        sealed: false,
     };
     tell(redis, Kind::Mention, &actor, &made).await;
     Ok(users)
@@ -491,12 +503,12 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, room: &str) -> Resul
     Ok(done.rows_affected() > 0)
 }
 
-type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Option<i64>, Uuid, Option<String>);
+type ItemRow = (i64, String, String, bool, Option<i64>, i64, bool, String, Option<i64>, Uuid, Option<String>, bool);
 
 async fn item_rows(db: &PgPool, me: Uuid, hide: bool) -> Result<Vec<ItemRow>, sqlx::Error> {
     sqlx::query_as(concat!(
         "SELECT n.id, n.kind, a.name, a.password_hash IS NOT NULL, (EXTRACT(EPOCH FROM a.avatar_at))::bigint,
-                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, n.session, a.id, n.room
+                (EXTRACT(EPOCH FROM n.at) * 1000)::bigint, n.read_at IS NOT NULL, n.text, n.session, a.id, n.room, n.sealed
          FROM notifications n JOIN streamers a ON a.id = n.actor_id
          WHERE n.user_id = $1 AND ",
         shown_sql!("a", "$3"),
@@ -521,9 +533,13 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     let badges: HashMap<String, crate::groups::Badge> = crate::groups::badges_named(&s.db, &servers).await?.into_iter().map(|b| (b.name.clone(), b)).collect();
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, name, verified, avatar, at, read, text, session, actor, room)| {
+        .map(|(id, kind, name, verified, avatar, at, read, text, session, actor, room, sealed)| {
             let badge = room.as_deref().and_then(|r| r.split_once('/')).and_then(|(server, _)| badges.get(server));
-            json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "session": session, "actor": actor, "room": room, "badge": badge })
+            let mut item = json!({ "id": id, "kind": kind, "name": name, "verified": verified, "avatar": avatar, "at": at, "read": read, "text": text, "session": session, "actor": actor, "room": room, "badge": badge });
+            if sealed {
+                item["sealed"] = json!(true);
+            }
+            item
         })
         .collect();
     Ok(Json(json!({ "settings": settings, "items": items })))

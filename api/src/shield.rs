@@ -157,6 +157,122 @@ pub(crate) fn fixed<const N: usize>(field: &str, b64: &str) -> Result<[u8; N], A
     raw.try_into().map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, format!("bad {field}")))
 }
 
+pub(crate) const MAX_ENV_BYTES: usize = 16 * 1024;
+const MIN_CT: usize = 16 + 256;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EnvRefusal {
+    TooBig,
+    Bad(&'static str),
+    KeysChanged,
+}
+
+impl EnvRefusal {
+    pub(crate) fn into_error(self) -> ApiError {
+        match self {
+            EnvRefusal::TooBig => ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "message too big"),
+            EnvRefusal::Bad(why) => ApiError::new(StatusCode::BAD_REQUEST, why),
+            EnvRefusal::KeysChanged => ApiError::new(StatusCode::CONFLICT, "keys changed"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireWrap {
+    kid: String,
+    w: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireEnv {
+    v: i64,
+    t: String,
+    from: String,
+    to: String,
+    mid: String,
+    ts: u64,
+    skid: String,
+    epk: String,
+    keys: Vec<WireWrap>,
+    iv: String,
+    ct: String,
+    sig: String,
+}
+
+fn b64_exact(s: &str, len: usize) -> Option<Vec<u8>> {
+    B64U.decode(s).ok().filter(|b| b.len() == len)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dm_header(from: Uuid, to: Uuid, mid: &[u8], ts: u64, skid: &[u8], epk: &[u8], keys: &[(Vec<u8>, Vec<u8>)], iv: &[u8]) -> Vec<u8> {
+    let mut h = Vec::with_capacity(256);
+    enc(&mut h, b"nodentity/shield/v1/dm");
+    enc(&mut h, &[1u8]);
+    enc(&mut h, from.as_bytes());
+    enc(&mut h, to.as_bytes());
+    enc(&mut h, mid);
+    enc(&mut h, &ts.to_be_bytes());
+    enc(&mut h, skid);
+    enc(&mut h, epk);
+    enc(&mut h, &(keys.len() as u32).to_be_bytes());
+    for (kid, w) in keys {
+        enc(&mut h, kid);
+        enc(&mut h, w);
+    }
+    enc(&mut h, iv);
+    h
+}
+
+pub(crate) fn check_env(raw: &Value, me: Uuid, peer: Uuid, my_kid: &[u8], peer_kid: &[u8], my_ed: &[u8]) -> Result<[u8; 16], EnvRefusal> {
+    let size = serde_json::to_vec(raw).map(|b| b.len()).unwrap_or(usize::MAX);
+    if size > MAX_ENV_BYTES {
+        return Err(EnvRefusal::TooBig);
+    }
+    let bad = EnvRefusal::Bad("bad envelope");
+    let env: WireEnv = serde_json::from_value(raw.clone()).map_err(|_| EnvRefusal::Bad("bad envelope"))?;
+    if env.v != 1 || env.t != "dm" || env.keys.len() != 2 {
+        return Err(bad);
+    }
+    let (Some(mid), Some(skid), Some(epk), Some(iv), Some(sig)) = (b64_exact(&env.mid, 16), b64_exact(&env.skid, 16), b64_exact(&env.epk, 32), b64_exact(&env.iv, 12), b64_exact(&env.sig, 64)) else {
+        return Err(bad);
+    };
+    let Some(ct) = B64U.decode(&env.ct).ok().filter(|c| c.len() >= MIN_CT) else { return Err(bad) };
+    let mut keys: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(2);
+    for k in &env.keys {
+        let (Some(kid), Some(w)) = (b64_exact(&k.kid, 16), b64_exact(&k.w, 40)) else { return Err(bad) };
+        keys.push((kid, w));
+    }
+    if keys[0].0 >= keys[1].0 {
+        return Err(bad);
+    }
+    let (Ok(from), Ok(to)) = (Uuid::parse_str(&env.from), Uuid::parse_str(&env.to)) else { return Err(bad) };
+    if from != me {
+        return Err(EnvRefusal::Bad("not from you"));
+    }
+    if to != peer {
+        return Err(EnvRefusal::Bad("wrong chat"));
+    }
+    let mut want = [my_kid.to_vec(), peer_kid.to_vec()];
+    want.sort();
+    if keys[0].0 != want[0] || keys[1].0 != want[1] || skid != my_kid {
+        return Err(EnvRefusal::KeysChanged);
+    }
+    let ed: [u8; 32] = my_ed.try_into().map_err(|_| EnvRefusal::KeysChanged)?;
+    let vk = VerifyingKey::from_bytes(&ed).map_err(|_| EnvRefusal::Bad("bad signature"))?;
+    let header = dm_header(from, to, &mid, env.ts, &skid, &epk, &keys, &iv);
+    let mut msg = Vec::with_capacity(header.len() + 64);
+    enc(&mut msg, b"nodentity/shield/v1/sig");
+    msg.extend_from_slice(&header);
+    enc(&mut msg, &Sha256::digest(&ct));
+    let sig: [u8; 64] = sig.try_into().map_err(|_| EnvRefusal::Bad("bad envelope"))?;
+    vk.verify_strict(&msg, &Signature::from_bytes(&sig)).map_err(|_| EnvRefusal::Bad("bad signature"))?;
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&mid);
+    Ok(out)
+}
+
 #[derive(Deserialize)]
 struct KeyBody {
     kid: String,
@@ -243,6 +359,42 @@ async fn key_of(db: &PgPool, user: Uuid) -> Result<Option<KeyRow>, sqlx::Error> 
         .fetch_optional(db)
         .await?;
     Ok(row.map(KeyRow::from))
+}
+
+pub(crate) async fn key_json(db: &PgPool, user: Uuid) -> Result<Option<Value>, sqlx::Error> {
+    Ok(key_of(db, user).await?.as_ref().map(KeyRow::json))
+}
+
+pub(crate) async fn keys_changed(db: &PgPool, me: Uuid, them: Uuid) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let mine = key_json(db, me).await?;
+    let theirs = key_json(db, them).await?;
+    Ok((StatusCode::CONFLICT, Json(json!({ "error": "keys changed", "keys": { "me": mine, "them": theirs } }))))
+}
+
+async fn dm_peers(db: &PgPool, me: Uuid) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT s.name FROM streamers s WHERE s.id IN (
+            SELECT CASE WHEN from_id = $1 THEN to_id ELSE from_id END FROM dms WHERE from_id = $1 OR to_id = $1
+            UNION
+            SELECT CASE WHEN a = $1 THEN b ELSE a END FROM dm_shield WHERE a = $1 OR b = $1
+         ) AND s.id <> $1
+         ORDER BY s.name
+         LIMIT 500",
+    )
+    .bind(me)
+    .fetch_all(db)
+    .await
+}
+
+async fn tell_keys(s: &AppState, me: &Account, kid: Option<&str>) {
+    let peers = match dm_peers(&s.db, me.id).await {
+        Ok(peers) => peers,
+        Err(e) => {
+            log::warn!("{}: shield key peers: {e}", me.name);
+            Vec::new()
+        }
+    };
+    crate::presence::publish_shield_keys(&mut s.redis.clone(), &me.name, &me.id.to_string(), kid, &peers).await;
 }
 
 pub(crate) async fn may_see(db: &PgPool, me: Uuid, them: Uuid) -> Result<bool, sqlx::Error> {
@@ -342,6 +494,7 @@ async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBo
         .await?;
     tx.commit().await?;
     log::info!("{}: shield keys set ({})", me.name, hex_prefix(&key.kid));
+    tell_keys(&s, &me, Some(&B64U.encode(key.kid))).await;
     let row = key_of(&s.db, me.id).await?.ok_or_else(not_found)?;
     Ok(no_store(json!({ "key": row.json() })))
 }
@@ -363,9 +516,46 @@ async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, 
     .execute(&mut *tx)
     .await?;
     let gone = sqlx::query("DELETE FROM shield_keys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
+    let threads: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT s.id, s.name FROM dm_shield d JOIN streamers s ON s.id = CASE WHEN d.a = $1 THEN d.b ELSE d.a END
+         WHERE (d.a = $1 OR d.b = $1) AND d.enabled
+         ORDER BY s.id
+         FOR UPDATE OF d",
+    )
+    .bind(me.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut offs: Vec<(String, i64, i64)> = Vec::with_capacity(threads.len());
+    for (peer, name) in threads {
+        let (id, at): (i64, i64) = sqlx::query_as(
+            "INSERT INTO dms (from_id, to_id, text, notice) VALUES ($1, $2, '', 'shield_off')
+             RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
+        )
+        .bind(me.id)
+        .bind(peer)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE dm_shield SET enabled = false, changed_by = $1, control_id = $3, changed_at = now()
+             WHERE a = LEAST($1, $2) AND b = GREATEST($1, $2)",
+        )
+        .bind(me.id)
+        .bind(peer)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        offs.push((name, id, at));
+    }
     tx.commit().await?;
     if gone > 0 {
         log::info!("{}: shield keys turned off", me.name);
+    }
+    let mut r = s.redis.clone();
+    for (peer, id, at) in &offs {
+        crate::presence::publish_dm_sealed(&mut r, &me.name, peer, *id, *at, &me.id.to_string(), None, Some("shield_off")).await;
+    }
+    if gone > 0 {
+        tell_keys(&s, &me, None).await;
     }
     let mut r = StatusCode::NO_CONTENT.into_response();
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
@@ -469,6 +659,98 @@ mod tests {
         assert!(check_key(other, &body, 1767225600000).is_err());
         let (account, body) = vector_key();
         assert!(check_key(account, &body, 1767225600000 + 2 * CLOCK_SLACK_MS).is_err());
+    }
+
+    struct Fixture {
+        wire: Value,
+        alice: Uuid,
+        bob: Uuid,
+        alice_kid: Vec<u8>,
+        bob_kid: Vec<u8>,
+        alice_ed: Vec<u8>,
+    }
+
+    fn fixture() -> Fixture {
+        let v: Value = serde_json::from_str(include_str!("../../frontend/tests/shield-vectors.json")).unwrap();
+        let b = |p: &str| B64U.decode(v.pointer(p).unwrap().as_str().unwrap()).unwrap();
+        Fixture {
+            wire: v["dm_envelope"]["wire"].clone(),
+            alice: Uuid::parse_str(v["alice"]["uuid"].as_str().unwrap()).unwrap(),
+            bob: Uuid::parse_str(v["bob"]["uuid"].as_str().unwrap()).unwrap(),
+            alice_kid: b("/alice/kid_b64u"),
+            bob_kid: b("/bob/kid_b64u"),
+            alice_ed: b("/alice/ed25519_pk_b64u"),
+        }
+    }
+
+    fn checked(f: &Fixture, wire: &Value) -> Result<[u8; 16], EnvRefusal> {
+        check_env(wire, f.alice, f.bob, &f.alice_kid, &f.bob_kid, &f.alice_ed)
+    }
+
+    #[test]
+    fn the_vector_envelope_passes_and_gives_its_mid() {
+        let f = fixture();
+        assert_eq!(checked(&f, &f.wire).unwrap(), [1u8; 16]);
+    }
+
+    #[test]
+    fn a_wrong_kid_set_is_keys_changed() {
+        let f = fixture();
+        let other = [9u8; 16];
+        assert_eq!(check_env(&f.wire, f.alice, f.bob, &f.alice_kid, &other, &f.alice_ed), Err(EnvRefusal::KeysChanged));
+        assert_eq!(check_env(&f.wire, f.alice, f.bob, &other, &f.bob_kid, &f.alice_ed), Err(EnvRefusal::KeysChanged));
+    }
+
+    #[test]
+    fn a_wrong_to_or_from_is_refused() {
+        let f = fixture();
+        let carol = Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap();
+        assert_eq!(check_env(&f.wire, f.alice, carol, &f.alice_kid, &f.bob_kid, &f.alice_ed), Err(EnvRefusal::Bad("wrong chat")));
+        assert_eq!(check_env(&f.wire, f.bob, f.alice, &f.bob_kid, &f.alice_kid, &f.alice_ed), Err(EnvRefusal::Bad("not from you")));
+    }
+
+    #[test]
+    fn an_oversized_envelope_is_413() {
+        let f = fixture();
+        let mut wire = f.wire.clone();
+        wire["ct"] = json!(B64U.encode(vec![7u8; 13_000]));
+        assert_eq!(checked(&f, &wire), Err(EnvRefusal::TooBig));
+        assert_eq!(EnvRefusal::TooBig.into_error().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_bad_signature_or_a_changed_ct_is_refused() {
+        let f = fixture();
+        let flip = |field: &str| {
+            let mut wire = f.wire.clone();
+            let mut raw = B64U.decode(wire[field].as_str().unwrap()).unwrap();
+            raw[3] ^= 1;
+            wire[field] = json!(B64U.encode(raw));
+            wire
+        };
+        assert_eq!(checked(&f, &flip("sig")), Err(EnvRefusal::Bad("bad signature")));
+        assert_eq!(checked(&f, &flip("ct")), Err(EnvRefusal::Bad("bad signature")));
+        assert_eq!(checked(&f, &flip("iv")), Err(EnvRefusal::Bad("bad signature")));
+    }
+
+    #[test]
+    fn the_schema_is_strict() {
+        let f = fixture();
+        let mut extra = f.wire.clone();
+        extra["x"] = json!(1);
+        assert_eq!(checked(&f, &extra), Err(EnvRefusal::Bad("bad envelope")));
+        let mut v2 = f.wire.clone();
+        v2["v"] = json!(2);
+        assert_eq!(checked(&f, &v2), Err(EnvRefusal::Bad("bad envelope")));
+        let mut swapped = f.wire.clone();
+        swapped["keys"] = json!([f.wire["keys"][1], f.wire["keys"][0]]);
+        assert_eq!(checked(&f, &swapped), Err(EnvRefusal::Bad("bad envelope")));
+        let mut three = f.wire.clone();
+        three["keys"] = json!([f.wire["keys"][0], f.wire["keys"][1], f.wire["keys"][1]]);
+        assert_eq!(checked(&f, &three), Err(EnvRefusal::Bad("bad envelope")));
+        let mut short = f.wire.clone();
+        short["ct"] = json!(B64U.encode([1u8; 100]));
+        assert_eq!(checked(&f, &short), Err(EnvRefusal::Bad("bad envelope")));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiHand, RiLoader4Line, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
+import { RiAddLine, RiArrowLeftSLine, RiArrowUpLine, RiCloseLine, RiHand, RiLoader4Line, RiLockLine, RiPhoneFill, RiPhoneLine, RiSearchLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type CSSProperties,
@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
@@ -100,6 +101,12 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
+import { noticeWords, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
+import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
+import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
+import { ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+
+const NO_IDS: ReadonlySet<number> = new Set();
 
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const MIN_W = 300;
@@ -311,8 +318,16 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
             {friends.map((f) => {
               const tab = dms.find((d) => d.name === f.name);
               const last = threads[f.name]?.lines.at(-1) ?? tab?.last;
-              const waved = last?.kind === 'mascot';
-              const said = last && (waved ? mascotPreview(last.from, me, last.text) : plainEmotes(last.text) || (last.images.length > 0 ? 'a picture' : last.video ? 'a video' : last.audio ? 'a voice message' : ''));
+              const waved = last?.kind === 'mascot' || !!last?.notice;
+              const said =
+                last &&
+                (last.notice
+                  ? noticeWords(last.notice, last.from, me)
+                  : last.sealed && last.lock !== 'ok'
+                    ? PRIVATE_PREVIEW
+                    : waved
+                      ? mascotPreview(last.from, me, last.text)
+                      : plainEmotes(last.text) || (last.images.length > 0 ? 'a picture' : last.video ? 'a video' : last.audio ? 'a voice message' : ''));
               return (
                 <li key={f.name} className="border-b border-primaryStroke">
                   <button
@@ -522,13 +537,15 @@ interface DmRowProps {
   bucket: boolean;
   last: boolean;
   flashed: boolean;
+  unencrypted: boolean;
   onReply: (line: DmLine) => void;
   onJump: (id: number) => void;
 }
 
-const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, onReply, onJump }: DmRowProps) {
+const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, unencrypted, onReply, onJump }: DmRowProps) {
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
   const mascot = line.kind === 'mascot' && isMascot(line.mascot) ? line.mascot : null;
+  const locked = line.sealed && line.lock && line.lock !== 'ok' ? line.lock : null;
   const text = mascot ? '' : line.text;
   return (
     <ChatLineShape
@@ -550,11 +567,24 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
       words={
         mascot ? (
           <MascotWords line={line} kind={mascot} me={me} />
+        ) : locked ? (
+          <SealedPlaceholder state={locked} />
         ) : text ? (
           <span className="whitespace-pre-wrap">
-            <LinkedText text={line.text} mentions={line.mentions} />
+            <LinkedText text={text} mentions={line.mentions} />
+            {unencrypted && <span className="ml-1.5 text-xs text-caution">sent unencrypted</span>}
+            {line.skew && <span className="ml-1.5 text-xs text-textTertiary">time doesn&apos;t match</span>}
           </span>
         ) : null
+      }
+      mark={
+        line.sealed ? (
+          <Tooltip content="private">
+            <span role="img" aria-label="private" className="text-textTertiary">
+              <RiLockLine aria-hidden size={12} />
+            </span>
+          </Tooltip>
+        ) : undefined
       }
       media={
         line.images.length > 0 || line.video ? (
@@ -602,7 +632,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         )
       }
       flash={flashed}
-      attrs={{ 'data-id': line.id, 'data-mine': mine || undefined, 'data-reply-to': line.reply?.id }}
+      attrs={{ 'data-id': line.id, 'data-mine': mine || undefined, 'data-reply-to': line.reply?.id, 'data-sealed': line.sealed ? '1' : undefined, 'data-unencrypted': unencrypted || undefined }}
       first={first}
       bucket={bucket}
       last={last}
@@ -640,6 +670,22 @@ function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: s
     <span role="img" aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`} data-mascot={kind} className="inline-block align-top">
       <Mascot kind={kind} color={color} size="3.5em" />
     </span>
+  );
+}
+
+function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined }) {
+  if (!line.notice) return null;
+  const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
+  return (
+    <p data-id={line.id} data-notice={line.notice} data-sealed={line.sealed ? '1' : undefined} className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary">
+      <RiLockLine aria-hidden size={12} className="shrink-0" />
+      <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me)}</span>
+      <Tooltip content={stamp(line.at)}>
+        <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
+          {clock(line.at)}
+        </time>
+      </Tooltip>
+    </p>
   );
 }
 
@@ -713,6 +759,8 @@ export function FriendChat() {
   useTabTitle(open ? (name ? `@${name}` : 'dms') : null);
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
+  const shieldOn = thread?.shield?.on;
+  const plainIds = useMemo(() => (shieldOn === undefined || !thread ? NO_IDS : unencryptedIds(thread.lines, shieldOn)), [thread, shieldOn]);
   const draft = (name && drafts[name]) || '';
   const attach = dmAttach(name ?? '');
   const pictures = useAtomValue(attach.picturesAtom);
@@ -1085,6 +1133,7 @@ export function FriendChat() {
                   <Who name={name} verified={dm.verified} />
                 </ProfileLink>
               </span>
+              <ShieldToggle name={name} className={headerButton} size={headerIcon} />
               <Tooltip content={inCall ? 'hang up' : 'call'} hideOnPress>
                 <button
                   id="friend-chat-call"
@@ -1131,6 +1180,7 @@ export function FriendChat() {
         </header>
         {name ? (
           <>
+            <ShieldBar name={name} />
             {searching && (
               <form id="friend-chat-search-form" onSubmit={search.submit} className="shrink-0 border-b border-primaryStroke px-2.5 py-1.5">
                 <div className="flex items-center gap-2">
@@ -1185,9 +1235,10 @@ export function FriendChat() {
                 {lines.map((line, i) => {
                   const mine = line.from === me;
                   const prev = lines[i - 1];
-                  const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call);
+                  const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call && !prev?.notice);
                   const next = lines[i + 1];
                   if (line.call) return <CallLine key={line.id} line={line} />;
+                  if (line.notice) return <NoticeLine key={line.id} line={line} me={me} />;
                   return (
                     <DmRow
                       key={line.id}
@@ -1201,13 +1252,15 @@ export function FriendChat() {
                       mine={mine}
                       first={place.first}
                       bucket={place.bucket}
-                      last={!next || !!next.call || placeOf(next.at, line.at, next.from === line.from && !line.call).first}
+                      last={!next || !!next.call || !!next.notice || placeOf(next.at, line.at, next.from === line.from && !line.call).first}
                       flashed={flash === line.id}
+                      unencrypted={plainIds.has(line.id)}
                       onReply={setReply}
                       onJump={jumpTo}
                     />
                   );
                 })}
+                {thread?.keysChanged && <KeysChangedNotice name={name} them={thread.keys?.them ?? null} />}
               </div>
               <ScrollFades target={log} off={!!hits} bottom={touch || !paused} />
               {touch ? (

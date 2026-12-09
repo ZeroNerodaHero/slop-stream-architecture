@@ -1,8 +1,9 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type ShieldMe } from '@/infra/api';
+import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { b64u } from '@/infra/shield/codec';
+import { forgetBooks } from '@/infra/shield/dm-store';
 import { derive, publicOf, toWire } from '@/infra/shield/keys';
 import { keepSelf, loadSelf, type SelfRecord, signerOf, storageKind, wipe } from '@/infra/shield/keystore';
 import { normalize, validate } from '@/infra/shield/phrase';
@@ -15,20 +16,25 @@ export const shieldBusyAtom = atom(false);
 export const shieldErrorAtom = atom('');
 
 let signer: Signer | null = null;
+let cacheKey: CryptoKey | null = null;
 let loading: Promise<void> | null = null;
 
 export const shieldSigner = () => signer;
+export const shieldCacheKey = () => cacheKey;
 
 const supported = () => typeof indexedDB !== 'undefined' && typeof crypto !== 'undefined' && !!crypto.subtle;
 
 const setReady = async (record: SelfRecord) => {
   signer = await signerOf(record);
+  cacheKey = record.cache;
   store.set(shieldStorageAtom, storageKind(record));
   store.set(shieldStateAtom, 'ready');
 };
 
 const forget = async (state: ShieldState) => {
   signer = null;
+  cacheKey = null;
+  forgetBooks();
   await wipe();
   store.set(shieldStorageAtom, null);
   store.set(shieldStateAtom, state);
@@ -39,14 +45,14 @@ const failed = async (err: unknown) => {
   store.set(shieldErrorAtom, err instanceof Error ? err.message : 'something broke');
 };
 
-async function load(): Promise<void> {
+async function load(known?: ShieldConfig): Promise<void> {
   const me = store.get(meAtom);
   const myId = store.get(myIdAtom);
   if (!me || !myId) {
     store.set(shieldStateAtom, 'hidden');
     return;
   }
-  const config = await api.shieldConfig().catch(() => null);
+  const config = known ?? (await api.shieldConfig().catch(() => null));
   store.set(shieldConfigAtom, config);
   if (!config?.enabled.keys || !config.allowed) {
     store.set(shieldStateAtom, 'hidden');
@@ -82,8 +88,8 @@ async function load(): Promise<void> {
   else store.set(shieldStateAtom, 'locked');
 }
 
-export function loadShield(): Promise<void> {
-  loading ??= load()
+export function loadShield(known?: ShieldConfig): Promise<void> {
+  loading ??= load(known)
     .catch(() => store.set(shieldStateAtom, 'hidden'))
     .finally(() => {
       loading = null;
@@ -141,13 +147,11 @@ export const turnOffShield = () =>
     await forget('off');
   });
 
-let lastId: string | null | undefined;
+let lastId = store.get(myIdAtom);
 store.sub(myIdAtom, () => {
   const id = store.get(myIdAtom);
   if (id === lastId) return;
   const was = lastId;
   lastId = id;
   if (was && was !== id) void forget('hidden');
-  if (id) void loadShield();
-  else store.set(shieldStateAtom, 'hidden');
 });

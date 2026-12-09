@@ -18,13 +18,17 @@ const STATS_WAIT_MS = 300;
 const lastSent = new Map<string, number>();
 const sent: Record<ReportKind, number> = { crash: 0, error: 0, rejection: 0, soft: 0, api: 0 };
 
+const SECRET_KEYS = /^(sealed|env|text|key|phrase)$/i;
+
+export const redactShield = (key: string, value: unknown): unknown => (SECRET_KEYS.test(key) ? '…' : value);
+
 function messageOf(err: unknown): string {
   if (err instanceof Error) return err.message || err.name;
   if (typeof err === 'string') return err;
   try {
-    return JSON.stringify(err) ?? String(err);
+    return JSON.stringify(err, redactShield) ?? String(err);
   } catch {
-    return String(err);
+    return '[unprintable]';
   }
 }
 
@@ -51,7 +55,7 @@ export function report(kind: ReportKind, err: unknown, options: ReportOptions = 
 
     const { stream, phase, componentStack, ...rest } = options;
     const stack = [stackOf(err), componentStack && `component stack:${componentStack}`].filter(Boolean).join('\n\n');
-    const extra = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+    const extra = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== undefined && !SECRET_KEYS.test(k)));
     send(
       JSON.stringify({
         kind,
