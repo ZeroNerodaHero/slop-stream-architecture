@@ -611,7 +611,7 @@ struct Said {
     state: Option<SelfState>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq)]
 struct SelfState {
     #[serde(default)]
     mute: bool,
@@ -964,6 +964,57 @@ impl Budget {
         self.at.push_back(now);
         true
     }
+
+    fn frees(&self) -> Option<tokio::time::Instant> {
+        self.at.front().map(|&t| t + FRAME_WINDOW)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Heard {
+    Take,
+    Hold,
+    Close,
+}
+
+struct Frames {
+    states: Budget,
+    offers: Budget,
+    held: Option<SelfState>,
+}
+
+impl Frames {
+    fn new() -> Self {
+        Frames { states: Budget::new(MAX_STATE_FRAMES), offers: Budget::new(MAX_SDP_FRAMES), held: None }
+    }
+
+    fn hear(&mut self, said: &mut Said, now: tokio::time::Instant) -> Heard {
+        if said.sdp.is_some() {
+            if !self.offers.take(now) {
+                return Heard::Close;
+            }
+        } else if !self.states.take(now) {
+            if let Some(state) = said.state.take() {
+                self.held = Some(state);
+            }
+            return Heard::Hold;
+        }
+        if said.state.is_some() {
+            self.held = None;
+        }
+        Heard::Take
+    }
+
+    fn due(&self) -> Option<tokio::time::Instant> {
+        self.held.as_ref().and(self.states.frees())
+    }
+
+    fn release(&mut self, now: tokio::time::Instant) -> Option<SelfState> {
+        if self.held.is_none() || !self.states.take(now) {
+            return None;
+        }
+        self.held.take()
+    }
 }
 
 async fn send(socket: &mut WebSocket, msg: &serde_json::Value) -> anyhow::Result<()> {
@@ -1236,7 +1287,7 @@ async fn talk(
         let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
         let mut heard = tokio::time::Instant::now();
         let mut tell = true;
-        let (mut states, mut offers) = (Budget::new(MAX_STATE_FRAMES), Budget::new(MAX_SDP_FRAMES));
+        let mut frames = Frames::new();
         loop {
             if tell {
                 rebind(tag, &mut lines, &current, seat).await;
@@ -1246,7 +1297,14 @@ async fn talk(
                 }
             }
             tell = true;
+            let due = frames.due();
             tokio::select! {
+                _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                    tell = false;
+                    if let Some(state) = frames.release(tokio::time::Instant::now()) {
+                        voice.show(seat, me.id, |s| (s.mute, s.deaf) = (state.mute, state.deaf));
+                    }
+                }
                 _ = ping.tick() => {
                     tell = false;
                     if heard.elapsed() > IDLE_LIMIT {
@@ -1260,12 +1318,18 @@ async fn talk(
                 msg = socket.recv() => match { heard = tokio::time::Instant::now(); msg } {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(Message::Text(text))) => {
-                        let said = serde_json::from_str::<Said>(&text).unwrap_or_default();
-                        let budget = if said.sdp.is_some() { &mut offers } else { &mut states };
-                        if !budget.take(heard) {
-                            log::warn!("{tag}: too many frames");
-                            refuse(socket, "too many frames").await;
-                            break;
+                        let mut said = serde_json::from_str::<Said>(&text).unwrap_or_default();
+                        match frames.hear(&mut said, heard) {
+                            Heard::Take => {}
+                            Heard::Hold => {
+                                tell = false;
+                                continue;
+                            }
+                            Heard::Close => {
+                                log::warn!("{tag}: too many frames");
+                                refuse(socket, "too many frames").await;
+                                break;
+                            }
                         }
                         if let Some(state) = said.state {
                             voice.show(seat, me.id, |s| (s.mute, s.deaf) = (state.mute, state.deaf));
@@ -2374,6 +2438,37 @@ mod tests {
         assert!((0..1000u32).all(|i| page.take(start + Duration::from_millis(400) * i)));
         let mut seeing = Budget::new(MAX_SDP_FRAMES);
         assert!((0..MAX_VIDEO_LINES + 4).all(|_| seeing.take(start)));
+    }
+
+    #[test]
+    fn a_state_frame_over_budget_is_held_and_an_offer_over_budget_closes() {
+        let start = tokio::time::Instant::now();
+        let state = |mute: bool, deaf: bool| Said { sdp: None, state: Some(SelfState { mute, deaf }) };
+        let offer = || Said { sdp: Some("v=0".into()), state: None };
+        let mut frames = Frames::new();
+        assert!((0..MAX_STATE_FRAMES).all(|i| frames.hear(&mut state(i % 2 == 0, false), start) == Heard::Take));
+        assert_eq!(frames.due(), None);
+        assert_eq!(frames.hear(&mut state(true, false), start + Duration::from_secs(1)), Heard::Hold);
+        assert_eq!(frames.hear(&mut Said::default(), start + Duration::from_secs(2)), Heard::Hold);
+        assert_eq!(frames.held, Some(SelfState { mute: true, deaf: false }), "a frame with no state holds nothing");
+        assert_eq!(frames.hear(&mut state(false, false), start + Duration::from_secs(3)), Heard::Hold);
+        assert_eq!(frames.hear(&mut state(false, true), start + Duration::from_secs(4)), Heard::Hold);
+        assert_eq!(frames.held, Some(SelfState { mute: false, deaf: true }), "the latest one is the one kept");
+        assert_eq!(frames.due(), Some(start + FRAME_WINDOW));
+        assert_eq!(frames.release(start + FRAME_WINDOW - Duration::from_millis(1)), None);
+        assert_eq!(frames.release(start + FRAME_WINDOW), Some(SelfState { mute: false, deaf: true }));
+        assert_eq!((frames.due(), frames.release(start + FRAME_WINDOW)), (None, None));
+        assert_eq!(frames.hear(&mut state(true, false), start + FRAME_WINDOW), Heard::Take);
+
+        let mut frames = Frames::new();
+        assert!((0..MAX_STATE_FRAMES).all(|_| frames.hear(&mut state(true, false), start) == Heard::Take));
+        assert_eq!(frames.hear(&mut state(false, false), start), Heard::Hold);
+        assert!((0..MAX_SDP_FRAMES).all(|_| frames.hear(&mut offer(), start) == Heard::Take), "offers have their own budget");
+        assert_eq!(frames.hear(&mut offer(), start), Heard::Close);
+        assert!(frames.held.is_some());
+        let mut both = Said { sdp: Some("v=0".into()), state: Some(SelfState { mute: true, deaf: true }) };
+        assert_eq!(frames.hear(&mut both, start + FRAME_WINDOW), Heard::Take);
+        assert_eq!((both.state.is_some(), frames.due()), (true, None), "a newer state that got through drops the held one");
     }
 
     fn seated(user: &str, id: u64, on: [bool; 2]) -> Sitter {

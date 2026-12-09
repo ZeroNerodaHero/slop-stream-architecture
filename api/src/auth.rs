@@ -510,6 +510,7 @@ async fn logout_all(State(s): State<AppState>, Me(me): Me) -> Result<Response, A
         .bind(me.id)
         .execute(&s.db)
         .await?;
+    crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear_cookie())]).into_response())
 }
@@ -574,6 +575,7 @@ async fn change_password(
     .bind(&keep)
     .execute(&s.db)
     .await?;
+    crate::voice::cut_grants(&s, me.id).await;
     crate::voice::drop_everywhere(&s, me.id).await;
     log::info!("{}: password changed", me.name);
     Ok(StatusCode::NO_CONTENT)

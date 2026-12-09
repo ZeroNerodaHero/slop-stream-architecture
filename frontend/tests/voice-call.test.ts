@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { callHere, callWaitWord, failedHere, failTitle, failUnseen, micControlOf, selfSpeaks, serverMutedIn, voiceAfterRename } from '../src/infra/voice-call.ts';
-import { voiceFailWords } from '../src/infra/voice-mic.ts';
+import { type SeatState, STATE_EVERY_MS, STATE_GAP_MS, stateToSend, stateWait, voiceFailWords } from '../src/infra/voice-mic.ts';
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const at = (phase: 'idle' | 'joining' | 'connected' | 'failed') => ({ phase, server: 'cats', channel: 'voice' });
@@ -90,4 +90,70 @@ test("the api's refusals have their own words", () => {
   assert.equal(voiceFailWords('no audio path: nothing reached the voice server'), 'your network blocks voice. try another wifi');
   assert.equal(voiceFailWords('voice is unreachable: no answer'), "the voice server didn't answer.");
   for (const said of ['channel full', 'timed out', 'already in voice', 'disconnected']) assert.ok(words(voiceFailWords(said)) <= 8);
+});
+
+test('the frame budget has its own words', () => {
+  assert.equal(voiceFailWords('too many frames'), 'too many changes at once. join again.');
+  assert.ok(words(voiceFailWords('too many frames')) <= 8);
+  assert.equal(voiceFailWords('too many voice peers from this address'), 'your network has too many in voice.');
+});
+
+test('a state equal to the last one sent is not sent again', () => {
+  const on = { mute: true, deaf: false };
+  assert.equal(stateToSend(null, null), null);
+  assert.deepEqual(stateToSend(null, on), on);
+  assert.equal(stateToSend(on, { mute: true, deaf: false }), null);
+  assert.deepEqual(stateToSend(on, { mute: false, deaf: false }), { mute: false, deaf: false });
+  assert.deepEqual(stateToSend(on, { mute: true, deaf: true }), { mute: true, deaf: true });
+});
+
+test('the first state goes at once and later ones wait', () => {
+  assert.equal(stateWait(5000, null), 0);
+  assert.equal(stateWait(5000, 5000), STATE_EVERY_MS);
+  assert.equal(stateWait(5100, 5000), STATE_EVERY_MS - 100);
+  assert.equal(stateWait(5000 + STATE_EVERY_MS, 5000), STATE_GAP_MS);
+  assert.equal(stateWait(90_000, 5000), STATE_GAP_MS);
+});
+
+function sentBy(clicks: readonly number[]): number[] {
+  const sends: number[] = [];
+  let sent: SeatState | null = null;
+  let latest: SeatState | null = null;
+  let sentAt: number | null = null;
+  let due: number | null = null;
+  let mute = false;
+  const fire = (now: number) => {
+    due = null;
+    const next = stateToSend(sent, latest);
+    latest = null;
+    if (!next) return;
+    sent = next;
+    sentAt = now;
+    sends.push(now);
+  };
+  for (const now of clicks) {
+    if (due !== null && due <= now) fire(due);
+    mute = !mute;
+    latest = { mute, deaf: false };
+    const wait = stateWait(now, sentAt);
+    if (wait <= 0) fire(now);
+    else due = now + wait;
+  }
+  if (due !== null) fire(due);
+  return sends;
+}
+
+const most = (sends: readonly number[], windowMs: number) => Math.max(0, ...sends.map((from) => sends.filter((at) => at >= from && at < from + windowMs).length));
+
+test('held enter and fast clicks stay inside the frame budget', () => {
+  const held = Array.from({ length: 600 }, (_, i) => 500 + i * 33);
+  assert.ok(sentBy(held).length <= 2, 'a held key sends when it lets go');
+  for (const gap of [50, 200, 260, 320, 400, 410, 700]) {
+    const sends = sentBy(Array.from({ length: 400 }, (_, i) => i * gap));
+    assert.ok(most(sends, 10_000) <= 25, `a click every ${gap}ms`);
+    assert.ok(sends.every((at, i) => i === 0 || at - (sends[i - 1] ?? 0) >= STATE_EVERY_MS));
+  }
+  assert.deepEqual(sentBy([0]), [0]);
+  assert.deepEqual(sentBy([0, 1000]), [0, 1000 + STATE_GAP_MS]);
+  assert.deepEqual(sentBy([0, 1000, 1100]), [0], 'on then off again sends nothing');
 });

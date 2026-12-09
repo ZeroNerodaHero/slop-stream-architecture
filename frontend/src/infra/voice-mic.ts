@@ -128,6 +128,7 @@ export function voiceFailWords(error: string): string {
   if (said.includes('full')) return 'this channel is full.';
   if (said.includes('no audio path')) return 'your network blocks voice. try another wifi';
   if (said.includes('too many voice peers')) return 'your network has too many in voice.';
+  if (said.includes('too many frames')) return 'too many changes at once. join again.';
   if (said.includes('unreachable')) return "the voice server didn't answer.";
   if (said.includes('replaced')) return 'you joined voice somewhere else.';
   if (said.startsWith('timed out')) return 'you are timed out here.';
@@ -158,6 +159,24 @@ export function micOpenOf(s: MicSwitches): boolean {
 
 export function seatMuted(muted: boolean, lost: boolean): boolean {
   return muted || lost;
+}
+
+export interface SeatState {
+  mute: boolean;
+  deaf: boolean;
+}
+
+export const STATE_GAP_MS = 250;
+export const STATE_EVERY_MS = 400;
+
+export function stateWait(now: number, sentAt: number | null): number {
+  if (sentAt === null) return 0;
+  return Math.max(STATE_GAP_MS, sentAt + STATE_EVERY_MS - now);
+}
+
+export function stateToSend(sent: SeatState | null, latest: SeatState | null): SeatState | null {
+  if (!latest) return null;
+  return sent && sent.mute === latest.mute && sent.deaf === latest.deaf ? null : latest;
 }
 
 export function plainMic<T extends { noiseSuppression: boolean }>(constraints: T): T {
