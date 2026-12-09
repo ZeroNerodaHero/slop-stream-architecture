@@ -1,19 +1,21 @@
 import { RiDashboardLine, RiGroupLine, RiSidebarFoldLine, RiSidebarUnfoldLine, RiUserLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
+import { AdminsIcon } from './Admins';
 import { cn } from './cn';
 import { Header } from './Header';
 import { ICON_BUTTON } from './theme';
 import { Tooltip } from './ui';
 
-export type Tab = 'overview' | 'users' | 'groups';
+export type Tab = 'overview' | 'users' | 'groups' | 'admins';
 
 const NAV_KEY = 'admin.nav';
 
 const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
   { tab: 'overview', Icon: RiDashboardLine },
   { tab: 'users', Icon: RiUserLine },
-  { tab: 'groups', Icon: RiGroupLine }
+  { tab: 'groups', Icon: RiGroupLine },
+  { tab: 'admins', Icon: AdminsIcon }
 ];
 
 function savedRail(): boolean {

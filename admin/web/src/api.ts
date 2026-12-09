@@ -79,7 +79,7 @@ export interface AuditLine {
   to?: number | null;
 }
 
-export type AuditKind = 'cap' | 'login';
+export type AuditKind = 'cap' | 'login' | 'admins';
 
 export interface AuditEntry {
   id: number;
@@ -93,6 +93,33 @@ export interface AuditEntry {
   to?: number | null;
   default?: number;
   owned?: number;
+  username?: string;
+  admin_id?: string;
+  attempt?: string;
+  reason?: string;
+}
+
+export interface AdminRow {
+  id: string;
+  username: string;
+  created_at: string;
+  created_by: string;
+  last_login_at: string | null;
+  password_set_at: string;
+  revoked_at: string | null;
+  revoked_by: string | null;
+}
+
+export interface AdminList {
+  rows: AdminRow[];
+  env: string | null;
+  me: string | null;
+}
+
+export interface NewPassword {
+  id: string;
+  username: string;
+  password: string;
 }
 
 export interface AuditPage {
@@ -232,6 +259,11 @@ export const getAudit = (q: { before?: number; actor?: string; kind?: AuditKind 
   return call<AuditPage>(`/api/audit?${p}`);
 };
 export const getSite = () => call<SiteStats>('/api/site');
+const audited = <T,>(p: Promise<T>) => p.finally(() => window.dispatchEvent(new Event(AUDIT_EVENT)));
+export const listAdmins = () => call<AdminList>('/api/admins');
+export const addAdmin = (username: string) => audited(call<NewPassword>('/api/admins', { method: 'POST', body: JSON.stringify({ username }) }));
+export const resetAdmin = (id: string) => audited(call<NewPassword>(`/api/admins/${encodeURIComponent(id)}/password`, { method: 'POST' }));
+export const revokeAdmin = (id: string) => audited(call<{ id: string; revoked: boolean }>(`/api/admins/${encodeURIComponent(id)}/revoke`, { method: 'POST' }));
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);
 
 export type Range = '24h' | '7d' | '30d';

@@ -16,18 +16,26 @@ export function actionWords(a: AuditEntry): string {
     case 'logout':
       return 'logged out';
     case 'login.failed':
-      return 'login failed';
+      return a.username ? `login failed as ${a.username}` : 'login failed';
     case 'group.add':
       return `added to ${a.group ?? 'a group'}`;
     case 'group.remove':
       return `removed from ${a.group ?? 'a group'}`;
+    case 'admin.created':
+      return `added admin ${a.target_name ?? ''}`.trim();
+    case 'admin.password_reset':
+      return `new password for ${a.target_name ?? 'an admin'}`;
+    case 'admin.revoked':
+      return `revoked admin ${a.target_name ?? ''}`.trim();
+    case 'admin.refused':
+      return a.reason ?? 'admin change refused';
     default:
       return (a.action ?? 'unknown').replace(/[._]/g, ' ');
   }
 }
 
 export function refused(a: AuditEntry): boolean {
-  return a.action === 'groups_cap.refused' || a.action === 'login.failed';
+  return a.action === 'groups_cap.refused' || a.action === 'login.failed' || a.action === 'admin.refused';
 }
 
 export function actorOf(a: AuditEntry): string {
