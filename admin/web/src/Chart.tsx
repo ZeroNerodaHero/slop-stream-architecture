@@ -5,7 +5,7 @@ import { cn } from './cn';
 export type ChartKind = 'line' | 'bar';
 
 const PAD = { left: 34, right: 8, top: 8, bottom: 20 };
-const X_LABELS = 4;
+const X_LABEL_PX = 96;
 
 function niceMax(v: number): number {
   if (v <= 4) return 4;
@@ -59,7 +59,7 @@ export function Chart({ id, values, start, step, kind, unit }: { id?: string; va
   const line = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   const area = n ? `${line}L${x(n - 1).toFixed(1)},${y(0)}L${x(0).toFixed(1)},${y(0)}Z` : '';
   const ticks = [0, max / 2, max];
-  const every = Math.max(1, Math.ceil(n / X_LABELS));
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.min(4, Math.floor(iw / X_LABEL_PX)))));
   const xLabels = values.map((_, i) => i).filter((i) => (n - 1 - i) % every === 0);
 
   const move = (e: PointerEvent<SVGSVGElement>) => {
