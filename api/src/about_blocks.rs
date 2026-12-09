@@ -28,9 +28,13 @@ const ALIGNS: [&str; 3] = ["left", "center", "right"];
 const SPAN_MIN: i64 = 3;
 const SPAN_MAX: i64 = 12;
 const OLD_COLS: i64 = 12;
-pub(crate) const COLS: i64 = 10;
-pub(crate) const ROWS_MAX: i64 = 100;
-pub(crate) const H_MAX: i64 = 20;
+pub(crate) const GRID_PRESETS: [(&str, i64); 3] = [("small", 8), ("normal", 16), ("large", 32)];
+pub(crate) const LEGACY_COLS: i64 = 10;
+pub(crate) const NEW_COLS: i64 = GRID_PRESETS[1].1;
+const ROWS_MAX: i64 = 100;
+const H_MAX: i64 = 20;
+const UNIT_PX: i64 = 66;
+const CHARS_PER_CELL: i64 = 9;
 pub(crate) const DOC_V: i64 = 3;
 const TITLE_MAX: usize = 80;
 const SUB_MAX: usize = 160;
@@ -92,12 +96,44 @@ pub(crate) struct Block {
 #[serde(default)]
 pub(crate) struct Doc {
     pub(crate) v: i64,
+    pub(crate) cols: i64,
     pub(crate) blocks: Vec<Block>,
 }
 
 #[derive(Deserialize)]
 struct DraftBody {
     blocks: Vec<Block>,
+    cols: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Page {
+    cols: i64,
+    blocks: Vec<Block>,
+}
+
+pub(crate) fn rows_max(cols: i64) -> i64 {
+    ROWS_MAX * cols / LEGACY_COLS
+}
+
+pub(crate) fn h_max(cols: i64) -> i64 {
+    H_MAX * cols / LEGACY_COLS
+}
+
+fn good_cols(cols: i64) -> bool {
+    cols == LEGACY_COLS || GRID_PRESETS.iter().any(|(_, n)| *n == cols)
+}
+
+fn doc_cols(doc: &Doc) -> i64 {
+    if doc.v < DOC_V {
+        LEGACY_COLS
+    } else if doc.cols == 0 && doc.blocks.is_empty() {
+        NEW_COLS
+    } else if good_cols(doc.cols) {
+        doc.cols
+    } else {
+        LEGACY_COLS
+    }
 }
 
 #[derive(Serialize)]
@@ -151,8 +187,8 @@ pub(crate) fn default_rows(kind: &str) -> i64 {
     }
 }
 
-fn text_rows(b: &Block, w: i64) -> i64 {
-    let per = usize::try_from((w * 9).max(8)).unwrap_or(8);
+fn text_rows(b: &Block, w: i64, cols: i64) -> i64 {
+    let per = usize::try_from((w * CHARS_PER_CELL * LEGACY_COLS / cols).max(8)).unwrap_or(8);
     let mut lines = usize::from(matches!(b.kind.as_str(), "panel" | "schedule") && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
     for l in b.md.lines() {
         let n = l.trim().chars().count();
@@ -160,21 +196,22 @@ fn text_rows(b: &Block, w: i64) -> i64 {
             lines += n.div_ceil(per);
         }
     }
-    let px = i64::try_from(lines).unwrap_or(H_MAX * 66) * 20 + 28;
-    (px + 65) / 66
+    let px = i64::try_from(lines).unwrap_or(H_MAX * UNIT_PX) * 20 + 28;
+    let unit = UNIT_PX * LEGACY_COLS;
+    (px * cols + unit - 1) / unit
 }
 
-fn rows_for(b: &Block, w: i64) -> i64 {
+fn rows_for(b: &Block, w: i64, cols: i64) -> i64 {
     let d = default_rows(&b.kind);
     if matches!(b.kind.as_str(), "text" | "quote" | "panel" | "schedule") {
-        d.max(text_rows(b, w)).min(H_MAX)
+        d.max(text_rows(b, w, cols)).min(h_max(cols))
     } else {
         d
     }
 }
 
 fn to_ten(x: i64) -> i64 {
-    (x * COLS * 2 + OLD_COLS) / (OLD_COLS * 2)
+    (x * LEGACY_COLS * 2 + OLD_COLS) / (OLD_COLS * 2)
 }
 
 pub(crate) fn flow(blocks: &[Block]) -> Vec<Block> {
@@ -189,7 +226,7 @@ pub(crate) fn flow(blocks: &[Block]) -> Vec<Block> {
         }
         let start = to_ten(x);
         let w = (to_ten(x + span) - start).max(1);
-        let h = rows_for(b, w);
+        let h = rows_for(b, w, LEGACY_COLS);
         out.push(Block { col: start + 1, row, w, h, span: 0, ..b.clone() });
         x += span;
         tallest = tallest.max(h);
@@ -209,44 +246,48 @@ fn laid(doc: &Doc) -> Vec<Block> {
     }
 }
 
-struct Taken(Vec<bool>);
+struct Taken {
+    cols: i64,
+    cells: Vec<bool>,
+}
 
 impl Taken {
-    fn new() -> Self {
-        Self(vec![false; usize::try_from(COLS * ROWS_MAX).unwrap_or(1000)])
+    fn new(cols: i64) -> Self {
+        Self { cols, cells: vec![false; usize::try_from(cols * rows_max(cols)).unwrap_or(1000)] }
     }
 
-    fn cells(b: &Block) -> impl Iterator<Item = usize> + '_ {
-        (b.row..b.row + b.h).flat_map(move |r| (b.col..b.col + b.w).map(move |c| usize::try_from((r - 1) * COLS + (c - 1)).unwrap_or(0)))
+    fn at(&self, b: &Block) -> Vec<usize> {
+        let cols = self.cols;
+        (b.row..b.row + b.h).flat_map(|r| (b.col..b.col + b.w).map(move |c| usize::try_from((r - 1) * cols + (c - 1)).unwrap_or(0))).collect()
     }
 
     fn free(&self, b: &Block) -> bool {
-        Self::cells(b).all(|i| !self.0[i])
+        self.at(b).into_iter().all(|i| !self.cells[i])
     }
 
     fn take(&mut self, b: &Block) {
-        for i in Self::cells(b) {
-            self.0[i] = true;
+        for i in self.at(b) {
+            self.cells[i] = true;
         }
     }
 }
 
-fn on_grid(b: &Block) -> bool {
-    b.col >= 1 && b.w >= 1 && b.col + b.w - 1 <= COLS && b.row >= 1 && b.h >= 1 && b.h <= H_MAX && b.row + b.h - 1 <= ROWS_MAX
+fn on_grid(b: &Block, cols: i64) -> bool {
+    b.col >= 1 && b.w >= 1 && b.col + b.w - 1 <= cols && b.row >= 1 && b.h >= 1 && b.h <= h_max(cols) && b.row + b.h - 1 <= rows_max(cols)
 }
 
-fn settle(blocks: Vec<Block>) -> Vec<Block> {
-    let mut taken = Taken::new();
+fn settle(blocks: Vec<Block>, cols: i64) -> Vec<Block> {
+    let mut taken = Taken::new(cols);
     let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
     let mut used = 0;
     for mut b in blocks {
-        b.w = if b.w <= 0 { COLS } else { b.w.min(COLS) };
-        b.h = if b.h <= 0 { default_rows(&b.kind) } else { b.h.min(H_MAX) };
-        b.col = b.col.clamp(1, COLS - b.w + 1);
+        b.w = if b.w <= 0 { cols } else { b.w.min(cols) };
+        b.h = if b.h <= 0 { default_rows(&b.kind) } else { b.h.min(h_max(cols)) };
+        b.col = b.col.clamp(1, cols - b.w + 1);
         b.row = b.row.max(1);
-        if !on_grid(&b) || !taken.free(&b) {
+        if !on_grid(&b, cols) || !taken.free(&b) {
             b.row = used + 1;
-            b.h = b.h.min(ROWS_MAX - b.row + 1);
+            b.h = b.h.min(rows_max(cols) - b.row + 1);
             if b.h < 1 {
                 continue;
             }
@@ -392,15 +433,18 @@ fn fresh_id() -> String {
     format!("b{:x}", OsRng.next_u64() >> 24)
 }
 
-fn clean_all(blocks: &[Block], have: &Files) -> Result<Vec<Block>, ApiError> {
+fn clean_all(blocks: &[Block], have: &Files, cols: i64) -> Result<Vec<Block>, ApiError> {
+    if !good_cols(cols) {
+        return Err(bad("bad grid size"));
+    }
     if blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
     let mut out = blocks.iter().map(|b| clean(b, have, true)).collect::<Result<Vec<_>, _>>()?;
-    if out.iter().any(|b| !on_grid(b)) {
+    if out.iter().any(|b| !on_grid(b, cols)) {
         return Err(bad("block off the grid"));
     }
-    let mut taken = Taken::new();
+    let mut taken = Taken::new(cols);
     for b in &out {
         if !taken.free(b) {
             return Err(bad("blocks overlap"));
@@ -425,9 +469,18 @@ fn clean_all(blocks: &[Block], have: &Files) -> Result<Vec<Block>, ApiError> {
     Ok(out)
 }
 
-fn normalize(blocks: &[Block], have: &Files) -> Vec<Block> {
+fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
     let mut seen = HashSet::new();
-    settle(blocks.iter().take(BLOCKS_MAX).filter_map(|b| clean(b, have, false).ok()).filter(|b| good_id(&b.id) && seen.insert(b.id.clone())).collect())
+    settle(blocks.iter().take(BLOCKS_MAX).filter_map(|b| clean(b, have, false).ok()).filter(|b| good_id(&b.id) && seen.insert(b.id.clone())).collect(), cols)
+}
+
+fn read_doc(doc: &Doc, have: &Files) -> Page {
+    let cols = doc_cols(doc);
+    Page { cols, blocks: normalize(&laid(doc), have, cols) }
+}
+
+fn upgraded_page(blocks: Vec<Block>) -> Page {
+    Page { cols: if blocks.is_empty() { NEW_COLS } else { LEGACY_COLS }, blocks }
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
@@ -622,8 +675,8 @@ async fn load(conn: &mut PgConnection, name: &str) -> Result<Loaded, ApiError> {
     })
 }
 
-async fn upgraded(s: &AppState, l: &Loaded) -> Vec<Block> {
-    let Some(row) = l.row else { return Vec::new() };
+async fn upgraded(s: &AppState, l: &Loaded) -> Page {
+    let Some(row) = l.row else { return upgraded_page(Vec::new()) };
     let mut texts = HashMap::new();
     for b in l.v1.blocks.iter().filter(|b| b.kind == "text") {
         if !matches!(l.have.get(&b.id), Some((kind, _)) if kind == "text") {
@@ -637,16 +690,16 @@ async fn upgraded(s: &AppState, l: &Loaded) -> Vec<Block> {
             Err(e) => log::warn!("s3: about text {} for an old page: {e}", b.id),
         }
     }
-    normalize(&upgrade(&l.v1, &texts), &l.have)
+    upgraded_page(normalize(&upgrade(&l.v1, &texts), &l.have, LEGACY_COLS))
 }
 
-async fn pages(s: &AppState, l: &Loaded) -> (Vec<Block>, Vec<Block>) {
+async fn pages(s: &AppState, l: &Loaded) -> (Page, Page) {
     let live = match &l.live {
-        Some(doc) => normalize(&laid(doc), &l.have),
+        Some(doc) => read_doc(doc, &l.have),
         None => upgraded(s, l).await,
     };
     let draft = match &l.draft {
-        Some(doc) => normalize(&laid(doc), &l.have),
+        Some(doc) => read_doc(doc, &l.have),
         None => live.clone(),
     };
     (draft, live)
@@ -656,14 +709,14 @@ fn shown(blocks: &[Block]) -> Vec<Shown<'_>> {
     blocks.iter().map(|block| Shown { block, html: render(&block.md) }).collect()
 }
 
-async fn answer(s: &AppState, name: &str, l: &Loaded, blocks: &[Block]) -> Result<Value, ApiError> {
+async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Value, ApiError> {
     let followers = crate::follows::stats(&s.db, name, None).await?.followers;
     let streams: i64 = match (l.joined, l.row) {
         (Some(_), Some(id)) => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id = $1").bind(id).fetch_one(&s.db).await?,
         _ => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE name = $1").bind(name).fetch_one(&s.db).await?,
     };
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    Ok(json!({ "blocks": shown(blocks), "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
+    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -713,6 +766,17 @@ where
     result
 }
 
+fn draft_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
+    let cols = body.cols.unwrap_or(LEGACY_COLS);
+    let given = if legacy_shape(&body.blocks) { flow(&body.blocks) } else { body.blocks };
+    let blocks = clean_all(&given, have, cols)?;
+    Ok(Doc { v: DOC_V, cols, blocks })
+}
+
+fn doc_of(page: Page) -> Doc {
+    Doc { v: DOC_V, cols: page.cols, blocks: page.blocks }
+}
+
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
     let Json(body) = body.map_err(|_| bad("bad json body"))?;
     may_write(&s, &name, me.name(), secret.0.as_deref()).await?;
@@ -725,9 +789,7 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: 
     locked(&s, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
-            let given = if legacy_shape(&body.blocks) { flow(&body.blocks) } else { body.blocks };
-            let blocks = clean_all(&given, &l.have)?;
-            let doc = serde_json::to_value(Doc { v: DOC_V, blocks }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
+            let doc = serde_json::to_value(draft_doc(body, &l.have)?).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
             sqlx::query("UPDATE streamers SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             let l = load(conn, &who).await?;
@@ -747,7 +809,7 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, secret: Du
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let (draft, _) = pages(&state, &l).await;
-            let doc = serde_json::to_value(Doc { v: DOC_V, blocks: draft }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
+            let doc = serde_json::to_value(doc_of(draft)).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE streamers SET about_live = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             crate::cf_purge::purge(vec![format!("/api/streamers/{who}/about-blocks")]);
@@ -826,8 +888,114 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_is_ten_columns() {
-        assert_eq!((COLS, ROWS_MAX, H_MAX, DOC_V), (10, 100, 20, 3));
+    fn the_legacy_grid_is_ten_columns() {
+        assert_eq!((LEGACY_COLS, rows_max(LEGACY_COLS), h_max(LEGACY_COLS), DOC_V), (10, 100, 20, 3));
+        assert_eq!(NEW_COLS, 16);
+    }
+
+    #[test]
+    fn the_presets_match_the_frontend() {
+        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/src/infra/about-blocks.ts")).unwrap();
+        let line = ts.lines().find(|l| l.starts_with("export const GRID_PRESETS")).unwrap();
+        let inner = &line[line.find('{').unwrap() + 1..line.find('}').unwrap()];
+        let theirs: Vec<(String, i64)> = inner
+            .split(',')
+            .map(|pair| {
+                let (k, v) = pair.split_once(':').unwrap();
+                (k.trim().to_owned(), v.trim().parse().unwrap())
+            })
+            .collect();
+        let ours: Vec<(String, i64)> = GRID_PRESETS.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect();
+        assert_eq!(theirs, ours);
+    }
+
+    #[test]
+    fn caps_scale_with_the_columns() {
+        assert_eq!((rows_max(32), h_max(32)), (320, 64));
+        assert_eq!((rows_max(8), h_max(8)), (80, 16));
+        assert_eq!((rows_max(16), h_max(16)), (160, 32));
+        let have = files();
+        assert!(clean_all(&[at("text", "a", 1, 318, 2, 3)], &have, 32).is_ok());
+        assert_eq!(clean_all(&[at("text", "a", 1, 319, 2, 3)], &have, 32).unwrap_err().message(), "block off the grid");
+        assert!(clean_all(&[at("text", "a", 1, 78, 2, 3)], &have, 8).is_ok());
+        assert_eq!(clean_all(&[at("text", "a", 1, 79, 2, 3)], &have, 8).unwrap_err().message(), "block off the grid");
+        assert!(clean_all(&[at("text", "a", 1, 1, 2, 64)], &have, 32).is_ok());
+        assert_eq!(clean_all(&[at("text", "a", 1, 1, 2, 65)], &have, 32).unwrap_err().message(), "block off the grid");
+    }
+
+    #[test]
+    fn a_wide_grid_takes_blocks_to_its_edge() {
+        let have = files();
+        assert_eq!(rects(&clean_all(&[at("text", "a", 30, 1, 3, 1)], &have, 32).unwrap()), vec![(30, 1, 3, 1)]);
+        assert_eq!(clean_all(&[at("text", "a", 31, 1, 3, 1)], &have, 32).unwrap_err().message(), "block off the grid");
+        assert_eq!(clean_all(&[at("text", "a", 9, 1, 3, 1)], &have, LEGACY_COLS).unwrap_err().message(), "block off the grid");
+        let clash = [at("text", "a", 1, 1, 4, 2), at("text", "b", 4, 2, 3, 1)];
+        assert_eq!(clean_all(&clash, &have, 16).unwrap_err().message(), "blocks overlap");
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        assert_eq!(clean_all(&many, &have, 32).unwrap_err().message(), "60 blocks at most");
+    }
+
+    #[test]
+    fn only_a_preset_or_ten_columns_is_a_grid() {
+        let have = files();
+        for cols in [8, 10, 16, 32] {
+            assert!(clean_all(&[at("text", "a", 1, 1, 2, 2)], &have, cols).is_ok(), "{cols}");
+        }
+        for cols in [0, -1, 12, 64] {
+            assert_eq!(clean_all(&[at("text", "a", 1, 1, 2, 2)], &have, cols).unwrap_err().message(), "bad grid size", "{cols}");
+        }
+    }
+
+    #[test]
+    fn a_save_without_cols_is_ten_columns() {
+        let have = files();
+        let body: DraftBody = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 10, "h": 2 }] })).unwrap();
+        assert_eq!(draft_doc(body, &have).unwrap().cols, LEGACY_COLS);
+        let body: DraftBody = serde_json::from_value(json!({ "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 11, "h": 2 }] })).unwrap();
+        assert_eq!(draft_doc(body, &have).unwrap_err().message(), "block off the grid");
+        let body: DraftBody = serde_json::from_value(json!({ "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 32, "h": 2 }] })).unwrap();
+        let doc = draft_doc(body, &have).unwrap();
+        assert_eq!((doc.cols, doc.v), (32, DOC_V));
+        let body: DraftBody = serde_json::from_value(json!({ "cols": 12, "blocks": [] })).unwrap();
+        assert_eq!(draft_doc(body, &have).unwrap_err().message(), "bad grid size");
+    }
+
+    #[test]
+    fn a_new_page_is_sixteen_columns_and_an_old_one_keeps_ten() {
+        let have = files();
+        assert_eq!(upgraded_page(Vec::new()).cols, NEW_COLS);
+        assert_eq!(upgraded_page(vec![at("text", "a", 1, 1, 2, 2)]).cols, LEGACY_COLS);
+        let old: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [{ "id": "a", "kind": "text", "col": 9, "row": 1, "w": 2, "h": 2 }] })).unwrap();
+        let page = read_doc(&old, &have);
+        assert_eq!((page.cols, rects(&page.blocks)), (LEGACY_COLS, vec![(9, 1, 2, 2)]));
+        let empty: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [] })).unwrap();
+        assert_eq!(read_doc(&empty, &have).cols, NEW_COLS);
+        let flowed = Doc { v: 2, cols: 32, blocks: spans(&[("divider", 6)]) };
+        assert_eq!(read_doc(&flowed, &have).cols, LEGACY_COLS);
+        let wide: Doc = serde_json::from_value(json!({ "v": 3, "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
+        let page = read_doc(&wide, &have);
+        assert_eq!((page.cols, rects(&page.blocks)), (32, vec![(30, 1, 3, 2)]));
+        let odd: Doc = serde_json::from_value(json!({ "v": 3, "cols": 12, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 2, "h": 2 }] })).unwrap();
+        assert_eq!(read_doc(&odd, &have).cols, LEGACY_COLS);
+    }
+
+    #[test]
+    fn publishing_keeps_the_columns() {
+        let have = files();
+        let draft = Doc { v: DOC_V, cols: 32, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
+        let live = doc_of(read_doc(&draft, &have));
+        let stored: Doc = serde_json::from_value(serde_json::to_value(&live).unwrap()).unwrap();
+        assert_eq!(stored.cols, 32);
+        assert_eq!(read_doc(&stored, &have), read_doc(&draft, &have));
+    }
+
+    #[test]
+    fn text_height_scales_with_the_columns() {
+        let mut long = at("text", "a", 1, 1, 5, 2);
+        long.md = "word ".repeat(60);
+        assert_eq!(rows_for(&long, 5, LEGACY_COLS), 3);
+        assert_eq!(rows_for(&long, 8, 16), 5);
+        assert_eq!(rows_for(&long, 16, 32), 9);
     }
 
     #[test]
@@ -862,7 +1030,7 @@ mod tests {
     #[test]
     fn a_saved_page_must_sit_on_the_grid_without_overlaps() {
         let have = files();
-        let ok = clean_all(&[at("text", "a", 1, 1, 9, 2), at("stats", "b", 10, 1, 1, 1), at("image", "c", 3, 99, 8, 2)], &have).unwrap();
+        let ok = clean_all(&[at("text", "a", 1, 1, 9, 2), at("stats", "b", 10, 1, 1, 1), at("image", "c", 3, 99, 8, 2)], &have, LEGACY_COLS).unwrap();
         assert_eq!(rects(&ok), vec![(1, 1, 9, 2), (10, 1, 1, 1), (3, 99, 8, 2)]);
         for b in [
             at("text", "x", 0, 1, 2, 2),
@@ -874,30 +1042,30 @@ mod tests {
             at("text", "x", 1, 100, 2, 2),
             at("text", "x", 1, 1, 11, 1),
         ] {
-            assert_eq!(clean_all(std::slice::from_ref(&b), &have).unwrap_err().message(), "block off the grid", "{:?}", rects(&[b]));
+            assert_eq!(clean_all(std::slice::from_ref(&b), &have, LEGACY_COLS).unwrap_err().message(), "block off the grid", "{:?}", rects(&[b]));
         }
         let clash = [at("text", "a", 1, 1, 4, 2), at("text", "b", 4, 2, 3, 1)];
-        assert_eq!(clean_all(&clash, &have).unwrap_err().message(), "blocks overlap");
+        assert_eq!(clean_all(&clash, &have, LEGACY_COLS).unwrap_err().message(), "blocks overlap");
         let side = [at("text", "a", 1, 1, 4, 2), at("text", "b", 5, 2, 3, 1), at("text", "c", 1, 3, 4, 1)];
-        assert!(clean_all(&side, &have).is_ok());
+        assert!(clean_all(&side, &have, LEGACY_COLS).is_ok());
         let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
-        assert_eq!(clean_all(&many, &have).unwrap_err().message(), "60 blocks at most");
+        assert_eq!(clean_all(&many, &have, LEGACY_COLS).unwrap_err().message(), "60 blocks at most");
         let sixty: Vec<Block> = (0..BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
-        assert_eq!(clean_all(&sixty, &have).unwrap().len(), BLOCKS_MAX);
+        assert_eq!(clean_all(&sixty, &have, LEGACY_COLS).unwrap().len(), BLOCKS_MAX);
     }
 
     #[test]
     fn a_stored_page_that_clashes_moves_down_instead_of_dropping() {
         let have = files();
-        let out = normalize(&[at("text", "a", 1, 1, 4, 2), at("text", "b", 2, 2, 3, 3), at("text", "c", 9, 1, 5, 1), at("text", "d", 1, 0, 2, 30)], &have);
+        let out = normalize(&[at("text", "a", 1, 1, 4, 2), at("text", "b", 2, 2, 3, 3), at("text", "c", 9, 1, 5, 1), at("text", "d", 1, 0, 2, 30)], &have, LEGACY_COLS);
         assert_eq!(rects(&out), vec![(1, 1, 4, 2), (2, 3, 3, 3), (6, 1, 5, 1), (1, 6, 2, 20)]);
         let mut old = spans(&[("divider", 6), ("divider", 6)]);
         old[0].id = "a".into();
         old[1].id = "b".into();
-        let doc = Doc { v: 2, blocks: old };
-        assert_eq!(rects(&normalize(&laid(&doc), &have)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
-        let doc = Doc { v: DOC_V, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
-        assert_eq!(rects(&normalize(&laid(&doc), &have)), vec![(4, 7, 2, 1)]);
+        let doc = Doc { v: 2, cols: 0, blocks: old };
+        assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
+        let doc = Doc { v: DOC_V, cols: 0, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
+        assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(4, 7, 2, 1)]);
         assert!(legacy_shape(&spans(&[("text", 6)])));
         assert!(!legacy_shape(&[at("text", "a", 1, 1, 2, 2)]));
         assert!(!legacy_shape(&[]));
@@ -987,14 +1155,14 @@ mod tests {
         let have = files();
         let a = at("divider", "keep-1", 1, 1, 10, 1);
         let b = at("divider", "NOT OK", 1, 2, 10, 1);
-        let out = clean_all(&[a.clone(), b], &have).unwrap();
+        let out = clean_all(&[a.clone(), b], &have, LEGACY_COLS).unwrap();
         assert_eq!(out[0].id, "keep-1");
         assert!(good_id(&out[1].id) && out[1].id != "keep-1");
         let mut twin = a.clone();
         twin.row = 3;
-        assert_eq!(clean_all(&[a.clone(), twin], &have).unwrap_err().message(), "a block is on the page twice");
+        assert_eq!(clean_all(&[a.clone(), twin], &have, LEGACY_COLS).unwrap_err().message(), "a block is on the page twice");
         let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("divider")).collect();
-        assert_eq!(clean_all(&many, &have).unwrap_err().message(), "60 blocks at most");
+        assert_eq!(clean_all(&many, &have, LEGACY_COLS).unwrap_err().message(), "60 blocks at most");
     }
 
     fn stored(kind: &str, id: i64, x: i32, y: i32, z: i32, w: i32) -> StoredBlock {
@@ -1034,7 +1202,7 @@ mod tests {
         assert_eq!(out[3].md.as_str(), "old **canvas** words");
         let ids: Vec<&str> = out.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, vec!["u0", "u1", "u2", "u3"]);
-        let kept = normalize(&out, &files());
+        let kept = normalize(&out, &files(), LEGACY_COLS);
         assert_eq!(kept.len(), 4);
         assert_eq!(kept[0].fill, "card");
     }
@@ -1047,12 +1215,12 @@ mod tests {
         heading.sub = "rigs · chats · late night".into();
         heading.fill = "image".into();
         heading.bg = 7;
-        let saved = clean_all(&[heading], &have).unwrap();
-        let doc = serde_json::to_value(Doc { v: DOC_V, blocks: saved.clone() }).unwrap();
+        let saved = clean_all(&[heading], &have, LEGACY_COLS).unwrap();
+        let doc = serde_json::to_value(Doc { v: DOC_V, cols: LEGACY_COLS, blocks: saved.clone() }).unwrap();
         assert!(doc["blocks"][0].get("span").is_none());
         assert_eq!(doc["blocks"][0]["w"], 10);
         let back: Doc = serde_json::from_value(doc).unwrap();
-        assert_eq!(normalize(&back.blocks, &have), saved);
+        assert_eq!(normalize(&back.blocks, &have, LEGACY_COLS), saved);
         assert_eq!(files_of(&saved).collect::<Vec<_>>(), vec![7]);
     }
 }

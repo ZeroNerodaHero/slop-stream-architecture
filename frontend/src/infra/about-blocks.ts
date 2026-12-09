@@ -68,11 +68,18 @@ export function inkOn(hex: string): string {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
 }
 
-export const COLS = 10;
-export const SPARE = 20;
-export const ROWS_MIN = 10;
-export const ROWS_MAX = 100;
-export const H_MAX = 20;
+export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
+export type GridPreset = keyof typeof GRID_PRESETS;
+export const LEGACY_COLS = 10;
+export const NEW_COLS = GRID_PRESETS.normal;
+const SPARE = 20;
+const ROWS_MIN = 10;
+const ROWS_MAX = 100;
+const H_MAX = 20;
+const UNIT_PX = 66;
+const CHARS_PER_CELL = 9;
+const GAP = 8;
+const TIGHT_GAP = 4;
 const OLD_COLS = 12;
 const OLD_MIN = 3;
 export const BLOCKS_MAX = 60;
@@ -82,6 +89,48 @@ export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
+
+export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
+
+export function presetOf(cols: number): GridPreset | null {
+  return GRID_PRESET_NAMES.find((p) => GRID_PRESETS[p] === cols) ?? null;
+}
+
+export function colsOf(raw: unknown): number {
+  return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
+}
+
+export function withCols(page: AboutPage): AboutPage {
+  return { ...page, cols: colsOf(page.cols) };
+}
+
+function scaled(n: number, cols: number): number {
+  return Math.floor((n * cols) / LEGACY_COLS);
+}
+
+export function rowsMax(cols: number): number {
+  return scaled(ROWS_MAX, cols);
+}
+
+export function hMax(cols: number): number {
+  return scaled(H_MAX, cols);
+}
+
+export function rowsMin(cols: number): number {
+  return scaled(ROWS_MIN, cols);
+}
+
+export function spareRows(cols: number): number {
+  return scaled(SPARE, cols);
+}
+
+export function gapFor(cols: number): number {
+  return cols >= GRID_PRESETS.large ? TIGHT_GAP : GAP;
+}
+
+export function unitPx(cols: number): number {
+  return (UNIT_PX * LEGACY_COLS) / cols;
+}
 
 export interface BlockItem {
   file: number;
@@ -122,6 +171,7 @@ export interface AboutBlock {
 
 export interface AboutPage {
   blocks: AboutBlock[];
+  cols: number;
   followers: number;
   streams: number;
   joined: string | null;
@@ -170,21 +220,26 @@ export function defaultRows(kind: BlockKind): number {
   return 2;
 }
 
+export function startRows(kind: BlockKind, cols: number): number {
+  return Math.max(1, Math.round((defaultRows(kind) * cols) / LEGACY_COLS));
+}
+
 export const GROWS: ReadonlySet<BlockKind> = new Set(['text', 'quote', 'panel', 'schedule']);
 
-function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number): number {
-  const per = Math.max(8, w * 9);
+function textRows(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
+  const per = Math.max(8, Math.floor((w * CHARS_PER_CELL * LEGACY_COLS) / cols));
   let lines = ((b.kind === 'panel' || b.kind === 'schedule') && b.title.trim() ? 1 : 0) + (b.kind === 'schedule' ? 1 : 0);
   for (const l of b.md.split(/\r\n|\r|\n/)) {
     const n = [...l.trim()].length;
     if (n > 0) lines += Math.ceil(n / per);
   }
-  return Math.floor((lines * 20 + 28 + 65) / 66);
+  const unit = UNIT_PX * LEGACY_COLS;
+  return Math.floor(((lines * 20 + 28) * cols + unit - 1) / unit);
 }
 
-function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number): number {
+export function rowsFor(b: Pick<AboutBlock, 'kind' | 'title' | 'md'>, w: number, cols: number): number {
   const d = defaultRows(b.kind);
-  return GROWS.has(b.kind) ? Math.min(H_MAX, Math.max(d, textRows(b, w))) : d;
+  return GROWS.has(b.kind) ? Math.min(hMax(cols), Math.max(d, textRows(b, w, cols))) : d;
 }
 
 export interface Rect {
@@ -202,53 +257,53 @@ export function overlaps(a: Rect, b: Rect): boolean {
   return a.col < b.col + b.w && b.col < a.col + a.w && a.row < b.row + b.h && b.row < a.row + a.h;
 }
 
-export function onGrid(r: Rect): boolean {
-  return r.col >= 1 && r.w >= 1 && r.col + r.w - 1 <= COLS && r.row >= 1 && r.h >= 1 && r.h <= H_MAX && r.row + r.h - 1 <= ROWS_MAX;
+export function onGrid(r: Rect, cols: number): boolean {
+  return r.col >= 1 && r.w >= 1 && r.col + r.w - 1 <= cols && r.row >= 1 && r.h >= 1 && r.h <= hMax(cols) && r.row + r.h - 1 <= rowsMax(cols);
 }
 
-export function fits(blocks: readonly (Rect & { id: string })[], r: Rect, skip?: string): boolean {
-  return onGrid(r) && !blocks.some((b) => b.id !== skip && overlaps(b, r));
+export function fits(blocks: readonly (Rect & { id: string })[], r: Rect, cols: number, skip?: string): boolean {
+  return onGrid(r, cols) && !blocks.some((b) => b.id !== skip && overlaps(b, r));
 }
 
 export function usedRows(blocks: readonly Rect[]): number {
   return blocks.reduce((m, b) => Math.max(m, b.row + b.h - 1), 0);
 }
 
-export function editRows(blocks: readonly Rect[], reach = 0): number {
-  return Math.min(ROWS_MAX, Math.max(usedRows(blocks), ROWS_MIN, reach) + SPARE);
+export function editRows(blocks: readonly Rect[], cols: number, reach = 0): number {
+  return Math.min(rowsMax(cols), Math.max(usedRows(blocks), rowsMin(cols), reach) + spareRows(cols));
 }
 
 export function covering(blocks: readonly (Rect & { id: string })[], col: number, row: number, skip?: string): string | null {
   return blocks.find((b) => b.id !== skip && col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h)?.id ?? null;
 }
 
-export function freeRun(blocks: readonly (Rect & { id: string })[], col: number, row: number, want = 1): Rect | null {
-  const free = (c: number) => c >= 1 && c <= COLS && covering(blocks, c, row) === null;
-  if (!free(col) || row < 1 || row > ROWS_MAX) return null;
+export function freeRun(blocks: readonly (Rect & { id: string })[], col: number, row: number, cols: number, want = 1): Rect | null {
+  const free = (c: number) => c >= 1 && c <= cols && covering(blocks, c, row) === null;
+  if (!free(col) || row < 1 || row > rowsMax(cols)) return null;
   let a = col;
   let z = col;
   while (free(a - 1)) a -= 1;
   while (free(z + 1)) z += 1;
-  for (let h = Math.min(want, H_MAX, ROWS_MAX - row + 1); h > 1; h -= 1) {
+  for (let h = Math.min(want, hMax(cols), rowsMax(cols) - row + 1); h > 1; h -= 1) {
     const r = { col: a, row, w: z - a + 1, h };
-    if (fits(blocks, r)) return r;
+    if (fits(blocks, r, cols)) return r;
   }
   return { col: a, row, w: z - a + 1, h: 1 };
 }
 
-export function biggest(blocks: readonly (Rect & { id: string })[], b: Rect & { id: string }): { w: number; h: number } {
+export function biggest(blocks: readonly (Rect & { id: string })[], b: Rect & { id: string }, cols: number): { w: number; h: number } {
   let w = b.w;
-  while (fits(blocks, { ...b, w: w + 1 }, b.id)) w += 1;
+  while (fits(blocks, { ...b, w: w + 1 }, cols, b.id)) w += 1;
   let h = b.h;
-  while (fits(blocks, { ...b, h: h + 1 }, b.id)) h += 1;
+  while (fits(blocks, { ...b, h: h + 1 }, cols, b.id)) h += 1;
   return { w, h };
 }
 
-export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, h: number, from = 1): Rect {
-  for (let row = Math.max(1, from); row + h - 1 <= ROWS_MAX; row += 1) {
-    for (let col = 1; col + w - 1 <= COLS; col += 1) {
+export function freeSpot(blocks: readonly (Rect & { id: string })[], w: number, h: number, cols: number, from = 1): Rect {
+  for (let row = Math.max(1, from); row + h - 1 <= rowsMax(cols); row += 1) {
+    for (let col = 1; col + w - 1 <= cols; col += 1) {
       const r = { col, row, w, h };
-      if (fits(blocks, r)) return r;
+      if (fits(blocks, r, cols)) return r;
     }
   }
   return { col: 1, row: usedRows(blocks) + 1, w, h };
@@ -258,8 +313,28 @@ export function readingOrder<T extends Rect>(blocks: readonly T[]): T[] {
   return [...blocks].sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
+export function rescaled<T extends Rect & { id: string }>(blocks: readonly T[], from: number, to: number): T[] {
+  if (from === to) return [...blocks];
+  const k = to / from;
+  const placed: T[] = [];
+  for (const b of readingOrder(blocks)) {
+    const w = Math.min(to, Math.max(1, Math.round(b.w * k)));
+    const h = Math.min(hMax(to), Math.max(1, Math.round(b.h * k)));
+    const r = { ...b, w, h, col: Math.min(to - w + 1, Math.max(1, Math.round((b.col - 1) * k) + 1)), row: Math.max(1, Math.round((b.row - 1) * k) + 1) };
+    while (r.row + h - 1 <= rowsMax(to) && placed.some((p) => overlaps(p, r))) r.row += 1;
+    if (fits(placed, r, to)) {
+      placed.push(r);
+      continue;
+    }
+    const spot = [freeSpot(placed, w, h, to), freeSpot(placed, 1, 1, to)].find((s) => fits(placed, s, to));
+    if (spot) placed.push({ ...b, ...spot });
+  }
+  const at = new Map(placed.map((b) => [b.id, b]));
+  return blocks.flatMap((b) => at.get(b.id) ?? []);
+}
+
 function toTen(x: number): number {
-  return Math.floor((x * COLS * 2 + OLD_COLS) / (OLD_COLS * 2));
+  return Math.floor((x * LEGACY_COLS * 2 + OLD_COLS) / (OLD_COLS * 2));
 }
 
 type Loose = Omit<AboutBlock, 'col' | 'row' | 'w' | 'h'> & Partial<Rect> & { span?: number };
@@ -278,7 +353,7 @@ export function flowed(blocks: readonly Loose[]): AboutBlock[] {
     }
     const start = toTen(x);
     const w = Math.max(1, toTen(x + span) - start);
-    const h = rowsFor(b, w);
+    const h = rowsFor(b, w, LEGACY_COLS);
     const { span: _span, ...rest } = b;
     out.push({ ...rest, col: start + 1, row, w, h });
     x += span;
@@ -287,22 +362,22 @@ export function flowed(blocks: readonly Loose[]): AboutBlock[] {
   return out;
 }
 
-export function gridded(blocks: readonly Loose[]): AboutBlock[] {
+export function gridded(blocks: readonly Loose[], cols: number): AboutBlock[] {
   const placed = blocks.length > 0 && blocks.every((b) => !b.col && !b.row && !b.w && !b.h) ? flowed(blocks) : (blocks as AboutBlock[]);
   const out: AboutBlock[] = [];
   let used = 0;
   for (const raw of placed) {
-    const w = raw.w > 0 ? Math.min(COLS, raw.w) : COLS;
+    const w = raw.w > 0 ? Math.min(cols, raw.w) : cols;
     const b = {
       ...raw,
       w,
-      h: raw.h > 0 ? Math.min(H_MAX, raw.h) : defaultRows(raw.kind),
-      col: Math.min(COLS - w + 1, Math.max(1, raw.col || 1)),
+      h: raw.h > 0 ? Math.min(hMax(cols), raw.h) : defaultRows(raw.kind),
+      col: Math.min(cols - w + 1, Math.max(1, raw.col || 1)),
       row: Math.max(1, raw.row || 1)
     };
-    if (!fits(out, b)) {
+    if (!fits(out, b, cols)) {
       b.row = used + 1;
-      b.h = Math.min(b.h, ROWS_MAX - b.row + 1);
+      b.h = Math.min(b.h, rowsMax(cols) - b.row + 1);
       if (b.h < 1) continue;
     }
     out.push(b);
@@ -311,8 +386,8 @@ export function gridded(blocks: readonly Loose[]): AboutBlock[] {
   return out;
 }
 
-export function cellPx(width: number): number {
-  return Math.max(1, (width - (COLS - 1) * 8) / COLS);
+export function cellPx(width: number, cols: number): number {
+  return Math.max(1, (width - (cols - 1) * gapFor(cols)) / cols);
 }
 
 export function defaultFill(kind: BlockKind): Fill {
@@ -333,7 +408,7 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
     kind,
     col: 1,
     row: 1,
-    w: COLS,
+    w: 1,
     h: defaultRows(kind),
     phone: 'full',
     fill: defaultFill(kind),
@@ -360,27 +435,31 @@ export function blankBlock(kind: BlockKind, over: Partial<AboutBlock> = {}): Abo
   };
 }
 
-export function starterBlock(kind: BlockKind): AboutBlock {
+function starterParts(kind: BlockKind): Partial<AboutBlock> {
   switch (kind) {
     case 'heading':
-      return blankBlock(kind, { title: 'my page', sub: 'what i do · when i stream' });
+      return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
-      return blankBlock(kind, { md: '### hi\na few words about you.' });
+      return { md: '### hi\na few words about you.' };
     case 'panel':
-      return blankBlock(kind, { title: 'panel', md: 'what this panel is about.' });
+      return { title: 'panel', md: 'what this panel is about.' };
     case 'buttons':
-      return blankBlock(kind, { items: [{ file: 0, label: 'my link', href: '' }] });
+      return { items: [{ file: 0, label: 'my link', href: '' }] };
     case 'gallery':
-      return blankBlock(kind, { items: [] });
+      return { items: [] };
     case 'schedule':
-      return blankBlock(kind, { title: "when i'm on" });
+      return { title: "when i'm on" };
     case 'quote':
-      return blankBlock(kind, { md: 'something someone said.', sub: 'someone' });
+      return { md: 'something someone said.', sub: 'someone' };
     case 'stats':
-      return blankBlock(kind, { socials: true });
+      return { socials: true };
     default:
-      return blankBlock(kind);
+      return {};
   }
+}
+
+export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
+  return blankBlock(kind, { w: cols, ...starterParts(kind) });
 }
 
 export function httpUrl(raw: string): string | null {
