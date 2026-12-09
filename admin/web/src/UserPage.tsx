@@ -1,4 +1,4 @@
-import { RiExternalLinkLine } from '@remixicon/react';
+import { RiArrowGoBackLine, RiExternalLinkLine } from '@remixicon/react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, type Person, setGroupsCap, type UserDetail } from './api';
@@ -6,7 +6,7 @@ import { cn } from './cn';
 import { Header } from './Header';
 import { groupPath, linkClick, userPath } from './nav';
 import { CopyId } from './Search';
-import { Button, Chip, Face, GroupIcon, Tooltip } from './ui';
+import { Button, buttonClass, Chip, Confirm, Face, GroupIcon, Tooltip } from './ui';
 
 function when(at: string | null): string {
   if (!at) return 'never';
@@ -18,13 +18,23 @@ function day(at: string | null): string {
   return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-function Section({ id, heading, count, children, className }: { id: string; heading: string; count?: number; children: ReactNode; className?: string }) {
+function Section({ id, heading, count, action, children, className }: { id: string; heading: string; count?: number; action?: ReactNode; children: ReactNode; className?: string }) {
+  const title = (
+    <h2 id={`${id}-title`} className={cn('flex items-center gap-2 text-sm font-semibold text-textPrimary', action && 'flex-1')}>
+      {heading}
+      {count !== undefined && <span className="tabular-nums text-textTertiary">{count}</span>}
+    </h2>
+  );
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={cn('flex flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-4', className)}>
-      <h2 id={`${id}-title`} className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
-        {heading}
-        {count !== undefined && <span className="tabular-nums text-textTertiary">{count}</span>}
-      </h2>
+      {action ? (
+        <div className="flex items-center gap-2">
+          {title}
+          {action}
+        </div>
+      ) : (
+        title
+      )}
       {children}
     </section>
   );
@@ -133,15 +143,15 @@ function Detail({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
           <Field label="dms">
             {d.counts.dms_sent.toLocaleString()} sent, {d.counts.dms_received.toLocaleString()} in
           </Field>
-          <Field label="groups">{d.counts.groups}</Field>
           <Field label="followers">
             {d.counts.followers} · follows {d.counts.following}
           </Field>
+          <GroupsTile d={d} onChanged={onChanged} />
         </dl>
       </section>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Groups d={d} onChanged={onChanged} />
+        <Groups d={d} />
         <ModOf d={d} />
         <Moderation d={d} />
         <Stream d={d} />
@@ -232,12 +242,13 @@ function GroupLine({ g }: { g: Membership }) {
 }
 
 const CAP_FIELD =
-  'h-11 w-20 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 text-sm tabular-nums text-textPrimary placeholder:text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-8';
+  'h-11 w-16 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 text-sm tabular-nums text-textPrimary placeholder:text-textTertiary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-8';
 
-function GroupCap({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
+function GroupsTile({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
   const current = d.user.groups_cap;
   const fallback = d.groups_cap_default;
-  const [text, setText] = useState(String(current ?? fallback));
+  const now = current ?? fallback;
+  const [text, setText] = useState(String(now));
   const [ask, setAsk] = useState<number | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -249,7 +260,7 @@ function GroupCap({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
 
   const wanted = Number(text);
   const valid = /^\d+$/.test(text.trim()) && wanted >= 1 && wanted <= 100;
-  const changed = valid && wanted !== (current ?? fallback);
+  const changed = valid && wanted !== now;
 
   const save = (cap: number | null) => {
     setBusy(true);
@@ -263,72 +274,93 @@ function GroupCap({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
       .finally(() => setBusy(false));
   };
 
+  const cancel = () => {
+    setAsk(undefined);
+    setError(null);
+  };
+
+  const words = ask === null ? `reset group cap ${now} → ${fallback} for ${d.user.name}` : `set group cap ${now} → ${ask ?? now} for ${d.user.name}`;
+
   return (
-    <div id="group-cap" className="flex flex-col gap-2 border-b border-primaryStroke pb-3">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-semibold">group cap</span>
-        <span id="group-cap-now" className="text-textSecondary">
-          owns {d.owned_groups} of {current ?? fallback}
+    <div id="group-cap" className="col-span-2 flex min-w-0 flex-col gap-1 border-t border-primaryStroke pt-2">
+      <dt className="text-xs font-semibold text-textTertiary">owned groups</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-textPrimary">
+        <span id="group-cap-now" className="tabular-nums">
+          {d.owned_groups}
         </span>
+        <span aria-hidden className="text-textTertiary">
+          /
+        </span>
+        <label htmlFor="group-cap-input" className="sr-only">
+          group cap
+        </label>
+        <input
+          id="group-cap-input"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={100}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && changed && !busy) setAsk(wanted);
+          }}
+          aria-invalid={!valid || undefined}
+          className={CAP_FIELD}
+        />
+        <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
+          save
+        </Button>
         <Chip tone={current == null ? 'plain' : 'blue'}>{current == null ? 'default' : 'custom'}</Chip>
-      </div>
-      {ask === undefined ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="group-cap-input" className="sr-only">
-            group cap
-          </label>
-          <input
-            id="group-cap-input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={100}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            aria-invalid={!valid || undefined}
-            className={CAP_FIELD}
-          />
-          <Button id="group-cap-save" variant="primary" disabled={!changed || busy} onClick={() => setAsk(wanted)}>
-            save
-          </Button>
-          {current != null && (
-            <Button id="group-cap-reset" disabled={busy} onClick={() => setAsk(null)}>
-              reset to {fallback}
-            </Button>
-          )}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <span id="group-cap-ask" className="text-sm">
-            {ask === null ? `reset cap to default ${fallback}?` : `set cap to ${ask}?`}
-          </span>
-          <Button id="group-cap-confirm" variant="primary" disabled={busy} onClick={() => save(ask)}>
-            confirm
-          </Button>
-          <Button id="group-cap-cancel" disabled={busy} onClick={() => setAsk(undefined)}>
-            cancel
-          </Button>
-        </div>
-      )}
-      <p aria-live="polite" className={cn('text-sm text-decrease', !error && 'sr-only')}>
-        {error}
-      </p>
+        {current != null && (
+          <Tooltip content={`reset to default ${fallback}`}>
+            <button
+              id="group-cap-reset"
+              type="button"
+              aria-label={`reset to default ${fallback}`}
+              disabled={busy}
+              onClick={() => setAsk(null)}
+              className={cn(buttonClass('secondary', 'sm'), 'w-8 px-0 max-md:w-11')}
+            >
+              <RiArrowGoBackLine aria-hidden size={14} />
+            </button>
+          </Tooltip>
+        )}
+      </dd>
+      <Confirm id="group-cap-ask" open={ask !== undefined} text={words} error={error} busy={busy} onConfirm={() => save(ask ?? null)} onCancel={cancel} />
     </div>
   );
 }
 
-function Groups({ d, onChanged }: { d: UserDetail; onChanged: () => void }) {
+function Groups({ d }: { d: UserDetail }) {
+  const [owned, setOwned] = useState(false);
+  const mine = d.groups.filter((g) => g.owner);
+  const shown = owned ? mine : d.groups;
+  const filter = (
+    <button
+      id="groups-owner-filter"
+      type="button"
+      aria-pressed={owned}
+      onClick={() => setOwned((v) => !v)}
+      className={cn(
+        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-control border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue md:h-6',
+        owned ? 'border-primaryBlue bg-primaryBlue text-background hover:border-primaryBlueHover hover:bg-primaryBlueHover' : 'border-primaryStroke text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
+      )}
+    >
+      is owner
+      <span className="tabular-nums">{mine.length}</span>
+    </button>
+  );
   return (
-    <Section id="groups" heading="groups" count={d.groups.length}>
-      <GroupCap d={d} onChanged={onChanged} />
-      {d.groups.length ? (
+    <Section id="groups" heading="groups" count={d.groups.length} action={d.groups.length ? filter : undefined}>
+      {shown.length ? (
         <ul className="flex flex-col gap-2">
-          {d.groups.map((g) => (
+          {shown.map((g) => (
             <GroupLine key={g.name} g={g} />
           ))}
         </ul>
       ) : (
-        <None>in no groups</None>
+        <None>{owned ? 'owns no groups' : 'in no groups'}</None>
       )}
     </Section>
   );
