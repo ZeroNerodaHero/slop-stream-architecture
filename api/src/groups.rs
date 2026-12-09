@@ -618,6 +618,7 @@ pub(crate) async fn delete_if_empty(s: &AppState, group: &str) -> Result<(), sql
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner(s, group).await;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(group).execute(&s.db).await?;
+    crate::voice::forget_group(s, group).await;
     log::info!("deleted {group}: nobody left");
     tell(s, group, "deleted", json!({})).await;
     Ok(())
@@ -639,11 +640,11 @@ async fn remove(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me
     if made_by != Some(who.id) && !owner && !s.admins.iter().any(|a| a.id == who.id) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your group"));
     }
-    crate::voice::drop_channel_from_voice(&s, &group, None).await;
     crate::emotes::drop_group(&s, &group).await;
     let _ = crate::s3::delete(&s.s3, &format!("groups/{group}/icon.jpg")).await;
     crate::group_mod::drop_banner(&s, &group).await;
     sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&s.db).await?;
+    crate::voice::forget_group(&s, &group).await;
     log::info!("{}: deleted the group {group}", who.name);
     tell(&s, &group, "deleted", json!({})).await;
     Ok(StatusCode::NO_CONTENT)

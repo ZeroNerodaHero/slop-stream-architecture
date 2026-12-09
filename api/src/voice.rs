@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_names, may_see, member, tell};
+use crate::groups::{channel_names, may_see, member, sees_sql, tell};
 use crate::{ApiError, ApiResult, AppState};
 
 const GRANT_TTL: u64 = 30;
@@ -223,7 +223,87 @@ async fn tell_room(s: &AppState, server: &str, what: &str, data: Value) {
     if crate::dm_calls::is_room(server) {
         crate::dm_calls::tell(s, server, what, data).await;
     } else {
+        tell_seers(s, server, what, data).await;
+    }
+}
+
+fn seat_channel(field: &str) -> Option<String> {
+    serde_json::from_str::<Value>(field).ok()?["channel"].as_str().map(str::to_owned)
+}
+
+fn only_for(kept: Option<bool>, seers: &[Uuid], admins: &[Uuid], subject: Option<Uuid>) -> Option<Vec<Uuid>> {
+    if kept == Some(false) {
+        return None;
+    }
+    let mut only: Vec<Uuid> = seers.iter().chain(admins).chain(subject.iter()).copied().collect();
+    only.sort();
+    only.dedup();
+    Some(only)
+}
+
+fn kept_fact(server: &str, what: &str, data: &Value, only: &[Uuid]) -> [(&'static str, String); 5] {
+    [("type", "group".into()), ("name", server.into()), ("what", what.into()), ("data", data.to_string()), ("only", json!(only).to_string())]
+}
+
+async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Option<bool>, Vec<Uuid>), sqlx::Error> {
+    let kept: Option<bool> = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_roles cr WHERE cr.server = c.server AND cr.channel = c.name)
+         FROM channels c WHERE c.server = $1 AND c.name = $2",
+    )
+    .bind(server)
+    .bind(channel)
+    .fetch_optional(db)
+    .await?;
+    if kept != Some(true) {
+        return Ok((kept, Vec::new()));
+    }
+    let sql = format!(
+        "SELECT m.user_id FROM memberships m JOIN channels c ON c.server = m.group_name
+         WHERE m.group_name = $1 AND c.name = $2 AND {}",
+        sees_sql("m.user_id", "false")
+    );
+    let seers: Vec<Uuid> = sqlx::query_scalar(&sql).bind(server).bind(channel).fetch_all(db).await?;
+    Ok((kept, seers))
+}
+
+async fn seers_of(s: &AppState, server: &str, channel: &str, subject: Option<Uuid>) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+    let (kept, seers) = kept_to(&s.db, server, channel).await?;
+    let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
+    Ok(only_for(kept, &seers, &admins, subject))
+}
+
+async fn seat_of(s: &AppState, server: &str, user: Uuid) -> Option<String> {
+    let field: Result<Option<String>, redis::RedisError> = redis::cmd("HGET").arg(voice_key(server)).arg(user.to_string()).query_async(&mut s.redis.clone()).await;
+    match field {
+        Ok(field) => field.as_deref().and_then(seat_channel),
+        Err(e) => {
+            log::warn!("voice seat in {server}: {e}");
+            None
+        }
+    }
+}
+
+async fn tell_seers(s: &AppState, server: &str, what: &str, data: Value) {
+    let subject = data["uid"].as_str().and_then(|u| Uuid::parse_str(u).ok());
+    let channel = match (data["channel"].as_str(), subject) {
+        (Some(channel), _) => Some(channel.to_owned()),
+        (None, Some(user)) => seat_of(s, server, user).await,
+        (None, None) => None,
+    };
+    let Some(channel) = channel else {
         tell(s, server, what, data).await;
+        return;
+    };
+    let only = match seers_of(s, server, &channel, subject).await {
+        Ok(only) => only,
+        Err(e) => {
+            log::warn!("voice {what} in {server}: {e}");
+            Some(subject.into_iter().collect())
+        }
+    };
+    match only {
+        None => tell(s, server, what, data).await,
+        Some(only) => crate::presence::publish(&mut s.redis.clone(), &kept_fact(server, what, &data, &only)).await,
     }
 }
 
@@ -424,6 +504,67 @@ pub(crate) async fn drop_channel_from_voice(s: &AppState, server: &str, channel:
         drop_from_voice(s, server, user).await;
     }
 }
+
+fn seats_of(fields: &HashMap<String, String>, channel: Option<&str>) -> Vec<(Uuid, String)> {
+    fields
+        .iter()
+        .filter_map(|(uid, field)| Some((Uuid::parse_str(uid).ok()?, seat_channel(field)?)))
+        .filter(|(_, seat)| channel.is_none_or(|c| seat == c))
+        .collect()
+}
+
+pub(crate) async fn drop_unseeing(s: &AppState, server: &str, channel: Option<&str>) {
+    if secret().is_none() {
+        return;
+    }
+    let fields: Result<HashMap<String, String>, redis::RedisError> = redis::cmd("HGETALL").arg(voice_key(server)).query_async(&mut s.redis.clone()).await;
+    let fields = match fields {
+        Ok(fields) => fields,
+        Err(e) => {
+            log::warn!("voice drop {server}: {e}");
+            return;
+        }
+    };
+    for (user, seat) in seats_of(&fields, channel) {
+        match may_see(&s.db, server, &seat, Some(user), is_admin(s, user)).await {
+            Ok(true) => {}
+            Ok(false) => {
+                log::info!("voice drop {server}: {user} no longer sees #{seat}");
+                drop_from_voice(s, server, user).await;
+            }
+            Err(e) => log::warn!("voice drop {server}: {e}"),
+        }
+    }
+}
+
+fn server_of(voiceof: &str) -> Option<&str> {
+    voiceof.split_once('/').map(|(server, _)| server).filter(|server| !server.is_empty())
+}
+
+pub(crate) async fn drop_everywhere(s: &AppState, user: Uuid) {
+    if secret().is_none() {
+        return;
+    }
+    let now: Result<Option<String>, redis::RedisError> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await;
+    match now {
+        Ok(Some(now)) => {
+            if let Some(server) = server_of(&now) {
+                drop_from_voice(s, server, user).await;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => log::warn!("voice drop {user}: {e}"),
+    }
+}
+
+pub(crate) async fn forget_group(s: &AppState, group: &str) {
+    drop_channel_from_voice(s, group, None).await;
+    let gone: Result<i64, redis::RedisError> = redis::cmd("DEL").arg(muted_key(group)).query_async(&mut s.redis.clone()).await;
+    if let Err(e) = gone {
+        log::warn!("voice forget {group}: {e}");
+    }
+}
+
 pub(crate) async fn drop_from_voice(s: &AppState, server: &str, user: Uuid) {
     if secret().is_none() {
         return;
@@ -472,7 +613,7 @@ async fn server_mute(State(s): State<AppState>, Path(group): Path<String>, Me(me
     tell_voice(&s, if body.muted { Order::Mute } else { Order::Unmute }, user, &server, None).await;
     if changed > 0 {
         log::info!("{}: {} {name} in {server}'s voice", who.name, if body.muted { "muted" } else { "unmuted" });
-        tell(&s, &server, "voice_mute", json!({ "who": name, "uid": user, "muted": body.muted })).await;
+        tell_room(&s, &server, "voice_mute",json!({ "who": name, "uid": user, "muted": body.muted })).await;
     }
     Ok(Json(json!({ "muted": body.muted })))
 }
@@ -808,6 +949,107 @@ mod tests {
         let mut all = seated_in(&f, None);
         all.sort();
         assert_eq!(all, vec![Uuid::from_u128(2), Uuid::from_u128(3), Uuid::from_u128(4)]);
+    }
+
+    #[test]
+    fn a_kept_channel_is_heard_by_who_sees_it() {
+        let (seer, admin, subject) = (Uuid::from_u128(3), Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(only_for(Some(false), &[seer], &[admin], Some(subject)), None, "an open channel is everyone's");
+        assert_eq!(only_for(Some(true), &[seer, subject], &[admin], Some(subject)), Some(vec![admin, subject, seer]));
+        assert_eq!(only_for(Some(true), &[], &[], None), Some(vec![]), "kept to nobody is told to nobody");
+        assert_eq!(only_for(None, &[], &[admin], Some(subject)), Some(vec![admin, subject]), "a channel that is gone is not everyone's");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_kept_channel_is_kept_to_its_roles_the_owners_and_the_channels_power() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let n = |x: &str| format!("vk{run}-{x}");
+        let group = format!("vkg{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'VKG', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        for channel in ["staff", "lounge"] {
+            sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, $2, 'voice')").bind(&group).bind(channel).execute(&pool).await.unwrap();
+        }
+        let inner: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'inner', '#ffffff') RETURNING id")
+            .bind(&group)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let shapers: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'shapers', '#ffffff', $2) RETURNING id")
+            .bind(&group)
+            .bind(CHANNELS)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&group).bind(inner).execute(&pool).await.unwrap();
+        let holder = row(&pool, &n("h"), Some("h")).await;
+        let plain = row(&pool, &n("p"), Some("h")).await;
+        let owner = row(&pool, &n("o"), Some("h")).await;
+        let shaper = row(&pool, &n("s"), Some("h")).await;
+        let outside = row(&pool, &n("x"), Some("h")).await;
+        for user in [holder, plain, owner, shaper] {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+                .bind(&group)
+                .bind(user)
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (user, role) in [(holder, inner), (shaper, shapers)] {
+            sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(user).bind(role).execute(&pool).await.unwrap();
+        }
+
+        let (kept, mut seers) = kept_to(&pool, &group, "staff").await.unwrap();
+        seers.sort();
+        let mut want = vec![holder, owner, shaper];
+        want.sort();
+        assert_eq!((kept, seers), (Some(true), want), "never the plain member, never someone outside");
+        assert_eq!(kept_to(&pool, &group, "lounge").await.unwrap(), (Some(false), vec![]), "an open channel names nobody");
+        assert_eq!(kept_to(&pool, &group, "gone").await.unwrap(), (None, vec![]), "a channel that is gone");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind([holder, plain, owner, shaper, outside]).execute(&pool).await.unwrap();
+    }
+
+    #[test]
+    fn a_kept_fact_names_its_audience() {
+        let only = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        let data = json!({ "who": "a", "uid": only[0], "channel": "staff" });
+        let fields = kept_fact("g", "voice", &data, &only);
+        let field = |k: &str| fields.iter().find(|(name, _)| *name == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!((field("type").as_str(), field("name").as_str(), field("what").as_str()), ("group", "g", "voice"));
+        assert_eq!(serde_json::from_str::<Value>(&field("data")).unwrap(), data);
+        assert_eq!(serde_json::from_str::<Vec<Uuid>>(&field("only")).unwrap(), only);
+        assert_eq!(kept_fact("g", "voice_left", &data, &[])[4].1, "[]");
+    }
+
+    #[test]
+    fn who_sits_where_when_sight_changes() {
+        let mut f = HashMap::new();
+        f.insert(Uuid::from_u128(2).to_string(), r#"{"name":"a","channel":"staff"}"#.to_owned());
+        f.insert(Uuid::from_u128(3).to_string(), r#"{"name":"b","channel":"lounge"}"#.to_owned());
+        f.insert(Uuid::from_u128(4).to_string(), "not json".to_owned());
+        f.insert(Uuid::from_u128(5).to_string(), r#"{"name":"c"}"#.to_owned());
+        f.insert("not a uuid".to_owned(), r#"{"name":"d","channel":"staff"}"#.to_owned());
+        assert_eq!(seats_of(&f, Some("staff")), vec![(Uuid::from_u128(2), "staff".to_owned())]);
+        assert!(seats_of(&f, Some("gone")).is_empty());
+        let mut all = seats_of(&f, None);
+        all.sort();
+        assert_eq!(all, vec![(Uuid::from_u128(2), "staff".to_owned()), (Uuid::from_u128(3), "lounge".to_owned())]);
+        assert_eq!(seat_channel(r#"{"channel":"staff"}"#).as_deref(), Some("staff"));
+        assert_eq!(seat_channel(r#"{"channel":7}"#), None);
+    }
+
+    #[test]
+    fn voiceof_names_the_server_to_drop_from() {
+        assert_eq!(server_of("g/lounge"), Some("g"));
+        assert_eq!(server_of("dm--a--b/call"), Some("dm--a--b"));
+        assert_eq!(server_of("g"), None);
+        assert_eq!(server_of("/lounge"), None);
+        assert_eq!(server_of(""), None);
     }
 
     #[test]
