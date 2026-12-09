@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 import { store } from '@/infra/store';
-import { type SeatState, stateToSend, stateWait, videoFailWord } from '@/infra/voice-mic';
+import { cameraMoved, cameraOpensAgain, type SeatState, stateToSend, stateWait, videoAsk, videoFailWord, videoLabels } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
 import { openVoiceCamera, voiceCameraAtom, type VoiceSeat } from './voice-atoms';
@@ -43,6 +43,7 @@ let chain: Promise<void> = Promise.resolve();
 let waiting: ((sdp: string) => void) | null = null;
 const streams = new Map<string, MediaStream>();
 const opening: Record<VideoKind, boolean> = { camera: false, screen: false };
+const offHeld: Record<VideoKind, boolean> = { camera: false, screen: false };
 let stating: { latest: SeatState | null; sent: SeatState | null; sentAt: number | null; timer: ReturnType<typeof setTimeout> | undefined } = {
   latest: null,
   sent: null,
@@ -64,21 +65,34 @@ export function startVideo(pc: RTCPeerConnection, send: (frame: object) => void,
   chain = Promise.resolve();
   waiting = null;
   forgetState();
+  const screen = local('screen');
+  if (!screen) return;
+  const [track] = screen.getVideoTracks();
+  if (!track || track.readyState !== 'live') {
+    void turnOff('screen');
+    return;
+  }
+  sendOn(pc, 'screen', screen, track);
+  void offer();
 }
 
-export function stopVideo(): void {
+export function stopVideo(keepScreen = false): void {
   wire = null;
   forgetState();
   waiting = null;
   chain = Promise.resolve();
   seeing = [];
   streams.clear();
+  const screen = local('screen');
+  const kept = keepScreen && screen?.getVideoTracks().some((t) => t.readyState === 'live') ? screen : null;
   for (const kind of ['camera', 'screen'] as const) {
-    for (const t of local(kind)?.getTracks() ?? []) t.stop();
+    const stream = local(kind);
+    if (stream !== kept) for (const t of stream?.getTracks() ?? []) t.stop();
     sending[kind] = null;
     opening[kind] = false;
+    offHeld[kind] = false;
   }
-  store.set(voiceLocalVideoAtom, { camera: null, screen: null });
+  store.set(voiceLocalVideoAtom, { camera: null, screen: kept });
   store.set(voicePicturesAtom, []);
   store.set(voiceVideoErrorAtom, '');
 }
@@ -93,15 +107,6 @@ export function takeVideoAnswer(sdp: string): boolean {
   return true;
 }
 
-function labels(): Record<string, VideoKind> {
-  const out: Record<string, VideoKind> = {};
-  for (const kind of ['camera', 'screen'] as const) {
-    const t = sending[kind];
-    if (t?.mid && t.direction === 'sendonly') out[t.mid] = kind;
-  }
-  return out;
-}
-
 function offer(): Promise<void> {
   const w = wire;
   chain = chain.then(async () => {
@@ -113,7 +118,7 @@ function offer(): Promise<void> {
         waiting = done;
         timer = setTimeout(() => fail(UNANSWERED), ANSWER_MS);
       });
-      w.send({ sdp: trimOffer(w.pc.localDescription?.sdp ?? ''), video: labels() });
+      w.send({ sdp: trimOffer(w.pc.localDescription?.sdp ?? ''), video: videoLabels(sending) });
       const sdp = await answered;
       if (wire !== w) return;
       await w.pc.setRemoteDescription({ type: 'answer', sdp });
@@ -193,36 +198,56 @@ async function open(kind: VideoKind): Promise<MediaStream> {
   return navigator.mediaDevices.getDisplayMedia({ video: SCREEN, audio: false });
 }
 
+function sendOn(pc: RTCPeerConnection, kind: VideoKind, stream: MediaStream, track: MediaStreamTrack): void {
+  const t = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream], sendEncodings: [ENCODING[kind]] });
+  vp8Only(t);
+  sending[kind] = t;
+}
+
+async function turnOff(kind: VideoKind): Promise<void> {
+  const stream = local(kind);
+  if (!stream) return;
+  for (const t of stream.getTracks()) t.stop();
+  store.set(voiceLocalVideoAtom, { ...store.get(voiceLocalVideoAtom), [kind]: null });
+  const t = sending[kind];
+  if (t) {
+    await t.sender.replaceTrack(null).catch(() => undefined);
+    t.direction = 'inactive';
+    await offer();
+  }
+}
+
 export async function setVoiceVideo(kind: VideoKind, on: boolean): Promise<void> {
   const w = wire;
-  if (!w || opening[kind]) return;
-  store.set(voiceVideoErrorAtom, '');
-  if (!on) {
-    const stream = local(kind);
-    if (!stream) return;
-    for (const t of stream.getTracks()) t.stop();
-    store.set(voiceLocalVideoAtom, { ...store.get(voiceLocalVideoAtom), [kind]: null });
-    const t = sending[kind];
-    if (t) {
-      await t.sender.replaceTrack(null).catch(() => undefined);
-      t.direction = 'inactive';
-      await offer();
-    }
+  const ask = videoAsk(opening[kind], on, !!local(kind));
+  if (ask === 'hold' || ask === 'keep') {
+    offHeld[kind] = ask === 'hold';
     return;
   }
-  if (local(kind)) return;
+  if (w) store.set(voiceVideoErrorAtom, '');
+  if (ask === 'off') return turnOff(kind);
+  if (ask !== 'on' || !w) return;
   opening[kind] = true;
+  const picked = store.get(voiceCameraAtom);
   let stream: MediaStream;
   try {
     stream = await open(kind);
   } catch (err) {
+    if (wire !== w) return;
     opening[kind] = false;
-    if (wire === w) store.set(voiceVideoErrorAtom, refusal(err, kind));
+    offHeld[kind] = false;
+    store.set(voiceVideoErrorAtom, refusal(err, kind));
+    return;
+  }
+  const [track] = stream.getVideoTracks();
+  if (wire !== w) {
+    for (const t of stream.getTracks()) t.stop();
     return;
   }
   opening[kind] = false;
-  const [track] = stream.getVideoTracks();
-  if (wire !== w || !track) {
+  const off = offHeld[kind];
+  offHeld[kind] = false;
+  if (off || !track) {
     for (const t of stream.getTracks()) t.stop();
     return;
   }
@@ -236,11 +261,10 @@ export async function setVoiceVideo(kind: VideoKind, on: boolean): Promise<void>
     await was.sender.replaceTrack(track).catch(() => undefined);
     was.direction = 'sendonly';
   } else {
-    const t = w.pc.addTransceiver(track, { direction: 'sendonly', streams: [stream], sendEncodings: [ENCODING[kind]] });
-    vp8Only(t);
-    sending[kind] = t;
+    sendOn(w.pc, kind, stream, track);
   }
   await offer();
+  if (kind === 'camera' && cameraMoved(picked, store.get(voiceCameraAtom))) await switchVoiceCamera();
 }
 
 export async function switchVoiceCamera(): Promise<void> {
@@ -249,17 +273,36 @@ export async function switchVoiceCamera(): Promise<void> {
   const was = local('camera');
   if (!w || !t || !was || opening.camera) return;
   opening.camera = true;
-  let stream: MediaStream;
+  let picked = store.get(voiceCameraAtom);
+  let stream: MediaStream | null = null;
+  let refused: unknown = null;
+  let stopped = false;
   try {
     stream = await open('camera');
-  } catch {
-    opening.camera = false;
+  } catch (err) {
+    refused = err;
+    if (wire === w && cameraOpensAgain(err)) {
+      for (const x of was.getTracks()) x.stop();
+      stopped = true;
+      picked = store.get(voiceCameraAtom);
+      stream = await open('camera').catch((again: unknown) => {
+        refused = again;
+        return null;
+      });
+    }
+  }
+  if (wire !== w) {
+    for (const x of stream?.getTracks() ?? []) x.stop();
     return;
   }
   opening.camera = false;
-  const [track] = stream.getVideoTracks();
-  if (wire !== w || local('camera') !== was || !track) {
-    for (const x of stream.getTracks()) x.stop();
+  const off = offHeld.camera;
+  offHeld.camera = false;
+  const [track] = stream?.getVideoTracks() ?? [];
+  if (off || !stream || !track) {
+    for (const x of stream?.getTracks() ?? []) x.stop();
+    if (!off && stopped) store.set(voiceVideoErrorAtom, refusal(refused, 'camera'));
+    if (off || stopped) await turnOff('camera');
     return;
   }
   track.addEventListener('ended', () => {
@@ -268,4 +311,5 @@ export async function switchVoiceCamera(): Promise<void> {
   await t.sender.replaceTrack(track).catch(() => undefined);
   for (const x of was.getTracks()) x.stop();
   store.set(voiceLocalVideoAtom, { ...store.get(voiceLocalVideoAtom), camera: stream });
+  if (cameraMoved(picked, store.get(voiceCameraAtom))) await switchVoiceCamera();
 }

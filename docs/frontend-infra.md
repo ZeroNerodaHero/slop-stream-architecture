@@ -211,7 +211,8 @@ localstorage, so a close or a reload comes back to it.
 Cameras and screens in a voice call (docs/voice.md, video/src/voice.rs). The call itself is
 voice-atoms.ts's: it hands this module its peer and a way to send once the join is answered
 (`startVideo`), every seats frame (`videoSeats`), an answer that is not the join's
-(`takeVideoAnswer`), and the end (`stopVideo`).
+(`takeVideoAnswer`), and the end (`stopVideo`). `stopVideo(true)`, before a rejoin, keeps a
+live screen capture, and the next `startVideo` sends it again on a new line.
 
 The page is always the one that offers, one offer at a time, so it never crosses one from
 the voice server. Each offer names this page's sending video mids, `{sdp, video: {mid:
