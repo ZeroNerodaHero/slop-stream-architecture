@@ -4,7 +4,7 @@ interface HeardSeat {
   uid?: string;
 }
 
-function uidOfSeat(seat: HeardSeat | undefined, known: string | undefined): string | undefined {
+export function uidOfSeat(seat: HeardSeat | undefined, known: string | undefined): string | undefined {
   return (typeof seat?.uid === 'string' && seat.uid) || known || undefined;
 }
 

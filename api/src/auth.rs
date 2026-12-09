@@ -574,6 +574,7 @@ async fn change_password(
     .bind(&keep)
     .execute(&s.db)
     .await?;
+    crate::voice::drop_everywhere(&s, me.id).await;
     log::info!("{}: password changed", me.name);
     Ok(StatusCode::NO_CONTENT)
 }

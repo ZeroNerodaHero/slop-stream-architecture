@@ -53,6 +53,7 @@ local v = redis.call('HGET', KEYS[1], ARGV[1])
 if not v then return 0 end
 local ok, t = pcall(cjson.decode, v)
 if not ok or type(t) ~= 'table' then return 0 end
+if ARGV[3] and ARGV[3] ~= '' and tonumber(t.id) and tonumber(t.id) ~= tonumber(ARGV[3]) then return 0 end
 t.beat = tonumber(ARGV[2])
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(t))
 return 1";
@@ -510,6 +511,10 @@ fn order_body(order: Order, user: Uuid, server: &str, tab: Option<&str>) -> Valu
     body
 }
 
+fn everywhere_body(user: Uuid) -> Value {
+    order_body(Order::Disconnect, user, "", None)
+}
+
 fn rename_body(server: &str, from: &str, to: &str) -> Value {
     json!({ "action": "rename", "server": server, "channel": from, "to": to })
 }
@@ -668,6 +673,7 @@ pub(crate) async fn drop_everywhere(s: &AppState, user: Uuid) {
     if secret().is_none() {
         return;
     }
+    ask_voice(s, "disconnect", &everywhere_body(user)).await;
     let now: Result<Option<String>, redis::RedisError> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await;
     match now {
         Ok(Some(now)) => {
@@ -970,6 +976,12 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
 struct Peer {
     user_id: Uuid,
     server: String,
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+fn beat_seat(id: Option<u64>) -> String {
+    id.map(|id| id.to_string()).unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -1013,7 +1025,8 @@ async fn beat(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<B
             .arg(1)
             .arg(voice_key(&peer.server.trim().to_lowercase()))
             .arg(peer.user_id.to_string())
-            .arg(now);
+            .arg(now)
+            .arg(beat_seat(peer.id));
     }
     let found: Vec<i64> = pipe.query_async(&mut s.redis.clone()).await?;
     Ok(Json(json!({ "beat": found.iter().sum::<i64>(), "missing": missing(&body.peers, &found) })))
@@ -1336,10 +1349,56 @@ mod tests {
 
     #[test]
     fn a_beat_names_who_it_did_not_find() {
-        let peer = |n: u128, server: &str| Peer { user_id: Uuid::from_u128(n), server: server.into() };
+        let peer = |n: u128, server: &str| Peer { user_id: Uuid::from_u128(n), server: server.into(), id: None };
         let peers = [peer(1, "g"), peer(2, " G "), peer(3, "h")];
         assert_eq!(missing(&peers, &[1, 0, 0]), vec![json!({ "user_id": Uuid::from_u128(2), "server": "g" }), json!({ "user_id": Uuid::from_u128(3), "server": "h" })]);
         assert!(missing(&peers, &[1, 1, 1]).is_empty());
+    }
+
+    #[test]
+    fn a_beat_peer_may_name_its_seat() {
+        let user = Uuid::from_u128(7);
+        let old: Peer = serde_json::from_value(json!({ "user_id": user, "server": "g" })).unwrap();
+        assert_eq!((old.id, beat_seat(old.id).as_str()), (None, ""), "an older voice server names no seat: any field of theirs is beaten");
+        let new: Peer = serde_json::from_value(json!({ "user_id": user, "server": "g", "id": 43 })).unwrap();
+        assert_eq!((new.id, beat_seat(new.id).as_str()), (Some(43), "43"));
+        assert!(BEAT.contains("ARGV[3]"), "the script is given the seat");
+    }
+
+    #[test]
+    fn logging_out_everywhere_orders_a_disconnect_from_every_room() {
+        let user = Uuid::from_u128(7);
+        assert_eq!(everywhere_body(user), json!({ "action": "disconnect", "user_id": user, "server": "" }), "no server: a seat voiceof does not name goes too");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_beat_keeps_alive_only_the_field_of_the_seat_it_names() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let server = format!("beat-{}-{}", std::process::id(), rand::random::<u32>());
+        let user = Uuid::from_u128(7);
+        let field = |id: Option<u64>| json!(Seated { name: "a".into(), channel: "lounge".into(), seat: 0, since: 10, beat: 2_000, session: 5, id }).to_string();
+        async fn put(redis: &mut crate::timings::Redis, server: &str, user: Uuid, field: &str) {
+            let _: i64 = redis::cmd("HSET").arg(voice_key(server)).arg(user.to_string()).arg(field).query_async(redis).await.unwrap();
+        }
+        async fn beaten(redis: &mut crate::timings::Redis, server: &str, user: Uuid, now: i64, id: Option<u64>) -> (i64, Option<i64>) {
+            let found: i64 = redis::cmd("EVAL").arg(BEAT).arg(1).arg(voice_key(server)).arg(user.to_string()).arg(now).arg(beat_seat(id)).query_async(redis).await.unwrap();
+            let kept: Option<String> = redis::cmd("HGET").arg(voice_key(server)).arg(user.to_string()).query_async(redis).await.unwrap();
+            (found, kept.as_deref().and_then(beat_of))
+        }
+
+        assert_eq!(beaten(&mut redis, &server, user, 3_000, Some(43)).await, (0, None), "no field");
+        put(&mut redis, &server, user, &field(Some(42))).await;
+        assert_eq!(beaten(&mut redis, &server, user, 3_000, Some(43)).await, (0, Some(2_000)), "seat 43 beats and the field is 42's: missing, and its beat is not touched");
+        assert_eq!(beaten(&mut redis, &server, user, 4_000, Some(42)).await, (1, Some(4_000)), "its own seat");
+        assert_eq!(beaten(&mut redis, &server, user, 5_000, None).await, (1, Some(5_000)), "an older voice server names no seat: as before");
+        put(&mut redis, &server, user, &field(None)).await;
+        assert_eq!(beaten(&mut redis, &server, user, 6_000, Some(43)).await, (1, Some(6_000)), "a field with no id is anyone's");
+        let old: i64 = redis::cmd("EVAL").arg(BEAT).arg(1).arg(voice_key(&server)).arg(user.to_string()).arg(7_000).query_async(&mut redis).await.unwrap();
+        assert_eq!(old, 1, "called with no seat argument at all");
+        put(&mut redis, &server, user, "not json").await;
+        assert_eq!(beaten(&mut redis, &server, user, 8_000, Some(43)).await.0, 0);
+        let _: i64 = redis::cmd("DEL").arg(voice_key(&server)).query_async(&mut redis).await.unwrap();
     }
 
     #[test]
