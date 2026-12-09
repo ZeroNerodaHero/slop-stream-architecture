@@ -156,7 +156,7 @@ export async function setNotifySetting(kind: NotificationKind, on: boolean): Pro
   const me = store.get(meAtom);
   const before = store.get(notifySettingsAtom);
   store.set(notifySettingsAtom, { ...before, [kind]: on });
-  store.set(notifySettingsNoteAtom, 'saving');
+  store.set(notifySettingsNoteAtom, '');
   try {
     const { settings } = await api.notifications();
     if (settingsGen !== bumped) return;
@@ -165,7 +165,6 @@ export async function setNotifySetting(kind: NotificationKind, on: boolean): Pro
     if (settingsGen !== bumped) return;
     if (store.get(meAtom) !== me) return;
     store.set(notifySettingsAtom, withEveryKind(saved));
-    store.set(notifySettingsNoteAtom, 'saved');
   } catch (err) {
     if (settingsGen !== bumped) return;
     if (store.get(meAtom) !== me) return;
