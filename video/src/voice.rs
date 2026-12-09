@@ -44,7 +44,7 @@ const MAX_SDP_BYTES: usize = 128 * 1024;
 const MAX_MEDIA_LINES: usize = 16;
 const MAX_VIDEO_LINES: usize = 2 + 2 * (MAX_SEATS - 1);
 const KEYFRAME_GAP: Duration = Duration::from_millis(300);
-const MAX_PEERS_PER_IP: usize = 4;
+const MAX_PEERS_PER_IP: usize = 64;
 const MAX_USER_CHARS: usize = 32;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const API_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -2184,31 +2184,32 @@ mod tests {
             let mut h = voice.hold_ip(ip).unwrap();
             assert!(voice.within_cap(&h, Some(&format!("u{i}"))));
             let p = granted(&voice, &format!("u{i}"), "g");
-            voice.sit(&mut h, "g/lounge", "x", Some(&p), Some("t"), false).unwrap();
+            voice.sit(&mut h, &format!("g/lounge{}", i / MAX_SEATS), "x", Some(&p), Some("t"), false).unwrap();
             helds.push(h);
         }
+        assert!(MAX_PEERS_PER_IP >= 64, "a house, a dorm or a carrier nat fills more than one room");
         let mut elsewhere = held(&voice, 1);
-        let far = granted(&voice, "u9", "g");
+        let far = granted(&voice, "z9", "g");
         voice.sit(&mut elsewhere, "g/lounge", "y", Some(&far), Some("t"), false).unwrap();
 
         let fifth = voice.hold_ip(ip).expect("one join is let in to be looked at");
         assert!(voice.hold_ip(ip).is_none(), "and only one");
-        assert!(!voice.within_cap(&fifth, Some("u7")), "a fifth account is refused");
+        assert!(!voice.within_cap(&fifth, Some("z7")), "one account past the cap is refused");
         assert!(!voice.within_cap(&fifth, None), "so is a join with no account");
-        assert!(!voice.within_cap(&fifth, Some("u9")), "a seat held from another address frees nothing here");
+        assert!(!voice.within_cap(&fifth, Some("z9")), "a seat held from another address frees nothing here");
         drop(fifth);
         assert_eq!(count(&voice), MAX_PEERS_PER_IP);
 
         let mut again = voice.hold_ip(ip).unwrap();
         assert!(voice.within_cap(&again, Some("u0")), "a rejoin is not refused by the seat it replaces");
         let p = granted(&voice, "u0", "g");
-        voice.sit(&mut again, "g/lounge", "x", Some(&p), Some("t"), false).unwrap();
+        voice.sit(&mut again, "g/lounge0", "x", Some(&p), Some("t"), false).unwrap();
         assert!(voice.hold_ip(ip).is_none(), "nobody else gets in while the old socket closes");
         helds.remove(0);
         assert_eq!(count(&voice), MAX_PEERS_PER_IP);
         assert_eq!(voice.seated().len(), MAX_PEERS_PER_IP + 1);
         let sixth = voice.hold_ip(ip).unwrap();
-        assert!(!voice.within_cap(&sixth, Some("u7")), "the cap is as it was once the old seat is gone");
+        assert!(!voice.within_cap(&sixth, Some("z7")), "the cap is as it was once the old seat is gone");
     }
 
     #[tokio::test]
