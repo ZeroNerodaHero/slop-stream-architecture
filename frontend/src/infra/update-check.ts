@@ -1,9 +1,17 @@
 export const POLL_MS = 5 * 60 * 1000;
 const MIN_GAP_MS = 15 * 1000;
 
+const MB = 1024 * 1024;
+
+export type InstallStep = { phase: 'downloading'; done: number; total: number | null } | { phase: 'installing' } | { phase: 'restarting' };
+
+export type DownloadEvent = { event: 'Started'; data: { contentLength?: number } } | { event: 'Progress'; data: { chunkLength: number } } | { event: 'Finished' };
+
+export const FIRST_STEP: InstallStep = { phase: 'downloading', done: 0, total: null };
+
 export interface NativeUpdate {
   version: string;
-  install: (onProgress: (done: number, total: number | null) => void) => Promise<void>;
+  install: (onStep: (step: InstallStep) => void) => Promise<void>;
 }
 
 export function newerBuild(running: string, body: unknown): string | null {
@@ -13,10 +21,46 @@ export function newerBuild(running: string, body: unknown): string | null {
   return build === running ? null : build;
 }
 
+export function megabytes(bytes: number): string {
+  return (Math.max(0, bytes) / MB).toFixed(1);
+}
+
+export function downloadShare(done: number, total: number | null): number | null {
+  if (!total || total <= 0) return null;
+  return Math.min(1, Math.max(0, done / total));
+}
+
+export function downloadPercent(done: number, total: number | null): number | null {
+  const share = downloadShare(done, total);
+  return share === null ? null : Math.floor(share * 100);
+}
+
+export function sizeText(done: number, total: number | null): string {
+  if (!total || total <= 0) return `${megabytes(done)} MB`;
+  return `${megabytes(Math.min(done, total))} MB of ${megabytes(total)} MB`;
+}
+
 export function progressText(done: number, total: number | null): string {
-  if (total && total > 0) return `downloading ${Math.min(100, Math.floor((done / total) * 100))}%`;
-  if (done > 0) return `downloading ${(done / (1024 * 1024)).toFixed(1)} MB`;
+  const percent = downloadPercent(done, total);
+  if (percent !== null) return `downloading ${percent}%`;
+  if (done > 0) return `downloading ${megabytes(done)} MB`;
   return 'downloading';
+}
+
+export function stepText(step: InstallStep): string {
+  return step.phase === 'downloading' ? progressText(step.done, step.total) : step.phase;
+}
+
+export function nextStep(step: InstallStep, event: DownloadEvent): InstallStep {
+  if (event.event === 'Started') {
+    const total = event.data.contentLength;
+    return { phase: 'downloading', done: 0, total: total && total > 0 ? total : null };
+  }
+  if (event.event === 'Progress') {
+    if (step.phase !== 'downloading') return step;
+    return { ...step, done: step.done + Math.max(0, event.data.chunkLength) };
+  }
+  return { phase: 'installing' };
 }
 
 export function inTauri(): boolean {
@@ -40,14 +84,14 @@ async function checkNative(): Promise<NativeUpdate | null> {
     if (!update) return null;
     return {
       version: update.version,
-      async install(onProgress) {
-        let done = 0;
-        let total: number | null = null;
+      async install(onStep) {
+        let step = FIRST_STEP;
+        onStep(step);
         await update.downloadAndInstall((event) => {
-          if (event.event === 'Started') total = event.data.contentLength ?? null;
-          if (event.event === 'Progress') done += event.data.chunkLength;
-          onProgress(done, total);
+          step = nextStep(step, event);
+          onStep(step);
         });
+        onStep({ phase: 'restarting' });
         const { relaunch } = await import('@tauri-apps/plugin-process');
         await relaunch();
       }

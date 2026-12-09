@@ -61,11 +61,34 @@ export default {
         dot: {
           '0%, 60%, 100%': { opacity: '0.2' },
           '30%': { opacity: '1' }
+        },
+        'update-in': {
+          from: { opacity: '0', transform: 'translateY(8px) scale(0.97)' }
+        },
+        'update-sweep': {
+          from: { transform: 'translateX(-100%)' },
+          to: { transform: 'translateX(300%)' }
+        },
+        'update-breathe': {
+          '0%, 100%': { opacity: '1' },
+          '50%': { opacity: '0.45' }
+        },
+        'update-sheen': {
+          from: { transform: 'translateX(-100%)' },
+          to: { transform: 'translateX(200%)' }
+        },
+        'update-status': {
+          from: { opacity: '0', transform: 'translateY(6px)' }
         }
       },
       animation: {
         shake: 'shake 0.4s ease-in-out',
-        dot: 'dot 1.2s ease-in-out infinite both'
+        dot: 'dot 1.2s ease-in-out infinite both',
+        'update-in': `update-in 240ms ${EASE_OUT}`,
+        'update-sweep': `update-sweep 1.4s ${EASE_MOVE} infinite`,
+        'update-breathe': 'update-breathe 1.6s ease-in-out infinite',
+        'update-sheen': 'update-sheen 1.8s ease-in-out infinite',
+        'update-status': `update-status 260ms ${EASE_OUT}`
       }
     }
   },
