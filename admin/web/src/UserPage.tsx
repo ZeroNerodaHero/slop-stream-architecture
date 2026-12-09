@@ -3,7 +3,6 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { ApiError, type AuditLine, avatarUrl, getUser, groupIconUrl, MAIN_SITE, type Membership, type Person, setGroupsCap, type UserDetail } from './api';
 import { cn } from './cn';
-import { Header } from './Header';
 import { groupPath, linkClick, userPath } from './nav';
 import { CopyId } from './Search';
 import { Button, buttonClass, Chip, Confirm, Face, GroupIcon, Tooltip } from './ui';
@@ -53,7 +52,7 @@ function None({ children = 'none' }: { children?: ReactNode }) {
   return <p className="text-sm text-textTertiary">{children}</p>;
 }
 
-export function UserPage({ id, name, onOut, onRefused, onBack }: { id: string; name: string; onOut: () => void; onRefused: () => void; onBack: () => void }) {
+export function UserPage({ id, onRefused }: { id: string; onRefused: () => void }) {
   const [detail, setDetail] = useState<UserDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,8 +74,7 @@ export function UserPage({ id, name, onOut, onRefused, onBack }: { id: string; n
   }, [load]);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6">
-      <Header name={name} onOut={onOut} onBack={onBack} />
+    <div className="flex flex-col gap-4">
       {error && (
         <p id="user-error" role="alert" className="text-sm text-decrease">
           {error}
@@ -197,6 +195,16 @@ function capWords(n: number | null | undefined): string {
 }
 
 function AuditWhat({ a }: { a: AuditLine }) {
+  if (a.action === 'groups_cap.refused') {
+    return (
+      <>
+        <Chip tone="red">refused</Chip>
+        <span className="text-textSecondary">
+          {capWords(a.from)} to {capWords(a.to)}
+        </span>
+      </>
+    );
+  }
   if (a.action === 'groups_cap.set') {
     return (
       <>
