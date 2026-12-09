@@ -129,14 +129,31 @@ wait_healthy() {
   die "admin did not come up on http://$ip:$PORT"
 }
 
+media_addr() {
+  local key="$1" name="$2" port="$3" ip="$4" v
+  v="${!key:-$(env_value "$key")}"
+  if [ -z "$v" ]; then
+    if "${DOCKER[@]}" ps --format '{{.Names}}' | grep -qx "$name"; then
+      v="$name:$port"
+    else
+      v="$(env_value ADMIN_HUB_IP)"
+      v="${v:-${ip%.*}.1}:$port"
+    fi
+  fi
+  printf '%s' "$v"
+}
+
 deploy() {
-  local ip
+  local ip video voice
   ip="$(bind_ip)"
+  video="$(media_addr ADMIN_VIDEO_ADDR video 7880 "$ip")"
+  voice="$(media_addr ADMIN_VOICE_ADDR voice 7881 "$ip")"
+  note "site stats from video $video and voice $voice"
   ensure_db_password
   ensure_login
   ensure_role
   say "building and starting admin (compose project $PROJECT) on $ip:$PORT"
-  ADMIN_BIND="$ip" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
+  ADMIN_BIND="$ip" ADMIN_VIDEO_ADDR="$video" ADMIN_VOICE_ADDR="$voice" ADMIN_TAG="$(git rev-parse --short HEAD)" compose up -d --build --remove-orphans
   wait_healthy "$ip"
   ADMIN_BIND="$ip" compose ps
 }

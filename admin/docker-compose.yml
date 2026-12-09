@@ -26,6 +26,8 @@ services:
       REDIS_URL: redis://${ADMIN_REDIS_HOST:-redis}:6379/0
       ADMIN_LOGIN_USER: ${ADMIN_LOGIN_USER:-test}
       ADMIN_LOGIN_PASSWORD: ${ADMIN_LOGIN_PASSWORD:-test}
+      ADMIN_VIDEO_ADDR: ${ADMIN_VIDEO_ADDR:-video:7880}
+      ADMIN_VOICE_ADDR: ${ADMIN_VOICE_ADDR:-voice:7881}
       PORT: "4700"
       RUST_LOG: info
     volumes:
