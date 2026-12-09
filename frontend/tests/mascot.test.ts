@@ -11,7 +11,7 @@ function pixels(d: string): [number, number][] {
   return out;
 }
 
-test('the mood body is the default avatar with the eyes left to each mood', { skip: AVATAR_SIZE !== 128 && 'the moods are still drawn on the 128 grid' }, () => {
+test('the mood body is the default avatar with the eyes left to each mood', () => {
   const keys = { outline: '0', skin: '1', hair: '2', white: '3', bow: '4', clothes: '5' } as const;
   const seen = new Set<number>();
   for (const [name, key] of Object.entries(keys)) {
@@ -25,7 +25,7 @@ test('the mood body is the default avatar with the eyes left to each mood', { sk
   const missing = [...REGION_MAP].flatMap((c, at) => (c !== '6' && !seen.has(at) ? [at] : []));
   for (const at of missing) {
     const x = at % AVATAR_SIZE, y = Math.floor(at / AVATAR_SIZE);
-    assert.ok((x >= 50 && x <= 104 && y >= 56 && y <= 77), `only eye pixels are left out, not ${x},${y}`);
+    assert.ok((x >= 100 && x <= 210 && y >= 112 && y <= 156), `only eye pixels are left out, not ${x},${y}`);
   }
 });
 
