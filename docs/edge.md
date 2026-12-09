@@ -76,6 +76,9 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   (or `<n> members`, `1 member`), theme-color, and `/api/og/groups/<name>.png?v=<hash>`. With no
   title the name loses its `-<tag>` suffix. A private, adult, bot or
   missing group gets the site card, word for word, so nothing about it leaks.
+  The url and image use the group's current slug. An old slug (`group_slugs`) gets a 301 to
+  `/groups/<slug>` with the rest of the path and the query kept: `@group_page` in the Caddyfile
+  sends every `/groups/*` page through the head first and passes anything but a 2xx straight on.
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
   the live thumbnail when live, else `/api/og/watch/<name>.png`.
 - anything else: the site card, `/api/og/site.png`.

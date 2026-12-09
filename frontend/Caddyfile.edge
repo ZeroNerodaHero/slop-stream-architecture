@@ -301,7 +301,30 @@ https://relay.nodentity.xyz {
 		file_server
 	}
 
-	@shell path / /active /groups /groups/* /live /login /signup
+	@group_page path /groups/*
+	handle @group_page {
+		import down_gate
+		handle {
+			reverse_proxy cache:8080 {
+				method GET
+				rewrite /api/og/head{uri}
+				header_up -Cookie
+				header_up -Authorization
+				header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+				@stays status 2xx
+				handle_response @stays {
+					root * /srv
+					header Cache-Control "public, max-age=0, s-maxage=60, must-revalidate"
+					try_files /og-shell.html /index.html
+					import share_head
+					encode zstd gzip
+					file_server
+				}
+			}
+		}
+	}
+
+	@shell path / /active /groups /live /login /signup
 	handle @shell {
 		import down_gate
 		handle {

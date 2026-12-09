@@ -257,7 +257,7 @@ test('featured banner: amber chip, the whole card opens the group, join stays th
   assert.match(banner, /featured group/);
   assert.match(
     banner,
-    /<Link id="featured-open" to=\{`\/groups\/\$\{group\.name\}`\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none" \/>/
+    /<Link id="featured-open" to=\{groupPath\(group\.name\)\} aria-label=\{`open \$\{words\.title\}`\} className="absolute inset-0 outline-none" \/>/
   );
   assert.match(banner, /join\s*<\/Button>\s*\)\}\s*<span\s+aria-hidden\s+className="box-border flex h-9 w-9 items-center justify-center rounded-control border border-white\/30 bg-black\/80 text-white[^"]*"\s*>\s*<RiArrowRightLine size=\{18\} \/>\s*<\/span>\s*<\/div>/);
   assert.doesNotMatch(banner, />\s*open\s*</);

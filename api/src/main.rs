@@ -884,6 +884,11 @@ async fn watch(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiResult
 }
 
 fn router(state: AppState) -> Router {
+    let routes = routes(state.clone());
+    Router::new().fallback_service(routes).layer(axum::middleware::from_fn_with_state(state, groups::alias_paths))
+}
+
+fn routes(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
         .merge(admin_site::routes())
