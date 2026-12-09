@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useMatch, useNavigate } from 'react-router-dom';
 
 import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
-import { CallControls, ControlBar, Tile, type TileOf, useCallTiles, useVoiceView } from '@/app/explore/VoiceRoom';
+import { CallControls, ControlBar, Tile, type TileOf, useCallTiles, useScreenAwake, useVoiceView } from '@/app/explore/VoiceRoom';
 import { type GroupRoom, isVoice } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { callRoomAtom } from '@/infra/atoms/call-room-atoms';
@@ -14,14 +14,15 @@ import { openDmWith } from '@/infra/atoms/dm-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { joinVoice, voiceSpeakingAtom } from '@/infra/atoms/voice-atoms';
+import { joinVoice, voiceSpeakingAtom, voiceStatsAtom } from '@/infra/atoms/voice-atoms';
 import { callBarSlotAtom, hideVoicePip, pipCallKey, voicePipAtAtom, voicePipCollapsedAtom, voicePipHiddenAtom } from '@/infra/atoms/voice-pip-atoms';
 import { ackVoiceFail, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { briefPhase, callStatus, isDmRoom } from '@/infra/dm-call';
+import { useKeyboard } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { cleanName } from '@/infra/names';
-import { failUnseen } from '@/infra/voice-call';
+import { callBarShown, callWaitWord, failUnseen, sheetShuts, watchingTiles } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
 import {
   bigFit,
@@ -92,7 +93,7 @@ export function VoicePip() {
     );
   if (!live || !room || room.name !== call.server || !(room.channels ?? []).some((c) => isVoice(c) && c.name === call.channel)) return null;
   const open = () => (page ? view.open(call.channel) : navigate(`${groupPath(room.name)}?voice=${encodeURIComponent(call.channel)}`));
-  if (mobile) return page ? null : <CallBar key={pathname} room={room} channel={call.channel} open={open} />;
+  if (mobile) return callBarShown(page, view.view, call.channel) ? <CallBar key={pathname} room={room} channel={call.channel} open={open} /> : null;
   if ((page && hidden === pipCallKey(call)) || view.view === call.channel) return null;
   return createPortal(<PipWindow room={room} channel={call.channel} page={page} open={open} />, document.body);
 }
@@ -540,10 +541,13 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
   const [expanded, setExpanded] = useState(false);
   const people = tiles.filter((t) => t.kind === 'person').length;
   const connecting = call.phase === 'joining' || !call.linked;
+  const dropped = !!useAtomValue(voiceStatsAtom)?.dropped;
+  const wait = connecting ? 'connecting…' : callWaitWord(call, dropped);
+  const keyboard = useKeyboard().keyboard;
   const now = useTick(dm?.phase === 'live');
   const dmStatus = dm ? dmStatusOf(dm, !connecting, now) : null;
-  const status = dmStatus ? dmStatus.text : connecting ? 'connecting…' : <Count people={people} />;
-  const good = dmStatus ? dmStatus.good : !connecting;
+  const status = dmStatus ? dmStatus.text : (wait ?? <Count people={people} />);
+  const good = dmStatus ? dmStatus.good : !wait;
   const title = dm ? dm.peer : channel;
 
   useStackedWindow(boxRef, 'voice', live);
@@ -557,6 +561,11 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
   };
 
   useSheetBack(() => go(false), up);
+  useScreenAwake(up && watchingTiles(tiles));
+
+  useEffect(() => {
+    if (sheetShuts(keyboard, up)) go(false);
+  }, [keyboard]);
 
   useEffect(
     () => () => {
@@ -578,6 +587,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
     let frame = 0;
     const place = () => {
       frame = 0;
+      if (!bar.getClientRects().length) return;
       box.style.top = `${bar.getBoundingClientRect().bottom}px`;
     };
     const soon = () => {

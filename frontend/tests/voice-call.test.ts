@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { callHere, callWaitWord, failedHere, failTitle, failUnseen, micControlOf, selfSpeaks, serverMutedIn, voiceAfterRename } from '../src/infra/voice-call.ts';
+import {
+  callBarShown,
+  callHere,
+  callWaitWord,
+  drawerPlace,
+  failedHere,
+  failTitle,
+  failUnseen,
+  micControlOf,
+  micMetering,
+  selfSpeaks,
+  serverMutedIn,
+  sheetShuts,
+  voiceAfterRename,
+  watchingTiles
+} from '../src/infra/voice-call.ts';
 import { type SeatState, STATE_EVERY_MS, STATE_GAP_MS, stateToSend, stateWait, voiceFailWords } from '../src/infra/voice-mic.ts';
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
@@ -30,6 +45,61 @@ test('a call that is not through names its wait', () => {
   assert.equal(callWaitWord({ phase: 'joining', linked: false, retry: 2 }), 'retrying…');
   assert.equal(callWaitWord({ phase: 'connected', linked: false, retry: 0 }), 'connecting…');
   assert.equal(callWaitWord({ phase: 'connected', linked: true, retry: 0 }), null);
+});
+
+test('a linked call whose peer dropped says it is reconnecting', () => {
+  assert.equal(callWaitWord({ phase: 'connected', linked: true, retry: 0 }, true), 'reconnecting…');
+  assert.equal(callWaitWord({ phase: 'connected', linked: true, retry: 0 }, false), null);
+  assert.equal(callWaitWord({ phase: 'connected', linked: false, retry: 0 }, true), 'connecting…');
+  assert.equal(callWaitWord({ phase: 'joining', linked: false, retry: 1 }, true), 'retrying…');
+  assert.ok(words(callWaitWord({ phase: 'connected', linked: true, retry: 0 }, true) ?? '') <= 8);
+});
+
+test("a phone's call bar hides only under its own voice view", () => {
+  assert.equal(callBarShown(false, null, 'voice'), true);
+  assert.equal(callBarShown(true, null, 'voice'), true);
+  assert.equal(callBarShown(true, 'lounge', 'voice'), true);
+  assert.equal(callBarShown(true, 'voice', 'voice'), false);
+});
+
+test('the keyboard shuts an open call sheet', () => {
+  assert.equal(sheetShuts(true, true), true);
+  assert.equal(sheetShuts(true, false), false);
+  assert.equal(sheetShuts(false, true), false);
+});
+
+test('the drawer closes when the voice view changes under the same channel', () => {
+  assert.notEqual(drawerPlace('home', 'voice'), drawerPlace('home', null));
+  assert.notEqual(drawerPlace('home', 'voice'), drawerPlace('home', 'lounge'));
+  assert.notEqual(drawerPlace('home', null), drawerPlace('news', null));
+  assert.equal(drawerPlace('home', 'voice'), drawerPlace('home', 'voice'));
+  assert.notEqual(drawerPlace('a', 'b'), drawerPlace('a\nb', null));
+});
+
+test('the mic meter runs only on a shown panel with an open mic', () => {
+  const on = { shown: true, inCall: true, muted: false, deaf: false, serverMuted: false, lost: false, ptt: false, talking: false };
+  assert.equal(micMetering(on), true);
+  assert.equal(micMetering({ ...on, shown: false }), false);
+  assert.equal(micMetering({ ...on, inCall: false }), false);
+  assert.equal(micMetering({ ...on, muted: true }), false);
+  assert.equal(micMetering({ ...on, deaf: true }), false);
+  assert.equal(micMetering({ ...on, serverMuted: true }), false);
+  assert.equal(micMetering({ ...on, lost: true }), false);
+  assert.equal(micMetering({ ...on, ptt: true }), false);
+  assert.equal(micMetering({ ...on, ptt: true, talking: true }), true);
+});
+
+test("the screen stays awake for someone else's picture", () => {
+  assert.equal(watchingTiles([]), false);
+  assert.equal(watchingTiles([{ stream: null, self: false }]), false);
+  assert.equal(watchingTiles([{ stream: {}, self: true }]), false);
+  assert.equal(
+    watchingTiles([
+      { stream: {}, self: true },
+      { stream: {}, self: false }
+    ]),
+    true
+  );
 });
 
 test('the voice view follows a rename of its channel', () => {

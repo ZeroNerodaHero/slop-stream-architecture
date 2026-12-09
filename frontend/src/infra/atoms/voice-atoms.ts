@@ -18,10 +18,12 @@ import {
   dropped,
   dropPlan,
   isolationFailed,
+  linesToWake,
   micLostAfter,
   micLostAfterWake,
   micOpenOf,
   noMic,
+  peerDropped,
   plainMic,
   RESUME_MS,
   RETRY_MS,
@@ -30,7 +32,8 @@ import {
   retryDelay,
   seatMuted,
   SLEPT,
-  sleptThrough
+  sleptThrough,
+  voiceModeOf
 } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
@@ -304,6 +307,7 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
     const t = pc.addTransceiver('audio', { direction: 'recvonly' });
     const audio = new Audio();
     audio.autoplay = true;
+    audio.addEventListener('pause', wakeLinesSoon);
     const raw = new MediaStream([t.receiver.track]);
     audio.srcObject = raw;
     void sinkTo(audio, store.get(voiceOutputAtom));
@@ -318,6 +322,8 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
       rejoinSince = null;
       setCall({ linked: true, everLinked: true });
     }
+    const stats = store.get(voiceStatsAtom);
+    if (stats && mine === attempt && stats.dropped !== peerDropped(pc.connectionState)) store.set(voiceStatsAtom, { ...stats, dropped: !stats.dropped });
     if (pc.connectionState === 'failed') fail(mine, store.get(voiceCallAtom).linked ? 'voice lost its connection' : NO_AUDIO_PATH);
   };
 
@@ -418,7 +424,7 @@ async function readLevels(mine: number, me: string): Promise<void> {
   if (store.get(voiceCallAtom).phase !== 'connected' || (call.sample && now - call.sample.at < STATS_MS)) return;
   const read = readStats(entries, call.sample, now);
   call.sample = read.sample;
-  store.set(voiceStatsAtom, { ...read.stats, dropped: call.pc.connectionState === 'disconnected' });
+  store.set(voiceStatsAtom, { ...read.stats, dropped: peerDropped(call.pc.connectionState) });
 }
 
 function applyHeard(): void {
@@ -452,6 +458,7 @@ function amplify(call: Live, audio: HTMLAudioElement, h: Heard): void {
     const out = call.ctx.createMediaStreamDestination();
     call.ctx.createMediaStreamSource(h.raw).connect(gain).connect(out);
     const keep = new Audio();
+    keep.addEventListener('pause', wakeLinesSoon);
     keep.muted = true;
     keep.srcObject = h.raw;
     void keep.play().catch(() => undefined);
@@ -466,6 +473,25 @@ function amplify(call: Live, audio: HTMLAudioElement, h: Heard): void {
 function wakeHeard(): void {
   const ctx = live?.ctx;
   if (ctx && ctxStalled(ctx.state)) void ctx.resume().catch(() => undefined);
+  wakeLines();
+}
+
+const WAKE_LINES_MS = 500;
+let wakeLinesTimer: ReturnType<typeof setTimeout> | null = null;
+
+function wakeLines(): void {
+  const call = live;
+  if (!call) return;
+  const lines = [...call.audios, ...call.heard.flatMap((h) => (h.keep ? [h.keep] : []))];
+  for (const audio of linesToWake(store.get(voiceCallAtom).phase, document.visibilityState === 'visible', lines)) void audio.play().catch(() => undefined);
+}
+
+function wakeLinesSoon(): void {
+  if (!live || wakeLinesTimer) return;
+  wakeLinesTimer = setTimeout(() => {
+    wakeLinesTimer = null;
+    wakeLines();
+  }, WAKE_LINES_MS);
 }
 
 store.sub(voiceSeatsAtom, applyHeard);
@@ -767,7 +793,8 @@ export type VoiceMode = 'activity' | 'ptt';
 export const voiceIsolationAtom = atom((get) => get(storedIsolationAtom) !== false);
 export const voiceEchoCancellationAtom = atom((get) => get(storedEchoAtom) !== false);
 export const voiceAutoGainAtom = atom((get) => get(storedAutoGainAtom) !== false);
-export const voiceModeAtom = atom<VoiceMode>((get) => (get(storedModeAtom) === 'ptt' ? 'ptt' : 'activity'));
+export const VOICE_NO_KEYS = typeof matchMedia !== 'undefined' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+export const voiceModeAtom = atom<VoiceMode>((get) => voiceModeOf(get(storedModeAtom), VOICE_NO_KEYS));
 export const voiceGateAtom = atom((get) => numberIn(get(storedGateAtom), FLOOR_DB, 0, FLOOR_DB));
 export const voicePttKeyAtom = atom((get) => {
   const kept = get(storedPttKeyAtom);

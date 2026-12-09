@@ -13,7 +13,7 @@ import {
   RiVolumeUpLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { type GroupRoom, isVoice, type VoiceMember } from '@/infra/api';
@@ -32,12 +32,13 @@ import {
   voiceMicLostAtom,
   voiceMutedAtom,
   voiceSeatsAtom,
-  voiceSpeakingAtom
+  voiceSpeakingAtom,
+  voiceStatsAtom
 } from '@/infra/atoms/voice-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
-import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn } from '@/infra/voice-call';
+import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn, watchingTiles } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
 import { uidOfSeat } from '@/infra/voice-heard';
 import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
@@ -183,6 +184,31 @@ export function useCallTiles(room: GroupRoom, channel: string): TileOf[] {
   return tiles;
 }
 
+export function useScreenAwake(on: boolean) {
+  useEffect(() => {
+    if (!on || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let gone = false;
+    const take = () => {
+      if (document.visibilityState !== 'visible') return;
+      void navigator.wakeLock.request('screen').then(
+        (l) => {
+          if (gone) void l.release();
+          else lock = l;
+        },
+        () => undefined
+      );
+    };
+    take();
+    document.addEventListener('visibilitychange', take);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', take);
+      void lock?.release();
+    };
+  }, [on]);
+}
+
 function Call({ room, channel, className }: { room: GroupRoom; channel: string; className?: string }) {
   const call = useAtomValue(voiceCallAtom);
   const speaking = useAtomValue(voiceSpeakingAtom);
@@ -192,7 +218,8 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
   const tiles = useCallTiles(room, channel);
   const avatarOf = (name: string) => voiceAvatar(room, name);
   const focused = tiles.find((t) => t.key === focus) ?? null;
-  const wait = callWaitWord(call);
+  const wait = callWaitWord(call, !!useAtomValue(voiceStatsAtom)?.dropped);
+  useScreenAwake(watchingTiles(tiles));
 
   const tile = (t: TileOf, size: 'grid' | 'big' | 'strip') => (
     <Tile
@@ -383,7 +410,12 @@ function Picture({ stream, contain }: { stream: MediaStream; contain: boolean })
     const el = videoOf(stream);
     box.appendChild(el);
     if (el.paused) void el.play().catch(() => undefined);
+    const wake = () => {
+      if (document.visibilityState === 'visible' && el.parentNode === box && el.paused) void el.play().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', wake);
     return () => {
+      document.removeEventListener('visibilitychange', wake);
       if (el.parentNode === box) box.removeChild(el);
       dropIfLoose(stream, el);
     };

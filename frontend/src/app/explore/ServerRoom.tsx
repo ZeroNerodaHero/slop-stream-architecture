@@ -122,7 +122,7 @@ import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
 import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { voiceAfterRename } from '@/infra/voice-call';
+import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
@@ -1006,9 +1006,10 @@ export function ServerPage({ server }: { server: string }) {
     wasMissing.current = missing;
   }, [missing]);
 
-  const [drawerChannel, setDrawerChannel] = useState(channel);
-  if (drawerChannel !== channel) {
-    setDrawerChannel(channel);
+  const drawerAt = drawerPlace(channel, voiceView.view);
+  const [drawerWas, setDrawerWas] = useState(drawerAt);
+  if (drawerWas !== drawerAt) {
+    setDrawerWas(drawerAt);
     setDrawer(false);
     setPinSheet(false);
   }
@@ -1420,7 +1421,7 @@ export function ServerPage({ server }: { server: string }) {
           )}
           {mobile && (
             <SwipeDrawer id="group-drawer" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
-              {() => (
+              {(shown) => (
                 <>
                   <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-3">
                     {groupHead}
@@ -1428,7 +1429,7 @@ export function ServerPage({ server }: { server: string }) {
                       {channelList}
                       {liveList}
                     </div>
-                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} flat />
+                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} flat shown={shown} />
                     <Roster room={room} flat />
                   </div>
                 </>

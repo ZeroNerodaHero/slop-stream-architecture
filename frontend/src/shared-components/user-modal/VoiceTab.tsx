@@ -25,6 +25,7 @@ import {
   setVoicePttKey,
   SINK_SUPPORTED,
   type VoiceDevice,
+  VOICE_NO_KEYS,
   type VoiceMode,
   voiceAutoGainAtom,
   voiceCameraAtom,
@@ -40,6 +41,7 @@ import {
   voicePttKeyAtom
 } from '@/infra/atoms/voice-atoms';
 import { FLOOR_DB } from '@/infra/mic-level';
+import { modeOffered } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { LevelMeter } from '@/shared-components/LevelMeter';
 import { Select } from '@/shared-components/Select';
@@ -282,7 +284,7 @@ function InputMode({ held }: { held: boolean }) {
     <Block id="voice-mode" title="input mode">
       <div className="flex flex-col gap-3">
         <div role="radiogroup" aria-label="input mode" className="flex flex-wrap gap-2">
-          {MODES.map((m) => (
+          {MODES.filter((m) => modeOffered(m.mode, VOICE_NO_KEYS)).map((m) => (
             <Button
               key={m.mode}
               id={`voice-mode-${m.mode}`}
