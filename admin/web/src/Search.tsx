@@ -57,21 +57,25 @@ function Method({ name }: { name: string }) {
 }
 
 function LastActive({ at, here }: { at: string | null; here: boolean }) {
-  if (here) {
-    return (
-      <span className="flex items-center gap-2">
-        <HereDot />
-        <Tooltip content={at ? exact(at) : null}>
-          <span tabIndex={0} className="text-increase">now</span>
-        </Tooltip>
-      </span>
-    );
-  }
-  if (!at) return <span className="text-textTertiary">never</span>;
   return (
-    <Tooltip content={exact(at)}>
-      <span tabIndex={0} className="last-active">{ago(at)}</span>
-    </Tooltip>
+    <span className="flex items-center gap-2">
+      {here ? (
+        <HereDot />
+      ) : (
+        <span aria-hidden className="away-dot inline-flex h-4 w-4 shrink-0 items-center justify-center">
+          <span className="h-2 w-2 bg-textTertiary/60" />
+        </span>
+      )}
+      {at ? (
+        <Tooltip content={exact(at)}>
+          <span tabIndex={0} className="last-active tabular-nums">
+            {here ? 'now' : ago(at)}
+          </span>
+        </Tooltip>
+      ) : (
+        <span className="text-textTertiary">{here ? 'now' : 'never'}</span>
+      )}
+    </span>
   );
 }
 
