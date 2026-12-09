@@ -4,11 +4,13 @@ import { createPortal } from 'react-dom';
 
 import { type AvatarChoice, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
 import { cropAvatar, pickMyAvatar, saveMyAvatar } from '@/infra/atoms/profile-atoms';
+import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Avatar } from '@/shared-components/Avatar';
 import { Button } from '@/shared-components/Button';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 interface AvatarDialogProps {
@@ -47,6 +49,7 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   const [choice, setChoice] = useState<AvatarChoice>(() => firstChoice(version));
   const [fresh, setFresh] = useState<Fresh | null>(null);
   const [busy, setBusy] = useState(false);
+  const up = useUpload();
   const plan = avatarSaveOf(version, custom, choice, fresh?.blob ?? null);
   const hasYours = fresh !== null || custom !== null;
 
@@ -82,14 +85,22 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
   async function pick(file: File) {
     const blob = await cropAvatar(file);
     if (!blob) return;
+    up.clear();
     setFresh({ blob, url: URL.createObjectURL(blob) });
     setChoice('yours');
+  }
+
+  async function sendAvatar(picture: Blob): Promise<boolean> {
+    const sent = await up.run(null, (onProgress) => saveMyAvatar(picture, onProgress).then(() => true));
+    if (!sent) return false;
+    await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
+    return true;
   }
 
   async function save() {
     if (plan.kind === 'none' || busy) return;
     setBusy(true);
-    const ok = plan.kind === 'upload' ? await saveMyAvatar(plan.picture) : await pickMyAvatar(plan.pick);
+    const ok = plan.kind === 'upload' ? await sendAvatar(plan.picture) : await pickMyAvatar(plan.pick);
     setBusy(false);
     if (ok) dialogRef.current?.close();
   }
@@ -143,7 +154,9 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
         </Tooltip>
       </div>
       <div id="avatar-dialog-preview" data-choice={choice} className="flex justify-center">
-        {choice === 'yours' && hasYours ? yours(BIG) : generated(BIG)}
+        <UploadProgress kind="ring" state={choice === 'yours' ? up.state : null} onRetry={() => fileRef.current?.click()} className="flex">
+          {choice === 'yours' && hasYours ? yours(BIG) : generated(BIG)}
+        </UploadProgress>
       </div>
       <div role="radiogroup" aria-labelledby="avatar-dialog-title" className="mt-3.5 flex gap-2">
         {hasYours ? (

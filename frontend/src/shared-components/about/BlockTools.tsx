@@ -24,7 +24,9 @@ import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
+import { uploadBusy, type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { ColorChip, ColorPick, RAINBOW } from './ColorPick';
@@ -66,7 +68,7 @@ const GAP = 4;
 const SHORTEST = 160;
 const FOCUSABLE = 'button:not(:disabled):not([tabindex="-1"]), input, textarea, [tabindex="0"]';
 
-export type Upload = (kind: FileKind, file: File) => Promise<number>;
+export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 
 function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -107,6 +109,7 @@ function FilePick({
   name,
   kind,
   value,
+  upload = null,
   onPick,
   onClear
 }: {
@@ -114,6 +117,7 @@ function FilePick({
   name: string;
   kind: FileKind;
   value: number;
+  upload?: UploadState | null;
   onPick: (file: File) => void;
   onClear: () => void;
 }) {
@@ -123,9 +127,18 @@ function FilePick({
     e.target.value = '';
     if (file) onPick(file);
   };
+  const thumb = kind === 'image' && (value > 0 || uploadBusy(upload));
   return (
     <div className="flex items-center gap-2">
-      {value > 0 && kind === 'image' && <img src={fileSrc(name, value)} alt="" className="size-7 shrink-0 rounded-control border border-primaryStroke object-cover" />}
+      {thumb && (
+        <UploadProgress kind="bucket" round="control" state={upload} onRetry={() => ref.current?.click()} className="size-7 shrink-0">
+          {value > 0 ? (
+            <img src={fileSrc(name, value)} alt="" className="size-7 shrink-0 rounded-control border border-primaryStroke object-cover" />
+          ) : (
+            <span className="block size-7 rounded-control border border-primaryStroke" />
+          )}
+        </UploadProgress>
+      )}
       <Button id={id} size="sm" className="px-2 py-1 text-xs max-md:min-h-0" onClick={() => ref.current?.click()}>
         {value > 0 ? `replace ${FILE_WORD[kind]}` : `add ${FILE_WORD[kind]}`}
       </Button>
@@ -246,7 +259,19 @@ function ToolPop({
   );
 }
 
-export function BlockTools({ block: b, name, onPatch, upload }: { block: AboutBlock; name: string; onPatch: (part: Partial<AboutBlock>) => void; upload: Upload }) {
+export function BlockTools({
+  block: b,
+  name,
+  onPatch,
+  upload,
+  uploads
+}: {
+  block: AboutBlock;
+  name: string;
+  onPatch: (part: Partial<AboutBlock>) => void;
+  upload: Upload;
+  uploads: Readonly<Record<string, UploadState>>;
+}) {
   const [open, setOpen] = useState<Tool | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
@@ -276,10 +301,17 @@ export function BlockTools({ block: b, name, onPatch, upload }: { block: AboutBl
   shown.push('ink');
   if (b.fill !== 'none' || b.kind === 'divider') shown.push('edge');
   if (LINKY.has(b.kind)) shown.push('tint');
-  const send = async (kind: FileKind, file: File, done: (fileId: number) => void) => {
+  const key = (slot: string) => `${b.id}:${slot}`;
+  const send = async (kind: FileKind, file: File, slot: string, done: (fileId: number) => void) => {
+    if (kind === 'image') {
+      const saved = await upload(kind, file, key(slot));
+      if (saved !== null) done(saved);
+      return;
+    }
     setBusy(`uploading ${FILE_WORD[kind]}…`);
     try {
-      done(await upload(kind, file));
+      const saved = await upload(kind, file);
+      if (saved !== null) done(saved);
       setBusy('');
     } catch (err: unknown) {
       setBusy(err instanceof Error ? err.message : 'could not upload');
@@ -345,7 +377,8 @@ export function BlockTools({ block: b, name, onPatch, upload }: { block: AboutBl
             name={name}
             kind="image"
             value={b.bg}
-            onPick={(f) => void send('image', f, (bg) => onPatch({ bg }))}
+            upload={uploads[key('bg')]}
+            onPick={(f) => void send('image', f, 'bg', (bg) => onPatch({ bg }))}
             onClear={() => onPatch({ bg: 0 })}
           />
         </Row>
@@ -455,7 +488,8 @@ export function BlockTools({ block: b, name, onPatch, upload }: { block: AboutBl
             name={name}
             kind={wants.file}
             value={b.file}
-            onPick={(f) => void send(wants.file ?? 'image', f, (file) => onPatch({ file }))}
+            upload={uploads[key('file')]}
+            onPick={(f) => void send(wants.file ?? 'image', f, 'file', (file) => onPatch({ file }))}
             onClear={() => onPatch({ file: 0 })}
           />
         </Row>
@@ -526,7 +560,8 @@ export function BlockTools({ block: b, name, onPatch, upload }: { block: AboutBl
                 name={name}
                 kind="image"
                 value={item.file}
-                onPick={(f) => void send('image', f, (file) => setItem(i, { file }))}
+                upload={uploads[key(`item-${i}`)]}
+                onPick={(f) => void send('image', f, `item-${i}`, (file) => setItem(i, { file }))}
                 onClear={() => setItem(i, { file: 0 })}
               />
             </div>

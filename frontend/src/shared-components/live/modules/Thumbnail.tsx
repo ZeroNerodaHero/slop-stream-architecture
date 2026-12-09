@@ -3,12 +3,24 @@ import { useAtomValue } from 'jotai';
 import { useRef } from 'react';
 
 import { api } from '@/infra/api';
-import { addStreamThumb, removeStreamThumb, streamNameAtom, streamThumbsAtom, thumbBusyAtom, thumbStatusAtom } from '@/infra/atoms/publish-atoms';
+import {
+  addStreamThumb,
+  dropThumbUpload,
+  removeStreamThumb,
+  streamNameAtom,
+  streamThumbsAtom,
+  thumbBusyAtom,
+  thumbStatusAtom,
+  thumbUploadAtom,
+  thumbUploadedAtom
+} from '@/infra/atoms/publish-atoms';
 import { openRailAt } from '@/infra/live-dock';
+import { uploadBusy } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { RailSection } from '@/shared-components/live/RailSection';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 const MOST = 6;
@@ -20,13 +32,23 @@ export function ThumbnailsBody() {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const full = thumbs.length >= MOST;
   const saving = useAtomValue(thumbBusyAtom);
+  const upload = useAtomValue(thumbUploadAtom);
+  const uploaded = useAtomValue(thumbUploadedAtom);
+  const pending = uploadBusy(upload) && (uploaded === null || !thumbs.includes(uploaded));
   return (
     <div id="thumbs" className="flex flex-col gap-2">
-      {thumbs.length > 0 ? (
+      {thumbs.length > 0 || pending ? (
         <ul className="m-0 grid list-none grid-cols-3 gap-1.5 p-0">
           {thumbs.map((id) => (
             <li key={id} className="group/thumb relative">
-              <img src={api.streamThumbUrl(name, id)} alt="" draggable={false} className="block aspect-video w-full rounded-card border border-primaryStroke object-cover" />
+              <UploadProgress kind="bucket" state={id === uploaded ? upload : null}>
+                <img
+                  src={api.streamThumbUrl(name, id)}
+                  alt=""
+                  draggable={false}
+                  className="block aspect-video w-full rounded-card border border-primaryStroke object-cover"
+                />
+              </UploadProgress>
               <Tooltip content="remove">
                 <button
                   id={`thumb-remove-${id}`}
@@ -40,6 +62,26 @@ export function ThumbnailsBody() {
               </Tooltip>
             </li>
           ))}
+          {pending && (
+            <li className="relative">
+              <UploadProgress kind="bucket" state={upload} onRetry={() => fileRef.current?.click()}>
+                <span className="block aspect-video w-full rounded-card border border-primaryStroke" />
+              </UploadProgress>
+              {upload?.phase === 'fail' && (
+                <Tooltip content="remove">
+                  <button
+                    id="thumb-upload-remove"
+                    type="button"
+                    aria-label="remove this thumbnail"
+                    onClick={dropThumbUpload}
+                    className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-avatar border border-primaryStroke bg-backgroundSecondary text-textSecondary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none"
+                  >
+                    <RiCloseLine aria-hidden size={12} />
+                  </button>
+                </Tooltip>
+              )}
+            </li>
+          )}
         </ul>
       ) : (
         <p className="flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke px-3 text-center text-xs text-textTertiary">

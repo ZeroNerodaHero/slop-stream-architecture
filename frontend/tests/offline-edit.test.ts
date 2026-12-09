@@ -120,11 +120,11 @@ test('save removes the picture and skips an unchanged note', async () => {
   assert.deepEqual(calls, ['remove billy']);
 });
 
-test('a refused picture saves nothing and says why', async () => {
+test('a refused picture saves nothing and hands the reason to the picture', async () => {
   const { api, calls } = fakeApi({ saveOffline: 'that picture was flagged' });
   const before = { offline: 3, note: 'old' };
   const result = await saveOfflineScreen(api, 'billy', before, { kind: 'set', picture: new Blob(['x']) }, 'new', why);
-  assert.deepEqual(result, { screen: before, error: 'not saved: that picture was flagged' });
+  assert.deepEqual(result, { screen: before, error: null, pictureError: 'that picture was flagged' });
   assert.deepEqual(calls, ['picture billy 1']);
 });
 

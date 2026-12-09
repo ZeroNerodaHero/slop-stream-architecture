@@ -116,6 +116,7 @@ import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
+import { clickInput, type Upload, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -151,6 +152,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { TypeToConfirm } from '@/shared-components/TypeToConfirm';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
@@ -940,6 +942,8 @@ export function ServerPage() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const iconUp = useUpload();
+  const bannerUp = useUpload();
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const [managing, setManaging] = useState(false);
@@ -1095,19 +1099,10 @@ export function ServerPage() {
     }
   }
 
-  async function act(work: () => Promise<unknown>) {
-    setActionError('');
-    try {
-      await work();
-    } catch (err) {
-      setActionError(messageOf(err));
-    }
-  }
-
   async function pick(file: File, kind: 'icon' | 'banner') {
     const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!jpeg) return;
-    await act(() => (kind === 'icon' ? api.saveGroupIcon(server, jpeg) : api.saveGroupBanner(server, jpeg)));
+    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg);
   }
 
   const words = groupWords(room);
@@ -1133,20 +1128,22 @@ export function ServerPage() {
     <>
       <div className={cn('relative', mobile ? 'mb-14' : 'mb-16', TOP_VIEW)}>
         <div id="group-banner" className="group/banner relative h-36 overflow-hidden rounded-panel border border-primaryStroke" style={{ backgroundColor: color }}>
-          {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />}
-          {canPicture && (
-            <PicturePick
-              id="group-banner-pick"
-              label={room.banner === null ? 'add a banner' : 'change banner'}
-              reveal="group-hover/banner:opacity-100"
-              shape="panel"
-              className="inset-0"
-              onPick={(file) => void pick(file, 'banner')}
-            />
-          )}
+          <UploadProgress kind="bucket" round="panel" state={bannerUp.state} onRetry={() => clickInput('group-banner-pick')} className="h-full">
+            {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />}
+            {canPicture && (
+              <PicturePick
+                id="group-banner-pick"
+                label={room.banner === null ? 'add a banner' : 'change banner'}
+                reveal="group-hover/banner:opacity-100"
+                shape="panel"
+                className="inset-0"
+                onPick={(file) => void pick(file, 'banner')}
+              />
+            )}
+          </UploadProgress>
         </div>
         <div className="absolute -bottom-12 left-4 flex items-end gap-4">
-          <div className="group/icon relative flex">
+          <UploadProgress kind="ring" state={iconUp.state} onRetry={() => clickInput('group-icon-pick')} className="group/icon flex">
             <GroupMark id="group-icon" name={server} color={color} icon={room.icon} className="h-24 w-24 rounded-avatar border-4 border-background text-3xl" />
             {canPicture && (
               <PicturePick
@@ -1158,7 +1155,7 @@ export function ServerPage() {
                 onPick={(file) => void pick(file, 'icon')}
               />
             )}
-          </div>
+          </UploadProgress>
         </div>
       </div>
       <div className={cn('flex justify-between pl-4', mobile ? 'flex-nowrap items-center gap-2 pr-3' : 'mb-7 flex-wrap items-start gap-3')}>
@@ -1167,7 +1164,9 @@ export function ServerPage() {
             {mobile ? <span className="min-w-0 max-w-full truncate">{words.title}</span> : words.title}
             {words.tag && <span className={cn('text-base font-normal text-textTertiary', mobile && 'shrink-0')}>#{words.tag}</span>}
             {room.owner && <OwnerMark name={ownerRoleOf(room)} size={18} />}
-            {room.public === false && <span className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary', mobile && 'shrink-0')}>private</span>}
+            {room.public === false && (
+              <span className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary', mobile && 'shrink-0')}>private</span>
+            )}
             <Tooltip content={membersWords}>
               <span id="group-members-count" role="img" aria-label={membersWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {room.members}
@@ -1324,9 +1323,7 @@ export function ServerPage() {
       mobileEnd={
         noChannel ? undefined : (
           <>
-            {!voiceView.view && (
-              <PinSheetButton count={room.pins?.[channel]?.length ?? 0} open={pinSheet} onClick={() => setPinSheet((open) => !open)} />
-            )}
+            {!voiceView.view && <PinSheetButton count={room.pins?.[channel]?.length ?? 0} open={pinSheet} onClick={() => setPinSheet((open) => !open)} />}
             {drawerOpener}
           </>
         )
@@ -2370,9 +2367,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {error}
           </p>
           <div className="pt-1 text-sm">
-            {tab === null && (
-              <p className="text-textSecondary">you have no powers here now.</p>
-            )}
+            {tab === null && <p className="text-textSecondary">you have no powers here now.</p>}
             {tab === 'about' && (
               <div className="divide-y divide-primaryStroke">
                 <ProfileSections server={server} room={room} run={run} />
@@ -2446,14 +2441,20 @@ function ProfileSections({ server, room, run }: ManageProps) {
   );
 }
 
-function PicturesSection({ server, room, run, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
+function sendGroupPicture(up: Upload, server: string, kind: 'icon' | 'banner', jpeg: Blob) {
+  return up.run<unknown>(jpeg, (onProgress) => (kind === 'icon' ? api.saveGroupIcon(server, jpeg, onProgress) : api.saveGroupBanner(server, jpeg, onProgress)));
+}
+
+function PicturesSection({ server, room, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
   const color = room.color || '#5865f2';
   const banner = groupBanner(server, room.banner, 'wide');
+  const iconUp = useUpload();
+  const bannerUp = useUpload();
 
   async function pick(file: File, kind: 'icon' | 'banner') {
     const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!jpeg) return;
-    await run(() => (kind === 'icon' ? api.saveGroupIcon(server, jpeg) : api.saveGroupBanner(server, jpeg)));
+    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg);
   }
 
   return (
@@ -2461,7 +2462,7 @@ function PicturesSection({ server, room, run, draft, pictures }: ManageProps & {
       {pictures && (
         <div className="flex flex-col gap-2">
           <h3 className={SECTION_TITLE}>group image</h3>
-          <div className="group/icon relative flex">
+          <UploadProgress kind="ring" state={iconUp.state} onRetry={() => clickInput('manage-icon-pick')} className="group/icon flex">
             <GroupMark id="manage-icon" name={server} color={color} icon={room.icon} className="h-24 w-24 rounded-avatar border border-primaryStroke text-3xl" />
             <PicturePick
               id="manage-icon-pick"
@@ -2471,22 +2472,24 @@ function PicturesSection({ server, room, run, draft, pictures }: ManageProps & {
               className="inset-0"
               onPick={(file) => void pick(file, 'icon')}
             />
-          </div>
+          </UploadProgress>
         </div>
       )}
       {pictures && (
         <div className="flex min-w-48 flex-1 flex-col gap-2">
           <h3 className={SECTION_TITLE}>group banner</h3>
           <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
-            {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />}
-            <PicturePick
-              id="manage-banner-pick"
-              label={room.banner === null ? 'add a banner' : 'change banner'}
-              reveal="group-hover/banner:opacity-100"
-              shape="card"
-              className="inset-0"
-              onPick={(file) => void pick(file, 'banner')}
-            />
+            <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('manage-banner-pick')} className="h-full">
+              {banner && <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />}
+              <PicturePick
+                id="manage-banner-pick"
+                label={room.banner === null ? 'add a banner' : 'change banner'}
+                reveal="group-hover/banner:opacity-100"
+                shape="card"
+                className="inset-0"
+                onPick={(file) => void pick(file, 'banner')}
+              />
+            </UploadProgress>
           </div>
         </div>
       )}

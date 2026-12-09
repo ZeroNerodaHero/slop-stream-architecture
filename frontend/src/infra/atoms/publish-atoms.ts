@@ -90,6 +90,7 @@ import { readModelChoice, type Stage, type StageGap, stagedFrom, stageOf } from 
 import { type StreamStats, startSampler } from '@/infra/stream-stats';
 import { store } from '@/infra/store';
 import { inTauri } from '@/infra/update-check';
+import { dropUpload, trackUpload, type UploadState, uploadSlot } from '@/infra/upload';
 import type { Tone } from '@/shared-components/StatusLine';
 import { HERE } from '@/infra/here';
 
@@ -164,6 +165,11 @@ export const previewStreamAtom = atom((get) => {
 export const selectedSourceAtom = atom<string | null>(null);
 export const libraryAtom = atom<{ id: number; mime: string }[]>([]);
 export const sourceStatusAtom = atom('');
+export const assetUploadAtom = atom<UploadState | null>(null);
+export const assetUploadedAtom = atom<number | null>(null);
+export const assetPickAtom = atom<'image-file' | 'gif-file'>('image-file');
+export const assetBusyAtom = atom((get) => get(assetUploadAtom)?.phase === 'up');
+const assetSlot = uploadSlot();
 export const hasAvatarAtom = atom((get) => get(sourcesAtom).some((s) => s.kind === 'avatar'));
 export const avatarLookAtom = atom((get) => lookOf(get(sourcesAtom).find((s) => s.kind === 'avatar')?.look));
 const storedLastAtom = atomWithStorage<unknown>('settings.lastArrangement', null, undefined, { getOnInit: true });
@@ -237,7 +243,10 @@ export const ownerAtom = atom<Owner | null>(null);
 export const liveViewersAtom = atom<number | null>(null);
 export const streamThumbsAtom = atom<number[]>([]);
 export const thumbStatusAtom = atom('');
-export const thumbBusyAtom = atom(false);
+export const thumbUploadAtom = atom<UploadState | null>(null);
+export const thumbUploadedAtom = atom<number | null>(null);
+export const thumbBusyAtom = atom((get) => get(thumbUploadAtom)?.phase === 'up');
+const thumbSlot = uploadSlot();
 
 const MAX_THUMBS = 6;
 
@@ -1696,20 +1705,28 @@ export async function addImage(file: File): Promise<void> {
     store.set(sourceStatusAtom, 'pick a name first');
     return;
   }
-  if (store.get(sourceStatusAtom) === 'uploading') return;
+  if (store.get(assetBusyAtom)) return;
   const picture = file.type === 'image/gif' || (await isAnimatedFile(file)) ? file : await cropPicture(file, SCENE_PICTURE);
   if (!picture || store.get(streamNameAtom) !== name) return;
-  store.set(sourceStatusAtom, 'uploading');
-  try {
-    const saved = await api.saveAsset(name, picture);
-    if (store.get(streamNameAtom) !== name) return;
-    store.set(libraryAtom, [...store.get(libraryAtom).filter((a) => a.id !== saved.id), { id: saved.id, mime: saved.mime }]);
-    store.set(sourceStatusAtom, '');
-    await placeImage(saved.id, file.name.replace(/\.[^.]+$/, '') || 'picture');
-  } catch (err) {
-    if (store.get(streamNameAtom) !== name) return;
-    store.set(sourceStatusAtom, `not added: ${messageOf(err)}`);
-  }
+  store.set(sourceStatusAtom, '');
+  store.set(assetUploadedAtom, null);
+  store.set(assetPickAtom, file.type === 'image/gif' ? 'gif-file' : 'image-file');
+  const saved = await trackUpload(
+    assetSlot,
+    (change) => store.set(assetUploadAtom, change),
+    picture,
+    (onProgress) => api.saveAsset(name, picture, onProgress)
+  );
+  if (!saved || store.get(streamNameAtom) !== name) return;
+  store.set(libraryAtom, [...store.get(libraryAtom).filter((a) => a.id !== saved.id), { id: saved.id, mime: saved.mime }]);
+  store.set(assetUploadedAtom, saved.id);
+  await placeImage(saved.id, file.name.replace(/\.[^.]+$/, '') || 'picture');
+}
+
+export function dropAssetUpload(): void {
+  dropUpload(assetSlot);
+  store.set(assetUploadAtom, null);
+  store.set(assetUploadedAtom, null);
 }
 
 export async function placeImage(asset: number, label: string): Promise<void> {
@@ -2077,6 +2094,7 @@ export function endLive() {
   profileName = '';
   store.set(streamThumbsAtom, []);
   store.set(thumbStatusAtom, '');
+  dropThumbUpload();
 }
 
 export async function loadProfile(): Promise<void> {
@@ -2086,6 +2104,7 @@ export async function loadProfile(): Promise<void> {
     if (profileName) {
       store.set(streamThumbsAtom, []);
       store.set(thumbStatusAtom, '');
+      dropThumbUpload();
       store.set(libraryAtom, []);
     }
     profileName = name;
@@ -2125,17 +2144,22 @@ export async function addStreamThumb(file: File): Promise<void> {
   const jpeg = await cropPicture(file, THUMB_PICTURE);
   if (!jpeg || store.get(streamNameAtom) !== name) return;
   store.set(thumbStatusAtom, '');
-  store.set(thumbBusyAtom, true);
-  try {
-    const saved = await api.saveStreamThumb(name, jpeg);
-    if (store.get(streamNameAtom) !== name) return;
-    store.set(streamThumbsAtom, [...store.get(streamThumbsAtom), saved.id]);
-  } catch (err) {
-    if (store.get(streamNameAtom) !== name) return;
-    store.set(thumbStatusAtom, `not saved: ${messageOf(err)}`);
-  } finally {
-    store.set(thumbBusyAtom, false);
-  }
+  store.set(thumbUploadedAtom, null);
+  const saved = await trackUpload(
+    thumbSlot,
+    (change) => store.set(thumbUploadAtom, change),
+    jpeg,
+    (onProgress) => api.saveStreamThumb(name, jpeg, onProgress)
+  );
+  if (!saved || store.get(streamNameAtom) !== name) return;
+  store.set(thumbUploadedAtom, saved.id);
+  store.set(streamThumbsAtom, [...store.get(streamThumbsAtom), saved.id]);
+}
+
+export function dropThumbUpload(): void {
+  dropUpload(thumbSlot);
+  store.set(thumbUploadAtom, null);
+  store.set(thumbUploadedAtom, null);
 }
 
 export async function removeStreamThumb(id: number): Promise<void> {
