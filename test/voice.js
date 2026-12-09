@@ -401,12 +401,31 @@ window.packets = async (n) => {
     return `"${again.error}"`;
   });
 
+  await step('voice: a second join of the same login takes its first seat (replaced), one seat in the room', async () => {
+    if (!VOICE) return skipVoice;
+    const was = people[MEMBER];
+    const now = await talk(MEMBER, ctx.member, 'lounge');
+    expect(!now.error, `${MEMBER} again: ${now.error}`);
+    people[MEMBER] = now;
+    const ended = await pollUntil(() => was.page.evaluate(() => v.error), (e) => e, { timeout: 5000, label: 'the first page ends' });
+    expect(ended === 'replaced', `the first page ended with ${JSON.stringify(ended)}`);
+    await was.page.close();
+    const seats = await pollUntil(() => seatsOf(people[OWNER]), (s) => s.filter((x) => x.user === MEMBER).length === 1, { timeout: 5000, label: `one seat for ${MEMBER}` });
+    const heard = await hears(people[OWNER], MEMBER);
+    await sleep(1500);
+    const shown = await inLounge();
+    expect(shown.join(' ') === [OWNER, MEMBER].sort().join(' '), `the room's lounge after ${shown.join(' ')}`);
+    return `"${ended}", ${seats.length} other seat(s); ${heard}`;
+  });
+
   await step('voice: a closed page is voice_left within 20s and gone from the room', async () => {
     if (!VOICE) return skipVoice;
     const t0 = Date.now();
+    const since = await w.evaluate(() => Date.now());
     await people[MEMBER].page.close();
-    const left = await pollUntil(() => frames('voice_left'), (f) => f.some((x) => x.who === MEMBER), { timeout: 20000, label: `voice_left for ${MEMBER}` });
-    const f = left.find((x) => x.who === MEMBER);
+    const mine = (x) => x.who === MEMBER && x.at >= since;
+    const left = await pollUntil(() => frames('voice_left'), (f) => f.some(mine), { timeout: 20000, label: `voice_left for ${MEMBER}` });
+    const f = left.find(mine);
     expect(f.uid === uid[MEMBER] && f.channel === 'lounge', `the voice_left fact ${JSON.stringify(f)}`);
     const shown = await inLounge();
     expect(shown.join(' ') === OWNER, `the room's lounge after ${shown.join(' ')}`);

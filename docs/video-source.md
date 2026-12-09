@@ -448,7 +448,9 @@ rather than wait in the write, deaf to the kick and the peer's end, for as long 
 
 `struct Redeemed`: what a redeemed grant stands for, the api's reply
 
-`struct Presence`: a granted person, as the api knows them: what `attached` and `left` say
+`struct Presence`: a granted person, as the api knows them: what `attached` and `left` say. `id` is the seat's
+own number, `took` the seats it replaced in its server, `answered` whether its answer was sent
+(a beat attaches no seat before), `kick` the seat's disconnect bell (a 403 or 404 to `attached` rings it)
 
 `type Snapshot`: who sits where, as every peer of the room sees it
 
