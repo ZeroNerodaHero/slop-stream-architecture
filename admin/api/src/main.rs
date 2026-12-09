@@ -3,6 +3,7 @@ mod auth;
 mod cap;
 mod group;
 mod search;
+mod site;
 mod user;
 
 use std::env;
@@ -31,6 +32,7 @@ pub(crate) struct App {
     pub(crate) audit: Audit,
     pub(crate) redis: ConnectionManager,
     pub(crate) login: Login,
+    pub(crate) probes: site::Probes,
 }
 
 #[derive(Debug)]
@@ -130,6 +132,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/users/{id}/groups-cap", put(cap::set))
         .route("/api/groups/{name}", get(group::detail))
         .route("/api/audit", get(audit::list))
+        .route("/api/site", get(site::stats))
         .with_state(app)
 }
 
@@ -150,7 +153,7 @@ async fn main() {
     let rw = PgPoolOptions::new().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
-    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login };
+    let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login, probes: site::Probes::from_env() };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     log::info!("admin api on {addr}");
