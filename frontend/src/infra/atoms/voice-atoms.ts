@@ -12,6 +12,7 @@ import { socketUrl } from '@/infra/frames';
 import { FLOOR_DB, type Level, levelAnalyser, levelOf } from '@/infra/mic-level';
 import { store } from '@/infra/store';
 import gateWorkletUrl from '@/infra/voice-gate-worklet.js?url';
+import { isolationFailed, micLostAfter, micOpenOf, noMic, plainMic, retryable, seatMuted } from '@/infra/voice-mic';
 import { trimOffer } from '@/infra/voice-offer';
 
 import '@/infra/atoms/call-room-atoms';
@@ -45,6 +46,7 @@ export const voiceSeatsAtom = atom<VoiceSeat[]>([]);
 export const voiceSpeakingAtom = atom<ReadonlySet<string>>(new Set<string>());
 export const voiceMutedAtom = atom(false);
 export const voiceDeafAtom = atom(false);
+export const voiceMicLostAtom = atom(false);
 export const voiceStatsAtom = atom<VoiceStats | null>(null);
 
 interface Live {
@@ -104,13 +106,7 @@ function teardown(): void {
   void was.ctx?.close().catch(() => undefined);
 }
 
-const FINAL = ['room full', 'too many voice peers', 'voice is not open', 'not allowed', 'notallowederror', 'notfounderror', 'unauthorized'];
-
-export function retryable(error: string, status?: number): boolean {
-  if (status !== undefined && status >= 400 && status < 500) return false;
-  const said = error.toLowerCase();
-  return !FINAL.some((word) => said.includes(word));
-}
+export { retryable };
 
 export function retryDelay(retry: number): number | null {
   return RETRY_MS[retry - 1] ?? null;
@@ -158,8 +154,24 @@ export function leaveVoice(): void {
 }
 
 function micOpen(): boolean {
-  if (store.get(voiceMutedAtom) || store.get(voiceDeafAtom)) return false;
-  return store.get(voiceModeAtom) !== 'ptt' || store.get(voicePttHeldAtom);
+  return micOpenOf({
+    muted: store.get(voiceMutedAtom),
+    deaf: store.get(voiceDeafAtom),
+    lost: store.get(voiceMicLostAtom),
+    ptt: store.get(voiceModeAtom) === 'ptt',
+    held: store.get(voicePttHeldAtom)
+  });
+}
+
+function sayState(): void {
+  sayVoiceState(seatMuted(store.get(voiceMutedAtom), store.get(voiceMicLostAtom)), store.get(voiceDeafAtom));
+}
+
+function setMicLost(lost: boolean): void {
+  if (store.get(voiceMicLostAtom) === lost) return;
+  store.set(voiceMicLostAtom, lost);
+  applyMic();
+  sayState();
 }
 
 function applyMic(): void {
@@ -169,19 +181,14 @@ function applyMic(): void {
 export function setVoiceMuted(muted: boolean): void {
   store.set(voiceMutedAtom, muted);
   applyMic();
-  sayVoiceState(muted, store.get(voiceDeafAtom));
+  sayState();
 }
 
 export function setVoiceDeaf(deaf: boolean): void {
   store.set(voiceDeafAtom, deaf);
   applyHeard();
   applyMic();
-  sayVoiceState(store.get(voiceMutedAtom), deaf);
-}
-
-function noMic(err: unknown): string {
-  const name = (err as { name?: string } | null)?.name || 'Error';
-  return `no microphone (${name}): allow it to talk`;
+  sayState();
 }
 
 export async function joinVoice(server: string, channel: string, me: string): Promise<void> {
@@ -288,7 +295,7 @@ async function tryJoin(server: string, channel: string, me: string): Promise<voi
             (frame) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(frame)),
             (error) => fail(mine, error)
           );
-          sayVoiceState(store.get(voiceMutedAtom), store.get(voiceDeafAtom));
+          sayState();
           videoSeats(store.get(voiceSeatsAtom));
           for (const audio of [...audios, ...heard.flatMap((h) => (h.keep ? [h.keep] : []))]) void audio.play().catch(() => {});
         },
@@ -381,8 +388,7 @@ function amplify(call: Live, audio: HTMLAudioElement, h: Heard): void {
     void audio.play().catch(() => undefined);
     h.gain = gain;
     h.keep = keep;
-  } catch {
-  }
+  } catch {}
 }
 
 store.sub(voiceSeatsAtom, applyHeard);
@@ -582,17 +588,35 @@ function applySink(): void {
 }
 
 let watching = false;
+const micPermissions: PermissionStatus[] = [];
 
-export async function refreshVoiceDevices(): Promise<void> {
+async function watchMicPermission(): Promise<void> {
+  if (!navigator.permissions?.query) return;
+  try {
+    const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+    micPermissions.push(status);
+    status.addEventListener('change', () => void syncMic());
+  } catch {
+    return;
+  }
+}
+
+export function refreshVoiceDevices(): Promise<void> {
+  return readDevices(false);
+}
+
+async function readDevices(changed: boolean): Promise<void> {
   if (!navigator.mediaDevices?.enumerateDevices) return;
   if (!watching) {
     watching = true;
-    navigator.mediaDevices.addEventListener('devicechange', () => void refreshVoiceDevices());
+    navigator.mediaDevices.addEventListener('devicechange', () => void readDevices(true));
+    void watchMicPermission();
   }
   let devices: MediaDeviceInfo[];
   try {
     devices = await navigator.mediaDevices.enumerateDevices();
   } catch {
+    if (changed) void syncMic();
     return;
   }
   const listOf = (kind: MediaDeviceKind, word: string) =>
@@ -607,7 +631,10 @@ export async function refreshVoiceDevices(): Promise<void> {
     micNamed: named('audioinput'),
     cameraNamed: named('videoinput')
   };
-  if (JSON.stringify(next) === JSON.stringify(store.get(voiceDevicesAtom))) return;
+  if (JSON.stringify(next) === JSON.stringify(store.get(voiceDevicesAtom))) {
+    if (changed) void syncMic();
+    return;
+  }
   store.set(voiceDevicesAtom, next);
   void syncMic();
   applySink();
@@ -755,10 +782,20 @@ function queued<T>(step: () => Promise<T>): Promise<T> {
   return next;
 }
 
+function openMic(): Promise<void> {
+  return queued(() => buildMic()).then(
+    () => setMicLost(false),
+    (err: unknown) => {
+      setMicLost(micLostAfter(false, mic?.raw.getAudioTracks()[0]?.readyState));
+      throw err;
+    }
+  );
+}
+
 export async function holdVoiceMic(): Promise<void> {
   holders++;
   try {
-    await queued(() => buildMic());
+    await openMic();
     if (!mic) throw new DOMException('no microphone', 'NotFoundError');
   } catch (err) {
     releaseVoiceMic();
@@ -772,11 +809,16 @@ export function releaseVoiceMic(): void {
     if (holders || !mic) return;
     closeMic(mic);
     mic = null;
+    setMicLost(false);
   });
 }
 
 function syncMic(): Promise<void> {
-  return queued(() => buildMic()).catch(() => undefined);
+  return openMic().catch(() => undefined);
+}
+
+export function retryVoiceMic(): void {
+  void syncMic();
 }
 
 export function readVoiceMicLevel(now: number): number {
@@ -807,6 +849,19 @@ async function buildMic(): Promise<void> {
     for (const t of stream.getTracks()) t.stop();
     throw err;
   }
+  if (isolationFailed(isolation, !!next.denoise)) {
+    const plain = await openDevice('audio', device, plainMic(constraints)).catch(() => null);
+    if (plain) {
+      closeMic(next);
+      try {
+        next = await micOf(plain.stream, key, false);
+      } catch (err) {
+        for (const t of plain.stream.getTracks()) t.stop();
+        throw err;
+      }
+    }
+  }
+  store.set(voiceIsolationFailedAtom, isolationFailed(isolation, !!next.denoise));
   if (!holders) return closeMic(next);
   mic = next;
   applyGate();
@@ -820,10 +875,7 @@ async function micOf(raw: MediaStream, key: string, isolation: boolean): Promise
   if (!track) throw new DOMException('no microphone', 'NotFoundError');
   track.addEventListener('ended', () => void syncMic());
   const bare: Mic = { key, raw, ctx: null, denoise: null, gate: null, level: null, out: track };
-  if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {
-    store.set(voiceIsolationFailedAtom, isolation);
-    return bare;
-  }
+  if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') return bare;
   let ctx: AudioContext | null = null;
   try {
     let source: MediaStreamAudioSourceNode;
@@ -840,10 +892,7 @@ async function micOf(raw: MediaStream, key: string, isolation: boolean): Promise
     let denoise: Mic['denoise'] = null;
     if (isolation) {
       denoise = ctx.sampleRate === 48000 ? await denoiser(ctx).catch(() => null) : null;
-      store.set(voiceIsolationFailedAtom, !denoise);
       if (denoise) head = head.connect(denoise);
-    } else {
-      store.set(voiceIsolationFailedAtom, false);
     }
     const analyser = levelAnalyser(ctx);
     head.connect(analyser);
@@ -856,7 +905,6 @@ async function micOf(raw: MediaStream, key: string, isolation: boolean): Promise
     return { key, raw, ctx, denoise, gate, level: levelOf(analyser), out: outTrack };
   } catch {
     void ctx?.close().catch(() => undefined);
-    store.set(voiceIsolationFailedAtom, isolation);
     return bare;
   }
 }
