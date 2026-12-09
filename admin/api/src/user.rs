@@ -27,6 +27,15 @@ fn clip(s: String, n: usize) -> String {
     }
 }
 
+pub(crate) fn mask_email(email: &str) -> String {
+    let Some((local, domain)) = email.split_once('@') else {
+        return "****".to_string();
+    };
+    let keep = if local.chars().count() > 3 { 3 } else { 1 };
+    let head: String = local.chars().take(keep).collect();
+    format!("{head}****@{domain}")
+}
+
 pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, Refusal> {
     signed_in(&app, &headers).await?;
     let id = user_id(&id)?;
@@ -54,7 +63,7 @@ pub(crate) async fn detail(State(app): State<App>, headers: HeaderMap, Path(id):
             json!({
                 "provider": r.get::<String, _>("provider"),
                 "display_name": r.get::<Option<String>, _>("display_name"),
-                "email": r.get::<Option<String>, _>("email"),
+                "email": r.get::<Option<String>, _>("email").map(|e| mask_email(&e)),
                 "linked_at": r.get::<DateTime<Utc>, _>("created_at"),
             })
         })
@@ -228,5 +237,16 @@ mod tests {
     fn ids_are_checked() {
         assert!(user_id("not-a-uuid").is_err());
         assert!(user_id(" 28d3dfdd-434d-4e41-9b7e-1f2a3b4c5d6e ").is_ok());
+    }
+
+    #[test]
+    fn emails_are_masked() {
+        assert_eq!(mask_email("billyz404meter@gmail.com"), "bil****@gmail.com");
+        assert_eq!(mask_email("abcd@x.io"), "abc****@x.io");
+        assert_eq!(mask_email("abc@x.io"), "a****@x.io");
+        assert_eq!(mask_email("a@x.io"), "a****@x.io");
+        assert_eq!(mask_email("@x.io"), "****@x.io");
+        assert_eq!(mask_email("nope"), "****");
+        assert_eq!(mask_email("éüñö@x.io"), "éüñ****@x.io");
     }
 }
