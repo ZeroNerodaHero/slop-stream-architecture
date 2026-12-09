@@ -54,7 +54,7 @@ import { hideVoicePip, pipCallKey, showVoicePip, voicePipHiddenAtom } from '@/in
 import { ackVoiceFail, type VoiceCall, voiceCallAtom } from '@/infra/atoms/voice-state';
 import { voiceLocalVideoAtom, voicePicturesAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
-import { failUnseen, serverMutedIn } from '@/infra/voice-call';
+import { failUnseen, micMetering, serverMutedIn } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
 import { micLabel, voiceFailWords } from '@/infra/voice-mic';
 import { Face } from '@/shared-components/Face';
@@ -79,6 +79,7 @@ const CALL_BUTTON =
 export function VoicePanel({
   room,
   flat = false,
+  shown = true,
   onAdd,
   addFull = false,
   onEdit,
@@ -87,6 +88,7 @@ export function VoicePanel({
 }: {
   room: GroupRoom;
   flat?: boolean;
+  shown?: boolean;
   onAdd?: () => void;
   addFull?: boolean;
   onEdit?: (channel: Channel) => void;
@@ -115,7 +117,7 @@ export function VoicePanel({
   const serverMuted = inCall && !!me && serverMutedIn(room.voice, me);
   const avatarOf = (name: string) => voiceAvatar(room, name);
   const micButton = useRef<HTMLButtonElement>(null);
-  const metering = inCall && !muted && !deaf && !serverMuted && !micLost && (!ptt || talking);
+  const metering = micMetering({ shown, inCall, muted, deaf, serverMuted, lost: micLost, ptt, talking });
   const mobile = useIsMobile();
   const middle = useVoiceView(room).view;
   const pipHidden = useAtomValue(voicePipHiddenAtom) === pipCallKey(call);
@@ -520,6 +522,7 @@ function BarButton({
         onClick={onClick}
         className={cn(
           CALL_BUTTON,
+          'max-md:h-11 max-md:w-11',
           danger ? 'text-decrease' : pressed ? 'border-primaryBlue text-primaryBlue' : talking ? 'text-increase' : 'text-textSecondary hover:text-textPrimary',
           className
         )}

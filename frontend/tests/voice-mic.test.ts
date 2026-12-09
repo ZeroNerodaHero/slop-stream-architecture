@@ -4,15 +4,19 @@ import { test } from 'node:test';
 import {
   ctxStalled,
   isolationFailed,
+  linesToWake,
   micLabel,
   micLostAfter,
   micLostAfterWake,
   micOpenOf,
+  modeOffered,
   noMic,
+  peerDropped,
   plainMic,
   retryable,
   seatMuted,
-  voiceFailWords
+  voiceFailWords,
+  voiceModeOf
 } from '../src/infra/voice-mic.ts';
 
 const named = (name: string) => ({ name });
@@ -41,6 +45,33 @@ test('mute, deafen and push to talk still decide an open mic', () => {
   assert.equal(micOpenOf({ ...open, deaf: true }), false);
   assert.equal(micOpenOf({ ...open, ptt: true }), false);
   assert.equal(micOpenOf({ ...open, ptt: true, held: true }), true);
+});
+
+test('push to talk is neither offered nor kept where there are no keys', () => {
+  assert.equal(voiceModeOf('ptt', false), 'ptt');
+  assert.equal(voiceModeOf('ptt', true), 'activity');
+  assert.equal(voiceModeOf('activity', false), 'activity');
+  assert.equal(voiceModeOf(7, false), 'activity');
+  assert.equal(modeOffered('ptt', true), false);
+  assert.equal(modeOffered('ptt', false), true);
+  assert.equal(modeOffered('activity', true), true);
+  assert.equal(micOpenOf({ ...open, ptt: voiceModeOf('ptt', true) === 'ptt' }), true);
+});
+
+test('paused lines are played again in a connected, visible call', () => {
+  const a = { paused: true };
+  const b = { paused: false };
+  assert.deepEqual(linesToWake('connected', true, [a, b]), [a]);
+  assert.deepEqual(linesToWake('connected', false, [a, b]), []);
+  assert.deepEqual(linesToWake('joining', true, [a, b]), []);
+  assert.deepEqual(linesToWake('failed', true, [a]), []);
+});
+
+test('only a disconnected peer is dropped', () => {
+  assert.equal(peerDropped('disconnected'), true);
+  assert.equal(peerDropped('connected'), false);
+  assert.equal(peerDropped('failed'), false);
+  assert.equal(peerDropped('new'), false);
 });
 
 test('the mic button names a lost mic', () => {

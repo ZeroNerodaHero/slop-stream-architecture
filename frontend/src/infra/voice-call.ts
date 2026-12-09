@@ -19,10 +19,41 @@ export function failTitle(everLinked: boolean): string {
   return everLinked ? 'call ended' : 'failed to join';
 }
 
-export function callWaitWord(call: Pick<VoiceCall, 'phase' | 'linked' | 'retry'>): string | null {
+export function callWaitWord(call: Pick<VoiceCall, 'phase' | 'linked' | 'retry'>, dropped = false): string | null {
   if (call.phase === 'joining' && call.retry > 0) return 'retrying…';
   if (call.phase === 'joining' || !call.linked) return 'connecting…';
-  return null;
+  return dropped ? 'reconnecting…' : null;
+}
+
+export function callBarShown(page: boolean, view: string | null, channel: string): boolean {
+  return !page || view !== channel;
+}
+
+export function sheetShuts(keyboard: boolean, up: boolean): boolean {
+  return keyboard && up;
+}
+
+export function drawerPlace(channel: string, view: string | null): string {
+  return `${channel}\n${view ?? ''}`;
+}
+
+export interface MeterInputs {
+  shown: boolean;
+  inCall: boolean;
+  muted: boolean;
+  deaf: boolean;
+  serverMuted: boolean;
+  lost: boolean;
+  ptt: boolean;
+  talking: boolean;
+}
+
+export function micMetering(s: MeterInputs): boolean {
+  return s.shown && s.inCall && !s.muted && !s.deaf && !s.serverMuted && !s.lost && (!s.ptt || s.talking);
+}
+
+export function watchingTiles(tiles: readonly { stream: unknown; self: boolean }[]): boolean {
+  return tiles.some((t) => !!t.stream && !t.self);
 }
 
 export function voiceAfterRename(voice: string | null, renamed: { from: string; to: string } | null): string | null {

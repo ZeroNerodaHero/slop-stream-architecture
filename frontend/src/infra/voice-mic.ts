@@ -186,6 +186,22 @@ export function micOpenOf(s: MicSwitches): boolean {
   return !s.ptt || s.held;
 }
 
+export function voiceModeOf(kept: unknown, noKeys: boolean): 'activity' | 'ptt' {
+  return !noKeys && kept === 'ptt' ? 'ptt' : 'activity';
+}
+
+export function modeOffered(mode: 'activity' | 'ptt', noKeys: boolean): boolean {
+  return mode !== 'ptt' || !noKeys;
+}
+
+export function linesToWake<T extends { paused: boolean }>(phase: string, visible: boolean, lines: readonly T[]): T[] {
+  return phase === 'connected' && visible ? lines.filter((line) => line.paused) : [];
+}
+
+export function peerDropped(state: string): boolean {
+  return state === 'disconnected';
+}
+
 export function seatMuted(muted: boolean, lost: boolean): boolean {
   return muted || lost;
 }
