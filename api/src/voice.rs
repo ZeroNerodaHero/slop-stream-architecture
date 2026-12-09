@@ -102,6 +102,16 @@ struct Grant {
 struct JoinBody {
     #[serde(default)]
     tab: Option<String>,
+    #[serde(default)]
+    rejoin: bool,
+}
+
+fn rejoin_asks(rejoin: bool, tab: Option<&str>) -> bool {
+    rejoin && tab.is_some()
+}
+
+fn rejoin_replaced(others: Option<u64>) -> bool {
+    others.is_some_and(|seats| seats > 0)
 }
 
 fn tab_of(tab: Option<String>) -> Result<Option<String>, ApiError> {
@@ -388,10 +398,14 @@ async fn join(
     body: Result<Option<Json<JoinBody>>, JsonRejection>,
 ) -> ApiResult {
     let who = me.ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "not logged in"))?;
-    let tab = tab_of(body?.map(|Json(b)| b).unwrap_or_default().tab)?;
+    let body = body?.map(|Json(b)| b).unwrap_or_default();
+    let tab = tab_of(body.tab)?;
     let (server, channel, gate) = gate(&s, who.id, &group, &channel).await?;
     let mut redis = s.redis.clone();
     free_to_sit(&s, who.id, &format!("{server}/{channel}"), tab.as_deref()).await?;
+    if rejoin_asks(body.rejoin, tab.as_deref()) && rejoin_replaced(tell_voice(&s, Order::Count, who.id, &server, tab.as_deref()).await) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "replaced"));
+    }
     match gate {
         Gate::Dm => dm_full(&s, &server, &channel, who.id).await?,
         Gate::Group(limit) => {
@@ -987,6 +1001,21 @@ mod tests {
         assert_eq!(inside(&h, None).unwrap_err().message(), "no such route");
         h.insert("x-forwarded-for", HeaderValue::from_static(""));
         assert_eq!(inside(&h, Some("s3cret")).unwrap_err().message(), "no such route");
+    }
+
+    #[test]
+    fn a_rejoin_only_replaces_its_own_seat() {
+        let plain: JoinBody = serde_json::from_value(json!({ "tab": "t1" })).unwrap();
+        assert!(!plain.rejoin);
+        let again: JoinBody = serde_json::from_value(json!({ "tab": "t1", "rejoin": true })).unwrap();
+        assert!(again.rejoin);
+        assert!(!rejoin_asks(plain.rejoin, plain.tab.as_deref()));
+        assert!(rejoin_asks(again.rejoin, again.tab.as_deref()));
+        assert!(!rejoin_asks(true, None));
+        assert!(rejoin_replaced(Some(1)));
+        assert!(rejoin_replaced(Some(2)));
+        assert!(!rejoin_replaced(Some(0)));
+        assert!(!rejoin_replaced(None));
     }
 
     #[test]
