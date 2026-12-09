@@ -1,6 +1,7 @@
 import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiDraggable, RiFileCopyLine } from '@remixicon/react';
 import {
   type ChangeEvent,
+  type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type PointerEvent,
@@ -43,9 +44,11 @@ import {
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
+import { carriesImages, imageFiles, isFileDrag } from '@/infra/file-drop';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { DropTarget } from '@/shared-components/FileDrop';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -157,6 +160,7 @@ export function AboutEditor({
   const dropped = useRef(0);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
   const [lifted, setLifted] = useState<{ block: AboutBlock; w: number; h: number } | null>(null);
   const liftAt = useRef({ x: 0, y: 0, dx: 0, dy: 0 });
   const liftEl = useRef<HTMLDivElement | null>(null);
@@ -218,6 +222,17 @@ export function AboutEditor({
     } else ok = await saving.current;
     if (!ok) throw new Error(NOT_SAVED);
   }, [save]);
+
+  useEffect(() => {
+    if (dropOn === null) return;
+    const reset = () => setDropOn(null);
+    window.addEventListener('drop', reset);
+    window.addEventListener('dragend', reset);
+    return () => {
+      window.removeEventListener('drop', reset);
+      window.removeEventListener('dragend', reset);
+    };
+  }, [dropOn]);
 
   useEffect(() => {
     if (!dirty.current) return;
@@ -397,14 +412,40 @@ export function AboutEditor({
     pictureFor.current = id;
     pictureInput.current?.click();
   };
+  const placePicture = async (id: string, file: File) => {
+    const saved = await upload('image', file, `${id}:file`);
+    if (saved !== null) patch(id, { file: saved });
+  };
   const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     const id = pictureFor.current;
     pictureFor.current = null;
     if (!file || id === null) return;
-    const saved = await upload('image', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved });
+    await placePicture(id, file);
+  };
+  const pictureAt = (target: EventTarget | null) => (target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null);
+  const pictureDrop = {
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      const id = carriesImages(e.dataTransfer) ? pictureAt(e.target) : null;
+      e.dataTransfer.dropEffect = id ? 'copy' : 'none';
+      setDropOn(id);
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setDropOn(null);
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      setDropOn(null);
+      const id = pictureAt(e.target);
+      const [file] = imageFiles([...e.dataTransfer.files]);
+      if (!id || !file) return;
+      setSel(id);
+      void placePicture(id, file);
+    }
   };
 
   const small = width > 0 && width < PHONE_AT;
@@ -889,6 +930,7 @@ export function AboutEditor({
             </UploadProgress>
           </div>
         </div>
+        <DropTarget id={`about-drop-${b.id}`} shown={dropOn === b.id} className="rounded-card" />
         {gridOn && (
           <Tooltip content={moving ? null : 'drag to move'}>
             <button
@@ -1023,7 +1065,7 @@ export function AboutEditor({
   };
 
   const canvas = (
-    <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
+    <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')} {...pictureDrop}>
       {gridOn ? (
         <GridFrame
           phone={false}

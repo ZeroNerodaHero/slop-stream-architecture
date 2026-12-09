@@ -64,7 +64,7 @@ import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
-import { ATTACH_ACCEPT, dragFiles, dropFiles, pasteFiles, PendingThumb, PendingVideo, splitFiles } from '@/shared-components/ChatAttach';
+import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, splitFiles } from '@/shared-components/ChatAttach';
 import { ChatLineShape, clock, LineActions, placeOf, quoteWords, ReplyQuote, stamp } from '@/shared-components/ChatLine';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
@@ -78,6 +78,7 @@ import { SearchField, SearchFilters, SearchHit, SearchResults, useChatSearch } f
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
 import { Face } from '@/shared-components/Face';
+import { DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { LinkedText } from '@/shared-components/LinkedText';
@@ -904,6 +905,9 @@ export function FriendChat() {
     [name]
   );
 
+  const dropInto = useRef<(files: File[]) => void>(() => {});
+  const drop = useFileDrop(open && name && !recording ? (files) => dropInto.current(files) : null);
+
   if (!open) return null;
 
   function setDraft(text: string) {
@@ -927,6 +931,7 @@ export function FriendChat() {
     into.addPictures(still);
     if (still.length > 0 || first) input.current?.focus();
   }
+  dropInto.current = pickFiles;
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
@@ -1042,7 +1047,8 @@ export function FriendChat() {
         id="friend-chat-thread"
         role={tabbed ? 'tabpanel' : undefined}
         aria-labelledby={tabbed && name ? tabId(name) : undefined}
-        className={cn('flex min-w-0 flex-1 flex-col', mobile && 'min-h-0')}
+        className={cn('relative flex min-w-0 flex-1 flex-col', mobile && 'min-h-0')}
+        {...drop.handlers}
       >
         <header
           {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), title: 'drag to move' })}
@@ -1241,8 +1247,6 @@ export function FriendChat() {
             </div>
             <form
               onSubmit={(e) => void send(e)}
-              onDragOver={dragFiles}
-              onDrop={(e) => dropFiles(e, pickFiles)}
               onPaste={(e) => pasteFiles(e, pickFiles)}
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
@@ -1394,6 +1398,7 @@ export function FriendChat() {
         ) : (
           <Picker dms={people} list={mobile} />
         )}
+        <DropTarget id="friend-chat-drop" shown={drop.over} className="rounded-panel" />
       </div>
       {side === 'right' && !mobile && rail}
     </>
