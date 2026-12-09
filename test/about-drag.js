@@ -70,7 +70,7 @@ const center = async (page, sel) => {
     const { context, page, saves } = await open(browser, viewport, mobile);
     await step(`${label}: an empty page is a grid of cells to click`, async () => {
       expect((await kinds(page)).length === 0, 'the draft is not empty');
-      expect((await page.$$('[data-cell]')).length === 300, 'not 30 rows of 10 cells');
+      expect((await page.$$('[data-cell]')).length === 768, 'not 48 rows of 16 cells');
       await page.click('[data-cell="3:2"]');
       await page.click('#about-pick-heading');
       await page.waitForSelector('#about-editor [data-block]', { timeout: 3000 });

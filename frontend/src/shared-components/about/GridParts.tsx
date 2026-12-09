@@ -18,7 +18,7 @@ import {
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { BLOCK_KINDS, type BlockKind, kindWord, type Rect } from '@/infra/about-blocks';
+import { BLOCK_KINDS, type BlockKind, kindWord, LEGACY_COLS, type Rect } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -45,8 +45,8 @@ export function area(r: Rect): CSSProperties {
   return { gridColumn: `${r.col} / span ${r.w}`, gridRow: `${r.row} / span ${r.h}` };
 }
 
-export function spareFade(row: number, base: number): number {
-  return row <= base ? 1 : Math.max(0.1, 0.5 - 0.09 * (row - base - 1));
+export function spareFade(row: number, base: number, cols: number): number {
+  return row <= base ? 1 : Math.max(0.1, 0.5 - ((0.09 * LEGACY_COLS) / cols) * (row - base - 1));
 }
 
 export function Marker({
@@ -87,10 +87,10 @@ export function Marker({
         className={cn(
           'absolute inset-0 rounded-cell border transition-[inset,background-color,border-color] duration-[140ms] ease-out',
           tint === 'bad'
-            ? 'border-transparent bg-decrease/[0.16] bubble:inset-[calc(50%-7px)] bubble:bg-decrease'
+            ? 'border-transparent bg-decrease/[0.16] bubble:inset-[calc(50%_-_min(17%,7px))] bubble:bg-decrease'
             : tint === 'ok'
-              ? 'border-transparent bg-primaryBlue/[0.14] bubble:inset-[calc(50%-7px)] bubble:bg-primaryBlue'
-              : 'border-transparent bg-textPrimary/[0.055] bubble:inset-[calc(50%-5px)] bubble:bg-secondaryStroke',
+              ? 'border-transparent bg-primaryBlue/[0.14] bubble:inset-[calc(50%_-_min(17%,7px))] bubble:bg-primaryBlue'
+              : 'border-transparent bg-textPrimary/[0.055] bubble:inset-[calc(50%_-_min(12%,5px))] bubble:bg-secondaryStroke',
           !quiet &&
             'group-hover:!inset-0 group-hover:border-primaryBlue group-hover:bg-primaryBlue/10 group-focus-visible:!inset-0 group-focus-visible:border-primaryBlue group-focus-visible:bg-primaryBlue/10 bubble:group-hover:bg-primaryBlue/10 bubble:group-focus-visible:bg-primaryBlue/10'
         )}
@@ -99,7 +99,7 @@ export function Marker({
         <RiAddLine
           size={18}
           aria-hidden
-          className="pointer-events-none absolute inset-0 m-auto text-primaryBlue opacity-0 transition-opacity duration-[140ms] ease-out group-hover:opacity-100 group-focus-visible:opacity-100"
+          className="pointer-events-none absolute inset-0 m-auto size-[min(18px,60%)] text-primaryBlue opacity-0 transition-opacity duration-[140ms] ease-out group-hover:opacity-100 group-focus-visible:opacity-100"
         />
       )}
     </button>
