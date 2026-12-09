@@ -78,7 +78,6 @@ test('a moderator disconnect is final, a restart is not', () => {
   assert.equal(retryable('voice dropped: connection broke'), true);
   assert.equal(retryable('voice dropped: server closed the call (1012)'), true);
   assert.equal(retryable('voice lost its connection'), true);
-  assert.equal(retryable('no audio path: nothing reached the voice server over udp 7883, a firewall is closing it'), true);
   assert.equal(retryable('bad grant'), true);
   assert.equal(retryable('api unreachable'), true);
   assert.equal(retryable('room full'), false);

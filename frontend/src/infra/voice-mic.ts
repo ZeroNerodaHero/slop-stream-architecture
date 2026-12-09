@@ -1,4 +1,5 @@
 const FINAL = [
+  'no audio path',
   'room full',
   'too many voice peers',
   'voice is not open',
@@ -15,6 +16,49 @@ export function retryable(error: string, status?: number): boolean {
   if (status !== undefined && status >= 400 && status < 500) return false;
   const said = error.toLowerCase();
   return !FINAL.some((word) => said.includes(word));
+}
+
+export const RETRY_MS: readonly number[] = [1000, 2000, 4000, 8000];
+export const REJOIN_EVERY_MS = 10_000;
+export const REJOIN_FOR_MS = 120_000;
+export const PARK_FOR_MS = 600_000;
+export const VIDEO_UNANSWERED = 'voice dropped: no answer to a video offer';
+export const VIDEO_FAILED = 'video failed: the offer was not taken';
+
+export function retryDelay(retry: number): number | null {
+  return RETRY_MS[retry - 1] ?? null;
+}
+
+export function dropped(error: string): boolean {
+  return error.startsWith('voice dropped') || error === 'voice lost its connection';
+}
+
+export function videoFailWord(unanswered: boolean): string {
+  return unanswered ? VIDEO_UNANSWERED : VIDEO_FAILED;
+}
+
+export interface RetryAsk {
+  error: string;
+  status?: number;
+  retry: number;
+  rejoin: boolean;
+  online: boolean;
+  since: number;
+}
+
+export type RetryStep = { kind: 'fail' } | { kind: 'park' } | { kind: 'wait'; ms: number };
+
+export function rejoinsAfterPark(parkedMs: number): boolean {
+  return parkedMs <= PARK_FOR_MS;
+}
+
+export function retryStep(ask: RetryAsk): RetryStep {
+  if (!retryable(ask.error, ask.status)) return { kind: 'fail' };
+  if (ask.rejoin && !ask.online) return { kind: 'park' };
+  const fast = retryDelay(ask.retry);
+  if (fast !== null) return { kind: 'wait', ms: fast };
+  if (ask.rejoin && ask.since < REJOIN_FOR_MS) return { kind: 'wait', ms: REJOIN_EVERY_MS };
+  return { kind: 'fail' };
 }
 
 export function noMic(err: unknown): string {
