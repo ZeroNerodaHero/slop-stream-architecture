@@ -53,6 +53,7 @@ services:
     environment:
       PUBLIC_IP: ${PUBLIC_IP:-127.0.0.1}
       RELAY_UPSTREAM: ${RELAY_UPSTREAM:-relay:8889}
+      CSP_HEADER: ${CSP_HEADER:-Content-Security-Policy}
     ports:
       - "80:80"
       - "443:443"
