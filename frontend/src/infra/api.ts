@@ -1,4 +1,4 @@
-import type { AboutBlock, AboutPage } from '@/infra/about-blocks';
+import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
 import type { ChatLine, ChatMode } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
@@ -958,10 +958,11 @@ export const api = {
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings) => request<NotifySettings>('PUT', '/api/notifications/settings', settings),
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/streamers/${name}`, { bio }),
-  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks`),
-  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/draft`),
-  saveAboutDraft: (name: string, blocks: AboutBlock[]) => request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks }),
-  publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`),
+  aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks`).then(withCols),
+  aboutDraft: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number) =>
+    request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols }).then(withCols),
+  publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>

@@ -5,20 +5,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  COLS,
-  H_MAX,
+  GRID_PRESETS,
   ITEMS_MAX,
-  ROWS_MAX,
-  SPARE,
+  LEGACY_COLS,
+  NEW_COLS,
   biggest,
   blankBlock,
+  cellPx,
+  colsOf,
   editRows,
   fits,
   flowed,
   freeRun,
   freeSpot,
+  gapFor,
   gridded,
+  hMax,
+  onGrid,
   overlaps,
+  presetOf,
+  rescaled,
+  startRows,
+  rowsFor,
+  rowsMax,
+  rowsMin,
+  spareRows,
+  starterBlock,
+  unitPx,
+  withCols,
   readingOrder,
   usedRows,
   blockWord,
@@ -157,45 +171,202 @@ test('a block on the wire carries only good colors', () => {
 const at = (id: string, col: number, row: number, w: number, h: number) => blankBlock('divider', { id, col, row, w, h });
 const rect = (b: { col: number; row: number; w: number; h: number }) => [b.col, b.row, b.w, b.h];
 
+const L = LEGACY_COLS;
+
 test('the grid constants match the server', () => {
   const rs = fs.readFileSync(path.join(import.meta.dirname, '../../api/src/about_blocks.rs'), 'utf8');
   const num = (name: string) => Number(new RegExp(`const ${name}: i64 = (\\d+);`).exec(rs)?.[1]);
-  assert.equal(COLS, 10);
-  assert.equal(num('COLS'), COLS);
-  assert.equal(num('ROWS_MAX'), ROWS_MAX);
-  assert.equal(num('H_MAX'), H_MAX);
-  assert.equal(SPARE, 20);
+  assert.equal(LEGACY_COLS, 10);
+  assert.equal(num('LEGACY_COLS'), LEGACY_COLS);
+  assert.equal(num('ROWS_MAX'), rowsMax(L));
+  assert.equal(num('H_MAX'), hMax(L));
+  const presets = /GRID_PRESETS: \[\(&str, i64\); 3\] = \[(.*)\];/.exec(rs)?.[1] ?? '';
+  const theirs = Object.fromEntries([...presets.matchAll(/\("(\w+)", (\d+)\)/g)].map((m) => [m[1], Number(m[2])]));
+  assert.deepEqual(theirs, { ...GRID_PRESETS });
+  assert.equal(NEW_COLS, GRID_PRESETS.normal);
+});
+
+test('ten columns keep today’s caps, and the caps scale with the columns', () => {
+  assert.deepEqual([rowsMax(L), hMax(L), rowsMin(L), spareRows(L)], [100, 20, 10, 20]);
+  assert.deepEqual([rowsMax(GRID_PRESETS.large), hMax(GRID_PRESETS.large)], [320, 64]);
+  assert.deepEqual([rowsMax(GRID_PRESETS.small), hMax(GRID_PRESETS.small)], [80, 16]);
+  assert.deepEqual([rowsMin(GRID_PRESETS.normal), spareRows(GRID_PRESETS.normal)], [16, 32]);
+  assert.equal(onGrid({ col: 30, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), true);
+  assert.equal(onGrid({ col: 31, row: 1, w: 3, h: 1 }, GRID_PRESETS.large), false);
+  assert.equal(onGrid({ col: 1, row: 318, w: 1, h: 3 }, GRID_PRESETS.large), true);
+  assert.equal(onGrid({ col: 1, row: 79, w: 1, h: 3 }, GRID_PRESETS.small), false);
+  assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 64 }, GRID_PRESETS.large), true);
+  assert.equal(onGrid({ col: 1, row: 1, w: 1, h: 21 }, L), false);
+  assert.equal(editRows([], GRID_PRESETS.large), 96);
+  assert.equal(editRows([at('z', 1, 300, 1, 3)], GRID_PRESETS.large), 320);
+});
+
+test('presets are named, and anything else reads as ten columns', () => {
+  assert.equal(presetOf(GRID_PRESETS.small), 'small');
+  assert.equal(presetOf(GRID_PRESETS.normal), 'normal');
+  assert.equal(presetOf(GRID_PRESETS.large), 'large');
+  assert.equal(presetOf(L), null);
+  assert.equal(colsOf(GRID_PRESETS.large), GRID_PRESETS.large);
+  assert.equal(colsOf(L), L);
+  for (const bad of [undefined, null, 0, 12, '16']) assert.equal(colsOf(bad), L);
+  assert.equal(withCols({ blocks: [] } as unknown as Parameters<typeof withCols>[0]).cols, L);
+  assert.equal(starterBlock('text', GRID_PRESETS.large).w, GRID_PRESETS.large);
+});
+
+test('the gap tightens on the large grid and cells stay square', () => {
+  assert.equal(gapFor(GRID_PRESETS.small), 8);
+  assert.equal(gapFor(GRID_PRESETS.normal), 8);
+  assert.equal(gapFor(L), 8);
+  assert.equal(gapFor(GRID_PRESETS.large), 4);
+  assert.equal(cellPx(732, L), 66);
+  assert.equal(cellPx(1000, GRID_PRESETS.large), (1000 - 31 * 4) / 32);
+  assert.equal(unitPx(L), 66);
+  assert.equal(unitPx(GRID_PRESETS.normal) * GRID_PRESETS.normal, unitPx(L) * L);
+});
+
+test('text height keeps its size across densities', () => {
+  const b = blankBlock('text', { md: 'word '.repeat(60) });
+  assert.equal(rowsFor(b, 5, L), 3);
+  assert.equal(rowsFor(b, 8, GRID_PRESETS.normal), 5);
+  assert.equal(rowsFor(b, 16, GRID_PRESETS.large), 9);
+  assert.equal(rowsFor(b, 4, GRID_PRESETS.small), 3);
+});
+
+test('rescaling keeps sizes, never drops below a cell, and pushes clashes down', () => {
+  const ten = [at('a', 1, 1, 5, 2), at('b', 6, 1, 5, 2), at('c', 1, 3, 10, 4)];
+  const up = rescaled(ten, L, GRID_PRESETS.large);
+  assert.deepEqual(up.map(rect), [
+    [1, 1, 16, 6],
+    [17, 1, 16, 6],
+    [1, 7, 32, 13]
+  ]);
+  assert.ok(up.every((b) => onGrid(b, GRID_PRESETS.large)));
+  const sixteen = [at('a', 1, 1, 8, 4), at('b', 9, 1, 8, 4), at('c', 1, 5, 16, 2)];
+  const there = rescaled(rescaled(sixteen, GRID_PRESETS.normal, GRID_PRESETS.large), GRID_PRESETS.large, GRID_PRESETS.normal);
+  assert.deepEqual(there.map(rect), sixteen.map(rect));
+  const tiny = rescaled([at('a', 1, 1, 1, 1), at('b', 2, 1, 1, 1), at('c', 3, 1, 1, 1)], GRID_PRESETS.large, GRID_PRESETS.small);
+  assert.ok(tiny.every((b) => b.w >= 1 && b.h >= 1));
+  assert.deepEqual(tiny.map(rect), [
+    [1, 1, 1, 1],
+    [1, 2, 1, 1],
+    [2, 1, 1, 1]
+  ]);
+  for (let i = 0; i < tiny.length; i++) for (let j = i + 1; j < tiny.length; j++) assert.equal(overlaps(tiny[i]!, tiny[j]!), false);
+  const wide = rescaled([at('a', 1, 1, 32, 64)], GRID_PRESETS.large, GRID_PRESETS.small);
+  assert.deepEqual(wide.map(rect), [[1, 1, 8, 16]]);
+  const order = rescaled([at('late', 1, 5, 2, 1), at('early', 1, 1, 2, 1)], L, GRID_PRESETS.normal);
+  assert.deepEqual(
+    order.map((b) => b.id),
+    ['late', 'early']
+  );
+  assert.deepEqual(rescaled(ten, L, L), ten);
+});
+
+test('rescaling a crowded page still leaves every block on the grid without overlaps', () => {
+  const page = Array.from({ length: 60 }, (_, i) => at(`b${i}`, (i % 16) + 1, Math.floor(i / 16) * 3 + 1, 1, 3));
+  for (const to of [GRID_PRESETS.small, GRID_PRESETS.large, L]) {
+    const out = rescaled(page, GRID_PRESETS.normal, to);
+    assert.equal(out.length, page.length);
+    assert.ok(
+      out.every((b) => onGrid(b, to)),
+      String(to)
+    );
+    for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) assert.equal(overlaps(out[i]!, out[j]!), false, `${to} ${i} ${j}`);
+  }
 });
 
 test('old 12-column rows map their edges onto 10 columns', () => {
   const cases: [number[], [number, number][]][] = [
-    [[3, 3, 3, 3], [[1, 3], [4, 2], [6, 3], [9, 2]]],
-    [[4, 4, 4], [[1, 3], [4, 4], [8, 3]]],
-    [[6, 6], [[1, 5], [6, 5]]],
-    [[8, 4], [[1, 7], [8, 3]]],
+    [
+      [3, 3, 3, 3],
+      [
+        [1, 3],
+        [4, 2],
+        [6, 3],
+        [9, 2]
+      ]
+    ],
+    [
+      [4, 4, 4],
+      [
+        [1, 3],
+        [4, 4],
+        [8, 3]
+      ]
+    ],
+    [
+      [6, 6],
+      [
+        [1, 5],
+        [6, 5]
+      ]
+    ],
+    [
+      [8, 4],
+      [
+        [1, 7],
+        [8, 3]
+      ]
+    ],
     [[12], [[1, 10]]]
   ];
   for (const [old, want] of cases) {
     const out = flowed(old.map((span, i) => ({ ...blankBlock('divider', { id: `d${i}` }), span })));
-    assert.deepEqual(out.map((b) => [b.col, b.w]), want, String(old));
+    assert.deepEqual(
+      out.map((b) => [b.col, b.w]),
+      want,
+      String(old)
+    );
     assert.ok(out.every((b) => b.row === 1 && b.h === 1));
     assert.ok(out.every((b) => !('span' in b)));
   }
 });
 
 test('old rows stack by their tallest block, the same as the server', () => {
-  const kinds: [Parameters<typeof blankBlock>[0], number][] = [['image', 6], ['socials', 4], ['heading', 12], ['stats', 4], ['stats', 4], ['stats', 4], ['text', 8]];
+  const kinds: [Parameters<typeof blankBlock>[0], number][] = [
+    ['image', 6],
+    ['socials', 4],
+    ['heading', 12],
+    ['stats', 4],
+    ['stats', 4],
+    ['stats', 4],
+    ['text', 8]
+  ];
   const out = flowed(kinds.map(([kind, span], i) => ({ ...blankBlock(kind, { id: `b${i}` }), span })));
-  assert.deepEqual(out.map(rect), [[1, 1, 5, 3], [6, 1, 3, 1], [1, 4, 10, 2], [1, 6, 3, 1], [4, 6, 4, 1], [8, 6, 3, 1], [1, 7, 7, 2]]);
+  assert.deepEqual(out.map(rect), [
+    [1, 1, 5, 3],
+    [6, 1, 3, 1],
+    [1, 4, 10, 2],
+    [1, 6, 3, 1],
+    [4, 6, 4, 1],
+    [8, 6, 3, 1],
+    [1, 7, 7, 2]
+  ]);
   assert.equal(flowed([{ ...blankBlock('text', { md: 'word '.repeat(60) }), span: 6 }])[0]?.h, 3);
   assert.deepEqual(rect(flowed([{ ...blankBlock('text'), span: 0 }])[0]!), [1, 1, 5, 2]);
 });
 
 test('a page with no places is laid out once, and clashes move down', () => {
-  const legacy = [{ ...blankBlock('divider', { id: 'a' }), span: 6, col: 0, row: 0, w: 0, h: 0 }, { ...blankBlock('divider', { id: 'b' }), span: 6, col: 0, row: 0, w: 0, h: 0 }];
-  assert.deepEqual(gridded(legacy).map(rect), [[1, 1, 5, 1], [6, 1, 5, 1]]);
-  const out = gridded([at('a', 1, 1, 4, 2), at('b', 2, 2, 3, 3), at('c', 9, 1, 5, 1), at('d', 1, 0, 2, 30)]);
-  assert.deepEqual(out.map(rect), [[1, 1, 4, 2], [2, 3, 3, 3], [6, 1, 5, 1], [1, 6, 2, 20]]);
+  const legacy = [
+    { ...blankBlock('divider', { id: 'a' }), span: 6, col: 0, row: 0, w: 0, h: 0 },
+    { ...blankBlock('divider', { id: 'b' }), span: 6, col: 0, row: 0, w: 0, h: 0 }
+  ];
+  assert.deepEqual(gridded(legacy, L).map(rect), [
+    [1, 1, 5, 1],
+    [6, 1, 5, 1]
+  ]);
+  const out = gridded([at('a', 1, 1, 4, 2), at('b', 2, 2, 3, 3), at('c', 9, 1, 5, 1), at('d', 1, 0, 2, 30)], L);
+  assert.deepEqual(out.map(rect), [
+    [1, 1, 4, 2],
+    [2, 3, 3, 3],
+    [6, 1, 5, 1],
+    [1, 6, 2, 20]
+  ]);
+  const wide = gridded([at('a', 30, 1, 3, 1), at('b', 1, 1, 40, 70)], GRID_PRESETS.large);
+  assert.deepEqual(wide.map(rect), [
+    [30, 1, 3, 1],
+    [1, 2, 32, 64]
+  ]);
 });
 
 test('blocks overlap only when they share a cell', () => {
@@ -203,31 +374,46 @@ test('blocks overlap only when they share a cell', () => {
   assert.equal(overlaps({ col: 1, row: 1, w: 4, h: 2 }, { col: 5, row: 1, w: 2, h: 2 }), false);
   assert.equal(overlaps({ col: 1, row: 1, w: 4, h: 2 }, { col: 1, row: 3, w: 4, h: 1 }), false);
   const list = [at('a', 1, 1, 4, 2)];
-  assert.equal(fits(list, { col: 5, row: 1, w: 6, h: 2 }), true);
-  assert.equal(fits(list, { col: 5, row: 1, w: 7, h: 2 }), false);
-  assert.equal(fits(list, { col: 1, row: 1, w: 4, h: 2 }, 'a'), true);
-  assert.equal(fits([], { col: 1, row: 99, w: 1, h: 3 }), false);
-  assert.equal(fits([], { col: 1, row: 1, w: 1, h: 21 }), false);
+  assert.equal(fits(list, { col: 5, row: 1, w: 6, h: 2 }, L), true);
+  assert.equal(fits(list, { col: 5, row: 1, w: 7, h: 2 }, L), false);
+  assert.equal(fits(list, { col: 5, row: 1, w: 7, h: 2 }, GRID_PRESETS.normal), true);
+  assert.equal(fits(list, { col: 1, row: 1, w: 4, h: 2 }, L, 'a'), true);
+  assert.equal(fits(list, { col: 4, row: 2, w: 2, h: 1 }, GRID_PRESETS.normal), false);
+  assert.equal(fits([], { col: 1, row: 99, w: 1, h: 3 }, L), false);
+  assert.equal(fits([], { col: 1, row: 1, w: 1, h: 21 }, L), false);
 });
 
 test('a new block fills the free run of its row', () => {
   const list = [at('a', 1, 1, 3, 2), at('b', 9, 1, 2, 1)];
-  assert.deepEqual(freeRun(list, 5, 1, 2), { col: 4, row: 1, w: 5, h: 2 });
-  assert.deepEqual(freeRun(list, 9, 2, 3), { col: 4, row: 2, w: 7, h: 3 });
-  assert.deepEqual(freeRun([at('a', 1, 1, 3, 2), at('c', 6, 3, 1, 1)], 5, 2, 3), { col: 4, row: 2, w: 7, h: 1 });
-  assert.equal(freeRun(list, 2, 1, 1), null);
-  assert.deepEqual(freeRun([], 3, 5, 2), { col: 1, row: 5, w: 10, h: 2 });
+  assert.deepEqual(freeRun(list, 5, 1, L, 2), { col: 4, row: 1, w: 5, h: 2 });
+  assert.deepEqual(freeRun(list, 9, 2, L, 3), { col: 4, row: 2, w: 7, h: 3 });
+  assert.deepEqual(freeRun([at('a', 1, 1, 3, 2), at('c', 6, 3, 1, 1)], 5, 2, L, 3), { col: 4, row: 2, w: 7, h: 1 });
+  assert.equal(freeRun(list, 2, 1, L, 1), null);
+  assert.deepEqual(freeRun([], 3, 5, L, 2), { col: 1, row: 5, w: 10, h: 2 });
+  assert.deepEqual(freeRun([], 3, 5, GRID_PRESETS.large, 2), { col: 1, row: 5, w: 32, h: 2 });
 });
 
 test('resizing stops at a neighbour, and spare rows follow the last row', () => {
   const list = [at('a', 1, 1, 3, 2), at('b', 7, 1, 2, 1), at('c', 1, 5, 2, 1)];
-  assert.deepEqual(biggest(list, list[0]!), { w: 6, h: 4 });
+  assert.deepEqual(biggest(list, list[0]!, L), { w: 6, h: 4 });
   assert.equal(usedRows(list), 5);
-  assert.equal(editRows([]), 30);
-  assert.equal(editRows(list), 30);
-  assert.equal(editRows([at('z', 1, 40, 1, 3)]), 62);
-  assert.equal(editRows([], 15), 35);
-  assert.equal(editRows([at('z', 1, 90, 1, 3)]), ROWS_MAX);
-  assert.deepEqual(freeSpot(list, 4, 1), { col: 4, row: 2, w: 4, h: 1 });
-  assert.deepEqual(readingOrder([at('x', 5, 2, 1, 1), at('y', 1, 3, 1, 1), at('z', 1, 2, 1, 1)]).map((b) => b.id), ['z', 'x', 'y']);
+  assert.equal(editRows([], L), 30);
+  assert.equal(editRows(list, L), 30);
+  assert.equal(editRows([at('z', 1, 40, 1, 3)], L), 62);
+  assert.equal(editRows([], L, 15), 35);
+  assert.equal(editRows([at('z', 1, 90, 1, 3)], L), rowsMax(L));
+  assert.deepEqual(freeSpot(list, 4, 1, L), { col: 4, row: 2, w: 4, h: 1 });
+  assert.deepEqual(freeSpot(list, 4, 1, GRID_PRESETS.normal), { col: 9, row: 1, w: 4, h: 1 });
+  assert.deepEqual(
+    readingOrder([at('x', 5, 2, 1, 1), at('y', 1, 3, 1, 1), at('z', 1, 2, 1, 1)]).map((b) => b.id),
+    ['z', 'x', 'y']
+  );
+});
+
+test('new blocks start at the same physical height at every density', () => {
+  assert.equal(startRows('image', 10), 3);
+  assert.equal(startRows('text', 10), 2);
+  assert.equal(startRows('image', GRID_PRESETS.normal), 5);
+  assert.equal(startRows('image', GRID_PRESETS.large), 10);
+  assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });

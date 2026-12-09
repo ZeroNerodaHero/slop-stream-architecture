@@ -19,26 +19,33 @@ import {
   BLOCK_KINDS,
   BLOCKS_MAX,
   type BlockKind,
-  COLS,
-  H_MAX,
-  ROWS_MAX,
-  ROWS_MIN,
+  GRID_PRESET_NAMES,
+  GRID_PRESETS,
+  type GridPreset,
   type Rect,
   biggest,
   blockWord,
   cellPx,
+  colsOf,
   covering,
-  defaultRows,
   editRows,
   fits,
   freeRun,
   freeSpot,
+  gapFor,
   gridded,
+  hMax,
   kindWord,
   newId,
+  presetOf,
   readingOrder,
   rectOf,
+  rescaled,
+  rowsMax,
+  rowsMin,
   starterBlock,
+  startRows,
+  unitPx,
   usedRows,
   wireBlock
 } from '@/infra/about-blocks';
@@ -54,7 +61,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { cellStyle, GAP, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
 import { BlockTools, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
@@ -67,6 +74,9 @@ type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
+type Snap = { blocks: AboutBlock[]; cols: number };
+
+const DENSITY = GRID_PRESET_NAMES.map((p) => ({ value: p, label: p }));
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -121,11 +131,12 @@ export function AboutEditor({
   name: string;
   start: AboutPage;
   meta: PageMeta;
-  live: AboutBlock[];
+  live: Snap;
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
-  const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks));
-  const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks))[0]?.id ?? null);
+  const [cols, setCols] = useState(() => colsOf(start.cols));
+  const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
+  const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
   const [preview, setPreview] = useState(false);
   const [changed, setChangedState] = useState(Boolean(start.changed));
@@ -150,9 +161,10 @@ export function AboutEditor({
   const [typing, setTyping] = useState<'rich' | 'plain' | null>(null);
   const [quiet, setQuiet] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
-  const past = useRef<AboutBlock[][]>([]);
-  const future = useRef<AboutBlock[][]>([]);
+  const past = useRef<Snap[]>([]);
+  const future = useRef<Snap[]>([]);
   const lastKey = useRef<Mark>(null);
+  const switches = useRef(0);
   const focusTo = useRef<string | null>(null);
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
@@ -172,6 +184,7 @@ export function AboutEditor({
   const timer = useRef<number | null>(null);
   const saving = useRef<Promise<boolean>>(Promise.resolve(true));
   const latest = useRef(blocks);
+  const latestCols = useRef(cols);
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
   const setMoving = useCallback((m: Moving | null) => {
@@ -190,13 +203,14 @@ export function AboutEditor({
   const [born, setBorn] = useState<string | null>(null);
   useLayoutEffect(() => {
     latest.current = blocks;
-  }, [blocks]);
+    latestCols.current = cols;
+  }, [blocks, cols]);
 
   const save = useCallback(
-    (list: AboutBlock[]) => {
+    (list: AboutBlock[], at: number) => {
       const run = saving.current.then(async () => {
         try {
-          const page = await api.saveAboutDraft(name, list.map(wireBlock));
+          const page = await api.saveAboutDraft(name, list.map(wireBlock), at);
           setChanged(page.changed ?? true);
           setUnsaved(false);
           setStatus('');
@@ -218,7 +232,7 @@ export function AboutEditor({
     let ok: boolean;
     if (dirty.current || unsavedRef.current) {
       dirty.current = false;
-      ok = await save(latest.current);
+      ok = await save(latest.current, latestCols.current);
     } else ok = await saving.current;
     if (!ok) throw new Error(NOT_SAVED);
   }, [save]);
@@ -242,48 +256,55 @@ export function AboutEditor({
     timer.current = window.setTimeout(() => {
       timer.current = null;
       dirty.current = false;
-      void save(latest.current);
+      void save(latest.current, latestCols.current);
     }, wait);
-  }, [blocks, save]);
+  }, [blocks, cols, save]);
 
   useEffect(
     () => () => {
       if (timer.current !== null) window.clearTimeout(timer.current);
-      if (dirty.current) void save(latest.current);
+      if (dirty.current) void save(latest.current, latestCols.current);
     },
     [save]
   );
 
-  const apply = (next: AboutBlock[]) => {
+  const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
     latest.current = next;
+    latestCols.current = nextCols;
     dirty.current = true;
     setChanged(true);
     setBlocks(next);
+    setCols(nextCols);
   };
   const counted = () => setSteps({ back: past.current.length, ahead: future.current.length });
+  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current });
+
+  const record = (key?: string) => {
+    const mark = marked(key);
+    if (!sameStep(lastKey.current, mark)) past.current = [...past.current, snap()].slice(-HISTORY);
+    lastKey.current = mark;
+    future.current = [];
+    counted();
+  };
 
   const touch = (fn: (list: AboutBlock[]) => AboutBlock[], key?: string) => {
     const prev = latest.current;
     const next = fn(prev);
     if (next === prev) return;
-    const mark = marked(key);
-    if (!sameStep(lastKey.current, mark)) past.current = [...past.current, prev].slice(-HISTORY);
-    lastKey.current = mark;
-    future.current = [];
-    counted();
+    record(key);
     apply(next);
   };
 
   const keepSel = (list: AboutBlock[]) => setSel((s) => (s !== null && list.some((b) => b.id === s) ? s : (list[0]?.id ?? null)));
-  const step = (from: { current: AboutBlock[][] }, to: { current: AboutBlock[][] }) => {
+  const step = (from: { current: Snap[] }, to: { current: Snap[] }) => {
     const next = from.current[from.current.length - 1];
     if (!next) return;
     from.current = from.current.slice(0, -1);
-    to.current = [...to.current, latest.current].slice(-HISTORY);
+    to.current = [...to.current, snap()].slice(-HISTORY);
     lastKey.current = null;
     counted();
-    apply(next);
-    keepSel(next);
+    apply(next.blocks, next.cols);
+    keepSel(next.blocks);
   };
   const undo = () => step(past, future);
   const redo = () => step(future, past);
@@ -341,8 +362,8 @@ export function AboutEditor({
       setStatus(`${BLOCKS_MAX} blocks at most`);
       return null;
     }
-    if (!fits(latest.current, rect)) return null;
-    const block = { ...starterBlock(kind), ...rectOf(rect) };
+    if (!fits(latest.current, rect, latestCols.current)) return null;
+    const block = { ...starterBlock(kind, latestCols.current), ...rectOf(rect) };
     touch((list) => [...list, block]);
     setSel(block.id);
     setBorn(block.id);
@@ -350,14 +371,15 @@ export function AboutEditor({
     return block;
   };
   const addBottom = (kind: BlockKind) => {
-    const h = defaultRows(kind);
-    return addAt(kind, freeSpot(latest.current, COLS, h, usedRows(latest.current) + 1));
+    const at = latestCols.current;
+    const h = startRows(kind, at);
+    return addAt(kind, freeSpot(latest.current, at, h, at, usedRows(latest.current) + 1));
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
     if (!src || blocks.length >= BLOCKS_MAX) return;
-    const spot = freeSpot(blocks, src.w, src.h, src.row);
-    if (!fits(blocks, spot)) return;
+    const spot = freeSpot(blocks, src.w, src.h, cols, src.row);
+    if (!fits(blocks, spot, cols)) return;
     const twin = { ...src, ...spot, id: newId(), items: src.items.map((i) => ({ ...i })) };
     touch((list) => [...list, twin]);
     setSel(twin.id);
@@ -374,9 +396,19 @@ export function AboutEditor({
   };
   const discard = () => {
     saveNow.current = true;
-    const back = gridded(live).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
-    touch(() => back);
+    const back = gridded(live.blocks, live.cols).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
+    record();
+    apply(back, live.cols);
     keepSel(back);
+  };
+  const pickDensity = (p: GridPreset) => {
+    const to = GRID_PRESETS[p];
+    const from = latestCols.current;
+    if (to === from) return;
+    switches.current += 1;
+    record(`density:${switches.current}`);
+    apply(rescaled(latest.current, from, to), to);
+    if (sel) reveal.current = sel;
   };
   const retry = () => {
     void flush().catch(() => undefined);
@@ -469,26 +501,31 @@ export function AboutEditor({
     []
   );
 
+  const pitchOf = (width: number) => {
+    const at = latestCols.current;
+    return cellPx(width, at) + gapFor(at);
+  };
   const pitch = () => {
     const g = gridRef.current;
-    return g ? cellPx(g.getBoundingClientRect().width) + GAP : 66;
+    return g ? pitchOf(g.getBoundingClientRect().width) : unitPx(latestCols.current);
   };
   const cellAt = (x: number, y: number) => {
     const g = gridRef.current?.getBoundingClientRect();
     if (!g) return null;
-    const p = cellPx(g.width) + GAP;
-    return { col: clamp(Math.floor((x - g.left) / p) + 1, 1, COLS), row: clamp(Math.floor((y - g.top) / p) + 1, 1, ROWS_MAX) };
+    const p = pitchOf(g.width);
+    const at = latestCols.current;
+    return { col: clamp(Math.floor((x - g.left) / p) + 1, 1, at), row: clamp(Math.floor((y - g.top) / p) + 1, 1, rowsMax(at)) };
   };
 
   const reach = moving ? moving.rect.row + moving.rect.h - 1 : paint ? paint.rect.row + paint.rect.h - 1 : 0;
-  const rows = editRows(blocks, reach);
-  const base = Math.max(usedRows(blocks), ROWS_MIN);
-  const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, pickKind ? defaultRows(pickKind) : 1)) : null;
+  const rows = editRows(blocks, cols, reach);
+  const base = Math.max(usedRows(blocks), rowsMin(cols));
+  const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, cols, pickKind ? startRows(pickKind, cols) : 1)) : null;
   const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
 
   const focusAt = (col: number, row: number) => {
     const g = gridRef.current;
-    if (!g || col < 1 || col > COLS || row < 1 || row > rows) return;
+    if (!g || col < 1 || col > cols || row < 1 || row > rows) return;
     const id = covering(latest.current, col, row);
     const el = id ? g.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`) : g.querySelector<HTMLElement>(`[data-cell="${col}:${row}"]`);
     el?.focus();
@@ -521,7 +558,7 @@ export function AboutEditor({
     if (!p) return;
     setPick(null);
     setPickKind(null);
-    const rect = p.rect ?? freeRun(latest.current, p.col, p.row, defaultRows(kind));
+    const rect = p.rect ?? freeRun(latest.current, p.col, p.row, latestCols.current, startRows(kind, latestCols.current));
     if (!rect) return;
     const block = addAt(kind, rect);
     if (block) focusTo.current = block.id;
@@ -539,8 +576,9 @@ export function AboutEditor({
       const at = cellAt(ev.clientX, ev.clientY);
       if (!at || (!painted && at.col === col && at.row === row)) return;
       painted = true;
-      rect = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(H_MAX, Math.abs(at.row - row) + 1) };
-      setPaint({ rect, bad: !fits(latest.current, rect) });
+      const now = latestCols.current;
+      rect = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(hMax(now), Math.abs(at.row - row) + 1) };
+      setPaint({ rect, bad: !fits(latest.current, rect, now) });
     };
     const done = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointer) return;
@@ -550,7 +588,7 @@ export function AboutEditor({
       setPaint(null);
       if (ev.type !== 'pointerup') return;
       if (!painted) openPick(col, row, null);
-      else if (fits(latest.current, rect)) openPick(rect.col, rect.row, rect);
+      else if (fits(latest.current, rect, latestCols.current)) openPick(rect.col, rect.row, rect);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', done);
@@ -607,15 +645,15 @@ export function AboutEditor({
     const [dx, dy] = d;
     const from = m ? m.rect : rectOf(b);
     const next = e.shiftKey
-      ? { ...from, w: clamp(from.w + dx, 1, COLS - from.col + 1), h: clamp(from.h + dy, 1, Math.min(H_MAX, ROWS_MAX - from.row + 1)) }
-      : { ...from, col: clamp(from.col + dx, 1, COLS - from.w + 1), row: clamp(from.row + dy, 1, ROWS_MAX - from.h + 1) };
+      ? { ...from, w: clamp(from.w + dx, 1, cols - from.col + 1), h: clamp(from.h + dy, 1, Math.min(hMax(cols), rowsMax(cols) - from.row + 1)) }
+      : { ...from, col: clamp(from.col + dx, 1, cols - from.w + 1), row: clamp(from.row + dy, 1, rowsMax(cols) - from.h + 1) };
     const word = e.shiftKey ? `${next.w}×${next.h}` : `column ${next.col} row ${next.row}`;
     if (m) {
-      setMoving({ ...m, rect: next, bad: !fits(latest.current, next, b.id) });
+      setMoving({ ...m, rect: next, bad: !fits(latest.current, next, cols, b.id) });
       setSay(word);
       return;
     }
-    if (!fits(latest.current, next, b.id)) {
+    if (!fits(latest.current, next, cols, b.id)) {
       setSay("can't drop here");
       return;
     }
@@ -649,15 +687,16 @@ export function AboutEditor({
       const b = latest.current.find((x) => x.id === id);
       if (!b) return null;
       const g = grid.getBoundingClientRect();
-      const pt = cellPx(g.width) + GAP;
+      const pt = pitchOf(g.width);
+      const at = latestCols.current;
       const a = liftAt.current;
       const rect = {
-        col: clamp(Math.round((a.x - a.dx - g.left) / pt) + 1, 1, COLS - b.w + 1),
-        row: clamp(Math.round((a.y - a.dy - g.top) / pt) + 1, 1, ROWS_MAX - b.h + 1),
+        col: clamp(Math.round((a.x - a.dx - g.left) / pt) + 1, 1, at - b.w + 1),
+        row: clamp(Math.round((a.y - a.dy - g.top) / pt) + 1, 1, rowsMax(at) - b.h + 1),
         w: b.w,
         h: b.h
       };
-      return { id, rect, bad: !fits(latest.current, rect, id), keys: false };
+      return { id, rect, bad: !fits(latest.current, rect, at, id), keys: false };
     };
     const follow = () => {
       const m = footAt();
@@ -786,7 +825,7 @@ export function AboutEditor({
     if (!gridOn || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
-    const pt = cellPx(g.getBoundingClientRect().width) + GAP;
+    const pt = pitchOf(g.getBoundingClientRect().width);
     const list = latest.current;
     const grow = new Map<string, number>();
     for (const b of list) {
@@ -795,11 +834,12 @@ export function AboutEditor({
       if (!el) continue;
       const over = el.scrollHeight - el.clientHeight;
       if (over <= 1) continue;
-      const h = Math.min(biggest(list, b).h, b.h + Math.ceil(over / pt));
+      const h = Math.min(biggest(list, b, latestCols.current).h, b.h + Math.ceil(over / pt));
       if (h > b.h) grow.set(b.id, h);
     }
     if (grow.size === 0) return;
-    touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), 'grow');
+    const last = lastKey.current?.key;
+    touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), last?.startsWith('density:') ? last : 'grow');
   });
 
   useEffect(() => {
@@ -835,14 +875,14 @@ export function AboutEditor({
     const picture = b.kind === 'image';
     const tools = on && (!quiet || phone);
     const stacked = tools && phone;
-    const room = gridOn && on ? biggest(blocks, b) : null;
+    const room = gridOn && on ? biggest(blocks, b, cols) : null;
     return (
       <div
         key={b.id}
         data-block={b.id}
         data-kind={b.kind}
         data-ghost={ghost || keyMove || undefined}
-        style={cellStyle(b, !gridOn)}
+        style={cellStyle(b, !gridOn, cols)}
         className={cn(
           'group/block relative min-w-0',
           ghost && 'pointer-events-none opacity-0',
@@ -1022,7 +1062,7 @@ export function AboutEditor({
   if (gridOn) {
     const skip = moving && !moving.keys ? moving.id : undefined;
     const keys: string[] = [];
-    for (let row = 1; row <= rows; row += 1) for (let col = 1; col <= COLS; col += 1) if (!covering(blocks, col, row, skip)) keys.push(`${col}:${row}`);
+    for (let row = 1; row <= rows; row += 1) for (let col = 1; col <= cols; col += 1) if (!covering(blocks, col, row, skip)) keys.push(`${col}:${row}`);
     const homeKey = home && keys.includes(home) ? home : (keys[0] ?? '');
     for (const key of keys) {
       const [col = 1, row = 1] = key.split(':').map(Number);
@@ -1032,7 +1072,7 @@ export function AboutEditor({
           key={key}
           col={col}
           row={row}
-          fade={spareFade(row, base)}
+          fade={spareFade(row, base, cols)}
           home={key === homeKey}
           tint={inFoot ? (foot.bad ? 'bad' : 'ok') : null}
           quiet={Boolean(moving || paint || resizing)}
@@ -1070,6 +1110,7 @@ export function AboutEditor({
         <GridFrame
           phone={false}
           rows={rows}
+          cols={cols}
           fixed
           gridRef={gridRef}
           role="group"
@@ -1083,7 +1124,7 @@ export function AboutEditor({
           {foot && <Footprint rect={foot.rect} bad={foot.bad} />}
         </GridFrame>
       ) : (
-        <GridFrame phone rows={0} gridRef={gridRef} {...canvasProps} className="relative">
+        <GridFrame phone rows={0} cols={cols} gridRef={gridRef} {...canvasProps} className="relative">
           {blockNodes}
         </GridFrame>
       )}
@@ -1118,6 +1159,16 @@ export function AboutEditor({
               { value: 'phone', label: 'phone' }
             ]}
             onChange={setView}
+            className="[&_[aria-checked=true]]:text-primaryBlue"
+          />
+        )}
+        {!phone && (
+          <Segmented
+            id="about-density"
+            label="grid size"
+            value={presetOf(cols)}
+            options={DENSITY}
+            onChange={pickDensity}
             className="[&_[aria-checked=true]]:text-primaryBlue"
           />
         )}
@@ -1178,7 +1229,7 @@ export function AboutEditor({
       </div>
       {preview ? (
         <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
-          <PageView blocks={blocks} meta={meta} name={name} phone={phone} />
+          <PageView blocks={blocks} cols={cols} meta={meta} name={name} phone={phone} />
         </div>
       ) : (
         <div className="flex flex-col gap-3">

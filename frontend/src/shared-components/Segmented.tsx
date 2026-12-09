@@ -27,20 +27,18 @@ export function Segmented<T extends string>({
   id: string;
   label: string;
   options: readonly SegmentedOption<T>[];
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   className?: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const index = Math.max(
-    0,
-    options.findIndex((o) => o.value === value)
-  );
+  const index = options.findIndex((o) => o.value === value);
+  const none = index < 0;
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const move = KEYS[e.key];
     if (!move) return;
     e.preventDefault();
-    const next = move(index, options.length);
+    const next = move(none ? (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? -1 : 0) : index, options.length);
     const option = options[next];
     if (!option) return;
     onChange(option.value);
@@ -57,11 +55,13 @@ export function Segmented<T extends string>({
         className
       )}
     >
-      <span
-        aria-hidden
-        className="absolute inset-y-0 left-0 rounded-control border border-secondaryStroke bg-backgroundTertiary transition-transform duration-150 ease-out motion-reduce:transition-none"
-        style={{ width: `${100 / options.length}%`, transform: `translateX(${index * 100}%)` }}
-      />
+      {!none && (
+        <span
+          aria-hidden
+          className="absolute inset-y-0 left-0 rounded-control border border-secondaryStroke bg-backgroundTertiary transition-transform duration-150 ease-out motion-reduce:transition-none"
+          style={{ width: `${100 / options.length}%`, transform: `translateX(${index * 100}%)` }}
+        />
+      )}
       {options.map((o, i) => {
         const on = i === index;
         return (
@@ -74,7 +74,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={on}
-            tabIndex={on ? 0 : -1}
+            tabIndex={on || (none && i === 0) ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',

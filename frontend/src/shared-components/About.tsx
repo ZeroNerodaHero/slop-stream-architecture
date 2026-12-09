@@ -142,7 +142,7 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
           name={name}
           start={draft}
           meta={page}
-          live={page.blocks}
+          live={page}
           onClose={(live, left) => {
             setDraft(null);
             setPending(left);
@@ -184,7 +184,7 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
     <div ref={setFrame} className="flex flex-col gap-3">
       {draftBar}
       <section id={box} aria-label={`about ${name}`}>
-        <PageView blocks={page.blocks} meta={page} name={name} phone={phone} id={box} />
+        <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} phone={phone} id={box} />
       </section>
     </div>
   );
