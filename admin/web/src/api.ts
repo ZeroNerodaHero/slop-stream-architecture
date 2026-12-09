@@ -226,3 +226,34 @@ export const getAudit = (q: { before?: number; actor?: string; kind?: AuditKind 
   return call<AuditPage>(`/api/audit?${p}`);
 };
 export const getGroup = (name: string) => call<GroupDetail>(`/api/groups/${encodeURIComponent(name)}`);
+
+export type Range = '24h' | '7d' | '30d';
+
+export type CountedKey = 'signups' | 'groups' | 'joins' | 'follows' | 'links' | 'channels' | 'emotes' | 'bans' | 'stream_bans' | 'destinations' | 'streams';
+
+export interface Overview {
+  range: Range;
+  start: number;
+  step: number;
+  n: number;
+  series: Record<CountedKey | 'live' | 'peak_viewers', number[]>;
+  cumulative: Record<'signups' | 'groups' | 'joins' | 'follows' | 'channels' | 'emotes' | 'streams', number[]>;
+  messages: { per: number[]; rooms: number; floor: boolean } | null;
+  totals: {
+    users: number;
+    real_users: number;
+    groups: number;
+    joins: number;
+    follows: number;
+    dms: number;
+    messages: number;
+    streams: number;
+    live_now: number;
+    active_24h: number;
+    active_7d: number;
+    channels: number;
+    emotes: number;
+  };
+}
+
+export const getOverview = (range: Range) => call<Overview>(`/api/overview?${new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) })}`);

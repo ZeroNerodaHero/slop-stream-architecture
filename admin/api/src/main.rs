@@ -2,6 +2,7 @@ mod audit;
 mod auth;
 mod cap;
 mod group;
+mod overview;
 mod search;
 mod user;
 
@@ -130,6 +131,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/users/{id}/groups-cap", put(cap::set))
         .route("/api/groups/{name}", get(group::detail))
         .route("/api/audit", get(audit::list))
+        .route("/api/overview", get(overview::overview))
         .with_state(app)
 }
 
