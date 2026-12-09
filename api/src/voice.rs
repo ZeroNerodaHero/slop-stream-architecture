@@ -123,7 +123,7 @@ fn rejoin_replaced(others: Option<u64>) -> bool {
     others.is_some_and(|seats| seats > 0)
 }
 
-fn tab_of(tab: Option<String>) -> Result<Option<String>, ApiError> {
+pub(crate) fn tab_of(tab: Option<String>) -> Result<Option<String>, ApiError> {
     match tab {
         None => Ok(None),
         Some(t) if (1..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') => Ok(Some(t)),
@@ -470,7 +470,7 @@ async fn join(
     Ok(Json(json!({ "url": "/voice", "grant": grant, "ttl": GRANT_TTL })))
 }
 
-async fn free_to_sit(s: &AppState, user: Uuid, here: &str, tab: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn free_to_sit(s: &AppState, user: Uuid, here: &str, tab: Option<&str>) -> Result<(), ApiError> {
     let now: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await?;
     if let Some(now) = elsewhere(now.as_deref(), here) {
         if !stale_voiceof(s, user, now, tab).await {
