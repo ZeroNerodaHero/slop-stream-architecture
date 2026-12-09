@@ -827,6 +827,7 @@ async fn update_role(
     tx.commit().await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", json!({ "role": role })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(Json(role))
 }
 
@@ -843,6 +844,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
     }
     log::info!("{}: removed a role from {group}", who.name);
     groups::tell(&s, &group, "unrole", json!({ "id": id })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -916,6 +918,7 @@ async fn set_channel_roles(
         .await?;
     tx.commit().await?;
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
+    crate::voice::drop_unseeing(&s, &group, Some(&channel)).await;
     if !changed.is_empty() {
         for role in roles_of(&s.db, &group).await? {
             if role["id"].as_str().and_then(|id| id.parse::<uuid::Uuid>().ok()).is_some_and(|id| changed.contains(&id)) {
@@ -967,6 +970,7 @@ async fn take_role(State(s): State<AppState>, Path((group, id, name)): Path<(Str
     let taken = sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id = $2").bind(id).bind(user).execute(&s.db).await?;
     if taken.rows_affected() > 0 {
         groups::tell(&s, &group, "unheld", json!({ "who": name, "id": id })).await;
+        crate::voice::drop_unseeing(&s, &group, None).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1071,6 +1075,7 @@ async fn revoke_owner(State(s): State<AppState>, Path((group, name)): Path<(Stri
     sqlx::query("UPDATE memberships SET owner = false WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
     log::info!("{}: {name} is no longer an owner of {group}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": false })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -57,6 +57,14 @@ fn may_watch(gate: Option<&GroupGate>, account: Option<Uuid>, admins: &[Uuid]) -
     }
 }
 
+fn only_of(field: Option<String>) -> Option<Vec<Uuid>> {
+    field.map(|only| serde_json::from_str(&only).unwrap_or_default())
+}
+
+fn hears(only: Option<&[Uuid]>, account: Option<Uuid>) -> bool {
+    only.is_none_or(|only| account.is_some_and(|id| only.contains(&id)))
+}
+
 fn regate_around(what: &str) -> (bool, bool) {
     match what {
         "access" | "adult" | "joined" => (true, false),
@@ -300,6 +308,16 @@ impl Registry {
             }
         }
         e.name
+    }
+
+    fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
+        let f = frame_of(&out);
+        let s = self.lock();
+        for id in s.watchers.get(topic).into_iter().flatten() {
+            if let Some(e) = s.by_id.get(id).filter(|e| hears(only, e.account)) {
+                e.put_frame(f.clone());
+            }
+        }
     }
 }
 
@@ -583,14 +601,8 @@ impl Gateway {
         }
     }
 
-    async fn tell_topic(&self, topic: &str, out: Out) {
-        let f = frame_of(&out);
-        let s = self.registry.lock();
-        for id in s.watchers.get(topic).into_iter().flatten() {
-            if let Some(e) = s.by_id.get(id) {
-                e.put_frame(f.clone());
-            }
-        }
+    async fn tell_topic(&self, topic: &str, out: Out, only: Option<&[Uuid]>) {
+        self.registry.tell_topic(topic, out, only);
     }
 
     async fn watched_groups_of(&self, name: &str) -> Vec<String> {
@@ -622,7 +634,7 @@ impl Gateway {
         for group in self.watched_groups_of(name).await {
             let mut data = serde_json::Map::new();
             data.insert("who".into(), Value::String(name.to_owned()));
-            self.tell_topic(&format!("{GROUP_TOPIC}{group}"), Out::Group { group, what: what.to_owned(), data }).await;
+            self.tell_topic(&format!("{GROUP_TOPIC}{group}"), Out::Group { group, what: what.to_owned(), data }, None).await;
         }
     }
 
@@ -889,11 +901,12 @@ impl Gateway {
                         _ => None,
                     })
                     .unwrap_or_default();
+                let only = only_of(entry.get("only"));
                 let (before, after) = regate_around(&what);
                 if before {
                     self.regate(&name, None).await;
                 }
-                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }).await;
+                self.tell_topic(&format!("{GROUP_TOPIC}{name}"), Out::Group { group: name.clone(), what, data }, only.as_deref()).await;
                 if after {
                     self.regate(&name, None).await;
                 }
@@ -1313,6 +1326,48 @@ mod tests {
             assert!(may_watch(Some(&closed), Some(admin), &admins), "{public} {adult}");
         }
         assert!(!may_watch(None, Some(admin), &admins), "a group that is gone or unreadable lets nobody watch");
+    }
+
+    #[test]
+    fn a_fact_kept_to_some_is_heard_by_them_alone() {
+        let (seer, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(only_of(None), None);
+        assert_eq!(only_of(Some(json!([seer]).to_string())), Some(vec![seer]));
+        assert_eq!(only_of(Some("[]".into())), Some(vec![]));
+        assert_eq!(only_of(Some("not json".into())), Some(vec![]), "an audience that cannot be read is nobody");
+        for who in [None, Some(seer), Some(other)] {
+            assert!(hears(None, who), "{who:?}");
+            assert!(!hears(Some(&[]), who), "{who:?}");
+        }
+        assert!(hears(Some(&[seer]), Some(seer)));
+        assert!(!hears(Some(&[seer]), Some(other)));
+        assert!(!hears(Some(&[seer]), None), "nobody signed out hears a kept fact");
+    }
+
+    #[test]
+    fn a_kept_voice_fact_reaches_only_the_watchers_who_see_the_channel() {
+        let registry = Registry::default();
+        let (seer, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let topic = "group:vip-0001";
+        let mut heard = Vec::new();
+        for (id, account) in [(1, Some(seer)), (2, Some(other)), (3, None)] {
+            let (tx, rx) = mpsc::channel(OUT_QUEUE);
+            registry.insert(id, tx, Arc::new(Notify::new()), None, account);
+            watch_raw(&registry, id, topic);
+            heard.push(rx);
+        }
+        let fact = |what: &str| {
+            let mut data = serde_json::Map::new();
+            data.insert("who".into(), Value::String("alice".into()));
+            data.insert("channel".into(), Value::String("staff".into()));
+            Out::Group { group: "vip-0001".into(), what: what.to_owned(), data }
+        };
+        registry.tell_topic(topic, fact("voice"), Some(&[seer]));
+        let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
+        assert_eq!(got, [true, false, false], "a kept channel's fact");
+        registry.tell_topic(topic, fact("voice_left"), None);
+        let got: Vec<bool> = heard.iter_mut().map(|rx| rx.try_recv().is_ok()).collect();
+        assert_eq!(got, [true, true, true], "an open channel's fact");
     }
 
     #[test]
