@@ -54,7 +54,7 @@ export function Mascot({ kind, color, size = 64, still = false, className }: { k
   return (
     <svg
       ref={ref}
-      viewBox="-4 -12 144 144"
+      viewBox="-8 -24 288 288"
       shapeRendering="crispEdges"
       aria-hidden
       data-mascot={kind}
