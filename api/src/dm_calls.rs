@@ -262,8 +262,18 @@ fn answer(call: &Call, room: &str, peer: &str) -> Value {
     json!({ "id": call.id, "server": room, "channel": CHANNEL, "state": call.phase.word(), "peer": peer, "ring": RING_SECS })
 }
 
-async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> ApiResult {
+fn seat_asked(room: &str, tab: Option<&str>) -> Option<String> {
+    tab.map(|_| format!("{room}/{CHANNEL}"))
+}
+
+async fn free_for_call(s: &AppState, user: Uuid, room: &str, tab: Option<&str>) -> Result<(), ApiError> {
+    let Some(here) = seat_asked(room, tab) else { return Ok(()) };
+    voice::free_to_sit(s, user, &here, tab).await
+}
+
+async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
+    let (_, tab) = asked_of(body)?;
     voice::voice_ready()?;
     let other = dms::peer(&s.db, &me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
@@ -272,10 +282,12 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> ApiRe
     let room = room_of(me.id, other.id);
     if let Some(call) = load(&s, &room).await? {
         if call.phase == Phase::Ringing && call.callee == me.id {
+            free_for_call(&s, me.id, &room, tab.as_deref()).await?;
             return take_up(&s, &room, &call, &me, &other).await;
         }
         return Ok(Json(answer(&call, &room, &other.name)));
     }
+    free_for_call(&s, me.id, &room, tab.as_deref()).await?;
     crate::auth::limit(&s, &format!("rl:dmcall:name:{}", me.name), RATE_WINDOW_SECS, CALLS_PER_MINUTE, "slow down").await?;
     let id = new_id();
     let now = now_ms();
@@ -327,10 +339,17 @@ async fn start(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> ApiRe
 struct IdBody {
     #[serde(default)]
     id: Option<String>,
+    #[serde(default)]
+    tab: Option<String>,
 }
 
 fn id_of(body: Result<Option<Json<IdBody>>, JsonRejection>) -> Result<Option<String>, ApiError> {
     Ok(body?.and_then(|Json(b)| b.id).filter(|id| !id.is_empty()))
+}
+
+fn asked_of(body: Result<Option<Json<IdBody>>, JsonRejection>) -> Result<(Option<String>, Option<String>), ApiError> {
+    let body = body?.map(|Json(b)| b).unwrap_or_default();
+    Ok((body.id.filter(|id| !id.is_empty()), voice::tab_of(body.tab)?))
 }
 
 fn same_call(call: &Call, asked: Option<&str>) -> Result<(), ApiError> {
@@ -362,7 +381,7 @@ async fn take_up(s: &AppState, room: &str, call: &Call, me: &Account, other: &Ac
 
 async fn accept(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Option<Json<IdBody>>, JsonRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
-    let asked = id_of(body)?;
+    let (asked, tab) = asked_of(body)?;
     voice::voice_ready()?;
     let other = dms::peer(&s.db, &me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
@@ -377,6 +396,7 @@ async fn accept(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: R
     if call.phase != Phase::Ringing {
         return Ok(Json(answer(&call, &room, &other.name)));
     }
+    free_for_call(&s, me.id, &room, tab.as_deref()).await?;
     take_up(&s, &room, &call, &me, &other).await
 }
 
@@ -428,19 +448,53 @@ async fn finish(s: &AppState, room: &str, id: &str, need: Option<Phase>, how: Ho
         .query_async(&mut redis)
         .await?;
     let Some(call) = taken.map(fields_of).as_ref().and_then(Call::from_fields) else { return Ok(false) };
-    let _: i64 = redis::cmd("SREM").arg(CALLS_KEY).arg(room).query_async(&mut redis).await?;
-    let outcome = Outcome::of(&call, how, now_ms());
-    if let Some((caller, callee)) = accounts(s, call.caller, call.callee).await? {
-        let line = outcome.line();
-        let kept = json!({ "outcome": outcome.what(), "secs": outcome.secs() });
-        dms::call_line(s, &caller, &callee, &line, &kept).await?;
-        say(s, &caller.name, &callee.name, outcome.what(), json!({ "id": call.id, "server": room, "channel": CHANNEL, "secs": outcome.secs() })).await;
-        log::info!("{}: call with {} {}", caller.name, callee.name, line);
+    if let Err(e) = redis::cmd("SREM").arg(CALLS_KEY).arg(room).query_async::<i64>(&mut redis).await {
+        log::warn!("dm call {room}: {e}");
     }
-    for user in [call.caller, call.callee] {
-        voice::drop_from_voice(s, room, user).await;
+    let outcome = Outcome::of(&call, how, now_ms());
+    let line = outcome.line();
+    let kept = json!({ "outcome": outcome.what(), "secs": outcome.secs() });
+    let (who, read) = match accounts(s, call.caller, call.callee).await {
+        Ok(who) => (who, Ok(())),
+        Err(e) => (None, Err(ApiError::from(e))),
+    };
+    let wrote = wind_up(
+        async {
+            read?;
+            match &who {
+                Some((caller, callee)) => dms::call_line(s, caller, callee, &line, &kept).await,
+                None => Ok(()),
+            }
+        },
+        async {
+            if let Some((caller, callee)) = &who {
+                say(s, &caller.name, &callee.name, outcome.what(), json!({ "id": call.id, "server": room, "channel": CHANNEL, "secs": outcome.secs() })).await;
+                log::info!("{}: call with {} {}", caller.name, callee.name, line);
+            }
+        },
+        async {
+            for user in [call.caller, call.callee] {
+                voice::drop_from_voice(s, room, user).await;
+            }
+        },
+    )
+    .await;
+    if let Err(e) = wrote {
+        log::warn!("dm call {room}: ended without its line: {}", e.message());
     }
     Ok(true)
+}
+
+async fn wind_up<L, S, D>(line: L, say: S, drops: D) -> Result<(), ApiError>
+where
+    L: std::future::Future<Output = Result<(), ApiError>>,
+    S: std::future::Future<Output = ()>,
+    D: std::future::Future<Output = ()>,
+{
+    let wrote = line.await;
+    say.await;
+    drops.await;
+    wrote
 }
 
 pub(crate) async fn tell(s: &AppState, room: &str, what: &str, mut data: Value) {
@@ -637,6 +691,43 @@ mod tests {
         assert_eq!(Outcome::Declined.line(), "missed call");
         assert_eq!(Outcome::Declined.what(), "declined");
         assert_eq!(Outcome::Missed.secs(), None);
+    }
+
+    #[test]
+    fn a_page_that_sends_its_tab_is_asked_the_one_seat_rule() {
+        let room = room_of(Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(seat_asked(&room, Some("t1")), Some(format!("{room}/call")));
+        assert_eq!(seat_asked(&room, None), None, "an older page sends no tab and is not asked");
+        let body = |v: Value| Ok(Some(Json(serde_json::from_value::<IdBody>(v).unwrap())));
+        assert_eq!(asked_of(body(json!({ "id": "c1", "tab": "a1-_Z" }))).unwrap(), (Some("c1".to_owned()), Some("a1-_Z".to_owned())));
+        assert_eq!(asked_of(body(json!({ "tab": "t1" }))).unwrap(), (None, Some("t1".to_owned())));
+        assert_eq!(asked_of(body(json!({ "id": "" }))).unwrap(), (None, None));
+        assert_eq!(asked_of(Ok(None)).unwrap(), (None, None), "no body at all");
+        let bad = asked_of(body(json!({ "id": "c1", "tab": "a b" }))).unwrap_err();
+        assert_eq!((bad.0, bad.message()), (StatusCode::BAD_REQUEST, "bad tab"));
+        assert_eq!(id_of(body(json!({ "id": "c1", "tab": "a b" }))).unwrap(), Some("c1".to_owned()), "decline and end do not read it");
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_not_kept_still_says_it_and_drops_both() {
+        for fails in [true, false] {
+            let done = std::sync::Mutex::new(Vec::new());
+            let wrote = wind_up(
+                async {
+                    done.lock().unwrap().push("line");
+                    if fails {
+                        Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "db is down"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                async { done.lock().unwrap().push("say") },
+                async { done.lock().unwrap().push("drops") },
+            )
+            .await;
+            assert_eq!(*done.lock().unwrap(), ["line", "say", "drops"], "the frame goes before the disconnects");
+            assert_eq!(wrote.err().map(|e| e.message().to_owned()), fails.then(|| "db is down".to_owned()));
+        }
     }
 
     #[test]

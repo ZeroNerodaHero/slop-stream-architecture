@@ -1,3 +1,5 @@
+import { voiceFailWords } from './voice-mic.ts';
+
 export const DM_CALL_PREFIX = 'dm--';
 export const DM_CALL_CHANNEL = 'call';
 export const RING_MS = 30_000;
@@ -21,6 +23,32 @@ export type DmCallPhase = 'calling' | 'live' | 'declined' | 'no answer';
 
 export function briefPhase(phase: DmCallPhase): boolean {
   return phase === 'declined' || phase === 'no answer';
+}
+
+export interface VoiceNow {
+  phase: 'idle' | 'joining' | 'connected' | 'failed';
+  server: string;
+  error: string;
+}
+
+export interface CallExit {
+  end: boolean;
+  forget: boolean;
+  notice: string | null;
+  leave: boolean;
+}
+
+export function inCallRoom(server: string, now: Pick<VoiceNow, 'phase' | 'server'>): boolean {
+  return now.server === server && (now.phase === 'joining' || now.phase === 'connected');
+}
+
+export function callExit(call: { server: string; phase: DmCallPhase }, now: VoiceNow): CallExit | null {
+  if (briefPhase(call.phase) || inCallRoom(call.server, now)) return null;
+  const failed = now.phase === 'failed' && now.server === call.server;
+  const said = failed ? now.error.toLowerCase() : '';
+  const replaced = said.includes('replaced');
+  const cut = said.includes('disconnected');
+  return { end: !replaced, forget: !cut, notice: failed && !cut ? voiceFailWords(now.error) : null, leave: failed };
 }
 
 export function callStatus(phase: DmCallPhase, peer: string, since: number | null, now: number): string {
