@@ -40,6 +40,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UnreadBadge } from '@/shared-components/UnreadBadge';
 import { cn } from '@/utils/cn';
 import { unreadLabel } from '@/infra/unread';
+import { groupPath } from '@/infra/group-slugs';
 
 const PEEK_MS = 200;
 const ICON_BUTTON =
@@ -428,7 +429,7 @@ function GroupRow({ id, server, side, open, onPick }: { id: string; server: Serv
     <li className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])} data-live={live}>
       <Link
         id={id}
-        to={`/groups/${encodeURIComponent(server.name)}`}
+        to={groupPath(server.name)}
         onClick={onPick}
         draggable={false}
         aria-label={`${words.title}${words.tag ? ` #${words.tag}` : ''} · ${count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}

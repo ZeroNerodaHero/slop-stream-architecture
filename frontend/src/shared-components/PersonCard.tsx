@@ -23,6 +23,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { ViewerCount } from '@/shared-components/ViewerCount';
 import { ensureContrast, fromHex, hex, isHex } from '@/infra/theme';
 import { cn } from '@/utils/cn';
+import { groupKey } from '@/infra/group-slugs';
 
 const CARD_W = 260;
 const GAP = 4;
@@ -51,7 +52,7 @@ function useGroupRoles(name: string): { roles: HeldRole[]; tint?: string } | nul
   const { server, colors } = useAtomValue(roleColorsAtom);
   const card = useAtomValue(paletteAtom).backgroundSecondary;
   const slug = /^\/groups\/([^/]+)/.exec(pathname)?.[1];
-  if (!room || !slug || decodeURIComponent(slug) !== room.name) return null;
+  if (!room || !slug || groupKey(decodeURIComponent(slug)) !== room.name) return null;
   const roles = rolesOf(room, name).map((role) => ({
     id: role.id,
     name: role.name,

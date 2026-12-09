@@ -5,6 +5,7 @@ import { groupBanner, groupWords, type Server } from '@/infra/api';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { cn } from '@/utils/cn';
+import { groupPath } from '@/infra/group-slugs';
 
 export const GROUP_SQUARE_BOX = 'aspect-square rounded-card border border-primaryStroke bg-backgroundSecondary';
 
@@ -50,7 +51,7 @@ export const GroupSquare = memo(function GroupSquare({ server, id, star = false 
     <li className={cn(star && 'relative')}>
       <Link
         id={id}
-        to={`/groups/${server.name}`}
+        to={groupPath(server.name)}
         className={cn(
           GROUP_SQUARE_BOX,
           'group relative flex flex-col justify-end overflow-hidden transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue'

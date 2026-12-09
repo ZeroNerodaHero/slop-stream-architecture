@@ -183,12 +183,7 @@ pub(crate) async fn server(db: &sqlx::PgPool, raw: &str) -> Result<String, ApiEr
     if name == BOT_GROUP {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "bot is not a server"));
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM groups WHERE name = $1)").bind(&name).fetch_one(db).await?;
-    if exists {
-        Ok(name)
-    } else {
-        Err(missing())
-    }
+    groups::key_of(db, &name).await?.ok_or_else(missing)
 }
 
 async fn account(db: &sqlx::PgPool, name: &str) -> Result<uuid::Uuid, ApiError> {
@@ -415,6 +410,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     .fetch_one(&s.db)
     .await?;
     let (badge, color, about, members, icon, banner, public, title, tag, member_order, owner_role, adult, adult_locked, text_color, tab_title, renamed_at) = row;
+    let slug = groups::slug_of(&s.db, &group).await?.unwrap_or_else(|| group.clone());
     let mine = match user {
         Some(id) => groups::member(&s.db, id, &group).await?,
         None => false,
@@ -451,6 +447,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let bans = if powers & BAN != 0 { Some(bans_of(&s.db, &group).await?) } else { None };
     Ok(Json(json!({
         "name": group,
+        "slug": slug,
         "badge": badge,
         "color": color,
         "text_color": text_color,
@@ -620,10 +617,10 @@ async fn put_name(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
-    let (title, renamed_at) = groups::rename_group(&s.db, &group, &body.name).await?;
-    log::info!("{}: renamed the group {group} to {title}", who.name);
-    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at })).await;
-    Ok(Json(json!({ "title": title, "renamed_at": renamed_at })))
+    let groups::Renamed { title, renamed_at, slug } = groups::rename_group(&s.db, &group, &body.name).await?;
+    log::info!("{}: renamed the group {group} to {title} at /groups/{slug}", who.name);
+    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at, "slug": slug })).await;
+    Ok(Json(json!({ "title": title, "renamed_at": renamed_at, "slug": slug })))
 }
 
 async fn put_tab_title(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<TabTitleIn>, JsonRejection>) -> ApiResult {

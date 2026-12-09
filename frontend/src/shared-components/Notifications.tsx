@@ -31,6 +31,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
+import { groupPath } from '@/infra/group-slugs';
 
 const WIDTH = 400;
 const ROWS_GUESS = 4;
@@ -57,7 +58,7 @@ const KIND_WORDS: Record<NotificationKind, string> = { live: 'went live', follow
 
 function channelPath(at: { server: string; channel: string }): string {
   const server = encodeURIComponent(at.server);
-  return at.channel === 'general' ? `/groups/${server}` : `/groups/${server}/${encodeURIComponent(at.channel)}`;
+  return at.channel === 'general' ? groupPath(server) : groupPath(server, at.channel);
 }
 
 export function Notifications() {

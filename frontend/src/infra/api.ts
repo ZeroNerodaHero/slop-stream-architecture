@@ -5,6 +5,8 @@ import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';
 import type { ChatVideo } from '@/infra/chat-video';
 import type { CallMark } from '@/infra/dm-call';
 import type { Emote, GroupEmote } from '@/infra/emotes';
+import type { Slugged } from '@/infra/group-slug-map';
+import { learnSlugs } from '@/infra/group-slugs';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
@@ -221,6 +223,7 @@ export interface GroupBadge {
 }
 
 export interface Group extends GroupBadge {
+  slug?: string;
   about: string;
   made_by: string | null;
   members: number;
@@ -281,6 +284,7 @@ export const VOICE_CHANNEL_CAP = 4;
 
 export interface Server {
   name: string;
+  slug?: string;
   badge: string;
   color: string;
   text_color?: string | null;
@@ -330,6 +334,7 @@ export interface RoleBody {
 
 export interface GroupRoom {
   name: string;
+  slug?: string;
   badge: string;
   color: string;
   text_color?: string | null;
@@ -388,6 +393,22 @@ export interface GroupTimeout {
   reason: string;
   by: string | null;
   member: boolean;
+}
+
+function learnedAll<T extends Slugged>(list: T[]): T[] {
+  learnSlugs(list);
+  return list;
+}
+
+function learnedOne<T extends Slugged>(one: T): T {
+  learnSlugs([one]);
+  return one;
+}
+
+function learnedExplore(found: Explore): Explore {
+  learnSlugs(found.yours);
+  learnSlugs(found.discover);
+  return found;
 }
 
 export function groupWords(group: { name: string; title?: string | null; tag?: number | null }): { title: string; tag: string | null } {
@@ -752,7 +773,7 @@ export const api = {
   oauthHandoff: (code: string, state: string) =>
     request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
-  groups: () => request<Group[]>('GET', '/api/groups'),
+  groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
   createGroup: (group: NewGroup) => request<Group>('POST', '/api/groups', group),
   joinGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
   leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
@@ -761,10 +782,11 @@ export const api = {
   favoriteGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/favorite`),
   unfavoriteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/favorite`),
   deleteGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}`),
-  group: (name: string, roster?: number) => request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`),
+  group: (name: string, roster?: number) =>
+    request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}${roster === undefined ? '' : `?roster=${roster}`}`).then(learnedOne),
   groupMessages: (name: string, limit?: number) =>
     request<Record<string, ChatLine[]>>('GET', `/api/groups/${encodeURIComponent(name)}/messages${limit === undefined ? '' : `?limit=${limit}`}`),
-  explore: () => request<Explore>('GET', '/api/explore'),
+  explore: () => request<Explore>('GET', '/api/explore').then(learnedExplore),
   createChannel: (server: string, name: string, about = '', kind: ChannelKind = 'text') =>
     request<Channel>('POST', `/api/groups/${encodeURIComponent(server)}/channels`, { name, about, kind }),
   joinVoice: (server: string, channel: string, tab: string) =>
@@ -787,7 +809,7 @@ export const api = {
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   readChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`),
   saveGroupName: (name: string, title: string) =>
-    request<{ title: string; renamed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
+    request<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
   saveGroupAbout: (name: string, about: string) => request<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
   saveGroupTabTitle: (name: string, tabTitle: string) =>
     request<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),
