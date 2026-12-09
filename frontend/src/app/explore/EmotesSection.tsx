@@ -1,14 +1,16 @@
-import { RiAddLine, RiLoader4Line } from '@remixicon/react';
+import { RiAddLine } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
+import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 export function cleanEmoteName(raw: string): string {
@@ -38,7 +40,8 @@ export function EmotesSection({ server }: { server: string }) {
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
   const [error, setError] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const up = useUpload();
+  const uploading = up.state !== null && up.state.phase !== 'done';
   const [picked, setPicked] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<GroupEmote | null>(null);
@@ -113,24 +116,22 @@ export function EmotesSection({ server }: { server: string }) {
   async function pick(file: File) {
     const list = emotes ?? [];
     setError('');
-    const saved = await cropNamedPicture(file, EMOTE_PICTURE, {
+    const chosen: { picture?: Blob; name?: string } = {};
+    const cut = await cropNamedPicture(file, EMOTE_PICTURE, {
       initial: nameFromFile(file),
       clean: cleanEmoteName,
       fault: (name) => nameFault(name, list),
       save: async (picture, name) => {
-        setUploading(true);
-        setError('');
-        try {
-          await api.uploadEmote(server, picture, name);
-        } catch (err) {
-          setUploading(false);
-          setError(messageOf(err));
-          throw err;
-        }
+        chosen.picture = picture;
+        chosen.name = name;
       }
     });
-    if (saved) await act(async () => undefined);
-    setUploading(false);
+    const { picture, name } = chosen;
+    if (!cut || !picture || !name) return;
+    const sent = await up.run(picture, (onProgress) => api.uploadEmote(server, picture, name, onProgress));
+    if (!sent) return;
+    await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
+    await act(async () => undefined);
   }
 
   const canAdd = manage && emotes !== null;
@@ -200,29 +201,39 @@ export function EmotesSection({ server }: { server: string }) {
           if (slot.kind === 'add') {
             return (
               <li key="add" className="min-w-0">
-                <Tooltip content={uploading ? '' : error || 'add emote'} className={cn(error && 'text-decrease')}>
-                  <button
-                    type="button"
-                    id="emote-add"
-                    data-emote-slot={uploading ? 'uploading' : 'add'}
-                    aria-label={uploading ? 'uploading the emote' : error ? `add emote: ${error}` : 'add emote'}
-                    aria-disabled={uploading}
-                    onClick={() => {
-                      if (!uploading) fileRef.current?.click();
-                    }}
-                    className={cn(
-                      SLOT,
-                      PRESS,
-                      error
-                        ? 'border-decrease text-decrease'
-                        : uploading
-                          ? 'border-primaryStroke text-textTertiary'
-                          : 'border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:text-primaryBlue'
-                    )}
-                  >
-                    {uploading ? <RiLoader4Line aria-hidden size={18} className="motion-safe:animate-spin" /> : <RiAddLine aria-hidden size={22} />}
-                  </button>
-                </Tooltip>
+                <UploadProgress
+                  kind="ring"
+                  round="card"
+                  thin
+                  state={up.state}
+                  onRetry={() => fileRef.current?.click()}
+                  previewClassName="object-contain p-2"
+                  className="w-full"
+                >
+                  <Tooltip content={uploading ? null : error || 'add emote'} className={cn(error && 'text-decrease')}>
+                    <button
+                      type="button"
+                      id="emote-add"
+                      data-emote-slot={uploading ? 'uploading' : 'add'}
+                      aria-label={uploading ? 'uploading the emote' : error ? `add emote: ${error}` : 'add emote'}
+                      aria-disabled={uploading}
+                      onClick={() => {
+                        if (!uploading) fileRef.current?.click();
+                      }}
+                      className={cn(
+                        SLOT,
+                        PRESS,
+                        error
+                          ? 'border-decrease text-decrease'
+                          : uploading
+                            ? 'border-primaryStroke text-textTertiary'
+                            : 'border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:text-primaryBlue'
+                      )}
+                    >
+                      <RiAddLine aria-hidden size={22} />
+                    </button>
+                  </Tooltip>
+                </UploadProgress>
               </li>
             );
           }

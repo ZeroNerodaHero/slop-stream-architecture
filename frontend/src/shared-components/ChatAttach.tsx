@@ -1,9 +1,11 @@
 import { RiCloseLine, RiErrorWarningFill, RiLoader4Line, RiPlayFill } from '@remixicon/react';
-import { type ClipboardEvent, type DragEvent } from 'react';
+import { type ClipboardEvent, type DragEvent, useState } from 'react';
 
 import type { PendingClip, PendingPicture } from '@/infra/chat-attach';
 import { isVideoFile } from '@/infra/chat-video';
+import type { UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 export const ATTACH_ACCEPT = 'image/*,video/mp4,video/webm,video/*';
@@ -71,14 +73,23 @@ function Remove({ label, onRemove }: { label: string; onRemove: () => void }) {
   );
 }
 
-export function PendingThumb({ picture, sending, onRemove, size = 'h-20 w-20' }: { picture: PendingPicture; sending: boolean; onRemove: () => void; size?: string }) {
-  const failed = picture.status === 'error';
-  const busy = !failed && (picture.status === 'uploading' || sending);
+let thumbCount = 0;
+
+export function pictureUpload(picture: PendingPicture, id: number, watched: boolean): UploadState {
+  const base = { id, previewUrl: null, sent: picture.sent ?? 0, fullAt: picture.fullAt };
+  if (picture.status === 'error') return { ...base, phase: 'fail', error: picture.error ?? 'that picture did not go up' };
+  if (picture.status === 'uploading') return { ...base, phase: 'up' };
+  return { ...base, sent: 1, phase: watched ? 'ok' : 'done' };
+}
+
+export function PendingThumb({ picture, onRemove, size = 'h-20 w-20' }: { picture: PendingPicture; sending: boolean; onRemove: () => void; size?: string }) {
+  const [id] = useState(() => ++thumbCount);
+  const [watched] = useState(picture.status !== 'ready');
   return (
-    <span data-status={picture.status} data-picture={picture.id} className={cn('relative', size, failed && 'outline outline-1 outline-decrease')}>
-      <img src={picture.previewUrl} alt="" className={cn('h-full w-full object-cover', busy && 'opacity-60')} />
-      {busy && <Busy />}
-      {failed && <Failed error={picture.error ?? 'that picture did not go up'} />}
+    <span data-status={picture.status} data-picture={picture.id} className={cn('relative', size)}>
+      <UploadProgress kind="bucket" round="square" state={pictureUpload(picture, id, watched)} className="h-full w-full">
+        <img src={picture.previewUrl} alt="" className="h-full w-full object-cover" />
+      </UploadProgress>
       <Remove label="remove picture" onRemove={onRemove} />
     </span>
   );

@@ -3,11 +3,10 @@ import { useEffect, useState } from 'react';
 
 import { ApiError, avatarUrl, groupIconUrl, type GroupRow, type Page, searchGroups, searchUsers, type UserRow } from './api';
 import { cn } from './cn';
-import { Header } from './Header';
 import { go, groupPath, linkClick, userPath } from './nav';
 import { Button, Chip, Face, GroupIcon, Tooltip } from './ui';
 
-type Kind = 'users' | 'groups';
+export type Kind = 'users' | 'groups';
 
 const DEBOUNCE_MS = 250;
 
@@ -15,8 +14,7 @@ function day(at: string): string {
   return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-export function Search({ name, onOut, onRefused, hidden }: { name: string; onOut: () => void; onRefused: () => void; hidden?: boolean }) {
-  const [kind, setKind] = useState<Kind>('users');
+export function Search({ kind, onRefused, hidden }: { kind: Kind; onRefused: () => void; hidden?: boolean }) {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [users, setUsers] = useState<Page<UserRow> | null>(null);
@@ -53,35 +51,14 @@ export function Search({ name, onOut, onRefused, hidden }: { name: string; onOut
     };
   }, [kind, q, page, onRefused]);
 
+  useEffect(() => setPage(1), [kind]);
+
   const current = kind === 'users' ? users : groups;
 
   return (
-    <div className={cn('mx-auto min-h-dvh', hidden ? 'hidden' : 'flex', 'w-full max-w-6xl flex-col gap-4 px-4 py-4 md:px-6')} >
-      <Header name={name} onOut={onOut} />
+    <div id="search-page" className={cn(hidden ? 'hidden' : 'flex', 'min-h-0 flex-1 flex-col gap-4')}>
 
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
-        <div role="tablist" aria-label="search" className="flex shrink-0 gap-1">
-          {(['users', 'groups'] as const).map((k) => (
-            <button
-              key={k}
-              id={`tab-${k}`}
-              role="tab"
-              type="button"
-              aria-selected={kind === k}
-              onClick={() => {
-                setKind(k);
-                setPage(1);
-              }}
-              className={cn(
-                'h-11 rounded-control border px-4 text-sm font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 md:h-8',
-                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-                kind === k ? 'border-primaryBlue bg-primaryBlue/10 text-primaryBlue' : 'border-primaryStroke text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary'
-              )}
-            >
-              {k}
-            </button>
-          ))}
-        </div>
         <label className="relative flex-1">
           <span className="sr-only">search {kind}</span>
           <RiSearchLine aria-hidden size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-textTertiary" />

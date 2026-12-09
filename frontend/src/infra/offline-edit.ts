@@ -8,7 +8,7 @@ export interface OfflineScreen {
 }
 
 export interface OfflineApi {
-  saveOffline: (name: string, picture: Blob) => Promise<{ offline: number }>;
+  saveOffline: (name: string, picture: Blob, onProgress?: (sent: number) => void) => Promise<{ offline: number }>;
   deleteOffline: (name: string) => Promise<unknown>;
   saveOfflineNote: (name: string, note: string) => Promise<{ offline_note: string }>;
 }
@@ -16,6 +16,7 @@ export interface OfflineApi {
 export interface OfflineSave {
   screen: OfflineScreen;
   error: string | null;
+  pictureError?: string;
 }
 
 export interface PictureUrls {
@@ -61,12 +62,17 @@ export async function saveOfflineScreen(
   before: OfflineScreen,
   change: PictureChange,
   note: string,
-  why: (err: unknown) => string
+  why: (err: unknown) => string,
+  onProgress?: (sent: number) => void
 ): Promise<OfflineSave> {
   let offline = before.offline;
   try {
-    if (change.kind === 'set') offline = (await api.saveOffline(name, change.picture)).offline;
-    else if (change.kind === 'remove' && offline !== null) {
+    if (change.kind === 'set') offline = (await api.saveOffline(name, change.picture, onProgress)).offline;
+  } catch (err) {
+    return { screen: before, error: null, pictureError: why(err) };
+  }
+  try {
+    if (change.kind === 'remove' && offline !== null) {
       await api.deleteOffline(name);
       offline = null;
     }

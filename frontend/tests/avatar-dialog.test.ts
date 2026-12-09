@@ -38,7 +38,8 @@ test('yours with the kept upload and no new crop switches back to it', () => {
 
 test('the dialog saves through saveMyAvatar and pickMyAvatar and only says its six words', () => {
   const dialog = src('shared-components/AvatarDialog.tsx');
-  assert.match(dialog, /plan\.kind === 'upload' \? await saveMyAvatar\(plan\.picture\) : await pickMyAvatar\(plan\.pick\)/);
+  assert.match(dialog, /plan\.kind === 'upload' \? await sendAvatar\(plan\.picture\) : await pickMyAvatar\(plan\.pick\)/);
+  assert.match(dialog, /saveMyAvatar\(picture, onProgress\)/);
   assert.match(dialog, /hasYours = fresh !== null \|\| custom !== null/);
   assert.match(dialog, /<Avatar name=\{name\} version=\{custom\}/);
   assert.doesNotMatch(dialog, /removeMyAvatar|deleteAvatar/);
