@@ -1,0 +1,105 @@
+{
+  "alice": {
+    "uuid": "11111111-1111-4111-8111-111111111111",
+    "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "seed_hex": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+    "x25519_sk_hex": "4c6a159cfb941e66d80b4e2f23a9506c2a431cd5e63a9552a2be6ec2b485abc4",
+    "x25519_pk_b64u": "EhW1DYydo60eGFWbHd8GOArLTyqCcTpc8Ah-y-Msz2g",
+    "ed25519_seed_hex": "254823479098bb800daf630123f21b9ed33d58871d700701af399dd1412fa81d",
+    "ed25519_pk_b64u": "gRKTpolTf8rNxTNcTxSjRb0dqzcwvOXm6rGS3gbvYgo",
+    "kid_b64u": "zTQyo7WPvTfEMT3f0EFUMQ",
+    "local_cache_key_hex": "37bf7021211006a81059b7ad4fba6e77bba7eb07e9c818f9c49c7444d826d1bf",
+    "binding_sig_b64u_created_1767225600000": "AKFH_LtmZqvriQpsB46Ao96ffx1NMOXgtBU0-3_etzzwAgzkovRXuifZ0eB2sg5HBbv9CFjNPWcJs_DmKLBhDQ"
+  },
+  "bob": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "phrase": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "seed_hex": "878386efb78845b3355bd15ea4d39ef97d179cb712b77d5c12b6be415fffeffe5f377ba02bf3f8544ab800b955e51fbff09828f682052a20faa6addbbddfb096",
+    "x25519_sk_hex": "616ee689fdfa7a58fb2cb3d7c3ad6c58e80b62371f5f86845d2a184891a9528d",
+    "x25519_pk_b64u": "TryvvrvD5hok44NWmFYeOAP6_hkk46ViSpPKvvpbqxI",
+    "ed25519_seed_hex": "a4bd2fc225cc715529c2ce76cbf63d47b7ae1d82a1b9bd14c94480ae586bcee5",
+    "ed25519_pk_b64u": "pttgpOC4-gPUiBlNzlNS0M9NDWaHolv4GztsHiEZnqo",
+    "kid_b64u": "owqsYkpcT-YdpDX8XoCqTA",
+    "local_cache_key_hex": "0df617b9a229e9b92101ed5a1654ec252f05c5e311deebfca85d592ae9151f3d",
+    "binding_sig_b64u_created_1767225600000": "U3FdB2tc5zId-C33-sSdYYiYOi_ybIoEcduZcN2NHbAa1f6U-hVo2FO_x1RygZEXOTG7AprJWDhwCOaa0WYQCA"
+  },
+  "same_phrase_other_account_x25519_pk_b64u": "mcJfHsddU3Mew84XKtyDScNoULK4nqhiEKDYcXto3mI",
+  "dm_envelope": {
+    "inputs": {
+      "mid": "01010101010101010101010101010101",
+      "ts": 1767225600123,
+      "eph_sk_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+      "cek_hex": "0303030303030303030303030303030303030303030303030303030303030303",
+      "iv_hex": "040404040404040404040404",
+      "inner": {
+        "v": 1,
+        "kind": "text",
+        "text": "hi bob 👋",
+        "mentions": [],
+        "reply": null,
+        "images": [],
+        "video": null,
+        "audio": null,
+        "embed": null
+      }
+    },
+    "header_sha256_hex": "8c4ddbbdb5b004d7e23d4a665e1e192149ca370934ef5ea14e41481cd441c2b4",
+    "wire": {
+      "v": 1,
+      "t": "dm",
+      "from": "11111111-1111-4111-8111-111111111111",
+      "to": "22222222-2222-4222-8222-222222222222",
+      "mid": "AQEBAQEBAQEBAQEBAQEBAQ",
+      "ts": 1767225600123,
+      "skid": "zTQyo7WPvTfEMT3f0EFUMQ",
+      "epk": "zo060cy2M-x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk",
+      "keys": [
+        {
+          "kid": "owqsYkpcT-YdpDX8XoCqTA",
+          "w": "qent_knRwq4q5c2fr0VpyhxQ0fa990F8jeLxzfCou1C1ktfMfmNkqQ"
+        },
+        {
+          "kid": "zTQyo7WPvTfEMT3f0EFUMQ",
+          "w": "ssoKCs7DY9DQZpKIQQZ4YCqNIoFLFTyOv1b7x9YKNxrSZNWJWxVnmw"
+        }
+      ],
+      "iv": "BAQEBAQEBAQEBAQE",
+      "ct": "OwVl75evKzzyfe46U24bBPQE-05v4TOHUBwlqwHmgHzBFlb8scx5zDseonFI2pj_xj9ox_n2lhTcp87yOw466Qh7BeVDPo0zA6qMhwq-Xc8hSCtq6P1GFLgx3IZKApr-C7maMQ0PRJpqUbUI_B-3RFjODcRGYT-XVR3nt3lsnUQFH-GOVe_96t5PG0wrSMKaOxauqSxbQFxW3wIdaw1UX0ef9n-7rLmtIWFYyLSh5MD9E7Azhr1C1buJS3bcmOSRMnt7P8q_rkAU0rG9bdIGjHLRo8t7as2FZ2tkCbaddkZzLvrTo6ft8V9h-NmZ997IXfFQ9G5LEMYgilEh5GPq2efOMY-yWE3WrpEhh9UDwrQ",
+      "sig": "U0jl-Q417PODYgIjz60_f9QLODNYJ_bDOEjt4aBsy5l2YQa2R_XvD6B1NDiIAmJY8uCIhfqbDTTjm919coPIDA"
+    }
+  },
+  "group": {
+    "shield_id": "44444444-4444-4444-8444-444444444444",
+    "channel_uid": "55555555-5555-4555-8555-555555555555",
+    "K1_hex": "1010101010101010101010101010101010101010101010101010101010101010",
+    "K2_hex": "2020202020202020202020202020202020202020202020202020202020202020",
+    "commit1_b64u": "_ZpMR9YOBEW0zGUzrhzlS5KOxbQqJjC4kmZ0Y8VqMU0",
+    "commit2_b64u": "UnxlCIhHOpPCvQIsfl_no3KOVDb4h7zkodXqxHw-pCA",
+    "prev2_b64u": "LllTeBUXeYbh8All6eszW7omoQM0yBnfxnh_fc7Ck_UkuKdHSL44vg",
+    "wrap_to_bob_epoch2": {
+      "eph_sk_hex": "0505050505050505050505050505050505050505050505050505050505050505",
+      "epk_b64u": "UKYUCbHd0DJemxa3AOcZ6XcsBwALG9d4bpB8ZT0gSV0",
+      "w_b64u": "HEt8e0dWga281fx6UoKsLLBMoj-onY4D3sml9wngKCTcs-qiB2TTvA"
+    },
+    "message": {
+      "mid": "06060606060606060606060606060606",
+      "ts": 1767225600456,
+      "iv_hex": "070707070707070707070707",
+      "header_sha256_hex": "7ce58be3347817de2ce731b09ad8232d1f078f5d37f6189d20c0689497898d44",
+      "msg_key_hex": "834eb41fd2ecc8512c4f6e35767e1b0dccb1b3a35eb7054d0e3d65150985c493",
+      "ct_b64u": "mgUghTV3056ysgxjB4Kp4YbE9TIeeafj9-qZhVoTvGAr2Z8Kfw-tWJvapxfF_WxPQOcprN-L5S5ED7Qw8CGx_6yvjUE6NLyo9Gt6jzVM2alJnavKDuUyq0QgFA8pq6lZlY4cPh1hK6dBNjBbDtuWDz_EJ74TWd9lJhrmtqhQ6yhgKgPM3ZYZDx4me1ApuYlyw-BfcBon4k-LDb46n8LLajEaOmImWKTpjSK9K7rzSe1M9SUMm59EDdxdGmhCJG-uv_ekKplYCn5Sz3DkBju2s8a9ePfX4h39BpYwQDQ8lqy6NDCine80AXIGyg01soSxZZJTSP0YtFP1PkgJUU8VDIKBtGbvM6wodG4FfwVUL8Y",
+      "sig_b64u": "E9ffEbxY0I5GxmvS5oTa-e6vDfHsXuhonAsKf41Gmljqq2qiBvHhIUM6KD69yqutX_a1f6UDT-KDtuk1dEH7BA"
+    }
+  },
+  "padding": {
+    "len_0": 256,
+    "len_255": 256,
+    "len_256": 512,
+    "len_4095": 4096,
+    "len_4096": 8192
+  },
+  "safety_code_alice_bob": {
+    "numeric": "17789 55004 99854 27543 79873 03096 73124 49978 13321 57565 87396 57441",
+    "emoji": "🍁🦊🎸🍇🐬🐯🌲🦄🐠🌙🌻🦋"
+  }
+}

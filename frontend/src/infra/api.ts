@@ -738,8 +738,20 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
+export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean };
+export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
+export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
+export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
+
 export const api = {
   me: () => request<MeInfo>('GET', '/api/me'),
+  shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
+  shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
+  putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
+  deleteShieldKeys: () => request<null>('DELETE', '/api/shield/keys', undefined, { report: false }),
+  shieldKeysOf: (name: string) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { report: false }),
+  shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
   destinations: () => request<Destinations>('GET', '/api/destinations', undefined, { report: false }),
   setExternalChat: (mode: ExternalChat) => request<{ external_chat: ExternalChat }>('PUT', '/api/destinations/external-chat', { mode }),
   chatSources: (name: string) => request<ChatSources>('GET', `/api/streamers/${encodeURIComponent(name)}/chat-sources`, undefined, { report: false }),

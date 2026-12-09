@@ -33,6 +33,7 @@ import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
+import { ChatNotice } from '@/shared-components/ChatNotice';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
 import { ChatLineShape, type ChatLineShapeProps, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
@@ -390,30 +391,6 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
 }
 
 const BOT_BADGE: GroupBadge = { name: BOT_GROUP, badge: 'BOT', color: '#5865f2' };
-
-const TOAST =
-  'pointer-events-auto absolute bottom-full left-1/2 -translate-x-1/2 z-10 mb-2 flex w-max max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-card border border-decrease/60 bg-background px-2 py-1 text-xs text-decrease';
-
-function ChatNotice({ notice, onDismiss }: { notice: string; onDismiss: () => void }) {
-  return (
-    <span id="chat-notice" role="status" aria-live="polite" className={cn(TOAST, !notice && 'sr-only')}>
-      {notice && <span aria-hidden className="pointer-events-none absolute inset-0 bg-decrease/10" />}
-      <span className="relative min-w-0 break-words">{notice}</span>
-      {notice && (
-        <Tooltip content="dismiss">
-          <button
-            type="button"
-            aria-label="dismiss"
-            className="relative flex h-4 w-4 shrink-0 items-center justify-center text-decrease hover:text-textPrimary max-md:-my-3 max-md:-mr-2 max-md:h-11 max-md:w-11"
-            onClick={onDismiss}
-          >
-            <RiCloseLine aria-hidden size={12} />
-          </button>
-        </Tooltip>
-      )}
-    </span>
-  );
-}
 
 function WelcomeLine({ welcome }: { welcome: Welcome }) {
   const hideBots = useAtomValue(hideBotsAtom);
@@ -1352,7 +1329,7 @@ export function ChatPanel({
           <StandingBar room={room} standing={held} />
         ) : needsNick ? (
           <div className={cn('relative flex flex-wrap gap-2', PILL)}>
-            <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
+            <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
             <label htmlFor="chat-nick" className="sr-only">
               your nick
             </label>
@@ -1436,7 +1413,7 @@ export function ChatPanel({
               <input ref={fileRef} id="chat-picture-file" type="file" accept={takesVideos ? ATTACH_ACCEPT : PICTURE_ACCEPT} multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />
               {recording ? (
                 <div className="relative flex min-w-0 flex-1">
-                  <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
+                  <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
                   <VoiceBar
                     recorder={recorder}
                     idPrefix="chat"
@@ -1450,7 +1427,7 @@ export function ChatPanel({
               ) : (
                 <>
                   <label className={cn('relative flex min-w-0 flex-1', FIELD_TAP)}>
-                    <ChatNotice notice={notice} onDismiss={() => room.showNotice('')} />
+                    <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
                     <ChatTextBox
                       ref={textRef}
                       id="chat-text"

@@ -272,6 +272,25 @@ async function sees(p, other, kinds, timeout = 8000) {
       const a = await A.page.evaluate(() => window.show('camera'));
       return `mid ${a.mid}; ${await sees(B, 'A', ['camera', 'screen'])}`;
     });
+    await step("a camera line another sender used decodes the new sender, 10 swaps", async () => {
+      const out = [];
+      let reused = 0;
+      for (let i = 0; i < 10; i++) {
+        const [gone, comes] = i % 2 ? [C, A] : [A, C];
+        const before = (await from(B, gone.user))?.video.camera?.mid;
+        expect(before, `round ${i}: B has no camera line for ${gone.user}`);
+        await gone.page.evaluate(() => window.hide('camera'));
+        await pollUntil(() => from(B, gone.user), (f) => f && !f.video.camera, { timeout: 5000, label: `round ${i}: B sees ${gone.user}'s camera go` });
+        await comes.page.evaluate(() => window.show('camera'));
+        const kinds = comes === A ? ['camera', 'screen'] : ['camera'];
+        await sees(B, comes.user, kinds);
+        const after = (await from(B, comes.user)).video.camera.mid;
+        if (after === before) reused++;
+        out.push(`${gone.user}->${comes.user} mid ${before}->${after}`);
+      }
+      expect(reused >= 5, `only ${reused} of 10 swaps reused the freed line: ${out.join(', ')}`);
+      return `${reused}/10 reused; ${out.join(', ')}`;
+    });
     await step("B's mute and deafen show in A's seats frame", async () => {
       await B.page.evaluate(() => window.say(true, true));
       await pollUntil(() => from(A, 'B'), (f) => f && f.mute && f.deaf, { timeout: 3000, label: 'A sees B muted and deafened' });
