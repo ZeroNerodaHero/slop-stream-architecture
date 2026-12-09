@@ -8,6 +8,7 @@ import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { createGroup, groupsBusyAtom, groupsStatusAtom } from '@/infra/atoms/groups-atoms';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
+import { clickInput, FADE_MS, HOLD_MS, type Upload, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
@@ -16,6 +17,7 @@ import { GroupMark } from '@/shared-components/GroupMark';
 import { INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
 import { PicturePick } from '@/shared-components/PicturePick';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { VisibilityToggle } from '@/shared-components/VisibilityToggle';
 import { cn } from '@/utils/cn';
@@ -46,6 +48,10 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
   const [banner, setBanner] = useState<Picked | null>(null);
   const [sending, setSending] = useState(false);
   const [spoke, setSpoke] = useState(false);
+  const iconUp = useUpload();
+  const bannerUp = useUpload();
+  const made = useRef<string | null>(null);
+  const saved = useRef({ icon: false, banner: false });
   const clean = cleanName(name);
   const badgeChars = [...badge.trim()].length;
   const ok = isValidName(clean) && badgeChars >= 1 && badgeChars <= MAX_BADGE_CHARS;
@@ -73,8 +79,23 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     const blob = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!blob) return;
     const picked = { blob, url: URL.createObjectURL(blob) };
-    if (kind === 'icon') setIcon(picked);
-    else setBanner(picked);
+    saved.current[kind] = false;
+    if (kind === 'icon') {
+      iconUp.clear();
+      setIcon(picked);
+    } else {
+      bannerUp.clear();
+      setBanner(picked);
+    }
+  }
+
+  async function send(up: Upload, kind: 'icon' | 'banner', group: string, picked: Picked | null): Promise<boolean> {
+    if (!picked || saved.current[kind]) return true;
+    const done = await up.run<unknown>(null, (onProgress) =>
+      kind === 'icon' ? api.saveGroupIcon(group, picked.blob, onProgress) : api.saveGroupBanner(group, picked.blob, onProgress)
+    );
+    saved.current[kind] = done !== null;
+    return done !== null;
   }
 
   async function submit(e: FormEvent) {
@@ -82,19 +103,25 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
     if (!ok || busy || sending) return;
     setSpoke(true);
     setSending(true);
-    const made = await createGroup({ name: clean, badge: badge.trim(), color, text_color: ink, about: about.trim(), public: isPublic });
-    if (!made) {
+    if (made.current === null) {
+      const group = await createGroup({ name: clean, badge: badge.trim(), color, text_color: ink, about: about.trim(), public: isPublic });
+      if (!group) {
+        setSending(false);
+        return;
+      }
+      made.current = group.name;
+    }
+    const group = made.current;
+    const uploads = (icon !== null && !saved.current.icon) || (banner !== null && !saved.current.banner);
+    const sent = await Promise.all([send(iconUp, 'icon', group, icon), send(bannerUp, 'banner', group, banner)]);
+    if (sent.includes(false)) {
       setSending(false);
       return;
     }
-    try {
-      if (icon) await api.saveGroupIcon(made.name, icon.blob);
-      if (banner) await api.saveGroupBanner(made.name, banner.blob);
-    } catch {
-    }
+    if (uploads) await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
     await qc.invalidateQueries({ queryKey: ['explore'] });
     onClose();
-    navigate(`/groups/${made.name}`);
+    navigate(`/groups/${group}`);
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
@@ -125,28 +152,43 @@ export function MakeGroupDialog({ onClose, initialName = '' }: { onClose: () => 
           create group
         </h2>
         <div className="relative mb-7">
-          <div id="groups-make-banner" className="group/banner relative h-28 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
-            {banner && <img src={banner.url} alt="" className="h-full w-full object-cover" />}
-            <PicturePick
-              id="groups-make-banner-pick"
-              label={banner ? 'change banner' : 'add a banner'}
-              reveal="group-hover/banner:opacity-100"
-              shape="card"
-              className="inset-0"
-              onPick={(file) => void pick(file, 'banner')}
-            />
+          <div
+            id="groups-make-banner"
+            className="group/banner relative h-28 overflow-hidden rounded-card border border-primaryStroke"
+            style={{ backgroundColor: color }}
+          >
+            <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('groups-make-banner-pick')} className="h-full">
+              {banner && <img src={banner.url} alt="" className="h-full w-full object-cover" />}
+              <PicturePick
+                id="groups-make-banner-pick"
+                label={banner ? 'change banner' : 'add a banner'}
+                reveal="group-hover/banner:opacity-100"
+                shape="card"
+                className="inset-0"
+                onPick={(file) => void pick(file, 'banner')}
+              />
+            </UploadProgress>
           </div>
-          <div className="group/icon absolute -bottom-8 left-4 flex">
-            <GroupMark id="groups-make-icon" name={clean || 'new'} color={color} src={icon?.url} ink={ink} className="h-16 w-16 rounded-avatar border-4 border-backgroundSecondary text-2xl" />
-            <PicturePick
-              id="groups-make-icon-pick"
-              label={icon ? 'change picture' : 'add a picture'}
-              reveal="group-hover/icon:opacity-100"
-              shape="avatar"
-              className="inset-1"
-              icon={22}
-              onPick={(file) => void pick(file, 'icon')}
-            />
+          <div className="absolute -bottom-8 left-4 flex">
+            <UploadProgress kind="ring" state={iconUp.state} onRetry={() => clickInput('groups-make-icon-pick')} className="group/icon flex">
+              <GroupMark
+                id="groups-make-icon"
+                name={clean || 'new'}
+                color={color}
+                src={icon?.url}
+                ink={ink}
+                className="h-16 w-16 rounded-avatar border-4 border-backgroundSecondary text-2xl"
+              />
+              <PicturePick
+                id="groups-make-icon-pick"
+                label={icon ? 'change picture' : 'add a picture'}
+                reveal="group-hover/icon:opacity-100"
+                shape="avatar"
+                className="inset-1"
+                icon={22}
+                onPick={(file) => void pick(file, 'icon')}
+              />
+            </UploadProgress>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">

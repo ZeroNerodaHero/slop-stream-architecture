@@ -51,17 +51,19 @@ import {
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
+import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { CONTROL_HEIGHT } from '@/shared-components/input';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
-import { BlockTools, TOOL } from './BlockTools';
+import { BlockTools, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { FormatDock } from './FormatDock';
 import { PageView } from './PageView';
@@ -216,6 +218,8 @@ export function AboutEditor({
   }, []);
   const [publishing, setPublishing] = useState(false);
   const [status, setStatus] = useState('');
+  const uploads = useUploads();
+  const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsavedState] = useState(false);
   const unsavedRef = useRef(false);
   const setUnsaved = useCallback((next: boolean) => {
@@ -461,9 +465,10 @@ export function AboutEditor({
     setPublishing(false);
     setStatus(out.status);
   };
-  const upload = async (kind: 'image' | 'video' | 'sound', file: File) => {
-    const saved = await api.saveAboutFile(name, kind, file);
-    return saved.id;
+  const upload: Upload = async (kind, file, key) => {
+    if (kind !== 'image' || !key) return (await api.saveAboutFile(name, kind, file)).id;
+    const saved = await uploads.run(key, file, (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
+    return saved ? saved.id : null;
   };
   const pickPicture = (id: string) => {
     setSel(id);
@@ -476,14 +481,8 @@ export function AboutEditor({
     const id = pictureFor.current;
     pictureFor.current = null;
     if (!file || id === null) return;
-    setStatus('uploading picture…');
-    try {
-      const saved = await upload('image', file);
-      patch(id, { file: saved });
-      setStatus('');
-    } catch (err: unknown) {
-      setStatus(err instanceof Error ? err.message : 'could not upload');
-    }
+    const saved = await upload('image', file, `${id}:file`);
+    if (saved !== null) patch(id, { file: saved });
   };
 
   const reorder = useReorder({ keys: blocks.map((b) => b.id), name: (id) => blockWord(blocks.find((b) => b.id === id) ?? starterBlock('text')), onMove: move });
@@ -881,14 +880,16 @@ export function AboutEditor({
                     )}
                   >
                     <div className="pointer-events-none h-full">
-                      <BlockView
-                        b={b}
-                        name={name}
-                        meta={meta}
-                        phone={phone}
-                        edit
-                        ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
-                      />
+                      <UploadProgress kind="bucket" state={cellUpload(b.id)} className="h-full">
+                        <BlockView
+                          b={b}
+                          name={name}
+                          meta={meta}
+                          phone={phone}
+                          edit
+                          ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
+                        />
+                      </UploadProgress>
                     </div>
                   </div>
                   {tools && (
@@ -898,7 +899,7 @@ export function AboutEditor({
                         aria-label="block"
                         className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
                       >
-                        <BlockTools block={b} name={name} onPatch={(part) => patch(b.id, part)} upload={upload} />
+                        <BlockTools block={b} name={name} onPatch={(part) => patch(b.id, part)} upload={upload} uploads={uploads.states} />
                         <Tooltip content="copy">
                           <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
                             <RiFileCopyLine size={14} aria-hidden />
