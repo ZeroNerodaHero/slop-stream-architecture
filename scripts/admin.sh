@@ -70,7 +70,7 @@ ensure_role() {
   local pw rw
   pw="$(db_password ADMIN_DB_PASSWORD)"
   rw="$(db_password ADMIN_RW_DB_PASSWORD)"
-  say "roles admin_ro (reads) and admin_rw (the group cap only) on $DB_CONTAINER"
+  say "roles admin_ro (reads) and admin_rw (the group cap and admin accounts) on $DB_CONTAINER"
   "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
 DO \$\$
 BEGIN
@@ -113,7 +113,17 @@ GRANT SELECT (user_id, role_id) ON role_members TO admin_ro;
 GRANT SELECT (id) ON streamers TO admin_rw;
 GRANT UPDATE (groups_cap) ON streamers TO admin_rw;
 SQL
-  note "admin_ro reads only what the admin site shows; admin_rw only sets streamers.groups_cap"
+  if [ "$("${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -At -U stream -d stream -c "SELECT to_regclass('public.admin_accounts') IS NOT NULL")" = t ]; then
+    "${DOCKER[@]}" exec -i "$DB_CONTAINER" psql -q -X -v ON_ERROR_STOP=1 -U stream -d stream <<SQL
+GRANT SELECT (id, username, password_hash, generation, streamer_id, created_at, created_by, password_set_at, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_ro;
+GRANT SELECT (id, revoked_at) ON admin_accounts TO admin_rw;
+GRANT INSERT (id, username, password_hash, created_by) ON admin_accounts TO admin_rw;
+GRANT UPDATE (password_hash, password_set_at, generation, revoked_at, revoked_by, last_login_at) ON admin_accounts TO admin_rw;
+SQL
+  else
+    note "no admin_accounts table yet (migration 0045): only the env login works until the api applies it"
+  fi
+  note "admin_ro reads only what the admin site shows; admin_rw sets streamers.groups_cap and admin accounts"
 }
 
 wait_healthy() {
@@ -163,5 +173,6 @@ case "${1:-deploy}" in
   status) ADMIN_BIND="$(bind_ip)" compose ps ;;
   logs) ADMIN_BIND="$(bind_ip)" compose logs --tail "${2:-100}" ;;
   role) ensure_db_password; ensure_role ;;
-  *) die "usage: ./scripts/deploy.sh admin [deploy|status|logs [n]|role]" ;;
+  add) [ -n "${2:-}" ] || die "usage: ./scripts/deploy.sh admin add <name>"; ADMIN_BIND="$(bind_ip)" compose exec -T admin-api admin-api add "$2" ;;
+  *) die "usage: ./scripts/deploy.sh admin [deploy|status|logs [n]|role|add <name>]" ;;
 esac

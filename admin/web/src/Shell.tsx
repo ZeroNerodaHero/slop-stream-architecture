@@ -1,15 +1,17 @@
 import { RiDashboardLine, RiGroupLine, RiUserLine } from '@remixicon/react';
 import type { ReactNode } from 'react';
 
+import { AdminsIcon } from './Admins';
 import { cn } from './cn';
 import { Header } from './Header';
 
-export type Tab = 'overview' | 'users' | 'groups';
+export type Tab = 'overview' | 'users' | 'groups' | 'admins';
 
 const TABS: { tab: Tab; Icon: typeof RiUserLine }[] = [
   { tab: 'overview', Icon: RiDashboardLine },
   { tab: 'users', Icon: RiUserLine },
-  { tab: 'groups', Icon: RiGroupLine }
+  { tab: 'groups', Icon: RiGroupLine },
+  { tab: 'admins', Icon: AdminsIcon }
 ];
 
 export function Shell({

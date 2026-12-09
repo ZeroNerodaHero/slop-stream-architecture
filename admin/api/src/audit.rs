@@ -30,6 +30,7 @@ pub(crate) struct Audit {
 pub(crate) enum Kind {
     Cap,
     Login,
+    Admins,
     Other,
     Changes,
 }
@@ -38,6 +39,7 @@ pub(crate) fn kind_of(action: &str) -> Kind {
     match action {
         "groups_cap.set" | "groups_cap.refused" => Kind::Cap,
         "login" | "login.failed" | "logout" => Kind::Login,
+        "admin.created" | "admin.password_reset" | "admin.revoked" | "admin.refused" => Kind::Admins,
         _ => Kind::Other,
     }
 }
@@ -234,6 +236,9 @@ mod tests {
         assert_eq!(kind_of("login.failed"), Kind::Login);
         assert_eq!(kind_of("logout"), Kind::Login);
         assert_eq!(kind_of("group.add"), Kind::Other);
+        for a in ["admin.created", "admin.password_reset", "admin.revoked", "admin.refused"] {
+            assert_eq!(kind_of(a), Kind::Admins);
+        }
     }
 
     #[test]

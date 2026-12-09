@@ -1,3 +1,4 @@
+mod accounts;
 mod audit;
 mod auth;
 mod cap;
@@ -23,7 +24,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
 use crate::audit::Audit;
-use crate::auth::{cookie, Login};
+use crate::auth::{cookie, Admin, Login};
 
 #[derive(Clone)]
 pub(crate) struct App {
@@ -61,11 +62,15 @@ impl From<redis::RedisError> for Refusal {
     }
 }
 
-pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<String, Refusal> {
+pub(crate) async fn signed_in_admin(app: &App, headers: &HeaderMap) -> Result<Admin, Refusal> {
     match auth::signed_in_as(app, headers).await? {
-        Some(user) => Ok(user),
+        Some(admin) => Ok(admin),
         None => Err(Refusal(StatusCode::FORBIDDEN, "log in needed", "login")),
     }
+}
+
+pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<String, Refusal> {
+    signed_in_admin(app, headers).await.map(|a| a.name)
 }
 
 pub(crate) fn private(mut res: Response) -> Response {
@@ -73,7 +78,7 @@ pub(crate) fn private(mut res: Response) -> Response {
     res
 }
 
-fn with_cookie(mut res: Response, c: &str) -> Response {
+pub(crate) fn with_cookie(mut res: Response, c: &str) -> Response {
     if let Ok(v) = HeaderValue::from_str(c) {
         res.headers_mut().append(header::SET_COOKIE, v);
     }
@@ -85,7 +90,7 @@ async fn health() -> &'static str {
 }
 
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
-    let user = auth::signed_in_as(&app, &headers).await?;
+    let user = auth::signed_in_as(&app, &headers).await?.map(|a| a.name);
     Ok(private(Json(json!({ "user": user })).into_response()))
 }
 
@@ -99,24 +104,41 @@ async fn log_in(State(app): State<App>, headers: HeaderMap, body: Option<Json<Lo
     let Some(Json(body)) = body else {
         return Err(Refusal(StatusCode::BAD_REQUEST, "username and password needed", "login"));
     };
-    auth::too_many_fails(&app, &headers).await?;
-    if !app.login.matches(&body.username, &body.password) {
-        auth::count_fail(&app, &headers).await?;
-        app.audit.try_write(&audit::line("", &headers, "login.failed")).await;
+    auth::too_many_fails(&app, &headers, &body.username).await?;
+    let found = if app.login.matches(&body.username, &body.password) {
+        Some((Admin { name: app.login.user.clone(), id: None }, None))
+    } else {
+        accounts::check(&app.db, &body.username, &body.password).await?.map(|f| (Admin { name: f.name, id: Some(f.id) }, Some(f.generation)))
+    };
+    let Some((admin, generation)) = found else {
+        auth::count_fail(&app, &headers, &body.username).await?;
+        let mut entry = audit::line("", &headers, "login.failed");
+        entry["username"] = json!(accounts::shown_name(&body.username));
+        app.audit.try_write(&entry).await;
         log::warn!("a failed admin login from {}", auth::client_ip(&headers));
         return Err(Refusal(StatusCode::UNAUTHORIZED, "wrong username or password", "login"));
-    }
-    let token = auth::open_session(&app).await?;
-    app.audit.try_write(&audit::line(&app.login.user, &headers, "login")).await;
-    log::info!("{} logged in from {}", app.login.user, auth::client_ip(&headers));
-    Ok(with_cookie(Json(json!({ "user": app.login.user })).into_response(), &cookie(Some(&token))))
+    };
+    let token = match (admin.id, generation) {
+        (Some(id), Some(generation)) => {
+            accounts::touch(&app.rw, id).await;
+            auth::open_account_session(&app, id, generation).await?
+        }
+        _ => auth::open_session(&app).await?,
+    };
+    let mut entry = audit::line(&admin.name, &headers, "login");
+    entry["username"] = json!(admin.name);
+    app.audit.try_write(&entry).await;
+    log::info!("{} logged in from {}", admin.name, auth::client_ip(&headers));
+    Ok(with_cookie(Json(json!({ "user": admin.name })).into_response(), &cookie(Some(&token))))
 }
 
 async fn log_out(State(app): State<App>, headers: HeaderMap) -> Result<Response, Refusal> {
     let user = auth::signed_in_as(&app, &headers).await?;
     auth::close_session(&app, &headers).await?;
     if let Some(user) = user {
-        app.audit.try_write(&audit::line(&user, &headers, "logout")).await;
+        let mut entry = audit::line(&user.name, &headers, "logout");
+        entry["username"] = json!(user.name);
+        app.audit.try_write(&entry).await;
     }
     Ok(with_cookie(StatusCode::NO_CONTENT.into_response(), &cookie(None)))
 }
@@ -135,12 +157,19 @@ pub(crate) fn router(app: App) -> Router {
         .route("/api/audit", get(audit::list))
         .route("/api/overview", get(overview::overview))
         .route("/api/site", get(site::stats))
+        .route("/api/admins", get(accounts::list).post(accounts::create))
+        .route("/api/admins/{id}/password", post(accounts::reset))
+        .route("/api/admins/{id}/revoke", post(accounts::revoke))
         .with_state(app)
 }
 
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let args: Vec<String> = env::args().skip(1).collect();
+    if !args.is_empty() {
+        std::process::exit(cli(&args).await);
+    }
     let db_url = env::var("DATABASE_URL").expect("DATABASE_URL");
     let redis_url = env::var("REDIS_URL").expect("REDIS_URL");
     let port: u16 = env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4700);
@@ -155,6 +184,7 @@ async fn main() {
     let rw = PgPoolOptions::new().max_connections(1).connect_lazy(&rw_url).expect("admin_rw url");
     let client = redis::Client::open(redis_url).expect("redis url");
     let redis = ConnectionManager::new(client).await.expect("connect to redis");
+    accounts::warm();
     let app = App { db, rw, groups_per_owner, audit: Audit::new(audit_path), redis, login, probes: site::Probes::from_env() };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
@@ -165,4 +195,38 @@ async fn main() {
         })
         .await
         .expect("serve");
+}
+
+async fn cli(args: &[String]) -> i32 {
+    let [cmd, name] = args else {
+        eprintln!("usage: admin-api add <name>");
+        return 2;
+    };
+    if cmd != "add" {
+        eprintln!("usage: admin-api add <name>");
+        return 2;
+    }
+    let Ok(rw_url) = env::var("ADMIN_RW_DATABASE_URL") else {
+        eprintln!("no ADMIN_RW_DATABASE_URL");
+        return 2;
+    };
+    let rw = match PgPoolOptions::new().max_connections(1).connect(&rw_url).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("could not reach the database: {e}");
+            return 1;
+        }
+    };
+    let audit = Audit::new(PathBuf::from(env::var("ADMIN_AUDIT_FILE").unwrap_or_else(|_| "/var/lib/admin-audit/actions.jsonl".into())));
+    match accounts::cli_add(name, &rw, &audit, &env::var("ADMIN_LOGIN_USER").unwrap_or_default()).await {
+        Ok(password) => {
+            eprintln!("admin {} made. its password, shown this once:", name.trim().to_lowercase());
+            println!("{password}");
+            0
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            1
+        }
+    }
 }
