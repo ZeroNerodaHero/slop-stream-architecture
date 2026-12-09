@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 import {
+  COLS,
+  H_MAX,
   ITEMS_MAX,
-  placed,
-  slotAt,
-  slotIn,
+  ROWS_MAX,
+  SPARE,
+  biggest,
   blankBlock,
+  editRows,
+  fits,
+  flowed,
+  freeRun,
+  freeSpot,
+  gridded,
+  overlaps,
+  readingOrder,
+  usedRows,
   blockWord,
   cleanHex,
   hexToHsv,
@@ -21,7 +35,6 @@ import {
   markdownToHtml,
   moved,
   newId,
-  spanOptions,
   weekdaysOf,
   wireBlock
 } from '../src/infra/about-blocks.ts';
@@ -101,11 +114,6 @@ test('weekdays come from session starts, monday first', () => {
   assert.deepEqual(on, [true, false, false, false, false, false, true]);
 });
 
-test('spans offer the current width', () => {
-  assert.deepEqual(spanOptions(6), [3, 4, 6, 8, 12]);
-  assert.deepEqual(spanOptions(7), [3, 4, 6, 7, 8, 12]);
-});
-
 test('moving keeps every block', () => {
   assert.deepEqual(moved(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);
   assert.deepEqual(moved(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']);
@@ -146,48 +154,80 @@ test('a block on the wire carries only good colors', () => {
   assert.deepEqual([b.accent, b.paint, b.ink, b.edge, b.tint, b.from, b.to], ['#abcdef', '', '#ffffff', '', '', '#0d1530', '']);
 });
 
-const ids = (list: { id: string }[]) => list.map((b) => b.id).join('');
+const at = (id: string, col: number, row: number, w: number, h: number) => blankBlock('divider', { id, col, row, w, h });
+const rect = (b: { col: number; row: number; w: number; h: number }) => [b.col, b.row, b.w, b.h];
 
-test('placed moves a block to a slot counted without it', () => {
-  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
-  assert.equal(ids(placed(list, 'a', 2)), 'bcad');
-  assert.equal(ids(placed(list, 'd', 0)), 'dabc');
-  assert.equal(ids(placed(list, 'b', 1)), 'abcd');
-  assert.equal(ids(placed(list, 'b', 99)), 'acdb');
-  assert.equal(ids(placed(list, 'c', -4)), 'cabd');
-  assert.equal(ids(placed(list, 'zz', 1)), 'abcd');
-  assert.equal(list.length, 4);
+test('the grid constants match the server', () => {
+  const rs = fs.readFileSync(path.join(import.meta.dirname, '../../api/src/about_blocks.rs'), 'utf8');
+  const num = (name: string) => Number(new RegExp(`const ${name}: i64 = (\\d+);`).exec(rs)?.[1]);
+  assert.equal(COLS, 10);
+  assert.equal(num('COLS'), COLS);
+  assert.equal(num('ROWS_MAX'), ROWS_MAX);
+  assert.equal(num('H_MAX'), H_MAX);
+  assert.equal(SPARE, 20);
 });
 
-test('placed inserts a new block when one is given', () => {
-  const list = [{ id: 'a' }, { id: 'b' }];
-  assert.equal(ids(placed(list, 'n', 1, { id: 'n' })), 'anb');
-  assert.equal(ids(placed(list, 'n', 5, { id: 'n' })), 'abn');
-});
-
-test('slotAt reads the grid in rows: left half is before, right half is after', () => {
-  const row = [
-    { left: 0, top: 0, right: 100, bottom: 50 },
-    { left: 110, top: 0, right: 210, bottom: 50 },
-    { left: 0, top: 60, right: 210, bottom: 110 }
+test('old 12-column rows map their edges onto 10 columns', () => {
+  const cases: [number[], [number, number][]][] = [
+    [[3, 3, 3, 3], [[1, 3], [4, 2], [6, 3], [9, 2]]],
+    [[4, 4, 4], [[1, 3], [4, 4], [8, 3]]],
+    [[6, 6], [[1, 5], [6, 5]]],
+    [[8, 4], [[1, 7], [8, 3]]],
+    [[12], [[1, 10]]]
   ];
-  assert.equal(slotAt(row, 20, 25), 0);
-  assert.equal(slotAt(row, 80, 25), 1);
-  assert.equal(slotAt(row, 130, 25), 1);
-  assert.equal(slotAt(row, 200, 25), 2);
-  assert.equal(slotAt(row, 50, 80), 2);
-  assert.equal(slotAt(row, 180, 80), 3);
-  assert.equal(slotAt(row, 300, 25), 2);
-  assert.equal(slotAt(row, 50, 400), 3);
-  assert.equal(slotAt(row, 50, -40), 0);
-  assert.equal(slotAt([], 5, 5), 0);
+  for (const [old, want] of cases) {
+    const out = flowed(old.map((span, i) => ({ ...blankBlock('divider', { id: `d${i}` }), span })));
+    assert.deepEqual(out.map((b) => [b.col, b.w]), want, String(old));
+    assert.ok(out.every((b) => b.row === 1 && b.h === 1));
+    assert.ok(out.every((b) => !('span' in b)));
+  }
 });
 
-test('slotIn maps a slot among shown blocks onto the whole list', () => {
-  const rest = ['a', 'b', 'c', 'd'];
-  assert.equal(slotIn(rest, ['a', 'c', 'd'], 0), 0);
-  assert.equal(slotIn(rest, ['a', 'c', 'd'], 1), 2);
-  assert.equal(slotIn(rest, ['a', 'c'], 2), 3);
-  assert.equal(slotIn(rest, ['a', 'b', 'c', 'd'], 4), 4);
-  assert.equal(slotIn(rest, [], 0), 4);
+test('old rows stack by their tallest block, the same as the server', () => {
+  const kinds: [Parameters<typeof blankBlock>[0], number][] = [['image', 6], ['socials', 4], ['heading', 12], ['stats', 4], ['stats', 4], ['stats', 4], ['text', 8]];
+  const out = flowed(kinds.map(([kind, span], i) => ({ ...blankBlock(kind, { id: `b${i}` }), span })));
+  assert.deepEqual(out.map(rect), [[1, 1, 5, 3], [6, 1, 3, 1], [1, 4, 10, 2], [1, 6, 3, 1], [4, 6, 4, 1], [8, 6, 3, 1], [1, 7, 7, 2]]);
+  assert.equal(flowed([{ ...blankBlock('text', { md: 'word '.repeat(60) }), span: 6 }])[0]?.h, 3);
+  assert.deepEqual(rect(flowed([{ ...blankBlock('text'), span: 0 }])[0]!), [1, 1, 5, 2]);
+});
+
+test('a page with no places is laid out once, and clashes move down', () => {
+  const legacy = [{ ...blankBlock('divider', { id: 'a' }), span: 6, col: 0, row: 0, w: 0, h: 0 }, { ...blankBlock('divider', { id: 'b' }), span: 6, col: 0, row: 0, w: 0, h: 0 }];
+  assert.deepEqual(gridded(legacy).map(rect), [[1, 1, 5, 1], [6, 1, 5, 1]]);
+  const out = gridded([at('a', 1, 1, 4, 2), at('b', 2, 2, 3, 3), at('c', 9, 1, 5, 1), at('d', 1, 0, 2, 30)]);
+  assert.deepEqual(out.map(rect), [[1, 1, 4, 2], [2, 3, 3, 3], [6, 1, 5, 1], [1, 6, 2, 20]]);
+});
+
+test('blocks overlap only when they share a cell', () => {
+  assert.equal(overlaps({ col: 1, row: 1, w: 4, h: 2 }, { col: 4, row: 2, w: 2, h: 1 }), true);
+  assert.equal(overlaps({ col: 1, row: 1, w: 4, h: 2 }, { col: 5, row: 1, w: 2, h: 2 }), false);
+  assert.equal(overlaps({ col: 1, row: 1, w: 4, h: 2 }, { col: 1, row: 3, w: 4, h: 1 }), false);
+  const list = [at('a', 1, 1, 4, 2)];
+  assert.equal(fits(list, { col: 5, row: 1, w: 6, h: 2 }), true);
+  assert.equal(fits(list, { col: 5, row: 1, w: 7, h: 2 }), false);
+  assert.equal(fits(list, { col: 1, row: 1, w: 4, h: 2 }, 'a'), true);
+  assert.equal(fits([], { col: 1, row: 99, w: 1, h: 3 }), false);
+  assert.equal(fits([], { col: 1, row: 1, w: 1, h: 21 }), false);
+});
+
+test('a new block fills the free run of its row', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 9, 1, 2, 1)];
+  assert.deepEqual(freeRun(list, 5, 1, 2), { col: 4, row: 1, w: 5, h: 2 });
+  assert.deepEqual(freeRun(list, 9, 2, 3), { col: 4, row: 2, w: 7, h: 3 });
+  assert.deepEqual(freeRun([at('a', 1, 1, 3, 2), at('c', 6, 3, 1, 1)], 5, 2, 3), { col: 4, row: 2, w: 7, h: 1 });
+  assert.equal(freeRun(list, 2, 1, 1), null);
+  assert.deepEqual(freeRun([], 3, 5, 2), { col: 1, row: 5, w: 10, h: 2 });
+});
+
+test('resizing stops at a neighbour, and spare rows follow the last row', () => {
+  const list = [at('a', 1, 1, 3, 2), at('b', 7, 1, 2, 1), at('c', 1, 5, 2, 1)];
+  assert.deepEqual(biggest(list, list[0]!), { w: 6, h: 4 });
+  assert.equal(usedRows(list), 5);
+  assert.equal(editRows([]), 30);
+  assert.equal(editRows(list), 30);
+  assert.equal(editRows([at('z', 1, 40, 1, 3)]), 62);
+  assert.equal(editRows([], 15), 35);
+  assert.equal(editRows([at('z', 1, 90, 1, 3)]), ROWS_MAX);
+  assert.deepEqual(freeSpot(list, 4, 1), { col: 4, row: 2, w: 4, h: 1 });
+  assert.deepEqual(readingOrder([at('x', 5, 2, 1, 1), at('y', 1, 3, 1, 1), at('z', 1, 2, 1, 1)]).map((b) => b.id), ['z', 'x', 'y']);
 });

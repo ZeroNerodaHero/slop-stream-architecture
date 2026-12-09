@@ -55,42 +55,46 @@ async function open(browser, viewport, mobile) {
   await page.waitForSelector('#about-editor', { timeout: 10000 });
   return { context, page, saves };
 }
-const EMPTY = '#about-empty';
-async function drop(page, from, to) {
-  const a = await page.locator(from).boundingBox();
-  const b = await page.locator(to).first().boundingBox();
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 + 6, { steps: 4 });
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
-  await page.mouse.up();
-}
 const kinds = (page) => page.$$eval('#about-editor [data-block]', (all) => all.map((b) => b.dataset.kind));
+const center = async (page, sel) => {
+  const b = await page.locator(sel).first().boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
 
 (async () => {
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: !process.env.HEADED });
   for (const [label, viewport, mobile] of [
-    ['desktop', { width: 1366, height: 900 }, false],
-    ['narrow', { width: 700, height: 900 }, false]
+    ['desktop', { width: 1366, height: 1600 }, false],
+    ['narrow', { width: 700, height: 1600 }, false]
   ]) {
     const { context, page, saves } = await open(browser, viewport, mobile);
-    await step(`${label}: an empty about takes a dragged block with no click first`, async () => {
+    await step(`${label}: an empty page is a grid of cells to click`, async () => {
       expect((await kinds(page)).length === 0, 'the draft is not empty');
-      await drop(page, '#about-add-heading', EMPTY);
-      await page.waitForSelector('#about-editor [data-block]', { timeout: 3000 }).catch(() => {});
+      expect((await page.$$('[data-cell]')).length === 300, 'not 30 rows of 10 cells');
+      await page.click('[data-cell="3:2"]');
+      await page.click('#about-pick-heading');
+      await page.waitForSelector('#about-editor [data-block]', { timeout: 3000 });
       const now = await kinds(page);
-      expect(now.length === 1 && now[0] === 'heading', `blocks after the drop: ${JSON.stringify(now)}`);
+      expect(now.length === 1 && now[0] === 'heading', `blocks after the pick: ${JSON.stringify(now)}`);
       return now.join(' ');
     });
-    await step(`${label}: dragging still works once there is a block`, async () => {
-      await drop(page, '#about-add-text', '#about-editor [data-block]');
-      await page.waitForTimeout(300);
-      const now = await kinds(page);
-      expect(now.length === 2 && now.includes('text'), `blocks after the second drop: ${JSON.stringify(now)}`);
+    await step(`${label}: the grip moves a block into a spare row`, async () => {
+      const id = await page.$eval('#about-editor [data-block]', (el) => el.dataset.block);
+      await page.$eval(`[data-block="${id}"]`, (el) => el.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(100);
+      const grip = await center(page, `#about-grip-${id}`);
+      const to = await page.locator('[data-cell="1:12"]').boundingBox();
+      const from = await page.locator(`[data-block="${id}"]`).boundingBox();
+      await page.mouse.move(grip.x, grip.y);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + 10, grip.y + 10, { steps: 3 });
+      await page.mouse.move(grip.x + to.x - from.x, grip.y + to.y - from.y, { steps: 10 });
+      await page.mouse.up();
       await page.waitForTimeout(1200);
       const last = saves[saves.length - 1];
-      expect(last && last.blocks.length === 2, `the draft saved ${JSON.stringify(last && last.blocks.length)} blocks`);
-      return now.join(' ');
+      const b = last && last.blocks[0];
+      expect(b && b.row === 12 && b.col === 1, `the draft saved ${JSON.stringify(b && [b.col, b.row, b.w, b.h])}`);
+      return `${b.col},${b.row} ${b.w}x${b.h}`;
     });
     await context.close();
   }

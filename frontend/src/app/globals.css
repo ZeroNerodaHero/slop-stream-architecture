@@ -32,6 +32,7 @@
   --r-avatar: 0px;
   --r-card: 0px;
   --r-emote: 0px;
+  --r-cell: 0px;
   --chat-run-pad: 1px;
   --chat-minute-pad: calc(1px + 0.25rem);
 }
@@ -44,6 +45,7 @@
   --r-avatar: 6px;
   --r-card: 6px;
   --r-emote: 14%;
+  --r-cell: 22%;
 }
 
 :root[data-shape='bubble'] {
@@ -57,6 +59,7 @@
   --r-avatar: 50%;
   --r-card: 12px;
   --r-emote: 24%;
+  --r-cell: 50%;
 }
 
 :root[data-shape='bubble'] :is(button, a).rounded-control[aria-label]:not(:has(> :not(svg, [aria-hidden='true'], [role='tooltip']))) > svg {
@@ -837,4 +840,35 @@ body {
 .mood[data-off],
 .mood[data-off] * {
   animation-play-state: paused;
+}
+
+@keyframes about-land {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes about-new {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes about-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

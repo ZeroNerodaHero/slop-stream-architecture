@@ -1,26 +1,7 @@
-import {
-  RiAddLine,
-  RiArrowGoBackLine,
-  RiArrowGoForwardLine,
-  RiBarChart2Line,
-  RiCalendarLine,
-  RiCheckboxBlankLine,
-  RiDeleteBinLine,
-  RiDoubleQuotesL,
-  RiFileCopyLine,
-  RiGalleryView2,
-  RiGroupLine,
-  RiHeading,
-  RiImageLine,
-  RiMusic2Line,
-  RiSeparator,
-  RiStackLine,
-  RiText,
-  RiVideoLine
-} from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiDeleteBinLine, RiDraggable, RiFileCopyLine } from '@remixicon/react';
 import {
   type ChangeEvent,
-  type DragEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
@@ -37,16 +18,27 @@ import {
   BLOCK_KINDS,
   BLOCKS_MAX,
   type BlockKind,
-  GRID,
+  COLS,
+  H_MAX,
+  ROWS_MAX,
+  ROWS_MIN,
+  type Rect,
+  biggest,
   blockWord,
-  clampSpan,
+  cellPx,
+  covering,
+  defaultRows,
+  editRows,
+  fits,
+  freeRun,
+  freeSpot,
+  gridded,
   kindWord,
-  moved,
   newId,
-  placed,
-  slotAt,
-  slotIn,
+  readingOrder,
+  rectOf,
   starterBlock,
+  usedRows,
   wireBlock
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
@@ -54,53 +46,39 @@ import { api } from '@/infra/api';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { CONTROL_HEIGHT } from '@/shared-components/input';
-import { DragHandle, useReorder } from '@/shared-components/Reorderable';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { cellStyle, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { cellStyle, GAP, GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSheet } from './AboutSheet';
 import { BlockTools, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { FormatDock } from './FormatDock';
+import { CellPicker, Footprint, KIND_ICON, Marker, Resize, SizePill, SpareLine, spareFade } from './GridParts';
 import { PageView } from './PageView';
 
-const KIND_ICON: Record<BlockKind, ReactNode> = {
-  heading: <RiHeading size={14} aria-hidden />,
-  text: <RiText size={14} aria-hidden />,
-  panel: <RiStackLine size={14} aria-hidden />,
-  image: <RiImageLine size={14} aria-hidden />,
-  gallery: <RiGalleryView2 size={14} aria-hidden />,
-  buttons: <RiCheckboxBlankLine size={14} aria-hidden />,
-  socials: <RiGroupLine size={14} aria-hidden />,
-  schedule: <RiCalendarLine size={14} aria-hidden />,
-  clip: <RiVideoLine size={14} aria-hidden />,
-  sound: <RiMusic2Line size={14} aria-hidden />,
-  stats: <RiBarChart2Line size={14} aria-hidden />,
-  quote: <RiDoubleQuotesL size={14} aria-hidden />,
-  divider: <RiSeparator size={14} aria-hidden />
-};
-
-const DRAG_TYPE = 'application/x-about-kind';
-const LABEL = 'text-[11px] font-semibold uppercase tracking-wider text-textTertiary';
-
 type View = 'desktop' | 'phone';
-type Drag = { id: string; at: number; add?: AboutBlock };
+type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
+type Pick = { col: number; row: number; rect: Rect | null };
+type Paint = { rect: Rect; bad: boolean };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
 const HISTORY = 50;
 const COALESCE_MS = 1000;
 const EDGE = 64;
-const STARTERS: BlockKind[] = ['heading', 'text', 'buttons'];
 const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
 const POP = '[data-tool-pop]';
 const AFTER_DROP = 300;
+const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, n));
+}
 
 function inPop(t: EventTarget | null): boolean {
   return t instanceof Element && t.closest(POP) !== null;
@@ -130,69 +108,6 @@ function edgeSpeed(y: number, top: number, bottom: number): number {
   return 0;
 }
 
-function kindOf(e: DragEvent): BlockKind | null {
-  const kind = e.dataTransfer.getData(DRAG_TYPE);
-  return (BLOCK_KINDS as readonly string[]).includes(kind) ? (kind as BlockKind) : null;
-}
-
-function Resize({ span, onSpan, grid, onHeld }: { span: number; onSpan: (n: number) => void; grid: () => HTMLElement | null; onHeld: (on: boolean) => void }) {
-  const grab = useRef<{ x: number; span: number; col: number } | null>(null);
-  const [held, setHeldState] = useState(false);
-  const setHeld = (on: boolean) => {
-    setHeldState(on);
-    onHeld(on);
-  };
-  const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
-    const el = grid();
-    if (!el) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    grab.current = { x: e.clientX, span, col: el.getBoundingClientRect().width / GRID };
-    setHeld(true);
-  };
-  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
-    const g = grab.current;
-    if (!g) return;
-    const next = clampSpan(g.span + (e.clientX - g.x) / g.col);
-    if (next !== span) onSpan(next);
-  };
-  const end = () => {
-    grab.current = null;
-    setHeld(false);
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!by) return;
-    e.preventDefault();
-    onSpan(clampSpan(span + by));
-  };
-  return (
-    <span className="absolute -right-2 top-1/2 flex -translate-y-1/2">
-      <Tooltip content={`drag to resize · ${span}/${GRID}`} at="bottom">
-        <button
-          id="about-resize"
-          type="button"
-          role="slider"
-          aria-label="width"
-          aria-valuemin={3}
-          aria-valuemax={GRID}
-          aria-valuenow={span}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onKeyDown={onKeyDown}
-          className={cn(
-            "relative h-10 w-3 cursor-ew-resize touch-none rounded-control border border-primaryBlue bg-primaryBlue before:absolute before:-inset-x-2 before:-inset-y-1 before:content-['']",
-            held && 'bg-textPrimary'
-          )}
-        />
-      </Tooltip>
-    </span>
-  );
-}
-
 export function AboutEditor({
   name,
   start,
@@ -206,8 +121,8 @@ export function AboutEditor({
   live: AboutBlock[];
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
-  const [blocks, setBlocks] = useState<AboutBlock[]>(start.blocks);
-  const [sel, setSel] = useState<string | null>(start.blocks[0]?.id ?? null);
+  const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks));
+  const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks))[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
   const [preview, setPreview] = useState(false);
   const [changed, setChangedState] = useState(Boolean(start.changed));
@@ -249,16 +164,26 @@ export function AboutEditor({
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const width = useWidth(frame);
-  const layout = width >= 900 ? 'wide' : width >= 600 ? 'mid' : 'narrow';
-  const narrow = layout !== 'wide';
   const dirty = useRef(false);
   const timer = useRef<number | null>(null);
   const saving = useRef<Promise<boolean>>(Promise.resolve(true));
   const latest = useRef(blocks);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const dragRef = useRef<Drag | null>(null);
+  const [moving, setMovingState] = useState<Moving | null>(null);
+  const movingRef = useRef<Moving | null>(null);
+  const setMoving = useCallback((m: Moving | null) => {
+    movingRef.current = m;
+    setMovingState(m);
+  }, []);
   const press = useRef<Press | null>(null);
-  const adding = useRef<AboutBlock | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [pickKind, setPickKind] = useState<BlockKind | null>(null);
+  const [paint, setPaint] = useState<Paint | null>(null);
+  const [home, setHome] = useState<string | null>(null);
+  const [say, setSay] = useState('');
+  const [pill, setPill] = useState<{ id: string; on: boolean } | null>(null);
+  const pillTimer = useRef<number | null>(null);
+  const [landed, setLanded] = useState<string | null>(null);
+  const [born, setBorn] = useState<string | null>(null);
   useLayoutEffect(() => {
     latest.current = blocks;
   }, [blocks]);
@@ -370,7 +295,10 @@ export function AboutEditor({
     const want = focusTo.current;
     focusTo.current = null;
     if (want !== null) {
-      const el = want === '' ? document.getElementById('about-start-heading') : grid?.querySelector<HTMLElement>(`[data-block="${CSS.escape(want)}"] > [role=button]`);
+      const el =
+        want === ''
+          ? (grid?.querySelector<HTMLElement>('[data-cell]') ?? document.getElementById('about-add'))
+          : grid?.querySelector<HTMLElement>(`[data-block="${CSS.escape(want)}"] > [role=button]`);
       el?.focus();
     }
     const shown = reveal.current;
@@ -386,60 +314,54 @@ export function AboutEditor({
   useEffect(() => {
     if (width === 0 || opened.current) return;
     opened.current = true;
-    const first = document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.getElementById('about-start-heading');
+    const first = document.querySelector<HTMLElement>(`#about-canvas ${CELL}`) ?? document.querySelector<HTMLElement>('#about-canvas [data-cell]');
     first?.focus({ preventScroll: true });
   }, [width]);
 
   const patch = (id: string, part: Partial<AboutBlock>) =>
     touch((list) => list.map((b) => (b.id === id ? { ...b, ...part, html: undefined } : b)), `patch:${id}:${Object.keys(part).sort().join()}`);
 
-  const add = (kind: BlockKind, after?: string, slot?: number) => {
-    if (blocks.length >= BLOCKS_MAX) {
+  const addAt = (kind: BlockKind, rect: Rect): AboutBlock | null => {
+    if (latest.current.length >= BLOCKS_MAX) {
       setStatus(`${BLOCKS_MAX} blocks at most`);
-      return;
+      return null;
     }
-    const block = starterBlock(kind);
-    const anchor = after ?? sel;
-    touch((list) => {
-      const at = anchor ? list.findIndex((b) => b.id === anchor) : -1;
-      const next = [...list];
-      next.splice(slot ?? (at < 0 ? next.length : at + 1), 0, block);
-      return next;
-    });
+    if (!fits(latest.current, rect)) return null;
+    const block = { ...starterBlock(kind), ...rectOf(rect) };
+    touch((list) => [...list, block]);
     setSel(block.id);
+    setBorn(block.id);
     reveal.current = block.id;
+    return block;
   };
-  const move = (id: string, to: number) =>
-    touch((list) =>
-      moved(
-        list,
-        list.findIndex((b) => b.id === id),
-        to
-      )
-    );
+  const addBottom = (kind: BlockKind) => {
+    const h = defaultRows(kind);
+    return addAt(kind, freeSpot(latest.current, COLS, h, usedRows(latest.current) + 1));
+  };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
     if (!src || blocks.length >= BLOCKS_MAX) return;
-    const twin = { ...src, id: newId(), items: src.items.map((i) => ({ ...i })) };
-    touch((list) => {
-      const next = [...list];
-      next.splice(list.findIndex((b) => b.id === id) + 1, 0, twin);
-      return next;
-    });
+    const spot = freeSpot(blocks, src.w, src.h, src.row);
+    if (!fits(blocks, spot)) return;
+    const twin = { ...src, ...spot, id: newId(), items: src.items.map((i) => ({ ...i })) };
+    touch((list) => [...list, twin]);
     setSel(twin.id);
+    setBorn(twin.id);
     reveal.current = twin.id;
   };
   const remove = (id: string) => {
-    const at = blocks.findIndex((b) => b.id === id);
-    const next = blocks[at + 1]?.id ?? blocks[at - 1]?.id ?? null;
+    const order = readingOrder(blocks);
+    const at = order.findIndex((b) => b.id === id);
+    const next = order[at + 1]?.id ?? order[at - 1]?.id ?? null;
     touch((list) => list.filter((b) => b.id !== id));
     setSel(next);
     focusTo.current = next ?? '';
   };
   const discard = () => {
     saveNow.current = true;
-    touch(() => live.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) })));
-    keepSel(live);
+    const back = gridded(live).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
+    touch(() => back);
+    keepSel(back);
   };
   const retry = () => {
     void flush().catch(() => undefined);
@@ -485,47 +407,222 @@ export function AboutEditor({
     if (saved !== null) patch(id, { file: saved });
   };
 
-  const reorder = useReorder({ keys: blocks.map((b) => b.id), name: (id) => blockWord(blocks.find((b) => b.id === id) ?? starterBlock('text')), onMove: move });
   const small = width > 0 && width < PHONE_AT;
   const phone = view === 'phone' || small;
+  const gridOn = !phone && !preview;
 
-  const show = (next: Drag | null) => {
-    dragRef.current = next;
-    setDrag(next);
+  useEffect(() => {
+    if (!landed) return;
+    const t = window.setTimeout(() => setLanded(null), 200);
+    return () => window.clearTimeout(t);
+  }, [landed]);
+  useEffect(() => {
+    if (!born) return;
+    const t = window.setTimeout(() => setBorn(null), 250);
+    return () => window.clearTimeout(t);
+  }, [born]);
+  useEffect(
+    () => () => {
+      if (pillTimer.current !== null) window.clearTimeout(pillTimer.current);
+    },
+    []
+  );
+
+  const pitch = () => {
+    const g = gridRef.current;
+    return g ? cellPx(g.getBoundingClientRect().width) + GAP : 66;
+  };
+  const cellAt = (x: number, y: number) => {
+    const g = gridRef.current?.getBoundingClientRect();
+    if (!g) return null;
+    const p = cellPx(g.width) + GAP;
+    return { col: clamp(Math.floor((x - g.left) / p) + 1, 1, COLS), row: clamp(Math.floor((y - g.top) / p) + 1, 1, ROWS_MAX) };
   };
 
-  const slotFor = (x: number, y: number, id: string): number | undefined => {
-    const now = dragRef.current?.at;
-    const grid = gridRef.current;
-    if (!grid) return now;
-    const cells = [...grid.querySelectorAll<HTMLElement>('[data-block]')];
-    const ghost = cells.find((c) => c.dataset.block === id);
-    if (ghost && now !== undefined) {
-      const r = ghost.getBoundingClientRect();
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return now;
+  const reach = moving ? moving.rect.row + moving.rect.h - 1 : paint ? paint.rect.row + paint.rect.h - 1 : 0;
+  const rows = editRows(blocks, reach);
+  const base = Math.max(usedRows(blocks), ROWS_MIN);
+  const pickRect = pick ? (pick.rect ?? freeRun(blocks, pick.col, pick.row, pickKind ? defaultRows(pickKind) : 1)) : null;
+  const foot = moving ? { rect: moving.rect, bad: moving.bad } : paint ? paint : pickRect ? { rect: pickRect, bad: false } : null;
+
+  const focusAt = (col: number, row: number) => {
+    const g = gridRef.current;
+    if (!g || col < 1 || col > COLS || row < 1 || row > rows) return;
+    const id = covering(latest.current, col, row);
+    const el = id ? g.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`) : g.querySelector<HTMLElement>(`[data-cell="${col}:${row}"]`);
+    el?.focus();
+  };
+  const stepFrom = (r: Rect, key: string): boolean => {
+    const d = ARROWS[key];
+    if (!d) return false;
+    const [dx, dy] = d;
+    focusAt(dx > 0 ? r.col + r.w : dx < 0 ? r.col - 1 : r.col, dy > 0 ? r.row + r.h : dy < 0 ? r.row - 1 : r.row);
+    return true;
+  };
+
+  const openPick = (col: number, row: number, rect: Rect | null) => {
+    if (latest.current.length >= BLOCKS_MAX) {
+      setStatus(`${BLOCKS_MAX} blocks at most`);
+      return;
     }
-    const others = cells.filter((c) => c.dataset.block !== id);
-    const rest = latest.current.filter((b) => b.id !== id).map((b) => b.id);
-    return slotIn(
-      rest,
-      others.map((c) => c.dataset.block ?? ''),
-      slotAt(
-        others.map((c) => c.getBoundingClientRect()),
-        x,
-        y
-      )
-    );
+    setSel(null);
+    setPickKind(null);
+    setPick({ col, row, rect });
+  };
+  const closePick = (back: boolean) => {
+    const p = pick;
+    setPick(null);
+    setPickKind(null);
+    if (back && p) focusAt(p.col, p.row);
+  };
+  const choose = (kind: BlockKind) => {
+    const p = pick;
+    if (!p) return;
+    setPick(null);
+    setPickKind(null);
+    const rect = p.rect ?? freeRun(latest.current, p.col, p.row, defaultRows(kind));
+    if (!rect) return;
+    const block = addAt(kind, rect);
+    if (block) focusTo.current = block.id;
+    if (block && kind === 'image') pickPicture(block.id);
   };
 
-  const grab = (e: PointerEvent<HTMLDivElement>, id: string) => {
-    if (press.current || adding.current) return;
+  const onCellDown = (e: PointerEvent<HTMLButtonElement>, col: number, row: number) => {
+    if (press.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const pointer = e.pointerId;
+    const touchy = e.pointerType === 'touch';
+    let rect: Rect = { col, row, w: 1, h: 1 };
+    let painted = false;
+    const onMove = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer || touchy) return;
+      const at = cellAt(ev.clientX, ev.clientY);
+      if (!at || (!painted && at.col === col && at.row === row)) return;
+      painted = true;
+      rect = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(H_MAX, Math.abs(at.row - row) + 1) };
+      setPaint({ rect, bad: !fits(latest.current, rect) });
+    };
+    const done = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+      setPaint(null);
+      if (ev.type !== 'pointerup') return;
+      if (!painted) openPick(col, row, null);
+      else if (fits(latest.current, rect)) openPick(rect.col, rect.row, rect);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+  };
+  const onCellKey = (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => {
+    if (stepFrom({ col, row, w: 1, h: 1 }, e.key)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    openPick(col, row, null);
+  };
+
+  const showPill = (id: string, on: boolean) => {
+    if (pillTimer.current !== null) window.clearTimeout(pillTimer.current);
+    pillTimer.current = null;
+    setPill({ id, on });
+    if (!on) pillTimer.current = window.setTimeout(() => setPill(null), 250);
+  };
+
+  const gripKey = (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => {
+    const cur = movingRef.current;
+    const m = cur && cur.keys && cur.id === b.id ? cur : null;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!m) {
+        setMoving({ id: b.id, rect: rectOf(b), bad: false, keys: true });
+        setSay(`picked up ${blockWord(b)}, column ${b.col} row ${b.row}`);
+        return;
+      }
+      if (m.bad) {
+        setSay("can't drop here");
+        return;
+      }
+      patch(b.id, rectOf(m.rect));
+      setMoving(null);
+      setSay('dropped');
+      return;
+    }
+    if (e.key === 'Escape' && m) {
+      e.preventDefault();
+      e.stopPropagation();
+      setMoving(null);
+      setSay('move cancelled');
+      return;
+    }
+    const d = ARROWS[e.key];
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const [dx, dy] = d;
+    const from = m ? m.rect : rectOf(b);
+    const next = e.shiftKey
+      ? { ...from, w: clamp(from.w + dx, 1, COLS - from.col + 1), h: clamp(from.h + dy, 1, Math.min(H_MAX, ROWS_MAX - from.row + 1)) }
+      : { ...from, col: clamp(from.col + dx, 1, COLS - from.w + 1), row: clamp(from.row + dy, 1, ROWS_MAX - from.h + 1) };
+    const word = e.shiftKey ? `${next.w}×${next.h}` : `column ${next.col} row ${next.row}`;
+    if (m) {
+      setMoving({ ...m, rect: next, bad: !fits(latest.current, next, b.id) });
+      setSay(word);
+      return;
+    }
+    if (!fits(latest.current, next, b.id)) {
+      setSay("can't drop here");
+      return;
+    }
+    patch(b.id, e.shiftKey ? { w: next.w, h: next.h } : { col: next.col, row: next.row });
+    if (e.shiftKey) showPill(b.id, false);
+    setSay(word);
+  };
+  const gripBlur = (b: AboutBlock) => {
+    const m = movingRef.current;
+    if (!m || !m.keys || m.id !== b.id) return;
+    setMoving(null);
+    if (m.bad) {
+      setSay('move cancelled');
+      return;
+    }
+    patch(b.id, rectOf(m.rect));
+    setSay('dropped');
+  };
+
+  const startMove = (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => {
+    if (press.current || phone) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target instanceof Element && e.target.closest(NO_GRAB)) return;
+    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(NO_GRAB)))) return;
     const grid = gridRef.current;
     if (!grid) return;
-    const touchy = e.pointerType === 'touch';
+    if (grip) e.stopPropagation();
+    const held = e.pointerType === 'touch' && !grip;
     let timer: number | null = null;
     let frame = 0;
+    const footAt = (): Moving | null => {
+      const b = latest.current.find((x) => x.id === id);
+      if (!b) return null;
+      const g = grid.getBoundingClientRect();
+      const pt = cellPx(g.width) + GAP;
+      const a = liftAt.current;
+      const rect = {
+        col: clamp(Math.round((a.x - a.dx - g.left) / pt) + 1, 1, COLS - b.w + 1),
+        row: clamp(Math.round((a.y - a.dy - g.top) / pt) + 1, 1, ROWS_MAX - b.h + 1),
+        w: b.w,
+        h: b.h
+      };
+      return { id, rect, bad: !fits(latest.current, rect, id), keys: false };
+    };
+    const follow = () => {
+      const m = footAt();
+      const cur = movingRef.current;
+      if (m && (!cur || cur.rect.col !== m.rect.col || cur.rect.row !== m.rect.row || cur.bad !== m.bad)) setMoving(m);
+    };
     const lift = () => {
       if (press.current !== p) return;
       p.live = true;
@@ -541,7 +638,8 @@ export function AboutEditor({
         liftAt.current = { x: p.x, y: p.y, dx: p.x - r.left, dy: p.y - r.top };
         setLifted({ block, w: r.width, h: r.height });
       }
-      show({ id, at: latest.current.findIndex((b) => b.id === id) });
+      setSel(id);
+      follow();
       const scroller = scrollerOf(grid);
       const tick = () => {
         if (press.current !== p || !p.live) return;
@@ -550,8 +648,7 @@ export function AboutEditor({
         if (speed !== 0) {
           if (scroller) scroller.scrollBy(0, speed * 18);
           else window.scrollBy(0, speed * 18);
-          const at = slotFor(liftAt.current.x, liftAt.current.y, id);
-          if (at !== undefined && at !== dragRef.current?.at) show({ id, at });
+          follow();
         }
         frame = window.requestAnimationFrame(tick);
       };
@@ -561,7 +658,7 @@ export function AboutEditor({
       if (ev.pointerId !== p.pointer) return;
       if (!p.live) {
         const far = Math.hypot(ev.clientX - p.x, ev.clientY - p.y);
-        if (touchy) {
+        if (held) {
           if (far > 8) end(false);
           return;
         }
@@ -570,8 +667,7 @@ export function AboutEditor({
       }
       liftAt.current = { ...liftAt.current, x: ev.clientX, y: ev.clientY };
       place();
-      const at = slotFor(ev.clientX, ev.clientY, id);
-      if (at !== undefined && at !== dragRef.current?.at) show({ id, at });
+      follow();
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId === p.pointer) end(p.live && ev.type === 'pointerup');
@@ -598,11 +694,23 @@ export function AboutEditor({
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('touchmove', onTouch);
       if (grid.hasPointerCapture(p.pointer)) grid.releasePointerCapture(p.pointer);
-      const d = dragRef.current;
-      show(null);
-      if (!commit || !d) return;
-      if (latest.current.findIndex((b) => b.id === d.id) !== d.at) move(d.id, d.at);
-      setSel(d.id);
+      const m = movingRef.current;
+      setMoving(null);
+      if (!p.live || !m) return;
+      if (!commit) {
+        setSay('move cancelled');
+        return;
+      }
+      if (m.bad) {
+        setSay("can't drop here");
+        return;
+      }
+      const b = latest.current.find((x) => x.id === id);
+      if (b && (b.col !== m.rect.col || b.row !== m.rect.row)) {
+        touch((list) => list.map((x) => (x.id === id ? { ...x, col: m.rect.col, row: m.rect.row } : x)));
+        setLanded(id);
+      }
+      setSay('dropped');
     };
     const p: Press = { id, x: e.clientX, y: e.clientY, pointer: e.pointerId, live: false, end };
     press.current = p;
@@ -611,7 +719,7 @@ export function AboutEditor({
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
-    if (touchy) timer = window.setTimeout(lift, LONG_PRESS);
+    if (held) timer = window.setTimeout(lift, LONG_PRESS);
   };
 
   const place = () => {
@@ -633,98 +741,25 @@ export function AboutEditor({
     place();
   };
 
-  const dropZone = {
-    onDragEnter: (e: DragEvent) => {
-      if (adding.current && e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault();
-    },
-    onDragOver: (e: DragEvent) => {
-      const ghost = adding.current;
-      if (!ghost || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
-      e.preventDefault();
-      const at = slotFor(e.clientX, e.clientY, ghost.id) ?? blocks.length;
-      if (at !== dragRef.current?.at || !dragRef.current?.add) show({ id: ghost.id, at, add: ghost });
-    },
-    onDragLeave: (e: DragEvent) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      if (e.clientX <= r.left || e.clientX >= r.right || e.clientY <= r.top || e.clientY >= r.bottom) show(null);
-    },
-    onDrop: (e: DragEvent) => {
-      const kind = kindOf(e);
-      if (!kind) return;
-      e.preventDefault();
-      const at = dragRef.current?.add ? dragRef.current.at : blocks.length;
-      adding.current = null;
-      show(null);
-      add(kind, undefined, at);
+  useLayoutEffect(() => {
+    if (!gridOn || movingRef.current || press.current) return;
+    const g = gridRef.current;
+    if (!g) return;
+    const pt = cellPx(g.getBoundingClientRect().width) + GAP;
+    const list = latest.current;
+    const grow = new Map<string, number>();
+    for (const b of list) {
+      if (b.kind === 'image') continue;
+      const el = g.querySelector<HTMLElement>(`[data-block="${CSS.escape(b.id)}"] [data-fit]`);
+      if (!el) continue;
+      const over = el.scrollHeight - el.clientHeight;
+      if (over <= 1) continue;
+      const h = Math.min(biggest(list, b).h, b.h + Math.ceil(over / pt));
+      if (h > b.h) grow.set(b.id, h);
     }
-  };
-  const shown = drag ? placed(blocks, drag.id, drag.at, drag.add) : blocks;
-
-  const palette = small ? (
-    <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
-      <RiAddLine size={16} aria-hidden />
-      add
-    </Button>
-  ) : (
-    <div className="flex flex-col gap-1.5">
-      <span className={LABEL}>add</span>
-      <div className={cn('flex gap-1', narrow ? 'flex-wrap' : 'flex-col')}>
-        {BLOCK_KINDS.map((kind) => (
-          <Button
-            key={kind}
-            id={`about-add-${kind}`}
-            size="sm"
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData(DRAG_TYPE, kind);
-              e.dataTransfer.effectAllowed = 'copy';
-              adding.current = starterBlock(kind);
-            }}
-            onDragEnd={() => {
-              adding.current = null;
-              if (dragRef.current?.add) show(null);
-            }}
-            onClick={() => add(kind)}
-            className={cn(CONTROL_HEIGHT, 'justify-start gap-2 px-2 py-0 text-xs font-normal')}
-          >
-            <span className="text-textTertiary">{KIND_ICON[kind]}</span>
-            {kindWord(kind)}
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
-
-  const layers = blocks.length > 0 && (
-    <div className="flex flex-col gap-1.5">
-      <span className={LABEL}>blocks</span>
-      <ul {...reorder.list} id="about-layers" className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {reorder.order.map((id) => {
-          const b = blocks.find((x) => x.id === id);
-          if (!b) return null;
-          return (
-            <li
-              key={id}
-              {...reorder.item(id)}
-              className={cn('flex min-w-0 items-center gap-1 rounded-control border px-1', id === sel ? 'border-primaryBlue bg-primaryBlue/10' : 'border-transparent')}
-            >
-              <DragHandle {...reorder.handle(id)} />
-              <button
-                type="button"
-                id={`about-layer-${id}`}
-                onClick={() => setSel(id)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-xs text-textSecondary hover:text-textPrimary"
-              >
-                <span className="shrink-0 text-textTertiary">{KIND_ICON[b.kind]}</span>
-                <span className="min-w-0 truncate">{blockWord(b)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {reorder.status}
-    </div>
-  );
+    if (grow.size === 0) return;
+    touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), 'grow');
+  });
 
   useEffect(() => {
     if (!quiet) return;
@@ -751,195 +786,279 @@ export function AboutEditor({
     toTools.current = true;
   };
 
-  const canvas = (
-    <div className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
+  const shown = phone ? readingOrder(blocks.filter((b) => shownOn(b, true))) : blocks;
+  const blockNodes = shown.map((b) => {
+    const keyMove = moving?.id === b.id && moving.keys;
+    const ghost = moving?.id === b.id && !moving.keys;
+    const on = b.id === sel && !ghost;
+    const picture = b.kind === 'image';
+    const tools = on && (!quiet || phone);
+    const stacked = tools && phone;
+    const room = gridOn && on ? biggest(blocks, b) : null;
+    return (
       <div
-        ref={gridRef}
-        id="about-canvas"
-        className={cn('relative', blocks.length === 0 && 'min-h-40', drag && !drag.add && 'cursor-grabbing [&_*]:cursor-grabbing')}
-        onFocusCapture={(e) => {
-          const t = e.target;
-          if (!(t instanceof HTMLElement) || !t.matches(TYPING) || inPop(t)) return;
-          setTyping(t.closest('[data-rich]') ? 'rich' : 'plain');
-        }}
-        onBlurCapture={(e) => {
-          if (inPop(e.target)) return;
-          const to = e.relatedTarget;
-          if (to instanceof Element && (to.closest('#about-dock') || (to.matches(TYPING) && !inPop(to)))) return;
-          setTyping(null);
-          setQuiet(false);
-        }}
-        onKeyDownCapture={(e) => {
-          if (inPop(e.target)) return;
-          if (!quiet && e.target instanceof Element && e.target.matches(TYPING) && e.key !== 'Escape') setQuiet(true);
-        }}
-        {...dropZone}
+        key={b.id}
+        data-block={b.id}
+        data-kind={b.kind}
+        data-ghost={ghost || keyMove || undefined}
+        style={cellStyle(b, !gridOn)}
+        className={cn(
+          'group/block relative min-w-0',
+          ghost && 'pointer-events-none opacity-0',
+          keyMove && 'opacity-40',
+          stacked && 'flex flex-col gap-1',
+          landed === b.id && 'motion-safe:animate-[about-land_160ms_ease-out]',
+          born === b.id && 'motion-safe:animate-[about-new_200ms_ease-out]'
+        )}
       >
-        {!phone && (drag || resizing) && (
-          <div aria-hidden id="about-stripes" className="pointer-events-none absolute inset-0 grid grid-cols-12 gap-2">
-            {Array.from({ length: GRID }, (_, i) => (
-              <span key={i} className="rounded-control bg-primaryBlue/[0.04]" />
-            ))}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={picture ? (b.file === 0 ? 'add picture' : 'replace picture') : `select ${blockWord(b)}`}
+          aria-pressed={on}
+          aria-keyshortcuts="e"
+          onPointerDown={(e) => startMove(e, b.id, false)}
+          onContextMenu={(e) => {
+            if (press.current) e.preventDefault();
+          }}
+          onClick={(e) => {
+            setSel(b.id);
+            if (!picture || Date.now() - dropped.current < AFTER_DROP) return;
+            if (e.target instanceof Element && e.target.closest(TYPING)) return;
+            pickPicture(b.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) {
+              if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
+                e.preventDefault();
+                setQuiet(false);
+                e.currentTarget.focus();
+              }
+              return;
+            }
+            if (e.key === 'Escape' && on) {
+              e.preventDefault();
+              setSel(null);
+              return;
+            }
+            if (gridOn ? stepFrom(b, e.key) : false) {
+              e.preventDefault();
+              return;
+            }
+            const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+            if (by) {
+              e.preventDefault();
+              focusBy(e.currentTarget, by);
+              return;
+            }
+            if (picture && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              pickPicture(b.id);
+              return;
+            }
+            if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
+              e.preventDefault();
+              openTools(b.id);
+              return;
+            }
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setSel(b.id);
+          }}
+          className={cn(
+            'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
+            stacked ? 'min-h-0 flex-1' : 'h-full',
+            picture && 'cursor-pointer',
+            keyMove
+              ? 'outline-dashed outline-1 outline-primaryBlue'
+              : on
+                ? 'outline outline-2 outline-primaryBlue'
+                : 'hover:outline hover:outline-1 hover:outline-secondaryStroke'
+          )}
+        >
+          <div data-fit className={cn('pointer-events-none h-full', gridOn && 'overflow-hidden')}>
+            <UploadProgress kind="bucket" state={cellUpload(b.id)} className="h-full">
+              <BlockView
+                b={b}
+                name={name}
+                meta={meta}
+                phone={phone}
+                edit
+                ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
+              />
+            </UploadProgress>
           </div>
+        </div>
+        {gridOn && (
+          <Tooltip content={moving ? null : 'drag to move'}>
+            <button
+              id={`about-grip-${b.id}`}
+              type="button"
+              aria-label={`move ${blockWord(b)}`}
+              aria-roledescription="drag handle"
+              aria-pressed={keyMove}
+              onPointerDown={(e) => startMove(e, b.id, true)}
+              onKeyDown={(e) => gripKey(e, b)}
+              onBlur={() => gripBlur(b)}
+              className={cn(
+                TOOL,
+                'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
+                on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
+                keyMove && 'border-primaryBlue text-primaryBlue'
+              )}
+            >
+              <RiDraggable size={16} aria-hidden />
+            </button>
+          </Tooltip>
         )}
-        {shown.length === 0 ? (
-          <div
-            id="about-empty"
-            className={cn(
-              'flex min-h-40 flex-col items-center justify-center gap-3 rounded-card border border-dashed p-3 transition-colors',
-              drag?.add ? 'border-primaryBlue' : 'border-secondaryStroke'
-            )}
-          >
-            <p className="text-sm text-textSecondary">drop a block here</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {STARTERS.map((kind) => (
-                <Button key={kind} id={`about-start-${kind}`} size="sm" className="gap-1.5" onClick={() => add(kind)}>
-                  <span className="text-textTertiary">{KIND_ICON[kind]}</span>
-                  {kindWord(kind)}
-                </Button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <GridFrame phone={phone}>
-            {shown.map((b) => {
-              if (!shownOn(b, phone)) return null;
-              const ghost = drag?.id === b.id;
-              const on = b.id === sel && !ghost;
-              const picture = b.kind === 'image';
-              const tools = on && (!quiet || phone);
-              const stacked = tools && phone;
-              return (
-                <div
-                  key={b.id}
-                  data-block={b.id}
-                  data-kind={b.kind}
-                  data-ghost={ghost || undefined}
-                  style={cellStyle(b, phone)}
-                  className={cn('relative min-w-0', ghost && 'opacity-50', stacked && 'flex flex-col gap-1')}
+        {tools && (
+          <>
+            <div
+              role="toolbar"
+              aria-label="block"
+              className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
+            >
+              <BlockTools
+                block={b}
+                name={name}
+                onPatch={(part) => patch(b.id, part)}
+                upload={upload}
+                uploads={uploads.states}
+                size={room ? { w: b.w, h: b.h, maxW: room.w, maxH: room.h } : undefined}
+              />
+              <Tooltip content="copy">
+                <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
+                  <RiFileCopyLine size={14} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content="delete">
+                <button
+                  id="about-delete"
+                  type="button"
+                  aria-label="delete"
+                  onClick={() => remove(b.id)}
+                  className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
                 >
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-label={picture ? (b.file === 0 ? 'add picture' : 'replace picture') : `select ${blockWord(b)}`}
-                    aria-pressed={on}
-                    aria-keyshortcuts="e"
-                    onPointerDown={(e) => grab(e, b.id)}
-                    onContextMenu={(e) => {
-                      if (press.current) e.preventDefault();
-                    }}
-                    onClick={(e) => {
-                      setSel(b.id);
-                      if (!picture || Date.now() - dropped.current < AFTER_DROP) return;
-                      if (e.target instanceof Element && e.target.closest(TYPING)) return;
-                      pickPicture(b.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) {
-                        if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
-                          e.preventDefault();
-                          setQuiet(false);
-                          e.currentTarget.focus();
-                        }
-                        return;
-                      }
-                      if (e.key === 'Escape' && on) {
-                        e.preventDefault();
-                        setSel(null);
-                        return;
-                      }
-                      const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-                      if (by) {
-                        e.preventDefault();
-                        focusBy(e.currentTarget, by);
-                        return;
-                      }
-                      if (picture && (e.key === 'Enter' || e.key === ' ')) {
-                        e.preventDefault();
-                        pickPicture(b.id);
-                        return;
-                      }
-                      if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
-                        e.preventDefault();
-                        openTools(b.id);
-                        return;
-                      }
-                      if (e.key !== 'Enter' && e.key !== ' ') return;
-                      e.preventDefault();
-                      setSel(b.id);
-                    }}
-                    className={cn(
-                      'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
-                      stacked ? 'min-h-0 flex-1' : 'h-full',
-                      picture ? 'cursor-pointer' : 'cursor-grab',
-                      ghost
-                        ? 'cursor-grabbing outline-dashed outline-1 outline-primaryBlue'
-                        : on
-                          ? 'outline outline-2 outline-primaryBlue'
-                          : 'hover:outline hover:outline-1 hover:outline-secondaryStroke'
-                    )}
-                  >
-                    <div className="pointer-events-none h-full">
-                      <UploadProgress kind="bucket" state={cellUpload(b.id)} className="h-full">
-                        <BlockView
-                          b={b}
-                          name={name}
-                          meta={meta}
-                          phone={phone}
-                          edit
-                          ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch: (part) => patch(b.id, part) }}
-                        />
-                      </UploadProgress>
-                    </div>
-                  </div>
-                  {tools && (
-                    <>
-                      <div
-                        role="toolbar"
-                        aria-label="block"
-                        className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
-                      >
-                        <BlockTools block={b} name={name} onPatch={(part) => patch(b.id, part)} upload={upload} uploads={uploads.states} />
-                        <Tooltip content="copy">
-                          <button id="about-copy" type="button" aria-label="copy" onClick={() => copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
-                            <RiFileCopyLine size={14} aria-hidden />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="delete">
-                          <button
-                            id="about-delete"
-                            type="button"
-                            aria-label="delete"
-                            onClick={() => remove(b.id)}
-                            className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
-                          >
-                            <RiDeleteBinLine size={14} aria-hidden />
-                          </button>
-                        </Tooltip>
-                      </div>
-                      {!phone && <Resize span={b.span} onSpan={(span) => patch(b.id, { span })} grid={() => gridRef.current} onHeld={setResizing} />}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-            {blocks.length < BLOCKS_MAX && !small && (
-              <div
-                id="about-drop"
-                aria-hidden
-                style={{ gridColumn: phone ? 'span 2 / span 2' : 'span 3 / span 3' }}
-                className={cn(
-                  'flex min-h-10 items-center justify-center gap-1 rounded-card border border-dashed text-xs text-textTertiary transition-colors',
-                  drag?.add ? 'border-primaryBlue text-textPrimary' : 'border-secondaryStroke'
-                )}
-              >
-                + drop here
-              </div>
+                  <RiDeleteBinLine size={14} aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
+            {room && (
+              <>
+                <Resize
+                  axis="w"
+                  value={b.w}
+                  max={room.w}
+                  pitch={pitch}
+                  onSize={(w) => patch(b.id, { w })}
+                  onHeld={(held) => {
+                    setResizing(held);
+                    showPill(b.id, held);
+                  }}
+                />
+                <Resize
+                  axis="h"
+                  value={b.h}
+                  max={room.h}
+                  pitch={pitch}
+                  onSize={(h) => patch(b.id, { h })}
+                  onHeld={(held) => {
+                    setResizing(held);
+                    showPill(b.id, held);
+                  }}
+                />
+              </>
             )}
-          </GridFrame>
+          </>
         )}
+        {pill?.id === b.id && gridOn && <SizePill w={b.w} h={b.h} on={pill.on} />}
       </div>
+    );
+  });
+
+  const markers: ReactNode[] = [];
+  if (gridOn) {
+    const skip = moving && !moving.keys ? moving.id : undefined;
+    const keys: string[] = [];
+    for (let row = 1; row <= rows; row += 1) for (let col = 1; col <= COLS; col += 1) if (!covering(blocks, col, row, skip)) keys.push(`${col}:${row}`);
+    const homeKey = home && keys.includes(home) ? home : (keys[0] ?? '');
+    for (const key of keys) {
+      const [col = 1, row = 1] = key.split(':').map(Number);
+      const inFoot = foot && col >= foot.rect.col && col < foot.rect.col + foot.rect.w && row >= foot.rect.row && row < foot.rect.row + foot.rect.h;
+      markers.push(
+        <Marker
+          key={key}
+          col={col}
+          row={row}
+          fade={spareFade(row, base)}
+          home={key === homeKey}
+          tint={inFoot ? (foot.bad ? 'bad' : 'ok') : null}
+          quiet={Boolean(moving || paint || resizing)}
+          onPointerDown={(e) => onCellDown(e, col, row)}
+          onKeyDown={(e) => onCellKey(e, col, row)}
+          onFocus={() => setHome(key)}
+        />
+      );
+    }
+  }
+
+  const canvasProps = {
+    id: 'about-canvas',
+    onFocusCapture: (e: FocusEvent<HTMLDivElement>) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || !t.matches(TYPING) || inPop(t)) return;
+      setTyping(t.closest('[data-rich]') ? 'rich' : 'plain');
+    },
+    onBlurCapture: (e: FocusEvent<HTMLDivElement>) => {
+      if (inPop(e.target)) return;
+      const to = e.relatedTarget;
+      if (to instanceof Element && (to.closest('#about-dock') || (to.matches(TYPING) && !inPop(to)))) return;
+      setTyping(null);
+      setQuiet(false);
+    },
+    onKeyDownCapture: (e: KeyboardEvent<HTMLDivElement>) => {
+      if (inPop(e.target)) return;
+      if (!quiet && e.target instanceof Element && e.target.matches(TYPING) && e.key !== 'Escape') setQuiet(true);
+    }
+  };
+
+  const canvas = (
+    <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
+      {gridOn ? (
+        <GridFrame
+          phone={false}
+          rows={rows}
+          fixed
+          gridRef={gridRef}
+          role="group"
+          aria-label="page grid"
+          {...canvasProps}
+          className={cn('relative', moving && !moving.keys && 'cursor-grabbing [&_*]:cursor-grabbing')}
+        >
+          {markers}
+          {base < rows && <SpareLine row={base + 1} />}
+          {blockNodes}
+          {foot && <Footprint rect={foot.rect} bad={foot.bad} />}
+        </GridFrame>
+      ) : (
+        <GridFrame phone rows={0} gridRef={gridRef} {...canvasProps} className="relative">
+          {blockNodes}
+        </GridFrame>
+      )}
+      <span role="status" aria-live="polite" className="sr-only">
+        {say}
+      </span>
+      {pick && gridOn && (
+        <CellPicker anchor={() => document.getElementById('about-footprint')} frame={() => gridRef.current} onPick={choose} onHover={setPickKind} onClose={closePick} />
+      )}
     </div>
+  );
+
+  const addButton = phone && (
+    <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
+      <RiAddLine size={16} aria-hidden />
+      add
+    </Button>
   );
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
@@ -1019,26 +1138,9 @@ export function AboutEditor({
         <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
           <PageView blocks={blocks} meta={meta} name={name} phone={phone} />
         </div>
-      ) : layout === 'narrow' ? (
-        <div className="flex flex-col gap-3">
-          {palette}
-          {canvas}
-          {layers}
-        </div>
-      ) : layout === 'mid' ? (
-        <div className="flex flex-col gap-3">
-          {palette}
-          <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-start gap-3">
-            {canvas}
-            {layers}
-          </div>
-        </div>
       ) : (
-        <div className="grid grid-cols-[8rem_minmax(0,1fr)] items-start gap-3">
-          <div className="flex flex-col gap-3">
-            {palette}
-            {layers}
-          </div>
+        <div className="flex flex-col gap-3">
+          {addButton}
           {canvas}
         </div>
       )}
@@ -1049,13 +1151,13 @@ export function AboutEditor({
           aria-hidden
           id="about-lifted"
           style={{ width: lifted.w, height: lifted.h }}
-          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-80"
+          className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
         >
           <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
         </div>
       )}
       {small && typing && !sheet && <FormatDock rich={typing === 'rich'} onDone={stopTyping} />}
-      {small && sheet && (
+      {phone && sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
           <div className="grid grid-cols-3 gap-2 pb-2">
             {BLOCK_KINDS.map((kind) => (
@@ -1065,8 +1167,9 @@ export function AboutEditor({
                 size="sm"
                 className="h-16 flex-col gap-1 px-1 text-xs font-normal"
                 onClick={() => {
-                  add(kind);
                   setSheet(false);
+                  const block = addBottom(kind);
+                  if (block && kind === 'image') pickPicture(block.id);
                 }}
               >
                 <span className="text-textTertiary">{KIND_ICON[kind]}</span>

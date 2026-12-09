@@ -18,7 +18,8 @@ export default {
       'bubble-join': 'var(--r-bubble-join)',
       avatar: 'var(--r-avatar)',
       card: 'var(--r-card)',
-      emote: 'var(--r-emote)'
+      emote: 'var(--r-emote)',
+      cell: 'var(--r-cell)'
     },
     boxShadow: {},
     extend: {

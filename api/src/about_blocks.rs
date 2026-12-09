@@ -27,6 +27,11 @@ const FONTS: [&str; 4] = ["geist", "mono", "serif", "display"];
 const ALIGNS: [&str; 3] = ["left", "center", "right"];
 const SPAN_MIN: i64 = 3;
 const SPAN_MAX: i64 = 12;
+const OLD_COLS: i64 = 12;
+pub(crate) const COLS: i64 = 10;
+pub(crate) const ROWS_MAX: i64 = 100;
+pub(crate) const H_MAX: i64 = 20;
+pub(crate) const DOC_V: i64 = 3;
 const TITLE_MAX: usize = 80;
 const SUB_MAX: usize = 160;
 const LABEL_MAX: usize = 40;
@@ -54,7 +59,12 @@ pub(crate) struct Item {
 pub(crate) struct Block {
     pub(crate) id: String,
     pub(crate) kind: String,
+    #[serde(skip_serializing)]
     pub(crate) span: i64,
+    pub(crate) col: i64,
+    pub(crate) row: i64,
+    pub(crate) w: i64,
+    pub(crate) h: i64,
     pub(crate) phone: String,
     pub(crate) fill: String,
     pub(crate) accent: String,
@@ -133,6 +143,121 @@ fn default_span(kind: &str) -> i64 {
     }
 }
 
+pub(crate) fn default_rows(kind: &str) -> i64 {
+    match kind {
+        "panel" | "image" | "gallery" | "schedule" | "clip" => 3,
+        "socials" | "sound" | "stats" | "divider" => 1,
+        _ => 2,
+    }
+}
+
+fn text_rows(b: &Block, w: i64) -> i64 {
+    let per = usize::try_from((w * 9).max(8)).unwrap_or(8);
+    let mut lines = usize::from(matches!(b.kind.as_str(), "panel" | "schedule") && !b.title.trim().is_empty()) + usize::from(b.kind == "schedule");
+    for l in b.md.lines() {
+        let n = l.trim().chars().count();
+        if n > 0 {
+            lines += n.div_ceil(per);
+        }
+    }
+    let px = i64::try_from(lines).unwrap_or(H_MAX * 66) * 20 + 28;
+    (px + 65) / 66
+}
+
+fn rows_for(b: &Block, w: i64) -> i64 {
+    let d = default_rows(&b.kind);
+    if matches!(b.kind.as_str(), "text" | "quote" | "panel" | "schedule") {
+        d.max(text_rows(b, w)).min(H_MAX)
+    } else {
+        d
+    }
+}
+
+fn to_ten(x: i64) -> i64 {
+    (x * COLS * 2 + OLD_COLS) / (OLD_COLS * 2)
+}
+
+pub(crate) fn flow(blocks: &[Block]) -> Vec<Block> {
+    let mut out = Vec::with_capacity(blocks.len());
+    let (mut x, mut row, mut tallest) = (0, 1, 0);
+    for b in blocks {
+        let span = if b.span <= 0 { default_span(&b.kind) } else { b.span.clamp(SPAN_MIN, SPAN_MAX) };
+        if x + span > OLD_COLS {
+            row += tallest;
+            x = 0;
+            tallest = 0;
+        }
+        let start = to_ten(x);
+        let w = (to_ten(x + span) - start).max(1);
+        let h = rows_for(b, w);
+        out.push(Block { col: start + 1, row, w, h, span: 0, ..b.clone() });
+        x += span;
+        tallest = tallest.max(h);
+    }
+    out
+}
+
+fn legacy_shape(blocks: &[Block]) -> bool {
+    !blocks.is_empty() && blocks.iter().all(|b| b.col == 0 && b.row == 0 && b.w == 0 && b.h == 0)
+}
+
+fn laid(doc: &Doc) -> Vec<Block> {
+    if doc.v >= DOC_V {
+        doc.blocks.clone()
+    } else {
+        flow(&doc.blocks)
+    }
+}
+
+struct Taken(Vec<bool>);
+
+impl Taken {
+    fn new() -> Self {
+        Self(vec![false; usize::try_from(COLS * ROWS_MAX).unwrap_or(1000)])
+    }
+
+    fn cells(b: &Block) -> impl Iterator<Item = usize> + '_ {
+        (b.row..b.row + b.h).flat_map(move |r| (b.col..b.col + b.w).map(move |c| usize::try_from((r - 1) * COLS + (c - 1)).unwrap_or(0)))
+    }
+
+    fn free(&self, b: &Block) -> bool {
+        Self::cells(b).all(|i| !self.0[i])
+    }
+
+    fn take(&mut self, b: &Block) {
+        for i in Self::cells(b) {
+            self.0[i] = true;
+        }
+    }
+}
+
+fn on_grid(b: &Block) -> bool {
+    b.col >= 1 && b.w >= 1 && b.col + b.w - 1 <= COLS && b.row >= 1 && b.h >= 1 && b.h <= H_MAX && b.row + b.h - 1 <= ROWS_MAX
+}
+
+fn settle(blocks: Vec<Block>) -> Vec<Block> {
+    let mut taken = Taken::new();
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    let mut used = 0;
+    for mut b in blocks {
+        b.w = if b.w <= 0 { COLS } else { b.w.min(COLS) };
+        b.h = if b.h <= 0 { default_rows(&b.kind) } else { b.h.min(H_MAX) };
+        b.col = b.col.clamp(1, COLS - b.w + 1);
+        b.row = b.row.max(1);
+        if !on_grid(&b) || !taken.free(&b) {
+            b.row = used + 1;
+            b.h = b.h.min(ROWS_MAX - b.row + 1);
+            if b.h < 1 {
+                continue;
+            }
+        }
+        taken.take(&b);
+        used = used.max(b.row + b.h - 1);
+        out.push(b);
+    }
+    out
+}
+
 fn default_fill(kind: &str) -> &'static str {
     match kind {
         "heading" => "accent",
@@ -205,7 +330,10 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     let mut out = Block {
         id: b.id.clone(),
         kind: kind.to_owned(),
-        span: if b.span <= 0 { default_span(kind) } else { b.span.clamp(SPAN_MIN, SPAN_MAX) },
+        col: b.col,
+        row: b.row,
+        w: b.w,
+        h: b.h,
         phone: pick(&b.phone, &PHONES, "full"),
         fill: pick(&b.fill, &FILLS, default_fill(kind)),
         accent: color(&b.accent, strict)?,
@@ -269,6 +397,16 @@ fn clean_all(blocks: &[Block], have: &Files) -> Result<Vec<Block>, ApiError> {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
     let mut out = blocks.iter().map(|b| clean(b, have, true)).collect::<Result<Vec<_>, _>>()?;
+    if out.iter().any(|b| !on_grid(b)) {
+        return Err(bad("block off the grid"));
+    }
+    let mut taken = Taken::new();
+    for b in &out {
+        if !taken.free(b) {
+            return Err(bad("blocks overlap"));
+        }
+        taken.take(b);
+    }
     let mut seen = HashSet::new();
     for b in &out {
         if good_id(&b.id) && !seen.insert(b.id.clone()) {
@@ -289,12 +427,7 @@ fn clean_all(blocks: &[Block], have: &Files) -> Result<Vec<Block>, ApiError> {
 
 fn normalize(blocks: &[Block], have: &Files) -> Vec<Block> {
     let mut seen = HashSet::new();
-    blocks
-        .iter()
-        .take(BLOCKS_MAX)
-        .filter_map(|b| clean(b, have, false).ok())
-        .filter(|b| good_id(&b.id) && seen.insert(b.id.clone()))
-        .collect()
+    settle(blocks.iter().take(BLOCKS_MAX).filter_map(|b| clean(b, have, false).ok()).filter(|b| good_id(&b.id) && seen.insert(b.id.clone())).collect())
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
@@ -446,7 +579,7 @@ pub(crate) fn upgrade(v1: &StoredPage, texts: &HashMap<i64, String>) -> Vec<Bloc
     for (i, b) in out.iter_mut().enumerate() {
         b.id = format!("u{i}");
     }
-    out
+    flow(&out)
 }
 
 struct Loaded {
@@ -509,11 +642,11 @@ async fn upgraded(s: &AppState, l: &Loaded) -> Vec<Block> {
 
 async fn pages(s: &AppState, l: &Loaded) -> (Vec<Block>, Vec<Block>) {
     let live = match &l.live {
-        Some(doc) => normalize(&doc.blocks, &l.have),
+        Some(doc) => normalize(&laid(doc), &l.have),
         None => upgraded(s, l).await,
     };
     let draft = match &l.draft {
-        Some(doc) => normalize(&doc.blocks, &l.have),
+        Some(doc) => normalize(&laid(doc), &l.have),
         None => live.clone(),
     };
     (draft, live)
@@ -592,8 +725,9 @@ async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: 
     locked(&s, &name, move |conn| {
         Box::pin(async move {
             let l = load(conn, &who).await?;
-            let blocks = clean_all(&body.blocks, &l.have)?;
-            let doc = serde_json::to_value(Doc { v: 2, blocks }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
+            let given = if legacy_shape(&body.blocks) { flow(&body.blocks) } else { body.blocks };
+            let blocks = clean_all(&given, &l.have)?;
+            let doc = serde_json::to_value(Doc { v: DOC_V, blocks }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not save the page"))?;
             sqlx::query("UPDATE streamers SET about_draft = $2, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             let l = load(conn, &who).await?;
@@ -613,7 +747,7 @@ async fn publish(State(s): State<AppState>, Name(name): Name, me: Me, secret: Du
         Box::pin(async move {
             let l = load(conn, &who).await?;
             let (draft, _) = pages(&state, &l).await;
-            let doc = serde_json::to_value(Doc { v: 2, blocks: draft }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
+            let doc = serde_json::to_value(Doc { v: DOC_V, blocks: draft }).map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not publish the page"))?;
             sqlx::query("UPDATE streamers SET about_live = $2, about_draft = NULL, updated_at = now() WHERE name = $1").bind(&who).bind(doc).execute(&mut *conn).await?;
             sweep(&state, conn, &who, row).await?;
             crate::cf_purge::purge(vec![format!("/api/streamers/{who}/about-blocks")]);
@@ -676,7 +810,97 @@ mod tests {
     }
 
     fn block(kind: &str) -> Block {
-        Block { kind: kind.to_owned(), ..Block::default() }
+        Block { kind: kind.to_owned(), col: 1, row: 1, w: 10, h: 1, ..Block::default() }
+    }
+
+    fn at(kind: &str, id: &str, col: i64, row: i64, w: i64, h: i64) -> Block {
+        Block { kind: kind.to_owned(), id: id.to_owned(), col, row, w, h, ..Block::default() }
+    }
+
+    fn spans(kinds: &[(&str, i64)]) -> Vec<Block> {
+        kinds.iter().map(|(kind, span)| Block { kind: (*kind).to_owned(), span: *span, ..Block::default() }).collect()
+    }
+
+    fn rects(blocks: &[Block]) -> Vec<(i64, i64, i64, i64)> {
+        blocks.iter().map(|b| (b.col, b.row, b.w, b.h)).collect()
+    }
+
+    #[test]
+    fn the_grid_is_ten_columns() {
+        assert_eq!((COLS, ROWS_MAX, H_MAX, DOC_V), (10, 100, 20, 3));
+    }
+
+    #[test]
+    fn old_rows_map_their_edges_onto_ten_columns() {
+        type Case<'a> = (&'a [i64], &'a [(i64, i64)]);
+        let cases: [Case; 5] = [
+            (&[3, 3, 3, 3], &[(1, 3), (4, 2), (6, 3), (9, 2)]),
+            (&[4, 4, 4], &[(1, 3), (4, 4), (8, 3)]),
+            (&[6, 6], &[(1, 5), (6, 5)]),
+            (&[8, 4], &[(1, 7), (8, 3)]),
+            (&[12], &[(1, 10)]),
+        ];
+        for (old, want) in cases {
+            let kinds: Vec<(&str, i64)> = old.iter().map(|s| ("divider", *s)).collect();
+            let out = flow(&spans(&kinds));
+            let got: Vec<(i64, i64)> = out.iter().map(|b| (b.col, b.w)).collect();
+            assert_eq!(got, want.to_vec(), "{old:?}");
+            assert!(out.iter().all(|b| b.row == 1 && b.h == 1));
+        }
+    }
+
+    #[test]
+    fn old_rows_stack_by_their_tallest_block() {
+        let out = flow(&spans(&[("image", 6), ("socials", 4), ("heading", 12), ("stats", 4), ("stats", 4), ("stats", 4), ("text", 8)]));
+        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 3, 1), (1, 4, 10, 2), (1, 6, 3, 1), (4, 6, 4, 1), (8, 6, 3, 1), (1, 7, 7, 2)]);
+        let mut long = spans(&[("text", 6)]);
+        long[0].md = "word ".repeat(60);
+        assert_eq!(flow(&long)[0].h, 3);
+        assert_eq!(rects(&flow(&spans(&[("text", 0)]))), vec![(1, 1, 5, 2)]);
+    }
+
+    #[test]
+    fn a_saved_page_must_sit_on_the_grid_without_overlaps() {
+        let have = files();
+        let ok = clean_all(&[at("text", "a", 1, 1, 9, 2), at("stats", "b", 10, 1, 1, 1), at("image", "c", 3, 99, 8, 2)], &have).unwrap();
+        assert_eq!(rects(&ok), vec![(1, 1, 9, 2), (10, 1, 1, 1), (3, 99, 8, 2)]);
+        for b in [
+            at("text", "x", 0, 1, 2, 2),
+            at("text", "x", 1, 0, 2, 2),
+            at("text", "x", 9, 1, 3, 1),
+            at("text", "x", 1, 1, 0, 1),
+            at("text", "x", 1, 1, 2, 0),
+            at("text", "x", 1, 1, 2, 21),
+            at("text", "x", 1, 100, 2, 2),
+            at("text", "x", 1, 1, 11, 1),
+        ] {
+            assert_eq!(clean_all(std::slice::from_ref(&b), &have).unwrap_err().message(), "block off the grid", "{:?}", rects(&[b]));
+        }
+        let clash = [at("text", "a", 1, 1, 4, 2), at("text", "b", 4, 2, 3, 1)];
+        assert_eq!(clean_all(&clash, &have).unwrap_err().message(), "blocks overlap");
+        let side = [at("text", "a", 1, 1, 4, 2), at("text", "b", 5, 2, 3, 1), at("text", "c", 1, 3, 4, 1)];
+        assert!(clean_all(&side, &have).is_ok());
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        assert_eq!(clean_all(&many, &have).unwrap_err().message(), "60 blocks at most");
+        let sixty: Vec<Block> = (0..BLOCKS_MAX).map(|i| at("divider", "", 1, i64::try_from(i).unwrap() + 1, 1, 1)).collect();
+        assert_eq!(clean_all(&sixty, &have).unwrap().len(), BLOCKS_MAX);
+    }
+
+    #[test]
+    fn a_stored_page_that_clashes_moves_down_instead_of_dropping() {
+        let have = files();
+        let out = normalize(&[at("text", "a", 1, 1, 4, 2), at("text", "b", 2, 2, 3, 3), at("text", "c", 9, 1, 5, 1), at("text", "d", 1, 0, 2, 30)], &have);
+        assert_eq!(rects(&out), vec![(1, 1, 4, 2), (2, 3, 3, 3), (6, 1, 5, 1), (1, 6, 2, 20)]);
+        let mut old = spans(&[("divider", 6), ("divider", 6)]);
+        old[0].id = "a".into();
+        old[1].id = "b".into();
+        let doc = Doc { v: 2, blocks: old };
+        assert_eq!(rects(&normalize(&laid(&doc), &have)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
+        let doc = Doc { v: DOC_V, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
+        assert_eq!(rects(&normalize(&laid(&doc), &have)), vec![(4, 7, 2, 1)]);
+        assert!(legacy_shape(&spans(&[("text", 6)])));
+        assert!(!legacy_shape(&[at("text", "a", 1, 1, 2, 2)]));
+        assert!(!legacy_shape(&[]));
     }
 
     #[test]
@@ -686,19 +910,18 @@ mod tests {
         text.md = "**hi**".into();
         text.title = "dropped".into();
         text.file = 7;
-        text.span = 40;
         text.phone = "tablet".into();
         text.accent = "#FF00AA".into();
         let kept = clean(&text, &have, true).unwrap();
-        assert_eq!((kept.span, kept.phone.as_str(), kept.fill.as_str(), kept.accent.as_str()), (12, "full", "card", "#ff00aa"));
+        assert_eq!((kept.phone.as_str(), kept.fill.as_str(), kept.accent.as_str()), ("full", "card", "#ff00aa"));
+        assert_eq!(rects(std::slice::from_ref(&kept)), vec![(1, 1, 10, 1)]);
         assert_eq!((kept.title.as_str(), kept.file, kept.md.as_str()), ("", 0, "**hi**"));
         let mut panel = block("panel");
         panel.file = 7;
         panel.label = "join".into();
         panel.link = "https://discord.gg/wolf".into();
-        panel.span = 1;
         let kept = clean(&panel, &have, true).unwrap();
-        assert_eq!((kept.file, kept.span, kept.link.as_str()), (7, 3, "https://discord.gg/wolf"));
+        assert_eq!((kept.file, kept.link.as_str()), (7, "https://discord.gg/wolf"));
         let mut gallery = block("gallery");
         gallery.items = vec![Item { file: 7, label: "wip rig".into(), href: String::new() }];
         assert_eq!(clean(&gallery, &have, true).unwrap().items[0].file, 7);
@@ -762,14 +985,14 @@ mod tests {
     #[test]
     fn ids_are_kept_given_or_refused_twice() {
         let have = files();
-        let mut a = block("divider");
-        a.id = "keep-1".into();
-        let mut b = block("divider");
-        b.id = "NOT OK".into();
+        let a = at("divider", "keep-1", 1, 1, 10, 1);
+        let b = at("divider", "NOT OK", 1, 2, 10, 1);
         let out = clean_all(&[a.clone(), b], &have).unwrap();
         assert_eq!(out[0].id, "keep-1");
         assert!(good_id(&out[1].id) && out[1].id != "keep-1");
-        assert_eq!(clean_all(&[a.clone(), a.clone()], &have).unwrap_err().message(), "a block is on the page twice");
+        let mut twin = a.clone();
+        twin.row = 3;
+        assert_eq!(clean_all(&[a.clone(), twin], &have).unwrap_err().message(), "a block is on the page twice");
         let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("divider")).collect();
         assert_eq!(clean_all(&many, &have).unwrap_err().message(), "60 blocks at most");
     }
@@ -804,10 +1027,11 @@ mod tests {
         assert_eq!(out[0].title, "what i play");
         assert_eq!(out[0].md, "horror \\*games\\* & chat and more");
         assert_eq!((out[0].label.as_str(), out[0].link.as_str()), ("kit.co/wolf", "https://www.kit.co/wolf"));
-        assert_eq!((out[1].title.as_str(), out[1].file, out[1].span), ("rules", 7, 6));
+        assert_eq!((out[1].title.as_str(), out[1].file), ("rules", 7));
+        assert_eq!(rects(&out), vec![(1, 1, 5, 3), (6, 1, 5, 3), (1, 4, 3, 1), (4, 4, 7, 2)]);
         assert_eq!(render(&out[1].md), "<ol><li>be nice</li><li>no spoilers</li></ol>");
-        assert_eq!((out[2].file, out[2].span), (8, 4));
-        assert_eq!((out[3].md.as_str(), out[3].span), ("old **canvas** words", 8));
+        assert_eq!(out[2].file, 8);
+        assert_eq!(out[3].md.as_str(), "old **canvas** words");
         let ids: Vec<&str> = out.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, vec!["u0", "u1", "u2", "u3"]);
         let kept = normalize(&out, &files());
@@ -824,7 +1048,9 @@ mod tests {
         heading.fill = "image".into();
         heading.bg = 7;
         let saved = clean_all(&[heading], &have).unwrap();
-        let doc = serde_json::to_value(Doc { v: 2, blocks: saved.clone() }).unwrap();
+        let doc = serde_json::to_value(Doc { v: DOC_V, blocks: saved.clone() }).unwrap();
+        assert!(doc["blocks"][0].get("span").is_none());
+        assert_eq!(doc["blocks"][0]["w"], 10);
         let back: Doc = serde_json::from_value(doc).unwrap();
         assert_eq!(normalize(&back.blocks, &have), saved);
         assert_eq!(files_of(&saved).collect::<Vec<_>>(), vec![7]);
