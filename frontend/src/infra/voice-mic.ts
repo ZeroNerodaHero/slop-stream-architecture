@@ -1,0 +1,73 @@
+const FINAL = [
+  'room full',
+  'too many voice peers',
+  'voice is not open',
+  'not allowed',
+  'notallowederror',
+  'notfounderror',
+  'notreadableerror',
+  'unauthorized',
+  'disconnected',
+  'replaced'
+];
+
+export function retryable(error: string, status?: number): boolean {
+  if (status !== undefined && status >= 400 && status < 500) return false;
+  const said = error.toLowerCase();
+  return !FINAL.some((word) => said.includes(word));
+}
+
+export function noMic(err: unknown): string {
+  const name = (err as { name?: string } | null)?.name || 'Error';
+  if (name === 'NotFoundError') return `no microphone (${name}): none was found`;
+  if (name === 'NotReadableError') return `no microphone (${name}): another app is using it`;
+  return `no microphone (${name}): allow it to talk`;
+}
+
+export function voiceFailWords(error: string): string {
+  const said = error.toLowerCase();
+  if (said.includes('bad offer')) return "the voice server couldn't set up your call.";
+  if (said.includes('room full')) return 'this channel is full.';
+  if (said.includes('no audio path')) return 'your network blocks voice. try another wifi';
+  if (said.includes('too many voice peers')) return 'your network has too many in voice.';
+  if (said.includes('unreachable')) return "the voice server didn't answer.";
+  if (said.includes('replaced')) return 'you joined voice somewhere else.';
+  if (said.includes('notfounderror')) return 'no microphone found.';
+  if (said.includes('notreadableerror')) return 'another app is using your mic.';
+  if (said.includes('notallowederror') || said.includes('permission')) return 'your browser blocked the mic.';
+  return 'something went wrong.';
+}
+
+export function micLostAfter(reopened: boolean, rawState: string | undefined): boolean {
+  return !reopened && rawState !== undefined && rawState !== 'live';
+}
+
+export interface MicSwitches {
+  muted: boolean;
+  deaf: boolean;
+  lost: boolean;
+  ptt: boolean;
+  held: boolean;
+}
+
+export function micOpenOf(s: MicSwitches): boolean {
+  if (s.muted || s.deaf || s.lost) return false;
+  return !s.ptt || s.held;
+}
+
+export function seatMuted(muted: boolean, lost: boolean): boolean {
+  return muted || lost;
+}
+
+export function plainMic<T extends { noiseSuppression: boolean }>(constraints: T): T {
+  return { ...constraints, noiseSuppression: true };
+}
+
+export function isolationFailed(isolation: boolean, attached: boolean): boolean {
+  return isolation && !attached;
+}
+
+export function micLabel(muted: boolean, lost: boolean): string {
+  if (lost) return 'mic lost';
+  return muted ? 'unmute' : 'mute';
+}
