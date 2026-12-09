@@ -3,11 +3,12 @@ import { atom, useAtomValue } from 'jotai';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf, type RolePerms } from '@/infra/api';
+import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { memberRoles, type Pending, settled } from '@/infra/member-roles';
+import { type ModPowers, modPowers, NONE, readsLog } from '@/infra/mod-powers';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -49,23 +50,7 @@ export const TIMEOUT_PICKS: { seconds: number; label: string }[] = [
   { seconds: 604800, label: '1w' }
 ];
 
-export interface ModPowers {
-  kick: boolean;
-  ban: boolean;
-  voice: boolean;
-  any: boolean;
-}
-
-const NONE: ModPowers = { kick: false, ban: false, voice: false, any: false };
-
-export function modPowers(room: GroupRoom | null, me: string | null | undefined, name: string): ModPowers {
-  if (!room || !me || name === me) return NONE;
-  if (room.roster?.some((m) => m.name === name && m.owner)) return NONE;
-  const kick = room.perms.kick;
-  const ban = room.perms.ban;
-  const voice = kick || (room.perms as RolePerms & { voice?: boolean }).voice === true;
-  return { kick, ban, voice, any: kick || ban || voice };
-}
+export { type ModPowers, modPowers };
 
 export function voiceSeatOf(room: GroupRoom | null, name: string): { channel: string; muted: boolean } | null {
   for (const [channel, people] of Object.entries(room?.voice ?? {})) {
@@ -266,7 +251,8 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [missing, setMissing] = useState('');
   const [lines, setLines] = useState<MemberLine[]>([]);
   const [next, setNext] = useState<string | null | undefined>(undefined);
-  const [busy, setBusy] = useState(true);
+  const logs = readsLog(room);
+  const [busy, setBusy] = useState(logs);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Pending>({});
   const [inflight, setInflight] = useState<string[]>([]);
@@ -317,8 +303,10 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
     void page(before);
   };
   useEffect(() => {
+    if (!logs) return;
+    setBusy(true);
     void page(null);
-  }, [server, name]);
+  }, [server, name, logs]);
 
   useEffect(() => {
     const el = end.current;
@@ -502,19 +490,21 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
           </div>
         )}
       </div>
-      <ol id="member-info-lines" aria-label="messages" className="flex min-h-40 flex-1 flex-col overflow-y-auto overscroll-contain">
-        {lines.map((line) => (
-          <LogLine key={`${line.channel}/${line.id}`} line={line} />
-        ))}
-        {lines.length === 0 && next !== undefined && !busy && <li className="p-4 text-sm text-textTertiary">no messages</li>}
-        {error && (
-          <li role="status" className="p-4 text-sm text-decrease">
-            {error}
-          </li>
-        )}
-        <li ref={end} aria-hidden className="h-px shrink-0" />
-        {busy && <li className="p-4 text-sm text-textTertiary">loading…</li>}
-      </ol>
+      {logs && (
+        <ol id="member-info-lines" aria-label="messages" className="flex min-h-40 flex-1 flex-col overflow-y-auto overscroll-contain">
+          {lines.map((line) => (
+            <LogLine key={`${line.channel}/${line.id}`} line={line} />
+          ))}
+          {lines.length === 0 && next !== undefined && !busy && <li className="p-4 text-sm text-textTertiary">no messages</li>}
+          {error && (
+            <li role="status" className="p-4 text-sm text-decrease">
+              {error}
+            </li>
+          )}
+          <li ref={end} aria-hidden className="h-px shrink-0" />
+          {busy && <li className="p-4 text-sm text-textTertiary">loading…</li>}
+        </ol>
+      )}
     </dialog>,
     document.body
   );

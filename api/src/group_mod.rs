@@ -802,6 +802,9 @@ async fn create_role(
     log::info!("{}: role {name} in {group}", who.name);
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
     groups::tell(&s, &group, "role", json!({ "role": role })).await;
+    if !channels.is_empty() {
+        crate::voice::drop_unseeing(&s, &group, None).await;
+    }
     Ok((StatusCode::CREATED, Json(role)))
 }
 
@@ -1056,6 +1059,7 @@ async fn transfer_ownership(
     log::info!("{}: handed {group} on to {name}", who.name);
     groups::tell(&s, &group, "owner", json!({ "who": name, "owner": true })).await;
     groups::tell(&s, &group, "owner", json!({ "who": who.name, "owner": false })).await;
+    crate::voice::drop_unseeing(&s, &group, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2247,6 +2251,57 @@ mod tests {
         assert_eq!(changed_roles(&[a], &[a]), Vec::<uuid::Uuid>::new());
         assert_eq!(changed_roles(&[], &[c, a]), vec![a, c]);
         assert_eq!(changed_roles(&[b], &[]), vec![b]);
+    }
+
+    #[test]
+    fn every_route_that_can_take_sight_drops_the_unseeing() {
+        let src = include_str!("group_mod.rs");
+        for route in ["create_role", "update_role", "delete_role", "take_role", "set_channel_roles", "transfer_ownership", "revoke_owner"] {
+            let from = src.find(&format!("\nasync fn {route}(")).unwrap_or_else(|| panic!("{route}"));
+            let body = &src[from..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(body.contains("crate::voice::drop_unseeing(&s, &group, "), "{route}");
+        }
+        let made = &src[src.find("\nasync fn create_role(").unwrap()..];
+        assert!(made[..made.find("\n}\n").unwrap()].contains("if !channels.is_empty() {\n        crate::voice::drop_unseeing"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn handing_the_group_on_or_a_new_role_keeping_a_channel_takes_sight() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("hog{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'HOG', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, 'staff', 'voice'), ($1, 'lounge', 'voice')").bind(&group).execute(&pool).await.unwrap();
+        let staff: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'staff', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&group).bind(staff).execute(&pool).await.unwrap();
+        let al = row(&pool, &format!("hog{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("hog{run}-bo"), Some("h")).await;
+        for user in [al, bo] {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+                .bind(&group)
+                .bind(user)
+                .bind(al)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert!(groups::may_see(&pool, &group, "staff", Some(al), false).await.unwrap(), "an owner sees a kept channel");
+        sqlx::query("UPDATE memberships SET owner = (user_id = $2) WHERE group_name = $1").bind(&group).bind(bo).execute(&pool).await.unwrap();
+        assert!(!groups::may_see(&pool, &group, "staff", Some(al), false).await.unwrap(), "handed on, the old owner is a member who holds no role of it");
+        assert!(groups::may_see(&pool, &group, "lounge", Some(al), false).await.unwrap());
+
+        let fresh: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'fresh', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let kept = keep_channels(&mut tx, &group, fresh, bo, false, &["lounge".to_string()]).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(!kept.is_empty());
+        assert!(!groups::may_see(&pool, &group, "lounge", Some(al), false).await.unwrap(), "a new role nobody holds keeps the channel from the members in it");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![al, bo]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

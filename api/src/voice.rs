@@ -951,6 +951,26 @@ async fn keep_muted(redis: &mut crate::timings::Redis, server: &str, user: Uuid)
     Ok(added > 0)
 }
 
+async fn mute_set(redis: &mut crate::timings::Redis, server: &str, user: Uuid) -> Result<(bool, bool), redis::RedisError> {
+    redis::pipe().cmd("SISMEMBER").arg(muted_key(server)).arg(user.to_string()).cmd("EXISTS").arg(muted_key(server)).query_async(redis).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mend {
+    Nothing,
+    Keep,
+    Tell(Order),
+}
+
+fn mend(sits_muted: bool, in_set: bool, set_lives: bool) -> Mend {
+    match (sits_muted, in_set) {
+        (false, true) => Mend::Tell(Order::Mute),
+        (true, false) if set_lives => Mend::Tell(Order::Unmute),
+        (true, false) => Mend::Keep,
+        _ => Mend::Nothing,
+    }
+}
+
 async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Json<AttachedBody>, JsonRejection>) -> ApiResult {
     inside(&headers, secret())?;
     let Json(body) = body?;
@@ -974,6 +994,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such account"))?;
     let mut redis = s.redis.clone();
     let was: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut redis).await?;
+    let sat_here = was.as_deref().and_then(server_of) == Some(server.as_str());
     if let Some((old, _)) = was.as_deref().and_then(|w| w.split_once('/')) {
         leave(&s, old, user, Take::Any).await?;
     }
@@ -1009,11 +1030,23 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         .ignore()
         .query_async(&mut redis)
         .await?;
-    if !dm && body.muted == Some(true) {
-        match keep_muted(&mut redis, &server, user).await {
-            Ok(true) => log::info!("voice {server}: {user} sits muted and the set had lost them; they are back in it"),
-            Ok(false) => {}
-            Err(e) => log::warn!("voice {server}: {user} sits muted: {e}"),
+    if let Some(sits_muted) = body.muted.filter(|_| !dm) {
+        match mute_set(&mut redis, &server, user).await {
+            Ok((in_set, set_there)) => match mend(sits_muted, in_set, set_there && sat_here) {
+                Mend::Nothing => {}
+                Mend::Keep => match keep_muted(&mut redis, &server, user).await {
+                    Ok(true) => log::info!("voice {server}: {user} sits muted and the set had lost them; they are back in it"),
+                    Ok(false) => {}
+                    Err(e) => log::warn!("voice {server}: {user} sits muted: {e}"),
+                },
+                Mend::Tell(order) => {
+                    log::info!("voice {server}: {user}'s seat missed a {}; it is sent again", order.word());
+                    if ask_voice(&s, order.word(), &order_body(order, user, &server, None)).await.unheard() {
+                        log::warn!("voice {server}: {user}'s seat still disagrees with the mute set");
+                    }
+                }
+            },
+            Err(e) => log::warn!("voice {server}: {user}'s mute: {e}"),
         }
     }
     let muted = !dm && is_muted(&s, &server, user).await.unwrap_or(false);
@@ -1184,6 +1217,31 @@ mod tests {
         assert_ne!(VOICE_MOD & KICK, 0);
         assert_ne!(VOICE_MOD & VOICE, 0);
         assert_eq!(VOICE_MOD & BAN, 0, "ban alone does not mute");
+    }
+
+    #[test]
+    fn a_seat_that_disagrees_with_the_mute_set_is_told_the_set() {
+        assert_eq!(mend(false, false, true), Mend::Nothing);
+        assert_eq!(mend(true, true, true), Mend::Nothing);
+        assert_eq!(mend(false, true, true), Mend::Tell(Order::Mute), "a mute that landed between the redeem and the seat");
+        assert_eq!(mend(false, true, false), Mend::Tell(Order::Mute));
+        assert_eq!(mend(true, false, true), Mend::Tell(Order::Unmute), "an unmute that landed between the redeem and the seat");
+        assert_eq!(mend(true, false, false), Mend::Keep, "a set redis lost is filled from the seat");
+        assert_eq!(mend(false, false, false), Mend::Nothing);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_mute_set_says_who_is_in_it_and_whether_it_is_there() {
+        let mut redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
+        let server = format!("ms{}-{}", std::process::id(), rand::random::<u32>());
+        let (al, bo) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(mute_set(&mut redis, &server, al).await.unwrap(), (false, false));
+        assert!(set_muted(&mut redis, &server, al, true).await.unwrap());
+        assert_eq!(mute_set(&mut redis, &server, al).await.unwrap(), (true, true));
+        assert_eq!(mute_set(&mut redis, &server, bo).await.unwrap(), (false, true));
+        assert!(set_muted(&mut redis, &server, al, false).await.unwrap());
+        assert_eq!(mute_set(&mut redis, &server, al).await.unwrap(), (false, false));
     }
 
     #[test]
