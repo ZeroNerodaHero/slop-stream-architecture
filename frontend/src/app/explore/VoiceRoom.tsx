@@ -19,6 +19,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { type GroupRoom, isVoice, type VoiceMember } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { callRoomAtom } from '@/infra/atoms/call-room-atoms';
+import { serverChat } from '@/infra/atoms/chat-atoms';
 import { presenceOfAtom } from '@/infra/atoms/presence-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
@@ -43,6 +44,7 @@ import { voiceAvatar } from '@/infra/voice-facts';
 import { uidOfSeat } from '@/infra/voice-heard';
 import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
+import { ChatNotice } from '@/shared-components/ChatNotice';
 import { Face } from '@/shared-components/Face';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -67,6 +69,16 @@ export function VoiceRoom({ room, channel, className }: { room: GroupRoom; chann
   return here ? <Call room={room} channel={channel} className={className} /> : <JoinCard room={room} channel={channel} className={className} />;
 }
 
+function VoiceNotice({ server, className }: { server: string; className: string }) {
+  const chat = serverChat(server);
+  const notice = useAtomValue(chat.noticeAtom);
+  return (
+    <div id="voice-notice-anchor" className={className}>
+      <ChatNotice id="voice-notice" notice={notice} onDismiss={() => chat.showNotice('')} />
+    </div>
+  );
+}
+
 const FRAME =
   'flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary bubble:border-transparent max-md:rounded-none max-md:border-0 max-md:bg-background';
 
@@ -84,7 +96,7 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
   };
 
   return (
-    <section id="voice-room" aria-label={`voice: ${channel}`} className={cn(FRAME, 'items-center justify-center p-4', className)}>
+    <section id="voice-room" aria-label={`voice: ${channel}`} className={cn(FRAME, 'relative items-center justify-center p-4', className)}>
       <div
         id="voice-room-card"
         className="flex w-full max-w-sm flex-col items-center gap-4 rounded-card border border-primaryStroke bg-background p-6 text-center bubble:border-transparent"
@@ -118,6 +130,7 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
           </p>
         )}
       </div>
+      <VoiceNotice server={room.name} className="absolute inset-x-0 bottom-0" />
     </section>
   );
 }
@@ -274,6 +287,7 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
           {wait}
         </p>
       )}
+      <VoiceNotice server={room.name} className={mobile ? 'fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))]' : 'relative shrink-0'} />
       <ControlBar mobile={mobile} />
     </section>
   );
