@@ -5,7 +5,7 @@ Shield (end-to-end encrypted DMs and private groups) only means something if the
 ## Where it lives
 
 - `frontend/Caddyfile` and `frontend/Caddyfile.edge` both define a `(csp)` snippet and import it at the top of the `:443` site and inside its `handle_errors`, so it covers the shell, `/watch/*` (rendered by `api/src/profile.rs`), `/people`, `/groups/*`, the fallback page and the maintenance page.
-- The header name comes from `{$CSP_HEADER:Content-Security-Policy-Report-Only}`. Unset means report-only. Enforcing means passing `CSP_HEADER=Content-Security-Policy` to the `frontend` Caddy container (add `CSP_HEADER: ${CSP_HEADER:-Content-Security-Policy-Report-Only}` to its `environment:` in `docker-compose.yml`) and recreating it. That switch needs Billy's OK.
+- The header name comes from `{$CSP_HEADER:Content-Security-Policy}`, passed to the `frontend` Caddy container by `docker-compose.yml`. It is enforced in prod. Going back to report-only means `CSP_HEADER=Content-Security-Policy-Report-Only` in the edge `.env` and recreating `frontend`; `report-uri` keeps working either way.
 - `Reporting-Endpoints: csp="/api/csp-report"` goes with it, and the policy ends in `report-uri /api/csp-report; report-to csp`.
 - The desktop app loads `https://nodentity.xyz` remotely, so the site header is its policy. `desktop/src-tauri/tauri.conf.json` sets `app.security.csp` to the same policy (plus `ipc: http://ipc.localhost` in `connect-src`, minus the report directives) and `freezePrototype: true` for anything Tauri would ever serve locally. `desktop/scripts/check-config.mjs` runs in `desktop-check` and fails if `remote.urls` stops being pinned to `https://nodentity.xyz`, the csp goes missing or loosens `script-src`, or `freezePrototype` is off.
 
@@ -46,3 +46,5 @@ Only the blocked URL's origin (or keyword like `inline`, `eval`, `data`) and the
 3. Every page loads, Turnstile renders, a YouTube embed plays, workers start, WASM runs, and `/events`, `/rt`, `/chat`, `/voice` and `/ws` connect, with the header enforced.
 4. The desktop app loads and native capture still works.
 5. The OBS overlay still loads as a browser source (`frame-ancestors 'self'`).
+
+Enforced in prod on 2026-12-09 after a clean report-only probe (webkit and chromium, `/`, `/watch/*`, `/groups/*`, `/people`, `/explore`, the 404 shell, settings, DMs), with the Cloudflare Web Analytics beacon allowed.
