@@ -1239,6 +1239,16 @@ struct ChannelEdit {
     about: Option<String>,
 }
 
+async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<(), ApiError> {
+    if !admin && !member(db, who, server).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "join the server first"));
+    }
+    if !may_see(db, server, channel, Some(who), admin).await? {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    }
+    Ok(())
+}
+
 async fn edit_channel(
     State(s): State<AppState>,
     Path((group, channel)): Path<(String, String)>,
@@ -1248,6 +1258,7 @@ async fn edit_channel(
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
     let (server, channel) = channel_names(&group, &channel)?;
+    reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     if body.name.is_none() && body.about.is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "a name or an about"));
     }
@@ -1344,6 +1355,7 @@ async fn edit_channel(
 async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
+    reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     let row: Option<(Option<Uuid>, bool)> = sqlx::query_as("SELECT created_by_id, home FROM channels WHERE server = $1 AND name = $2")
         .bind(&server)
         .bind(&channel)
@@ -1554,6 +1566,50 @@ mod tests {
         assert_eq!(theirs.get(&group), Some(&vec!["loud".to_string()]));
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me, other]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_is_edited_or_deleted_only_by_a_member_who_sees_it() {
+        use crate::auth::tests::{row, test_db};
+        let pool = test_db().await;
+        let run = std::process::id();
+        let group = format!("rch{run}");
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RCH', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+        let gone = row(&pool, &format!("rch{run}-gone"), Some("h")).await;
+        let plain = row(&pool, &format!("rch{run}-plain"), Some("h")).await;
+        let owner = row(&pool, &format!("rch{run}-own"), Some("h")).await;
+        let admin = row(&pool, &format!("rch{run}-adm"), Some("h")).await;
+        sqlx::query("INSERT INTO channels (server, name, kind, created_by_id) VALUES ($1, 'lounge', 'voice', $2), ($1, 'staff', 'voice', $3)")
+            .bind(&group)
+            .bind(gone)
+            .bind(plain)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let staff: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'staff', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&group).bind(staff).execute(&pool).await.unwrap();
+        for user in [plain, owner] {
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id, owner) SELECT name, $1, id, id = $3 FROM streamers WHERE id = $2")
+                .bind(&group)
+                .bind(user)
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let left = reaches_channel(&pool, gone, &group, "lounge", false).await.unwrap_err();
+        assert_eq!((left.status(), left.message()), (StatusCode::FORBIDDEN, "join the server first"), "its maker, once out of the group");
+        let unseen = reaches_channel(&pool, plain, &group, "staff", false).await.unwrap_err();
+        assert_eq!((unseen.status(), unseen.message()), (StatusCode::NOT_FOUND, "no such channel"), "its maker, once it is kept from them");
+        assert_eq!(reaches_channel(&pool, plain, &group, "nope", false).await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        assert!(reaches_channel(&pool, plain, &group, "lounge", false).await.is_ok());
+        assert!(reaches_channel(&pool, owner, &group, "staff", false).await.is_ok());
+        assert!(reaches_channel(&pool, admin, &group, "staff", true).await.is_ok(), "a site admin needs no membership");
+
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![gone, plain, owner, admin]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]
