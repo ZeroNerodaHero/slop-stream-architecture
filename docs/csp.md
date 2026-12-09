@@ -13,11 +13,11 @@ Shield (end-to-end encrypted DMs and private groups) only means something if the
 
 | Directive | Value | Why |
 |---|---|---|
-| `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com` | our bundles, WebAssembly compile (inochi, MediaPipe, RNNoise), Turnstile |
+| `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://static.cloudflareinsights.com` | our bundles, WebAssembly compile (inochi, MediaPipe, RNNoise), Turnstile, Cloudflare Web Analytics beacon |
 | `style-src` | `'self' 'unsafe-inline'` | the inlined shell css and React style attributes |
 | `img-src` | `'self' data: blob:` + Twitch and Kick emote hosts + `i.ytimg.com` | chat emotes, YouTube posters |
 | `media-src` | `'self' blob: https:` | linked `.mp4/.webm/.mov` play inline from any host |
-| `connect-src` | `'self' wss://nodentity.xyz https://relay.nodentity.xyz data: blob:` | api, sockets (older Safari needs the explicit `wss:`), WHIP restream, local object URLs |
+| `connect-src` | `'self' wss://nodentity.xyz https://relay.nodentity.xyz https://cloudflareinsights.com data: blob:` | api, sockets (older Safari needs the explicit `wss:`), WHIP restream, Web Analytics beacon posts, local object URLs |
 | `frame-src` | Turnstile + the inline players (youtube-nocookie, vimeo, twitch player and clips, streamable, dailymotion, tiktok) | |
 | `worker-src` / `child-src` | `'self' blob:` | Vite workers, SharedWorker, AudioWorklets |
 | `object-src` / `base-uri` | `'none'` | |
