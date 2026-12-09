@@ -66,7 +66,7 @@ pub(crate) fn api_rule(method: &Method, path: &str) -> Rule {
         "/api/streams/{name}/go-live" => GO_LIVE,
         "/api/streams/{name}/attached" | "/api/streams/{name}/viewers" | "/api/streams/{name}/heartbeat" | "/api/streams/{name}/stop" => STREAM,
         "/api/signup" | "/api/login" | "/api/logout" | "/api/logout-all" | "/api/password" | "/api/name" if !read => AUTH,
-        "/api/errors" if !read => REPORT,
+        "/api/errors" | "/api/csp-report" if !read => REPORT,
         "/api/hooks/kick" => HOOK,
         "/api/oauth/{provider}/start" | "/api/oauth/{provider}/callback" | "/api/oauth/{provider}/unlink" => OAUTH,
         "/api/auth/{platform}/start" | "/api/auth/{platform}/callback" => OAUTH,
@@ -386,6 +386,7 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/oauth/providers"), READ);
         assert_eq!(api_rule(&get, "/api/oauth/identities"), READ);
         assert_eq!(api_rule(&post, "/api/errors"), REPORT);
+        assert_eq!(api_rule(&post, "/api/csp-report"), REPORT);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);

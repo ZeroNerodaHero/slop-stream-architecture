@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/inochi.mjs --dev && vite",
-    "build": "node scripts/inochi.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/precompress.mjs",
+    "build": "node scripts/inochi.mjs && sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && node scripts/shape-audit.mjs && tsc --noEmit && vite build && node scripts/no-inline-script.mjs && node scripts/precompress.mjs",
     "preview": "vite preview",
     "inochi": "node scripts/inochi.mjs",
     "typecheck": "tsc --noEmit",
