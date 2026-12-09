@@ -1,0 +1,95 @@
+export type SealedState = 'pending' | 'ok' | 'locked' | 'bad' | 'update' | 'nokey';
+export type DmNotice = 'shield_on' | 'shield_off' | 'shield_nudge';
+
+export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
+  pending: '🔒 decrypting…',
+  locked: '🔒 enter your 12 words to read',
+  bad: "🔒 couldn't verify this message",
+  update: '🔒 update the app to read this',
+  nokey: '🔒 sent for an older key'
+};
+
+export const PRIVATE_PREVIEW = 'private message';
+export const NO_MEDIA = 'no media in private chats yet';
+export const KEYS_CHANGED = 'keys changed. tap send again';
+
+export const isNotice = (x: unknown): x is DmNotice => x === 'shield_on' || x === 'shield_off' || x === 'shield_nudge';
+
+export function noticeWords(notice: DmNotice, from: string, me: string | null | undefined): string {
+  const who = from === me ? 'you' : from;
+  if (notice === 'shield_on') return `${who} turned on private messages`;
+  if (notice === 'shield_off') return `${who} turned off private messages`;
+  return from === me ? 'you asked to chat privately' : `${from} wants to chat privately`;
+}
+
+export function sendRoute(shieldOn: boolean, media: boolean): 'sealed' | 'plain' | 'refuse' {
+  if (!shieldOn) return 'plain';
+  return media ? 'refuse' : 'sealed';
+}
+
+export type SeenBook = { byMid: Map<string, number>; byRow: Map<number, string>; order: string[] };
+
+export const SEEN_KEEP = 5000;
+
+export const newSeenBook = (pairs: readonly (readonly [string, number])[] = []): SeenBook => {
+  const book: SeenBook = { byMid: new Map(), byRow: new Map(), order: [] };
+  for (const [mid, row] of pairs) seenAdd(book, mid, row);
+  return book;
+};
+
+export function seenCheck(book: SeenBook, mid: string, row: number): 'new' | 'same' | 'replay' | 'swapped' {
+  const hadMid = book.byRow.get(row);
+  if (hadMid !== undefined && hadMid !== mid) return 'swapped';
+  const hadRow = book.byMid.get(mid);
+  if (hadRow === undefined) return 'new';
+  return hadRow === row ? 'same' : 'replay';
+}
+
+export function seenAdd(book: SeenBook, mid: string, row: number, keep = SEEN_KEEP): void {
+  if (book.byMid.has(mid)) return;
+  book.byMid.set(mid, row);
+  book.byRow.set(row, mid);
+  book.order.push(mid);
+  while (book.order.length > keep) {
+    const old = book.order.shift()!;
+    const oldRow = book.byMid.get(old);
+    book.byMid.delete(old);
+    if (oldRow !== undefined && book.byRow.get(oldRow) === old) book.byRow.delete(oldRow);
+  }
+}
+
+export const seenPairs = (book: SeenBook): [string, number][] => book.order.map((mid) => [mid, book.byMid.get(mid) ?? 0]);
+
+type WindowLine = { id: number; sealed?: unknown; notice?: DmNotice | null; call?: unknown; kind?: string };
+
+export function unencryptedIds(lines: readonly WindowLine[], onNow: boolean): Set<number> {
+  const firstFlip = lines.find((l) => l.notice === 'shield_on' || l.notice === 'shield_off');
+  let on = firstFlip ? firstFlip.notice === 'shield_off' : onNow;
+  const out = new Set<number>();
+  for (const line of lines) {
+    if (line.notice === 'shield_on') on = true;
+    else if (line.notice === 'shield_off') on = false;
+    else if (on && !line.notice && !line.sealed && !line.call && line.kind !== 'mascot') out.add(line.id);
+  }
+  return out;
+}
+
+export function mentionsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:^|[^\p{L}\p{N}_])@([a-z0-9_-]{1,32})(?![a-z0-9_-])/giu)) {
+    const name = m[1]!.toLowerCase();
+    if (!out.includes(name)) out.push(name);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+export const SKEW_MS = 24 * 60 * 60 * 1000;
+
+export const keysChangedOf = (data: unknown): { me: unknown; them: unknown } | null => {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as { error?: unknown; keys?: unknown };
+  if (d.error !== 'keys changed' || !d.keys || typeof d.keys !== 'object') return null;
+  const keys = d.keys as { me?: unknown; them?: unknown };
+  return { me: keys.me ?? null, them: keys.them ?? null };
+};

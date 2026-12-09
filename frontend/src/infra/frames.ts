@@ -85,7 +85,12 @@ export type ServerFrame =
       reply?: { id: number; from?: string; text?: string; avatar?: number | null; images?: number; video?: boolean; gone?: boolean } | null;
       mentions?: string[];
       call?: unknown;
+      kind?: unknown;
+      mascot?: unknown;
+      sealed?: unknown;
+      notice?: 'shield_on' | 'shield_off' | 'shield_nudge' | null;
     }
+  | { type: 'shield_keys'; name: string; user_id: string; kid: string | null }
   | { type: 'dm_react'; id: number; from: string; to: string; emoji: string; on: boolean }
   | { type: 'dm_embed'; id: number; from: string; to: string; embed: unknown }
   | { type: 'dm_delete'; id: number; from: string; to: string }
@@ -102,6 +107,7 @@ export type ServerFrame =
       text: string;
       session: number | null;
       room?: string;
+      sealed?: boolean;
     }
   | { type: 'notify_read'; name: string; id: number }
   | { type: 'notify_removed'; name: string; id: number }
@@ -244,6 +250,7 @@ function redact(frame: unknown): unknown {
   const out: Record<string, unknown> = { ...(frame as Record<string, unknown>) };
   if ('token' in out) out.token = '…';
   if ('ticket' in out) out.ticket = '…';
+  if ('sealed' in out && out.sealed && typeof out.sealed === 'object') out.sealed = '…';
   if (typeof out.sdp === 'string' && out.sdp.length > 120) out.sdp = `${out.sdp.slice(0, 120)}… (${out.sdp.length} chars)`;
   return out;
 }

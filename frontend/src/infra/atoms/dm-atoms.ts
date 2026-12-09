@@ -1,7 +1,8 @@
 import { atom } from 'jotai';
 
-import { api, type DmLine, messageOf } from '@/infra/api';
+import { api, ApiError, type DmKeys, type DmLine, type DmShield, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import { shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
@@ -11,6 +12,7 @@ import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
+import { isNotice, NO_MEDIA, type SealedState, sendRoute } from '@/infra/shield/dm-logic';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
@@ -34,10 +36,22 @@ export interface Thread {
   lines: DmLine[];
   loaded: boolean;
   start: boolean;
+  shield?: DmShield;
+  keys?: DmKeys;
+  keysChanged?: boolean;
+  verified?: boolean;
+  flagged?: boolean;
 }
 
 const PAGE = 50;
 const NOTICE_MS = 4000;
+
+let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
+const sealer = () => (sealing ??= import('@/infra/shield/dm-crypto').catch((err: unknown) => {
+  sealing = null;
+  throw err;
+}));
+const loadShield = () => import('@/infra/atoms/shield-atoms').then((m) => m.loadShield());
 
 export const dmsAtom = atom<Dm[]>([]);
 export const dmActiveAtom = atom<string | null>(null);
@@ -55,7 +69,7 @@ let restoredFor: string | null = null;
 const loading = new Set<string>();
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function find(name: string): Dm | undefined {
+export function find(name: string): Dm | undefined {
   return store.get(dmsAtom).find((d) => d.name === name);
 }
 
@@ -145,6 +159,7 @@ export function closeAllDms() {
   store.set(dmResultsAtom, null);
   store.set(dmJumpAtom, null);
   loading.clear();
+  void sealing?.then((s) => s.forgetKeys());
   asks++;
 }
 
@@ -166,6 +181,7 @@ export async function loadDms(): Promise<void> {
   const names = new Set(fresh.map((d) => d.name));
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
   if (restoredFor !== me) restoreDmWindow(me);
+  for (const d of fresh) if (d.last?.sealed) openLast(d.name, d.last);
 }
 
 function restoreDmWindow(me: string) {
@@ -191,7 +207,35 @@ function setThread(name: string, next: (prev: Thread | undefined) => Thread) {
   store.set(dmThreadsAtom, { ...threads, [name]: next(threads[name]) });
 }
 
-function lineOf(line: Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot'> & { images?: unknown; call?: unknown; embed?: unknown; kind?: unknown; mascot?: unknown }): DmLine {
+export function patchThread(name: string, patch: Partial<Thread>) {
+  const threads = store.get(dmThreadsAtom);
+  const thread = threads[name];
+  if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...patch } });
+}
+
+type RawLine = Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
+  images?: unknown;
+  call?: unknown;
+  embed?: unknown;
+  kind?: unknown;
+  mascot?: unknown;
+  sealed?: unknown;
+  notice?: unknown;
+};
+
+export function lineOf(line: RawLine): DmLine {
+  const shielded = shieldedOf(line);
+  return shielded ? { ...plainLineOf({ ...line, sealed: undefined, notice: undefined }), ...shielded } : plainLineOf(line);
+}
+
+function shieldedOf(line: RawLine): Partial<DmLine> | null {
+  const notice = isNotice(line.notice) ? line.notice : null;
+  const sealed = line.sealed && typeof line.sealed === 'object' && !Array.isArray(line.sealed) ? line.sealed : null;
+  if (!notice && !sealed) return null;
+  return { text: '', reply: null, ...(notice ? { notice } : {}), ...(sealed ? { sealed, lock: 'pending' as SealedState } : {}) };
+}
+
+function plainLineOf(line: RawLine): DmLine {
   const images = Array.isArray(line.images) ? line.images.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
   const reply = line.reply && typeof line.reply === 'object' && typeof line.reply.id === 'number' ? line.reply : null;
   const video = videoOf(line.video);
@@ -222,20 +266,38 @@ function merge(a: DmLine[], b: DmLine[]): DmLine[] {
   for (const line of a) byId.set(line.id, line);
   for (const line of b) {
     const had = byId.get(line.id);
-    const fresh = line.reactions === undefined;
-    byId.set(line.id, fresh && had ? { ...line, ...(had.reactions ? { reactions: had.reactions } : {}), ...(had.embed !== undefined ? { embed: had.embed } : {}) } : line);
+    let next = line;
+    if (had && line.reactions === undefined) next = { ...next, ...(had.reactions ? { reactions: had.reactions } : {}), ...(had.embed !== undefined ? { embed: had.embed } : {}) };
+    if (had?.lock && had.lock !== 'pending' && line.lock === 'pending')
+      next = { ...next, text: had.text, reply: had.reply, lock: had.lock, ...(had.mentions ? { mentions: had.mentions } : {}), ...(had.skew ? { skew: true } : {}) };
+    byId.set(line.id, next);
   }
   return [...byId.values()].sort((x, y) => x.id - y.id);
 }
 
 export async function loadThread(name: string): Promise<void> {
   if (store.get(dmThreadsAtom)[name]?.loaded || loading.has(name)) return;
+  await fetchThread(name);
+}
+
+async function fetchThread(name: string): Promise<void> {
+  if (loading.has(name)) return;
   const me = store.get(meAtom);
   loading.add(name);
   try {
-    const lines = (await api.dmThread(name)).lines.map(lineOf);
+    const answer = await api.dmThread(name);
+    const lines = answer.lines.map(lineOf);
     if (store.get(meAtom) !== me) return;
-    setThread(name, (prev) => ({ lines: merge(prev?.lines ?? [], lines), loaded: true, start: lines.length < PAGE }));
+    setThread(name, (prev) => ({
+      ...prev,
+      lines: merge(prev?.lines ?? [], lines),
+      loaded: true,
+      start: lines.length < PAGE,
+      ...(answer.shield ? { shield: answer.shield } : {}),
+      ...(answer.keys ? { keys: answer.keys } : {})
+    }));
+    if (answer.keys) void checkPeerKey(name, answer.keys.them);
+    openThread(name);
     if (viewing(name)) markRead(name);
   } catch (err) {
     showDmNotice(`could not load the chat: ${messageOf(err)}`);
@@ -253,7 +315,8 @@ export async function loadOlderDm(name: string): Promise<boolean> {
   try {
     const lines = (await api.dmThread(name, oldest.id)).lines.map(lineOf);
     if (store.get(meAtom) !== me) return false;
-    setThread(name, (prev) => ({ lines: merge(lines, prev?.lines ?? []), loaded: true, start: lines.length < PAGE }));
+    setThread(name, (prev) => ({ ...prev, lines: merge(lines, prev?.lines ?? []), loaded: true, start: lines.length < PAGE }));
+    openThread(name);
     return lines.length > 0;
   } catch (err) {
     showDmNotice(`could not load older lines: ${messageOf(err)}`);
@@ -263,8 +326,8 @@ export async function loadOlderDm(name: string): Promise<boolean> {
   }
 }
 
-function append(name: string, line: DmLine) {
-  setThread(name, (prev) => ({ lines: merge(prev?.lines ?? [], [line]), loaded: prev?.loaded ?? false, start: prev?.start ?? false }));
+export function append(name: string, line: DmLine) {
+  setThread(name, (prev) => ({ ...prev, lines: merge(prev?.lines ?? [], [line]), loaded: prev?.loaded ?? false, start: prev?.start ?? false }));
 }
 
 export async function sendMascot(name: string, mascot: Mascot): Promise<string | null> {
@@ -289,16 +352,86 @@ export async function sendDm(
 ): Promise<string | null> {
   const text = trimBlankLines(raw);
   if (!text && images.length === 0 && !video && !audio) return 'nothing to say';
+  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, images.length > 0 || !!video || !!audio);
+  if (route === 'refuse') return refused(NO_MEDIA);
+  if (route === 'sealed') return sendSealed(name, text, reply);
   try {
     const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio);
     append(name, lineOf(line));
     return null;
   } catch (err) {
-    const error = messageOf(err);
-    showDmNotice(error);
-    return error;
+    if (err instanceof ApiError && err.status === 409 && store.get(shieldDmsAtom)) void fetchThread(name);
+    return refused(messageOf(err));
   }
 }
+
+function refused(error: string): string {
+  showDmNotice(error);
+  return error;
+}
+
+async function sendSealed(name: string, text: string, reply: number | null): Promise<string | null> {
+  try {
+    return await (await sealer()).sendSealed(name, text, reply);
+  } catch (err) {
+    return refused(messageOf(err));
+  }
+}
+
+export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
+  try {
+    return await (await sealer()).toggleShield(name, on);
+  } catch (err) {
+    refused(messageOf(err));
+    return 'failed';
+  }
+}
+
+export async function nudgeShield(name: string): Promise<boolean> {
+  try {
+    const line = await api.nudgeDmShield(name);
+    if (line) append(name, lineOf(line));
+    return true;
+  } catch (err) {
+    refused(messageOf(err));
+    return false;
+  }
+}
+
+export async function verifyPeer(name: string, sure: boolean): Promise<void> {
+  if (!store.get(dmThreadsAtom)[name]?.keys?.them) return;
+  await (await sealer()).verifyPeer(name, sure);
+}
+
+export function seenKeysChanged(name: string) {
+  patchThread(name, { keysChanged: false });
+}
+
+function checkPeerKey(name: string, them: ShieldKey | null): Promise<void> {
+  if (!them) return Promise.resolve();
+  return sealer()
+    .then((s) => s.checkPeerKey(name, them))
+    .catch(() => undefined);
+}
+
+function openLast(name: string, line: DmLine) {
+  void sealer()
+    .then((s) => s.openLast(name, line))
+    .catch(() => undefined);
+}
+
+function openThread(name: string) {
+  if (!(store.get(dmThreadsAtom)[name]?.lines ?? []).some((l) => l.sealed && (l.lock === 'pending' || l.lock === 'locked'))) return;
+  void sealer()
+    .then((s) => s.openThread(name))
+    .catch(() => undefined);
+}
+
+store.sub(shieldStateAtom, () => {
+  if (store.get(shieldStateAtom) !== 'ready') return;
+  for (const name of Object.keys(store.get(dmThreadsAtom))) openThread(name);
+  for (const d of store.get(dmsAtom)) if (d.last?.sealed && d.last.lock !== 'ok') openLast(d.name, d.last);
+});
 
 const dmAttachments = new Map<string, Attachments>();
 
@@ -326,14 +459,24 @@ export async function searchDm(name: string, raw: string): Promise<void> {
   const me = store.get(meAtom);
   const stale = () => ask !== asks || store.get(meAtom) !== me;
   try {
-    const lines = (await api.searchDm(name, q)).lines.map(lineOf);
+    const [server, local] = await Promise.all([api.searchDm(name, q).then((r) => r.lines.map(lineOf)), searchHere(name, q)]);
     if (stale()) return;
+    const byId = new Map<number, DmLine>();
+    for (const line of [...server, ...local]) byId.set(line.id, line);
+    const lines = [...byId.values()].sort((a, b) => b.id - a.id);
     store.set(dmResultsAtom, { name, query: q, lines });
   } catch (err) {
     if (stale()) return;
     store.set(dmResultsAtom, null);
     showDmNotice(messageOf(err));
   }
+}
+
+async function searchHere(name: string, q: string): Promise<DmLine[]> {
+  if (store.get(shieldStateAtom) !== 'ready' || !store.get(shieldDmsAtom)) return [];
+  return sealer()
+    .then((s) => s.searchHere(name, q))
+    .catch(() => []);
 }
 
 export function clearDmResults() {
@@ -371,7 +514,7 @@ export async function reactDm(name: string, line: DmLine, emoji: string): Promis
   }
 }
 
-function patchLine(name: string, id: number, next: (line: DmLine) => DmLine) {
+export function patchLine(name: string, id: number, next: (line: DmLine) => DmLine) {
   const thread = store.get(dmThreadsAtom)[name];
   if (thread?.lines.some((l) => l.id === id)) setThread(name, () => ({ ...thread, lines: thread.lines.map((l) => (l.id === id ? next(l) : l)) }));
   const results = store.get(dmResultsAtom);
@@ -415,6 +558,10 @@ function unreadHolds(name: string, id: number): boolean {
 
 function dropDmLine(name: string, id: number) {
   const thread = store.get(dmThreadsAtom)[name];
+  if (store.get(shieldDmsAtom))
+    void sealer()
+      .then((s) => s.forgetLine(name, id))
+      .catch(() => undefined);
   const lines = thread ? goneFrom(thread.lines, id) : [];
   if (thread) setThread(name, () => ({ ...thread, lines }));
   const results = store.get(dmResultsAtom);
@@ -482,7 +629,7 @@ function retarget(fromId: string, peer: string) {
     const next = { ...threads };
     delete next[old];
     const there = next[peer];
-    next[peer] = there ? { lines: merge(there.lines, moved.lines), loaded: there.loaded || moved.loaded, start: there.start && moved.start } : moved;
+    next[peer] = there ? { ...moved, ...there, lines: merge(there.lines, moved.lines), loaded: there.loaded || moved.loaded, start: there.start && moved.start } : moved;
     store.set(dmThreadsAtom, next);
   }
   store.set(
@@ -498,7 +645,23 @@ function retarget(fromId: string, peer: string) {
   if (results?.name === old) store.set(dmResultsAtom, { ...results, name: peer });
 }
 
-function arrived(frame: { id: number; from: string; to: string; text: string; at: number; from_id?: string; images?: string[]; video?: ChatVideo; audio?: ChatAudio; mentions?: string[]; call?: unknown; kind?: unknown; mascot?: unknown }) {
+function arrived(frame: {
+  id: number;
+  from: string;
+  to: string;
+  text: string;
+  at: number;
+  from_id?: string;
+  images?: string[];
+  video?: ChatVideo;
+  audio?: ChatAudio;
+  mentions?: string[];
+  call?: unknown;
+  kind?: unknown;
+  mascot?: unknown;
+  sealed?: unknown;
+  notice?: unknown;
+}) {
   const me = store.get(meAtom);
   if (!me || (frame.from !== me && frame.to !== me)) return;
   const peer = frame.from === me ? frame.to : frame.from;
@@ -507,7 +670,10 @@ function arrived(frame: { id: number; from: string; to: string; text: string; at
     upsert(personFor(peer));
     void loadDms();
   }
-  append(peer, lineOf(frame));
+  const line = lineOf(frame);
+  append(peer, line);
+  if (line.notice === 'shield_on' || line.notice === 'shield_off') patchThread(peer, { shield: { on: line.notice === 'shield_on', by: line.from, at: line.at } });
+  if (line.sealed) openThread(peer);
   if (frame.from === me) return;
   if (viewing(peer)) markRead(peer);
   else {
@@ -529,9 +695,34 @@ function reactedOn(frame: { id: number; from: string; to: string; emoji: string;
   touchLine(peer, frame.id, (now) => applyReaction(now, frame.emoji, frame.from, frame.on, me));
 }
 
+function keysMoved(frame: { name: string; user_id: string; kid: string | null }) {
+  const me = store.get(meAtom);
+  if (!me) return;
+  if (frame.name === me) {
+    void loadShield();
+    return;
+  }
+  const thread = store.get(dmThreadsAtom)[frame.name];
+  if (!thread) return;
+  const mine = thread.keys?.me ?? null;
+  if (!frame.kid) {
+    patchThread(frame.name, { keys: { me: mine, them: null } });
+    return;
+  }
+  if (thread.keys?.them?.kid === frame.kid) return;
+  api
+    .shieldKeysOf(frame.name)
+    .then((them) => {
+      patchThread(frame.name, { keys: { me: mine, them } });
+      return checkPeerKey(frame.name, them);
+    })
+    .catch(() => patchThread(frame.name, { keys: { me: mine, them: null } }));
+}
+
 let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'dm') arrived(event);
+  else if (event.type === 'shield_keys') keysMoved(event);
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
   else if (event.type === 'dm_delete') unsaidOn(event);

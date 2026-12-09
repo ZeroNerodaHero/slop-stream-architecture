@@ -218,7 +218,13 @@ enum Out {
         kind: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         mascot: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sealed: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
+    #[serde(rename = "shield_keys")]
+    ShieldKeys { name: String, user_id: String, kid: Option<String> },
     #[serde(rename = "dm_react")]
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
     #[serde(rename = "dm_delete")]
@@ -246,6 +252,8 @@ enum Out {
         actor: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         room: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        sealed: bool,
     },
     #[serde(rename = "notify_read")]
     NotifyRead { name: String, id: i64 },
@@ -831,7 +839,17 @@ impl Gateway {
                 let call: Option<Value> = entry.get::<String>("call").and_then(|c| serde_json::from_str(&c).ok());
                 let mascot: Option<String> = entry.get("mascot").filter(|m: &String| !m.is_empty());
                 let kind = mascot.as_ref().map(|_| crate::dms::MASCOT_KIND);
-                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, video, audio, reply, mentions, call, kind, mascot }).await;
+                let sealed: Option<Value> = entry.get::<String>("sealed").and_then(|e| serde_json::from_str(&e).ok());
+                let notice: Option<String> = entry.get("notice").filter(|n: &String| !n.is_empty());
+                self.tell(&[&from, &name], Out::Dm { id, from: from.clone(), to: name.clone(), text, at, from_id, images, video, audio, reply, mentions, call, kind, mascot, sealed, notice }).await;
+            }
+            "shield_keys" => {
+                let Some(user_id): Option<String> = entry.get("user_id") else { return };
+                let kid: Option<String> = entry.get("kid").filter(|k: &String| !k.is_empty());
+                let to: String = entry.get("to").unwrap_or_default();
+                let mut names: Vec<&str> = vec![name.as_str()];
+                names.extend(to.split(',').filter(|n| !n.is_empty()));
+                self.tell(&names, Out::ShieldKeys { name: name.clone(), user_id, kid }).await;
             }
             "dm_react" => {
                 let (Some(from), Some(id), Some(emoji)): (Option<String>, Option<i64>, Option<String>) = (entry.get("from"), entry.get("id"), entry.get("emoji")) else { return };
@@ -862,6 +880,7 @@ impl Gateway {
                 let session: Option<i64> = entry.get("session");
                 let actor: Option<String> = entry.get("actor").filter(|id: &String| !id.is_empty());
                 let room: Option<String> = entry.get("room").filter(|room: &String| !room.is_empty());
+                let sealed = entry.get::<String>("sealed").as_deref() == Some("1");
                 for (login, id) in to {
                     let Some(id) = id.as_i64() else { continue };
                     let frame = Out::Notification {
@@ -875,6 +894,7 @@ impl Gateway {
                         session,
                         actor: actor.clone(),
                         room: room.clone(),
+                        sealed,
                     };
                     self.tell(&[&login], frame).await;
                 }
@@ -1387,6 +1407,40 @@ mod tests {
         let text = serde_json::to_string(&Out::DmDelete { id: 12, from: "alice".into(), to: "billy".into() }).unwrap();
         let back: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(back, serde_json::json!({ "type": "dm_delete", "id": 12, "from": "alice", "to": "billy" }));
+    }
+
+    #[test]
+    fn a_shield_keys_frame_says_null_when_keys_are_gone() {
+        let text = serde_json::to_string(&Out::ShieldKeys { name: "alice".into(), user_id: "u1".into(), kid: None }).unwrap();
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "shield_keys", "name": "alice", "user_id": "u1", "kid": null }));
+    }
+
+    #[test]
+    fn a_plain_dm_frame_is_unchanged_and_a_sealed_one_carries_its_envelope() {
+        let dm = |sealed: Option<Value>, notice: Option<String>| Out::Dm {
+            id: 1,
+            from: "a".into(),
+            to: "b".into(),
+            text: "hi".into(),
+            at: 2,
+            from_id: None,
+            images: vec![],
+            video: None,
+            audio: None,
+            reply: None,
+            mentions: vec![],
+            call: None,
+            kind: None,
+            mascot: None,
+            sealed,
+            notice,
+        };
+        let plain: Value = serde_json::from_str(&serde_json::to_string(&dm(None, None)).unwrap()).unwrap();
+        assert_eq!(plain, serde_json::json!({ "type": "dm", "id": 1, "from": "a", "to": "b", "text": "hi", "at": 2 }));
+        let sealed: Value = serde_json::from_str(&serde_json::to_string(&dm(Some(serde_json::json!({ "v": 1 })), Some("shield_on".into()))).unwrap()).unwrap();
+        assert_eq!(sealed["sealed"]["v"], 1);
+        assert_eq!(sealed["notice"], "shield_on");
     }
 
     #[test]

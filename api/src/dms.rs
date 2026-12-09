@@ -2,7 +2,10 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
+use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64U;
+use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -13,7 +16,7 @@ use crate::chat::{audio_id, audio_of, clean_lines, picture_ids, split_pictures, 
 use crate::media::{self, Kind, Place, Refusal};
 use crate::history::{self, Bind, Search};
 use crate::presence::{self, Presence};
-use crate::{chat_videos, emotes, follows, notify, reactions};
+use crate::{chat_videos, emotes, follows, notify, reactions, shield};
 use crate::{ApiError, ApiResult, AppState, Name};
 
 const PAGE: i64 = 50;
@@ -118,6 +121,8 @@ struct LineRow {
     call: Option<Value>,
     embed: Option<Value>,
     mascot: Option<String>,
+    sealed: Option<Value>,
+    notice: Option<String>,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
@@ -143,6 +148,8 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
             call: row.try_get(16)?,
             embed: row.try_get(17)?,
             mascot: row.try_get(18)?,
+            sealed: row.try_get(19)?,
+            notice: row.try_get(20)?,
         })
     }
 }
@@ -151,14 +158,14 @@ const LINE_SELECT: &str = concat!(
     "SELECT d.id, f.name, d.text, (EXTRACT(EPOCH FROM d.sent_at) * 1000)::bigint, d.image,
                 d.reply_to, qf.name, left(q.text, 120), (EXTRACT(EPOCH FROM qf.avatar_at))::bigint, q.image, ",
     reactions::dm_reactions_sql!(),
-    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot
+    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot, d.sealed, d.notice
          FROM dms d JOIN streamers f ON f.id = d.from_id
          LEFT JOIN dms q ON q.id = d.reply_to
              AND LEAST(q.from_id, q.to_id) = LEAST(d.from_id, d.to_id) AND GREATEST(q.from_id, q.to_id) = GREATEST(d.from_id, d.to_id)
          LEFT JOIN streamers qf ON qf.id = q.from_id"
 );
 
-fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot }: &LineRow) -> Value {
+fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot, sealed, notice }: &LineRow) -> Value {
     let reply = reply_to.map(|reply_to| match quote_from {
         Some(quote_from) => quote_json(&(reply_to, quote_from.clone(), quote_text.clone().unwrap_or_default(), *quote_avatar, quote_image.clone(), quote_video.clone(), quote_audio.clone())),
         None => json!({ "id": reply_to, "gone": true }),
@@ -180,6 +187,12 @@ fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_te
         line["embed"] = json!(embed);
     }
     mascot_onto(&mut line, mascot.as_deref());
+    if let Some(sealed) = sealed {
+        line["sealed"] = sealed.clone();
+    }
+    if let Some(notice) = notice {
+        line["notice"] = json!(notice);
+    }
     line
 }
 
@@ -246,8 +259,41 @@ async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Resu
     let mut rows: Vec<LineRow> = sqlx::query_as(&sql).bind(me.id).bind(other.id).bind(q.before).bind(PAGE).fetch_all(&s.db).await?;
     rows.reverse();
     let friends = follows::friends(&s.db, me.id, other.id).await?;
-    Ok(Json(json!({ "name": other.name, "friends": friends, "lines": rows.iter().map(line_json).collect::<Vec<_>>() })))
+    let mut out = json!({ "name": other.name, "friends": friends, "lines": rows.iter().map(line_json).collect::<Vec<_>>() });
+    if shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok() {
+        let (on, by, at) = shield_of(&s.db, me.id, other.id).await?;
+        let mine = shield::current_key(&s.db, me.id).await?.map(|(kid, _, _)| B64U.encode(kid));
+        let theirs = if friends { shield::key_json(&s.db, other.id).await? } else { None };
+        out["shield"] = json!({ "on": on, "by": by, "at": at });
+        out["keys"] = json!({ "me": mine, "them": theirs });
+    }
+    Ok(Json(out))
 }
+
+async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
+    let row: Option<(bool, Option<String>, i64)> = sqlx::query_as(
+        "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
+         FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
+         WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
+    )
+    .bind(a)
+    .bind(b)
+    .fetch_optional(db)
+    .await?;
+    Ok(match row {
+        Some((on, by, at)) => (on, by, Some(at)),
+        None => (false, None, None),
+    })
+}
+
+async fn shield_on(s: &AppState, a: Uuid, b: Uuid) -> Result<bool, sqlx::Error> {
+    if !s.shield.dms {
+        return Ok(false);
+    }
+    Ok(shield_of(&s.db, a, b).await?.0)
+}
+
+const SHIELD_ON: &str = "the shield is on in this chat. turn it off to send unencrypted";
 
 #[derive(Deserialize)]
 struct SearchQuery {
@@ -287,7 +333,7 @@ async fn search(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Resu
 
 fn search_sql(search: &Search, from: Option<Uuid>) -> (String, Vec<Bind>) {
     let mut binds: Vec<Bind> = Vec::new();
-    let mut clauses: Vec<String> = Vec::new();
+    let mut clauses: Vec<String> = vec!["d.sealed IS NULL".to_owned(), "d.notice IS NULL".to_owned()];
     let mut placeholder = |bind: Bind| {
         binds.push(bind);
         format!("${}", binds.len() + 2)
@@ -351,6 +397,10 @@ struct TextBody {
     kind: Option<String>,
     #[serde(default)]
     mascot: Option<String>,
+    #[serde(default)]
+    sealed: Option<Value>,
+    #[serde(default)]
+    blobs: Option<Vec<String>>,
 }
 
 fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
@@ -438,6 +488,9 @@ async fn send_mascot(s: &AppState, me: &Account, name: String, mascot: Mascot) -
 async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<TextBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    if body.kind.as_deref() == Some("sealed") {
+        return send_sealed(&s, me, name, body).await;
+    }
     if let Some(mascot) = asked_mascot(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))? {
         return send_mascot(&s, &me, name, mascot).await;
     }
@@ -454,6 +507,9 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     let other = peer(&s.db, &me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
+    }
+    if shield_on(&s, me.id, other.id).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_ON));
     }
     crate::auth::limit(&s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
     let text = emotes::settle(&s.db, Some(me.id), &text).await;
@@ -783,6 +839,8 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
     .await?;
     let people: Vec<_> = rows.iter().map(|r| follows::choice(&r.1, &r.5)).collect();
     let words = follows::words(&s, &people).await?;
+    let gated = shield::gate(&s, Some(me.clone()), s.shield.dms).is_ok();
+    let (shielded, marks) = if gated { thread_marks(&s.db, me.id, &rows.iter().map(|r| r.6).collect::<Vec<_>>()).await? } else { Default::default() };
     let out = rows.iter().map(|(peer, name, verified, avatar, bio, _, id, from, text, at, unread, image, video, mentions, audio, mascot)| {
         let (live, word) = words.get(name).copied().unwrap_or((false, Presence::Offline));
         let mut last = json!({ "id": id, "from": from, "text": text, "at": at, "images": split_pictures(image.clone()), "video": Video::parse(video.as_deref()), "audio": Audio::parse(audio.as_deref()) });
@@ -790,13 +848,194 @@ async fn list(State(s): State<AppState>, Me(me): Me) -> ApiResult {
             last["mentions"] = json!(mentions);
         }
         mascot_onto(&mut last, mascot.as_deref());
-        json!({
+        if let Some((sealed, notice)) = marks.get(id) {
+            last["text"] = json!("");
+            if *sealed {
+                last["sealed"] = json!(true);
+            }
+            if let Some(notice) = notice {
+                last["notice"] = json!(notice);
+            }
+        }
+        let mut thread = json!({
             "id": peer.to_string(),
             "name": name, "verified": verified, "avatar": avatar, "bio": bio, "live": live, "presence": word,
             "last": last, "unread": unread,
-        })
+        });
+        if gated {
+            thread["shield_on"] = json!(shielded.contains(peer));
+        }
+        thread
     });
     Ok(Json(Value::Array(out.collect())))
+}
+
+type Marks = (std::collections::HashSet<Uuid>, std::collections::HashMap<i64, (bool, Option<String>)>);
+
+async fn thread_marks(db: &PgPool, me: Uuid, last_ids: &[i64]) -> Result<Marks, sqlx::Error> {
+    let shielded: Vec<Uuid> = sqlx::query_scalar("SELECT CASE WHEN a = $1 THEN b ELSE a END FROM dm_shield WHERE (a = $1 OR b = $1) AND enabled")
+        .bind(me)
+        .fetch_all(db)
+        .await?;
+    let marks: Vec<(i64, bool, Option<String>)> = sqlx::query_as("SELECT id, sealed IS NOT NULL, notice FROM dms WHERE id = ANY($1) AND (sealed IS NOT NULL OR notice IS NOT NULL)")
+        .bind(last_ids)
+        .fetch_all(db)
+        .await?;
+    Ok((shielded.into_iter().collect(), marks.into_iter().map(|(id, sealed, notice)| (id, (sealed, notice))).collect()))
+}
+
+#[derive(Deserialize)]
+struct ShieldBody {
+    on: bool,
+    sealed: Value,
+}
+
+const DMSHIELD_PER_HOUR: i64 = 30;
+const HOUR_SECS: i64 = 60 * 60;
+const NUDGE_SECS: i64 = 24 * 60 * 60;
+const SHIELD_FIRST: &str = "turn the shield on first";
+const NUDGE_WORDS: &str = "wants to chat privately";
+
+async fn friend_of(s: &AppState, me: &Account, name: String) -> Result<Account, ApiError> {
+    let other = peer(&s.db, me, name).await?;
+    if !follows::friends(&s.db, me.id, other.id).await? {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
+    }
+    Ok(other)
+}
+
+fn checked_env(raw: &Value, me: Uuid, other: Uuid, mine: &(Vec<u8>, Vec<u8>, Vec<u8>), theirs: &(Vec<u8>, Vec<u8>, Vec<u8>)) -> Result<Option<[u8; 16]>, ApiError> {
+    match shield::check_env(raw, me, other, &mine.0, &theirs.0, &mine.2) {
+        Ok(mid) => Ok(Some(mid)),
+        Err(shield::EnvRefusal::KeysChanged) => Ok(None),
+        Err(why) => Err(why.into_error()),
+    }
+}
+
+async fn insert_sealed<'e, E: sqlx::PgExecutor<'e>>(ex: E, from: Uuid, to: Uuid, env: &Value, mid: &[u8], notice: Option<&str>) -> Result<(i64, i64), ApiError> {
+    let row: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
+        "INSERT INTO dms (from_id, to_id, text, sealed, sealed_v, sealed_mid, notice) VALUES ($1, $2, '', $3, 1, $4, $5)
+         RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(env)
+    .bind(mid)
+    .bind(notice)
+    .fetch_one(ex)
+    .await;
+    match row {
+        Ok(row) => Ok(row),
+        Err(e) if crate::unique_violation(&e) => Err(ApiError::new(StatusCode::CONFLICT, "already sent")),
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let me = shield::gate(s, Some(me), s.shield.dms)?;
+    let other = friend_of(s, &me, name).await?;
+    crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
+    if body.blobs.as_ref().is_some_and(|b| !b.is_empty()) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "no media yet"));
+    }
+    let env = body.sealed.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad envelope"))?;
+    let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
+        return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_FIRST));
+    };
+    if !shield_of(&s.db, me.id, other.id).await?.0 {
+        return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_FIRST));
+    }
+    let Some(mid) = checked_env(&env, me.id, other.id, &mine, &theirs)? else {
+        return shield::keys_changed(&s.db, me.id, other.id).await;
+    };
+    let (id, at) = insert_sealed(&s.db, me.id, other.id, &env, &mid, None).await?;
+    mark_read(&s.db, me.id, other.id, id).await?;
+    notify::messaged_sealed(s, &other, &me).await;
+    let mut r = s.redis.clone();
+    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
+    let bytes = serde_json::to_vec(&env).map(|b| b.len()).unwrap_or(0);
+    log::info!("{}: sealed dm to {} ({} bytes, 0 blobs)", me.name, other.name, bytes);
+    Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
+}
+
+async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ShieldBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let me = shield::gate(&s, me, s.shield.dms)?;
+    let Json(body) = body?;
+    let other = friend_of(&s, &me, name).await?;
+    crate::auth::limit(&s, &format!("rl:dmshield:{}", me.id), HOUR_SECS, DMSHIELD_PER_HOUR, "too many shield changes").await?;
+    let Some(mine) = shield::current_key(&s.db, me.id).await? else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "set up private messaging first"));
+    };
+    let Some(theirs) = shield::current_key(&s.db, other.id).await? else {
+        return Ok((StatusCode::CONFLICT, Json(json!({ "error": "they haven't set up private messaging", "nudge": true }))));
+    };
+    let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
+         FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
+         WHERE d.a = LEAST($1, $2) AND d.b = GREATEST($1, $2)",
+    )
+    .bind(me.id)
+    .bind(other.id)
+    .fetch_optional(&s.db)
+    .await?;
+    let was_on = now.as_ref().is_some_and(|n| n.0);
+    if was_on == body.on {
+        let (by, at, id) = now.map(|(_, by, at, id)| (by, Some(at), id)).unwrap_or((None, None, None));
+        return Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": by, "at": at, "id": id }))));
+    }
+    let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
+        return shield::keys_changed(&s.db, me.id, other.id).await;
+    };
+    let notice = if body.on { "shield_on" } else { "shield_off" };
+    let mut tx = s.db.begin().await?;
+    let (id, at) = insert_sealed(&mut *tx, me.id, other.id, &body.sealed, &mid, Some(notice)).await?;
+    sqlx::query(
+        "INSERT INTO dm_shield (a, b, enabled, changed_by, control_id, changed_at) VALUES (LEAST($1, $2), GREATEST($1, $2), $3, $1, $4, now())
+         ON CONFLICT (a, b) DO UPDATE SET enabled = EXCLUDED.enabled, changed_by = EXCLUDED.changed_by, control_id = EXCLUDED.control_id, changed_at = now()",
+    )
+    .bind(me.id)
+    .bind(other.id)
+    .bind(body.on)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    mark_read(&s.db, me.id, other.id, id).await?;
+    let mut r = s.redis.clone();
+    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
+    log::info!("{}: shield {} with {}", me.name, if body.on { "on" } else { "off" }, other.name);
+    Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": me.name, "at": at, "id": id }))))
+}
+
+async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<Response, ApiError> {
+    let me = shield::gate(&s, me, s.shield.dms)?;
+    let other = friend_of(&s, &me, name).await?;
+    let (lo, hi) = if me.id < other.id { (me.id, other.id) } else { (other.id, me.id) };
+    let fresh: Option<String> = redis::cmd("SET")
+        .arg(format!("shield:nudge:{lo}:{hi}"))
+        .arg(1)
+        .arg("NX")
+        .arg("EX")
+        .arg(NUDGE_SECS)
+        .query_async(&mut s.redis.clone())
+        .await?;
+    if fresh.is_none() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let (id, at): (i64, i64) = sqlx::query_as(
+        "INSERT INTO dms (from_id, to_id, text, notice) VALUES ($1, $2, '', 'shield_nudge')
+         RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
+    )
+    .bind(me.id)
+    .bind(other.id)
+    .fetch_one(&s.db)
+    .await?;
+    mark_read(&s.db, me.id, other.id, id).await?;
+    let mut r = s.redis.clone();
+    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), None, Some("shield_nudge")).await;
+    notify::messaged(&s, &other, &me, NUDGE_WORDS).await;
+    log::info!("{}: nudged {} to chat privately", me.name, other.name);
+    Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "notice": "shield_nudge" }))).into_response())
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -808,6 +1047,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/dm/{name}/embed/hide", post(hide_embed))
         .route("/api/dm/{name}/delete", post(delete))
         .route("/api/dm/{name}/search", get(search))
+        .route("/api/dm/{name}/shield", put(set_shield))
+        .route("/api/dm/{name}/shield/nudge", post(nudge))
 }
 
 #[cfg(test)]
@@ -841,6 +1082,9 @@ mod tests {
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("AND d.image IS NOT NULL ORDER BY d.id DESC LIMIT $3"));
         assert!(binds.is_empty());
+        let s = history::parse_search("from:alice").unwrap();
+        let (sql, _) = search_sql(&s, Some(id));
+        assert!(sql.contains("AND d.sealed IS NULL AND d.notice IS NULL AND d.from_id = $3"), "a filters-only search never finds a sealed line or a notice: {sql}");
         let s = history::parse_search("hi there after:2026-10-01").unwrap();
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("d.sent_at >= $4") && sql.ends_with("LIMIT $5"));

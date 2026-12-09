@@ -443,6 +443,10 @@ mod tests {
         assert_eq!(api_rule(&put, "/api/groups/{group}/channels/{channel}/read"), WRITE);
         assert_eq!(api_rule(&put, "/api/groups/{group}/channels/{channel}/mute"), WRITE);
         assert_eq!(api_rule(&post, "/api/dm/{name}"), WRITE);
+        assert_eq!(api_rule(&put, "/api/dm/{name}/shield"), WRITE);
+        assert_eq!(api_rule(&post, "/api/dm/{name}/shield/nudge"), WRITE);
+        assert_eq!(api_rule(&get, "/api/dm/{name}"), READ);
+        assert_eq!(api_rule(&get, "/api/dms"), READ);
         assert_eq!(api_rule(&put, "/api/streamers/{name}"), WRITE);
         assert_eq!(api_rule(&post, "/api/groups/{group}/voice/{channel}/join"), WRITE);
         assert_eq!(api_rule(&post, "/api/voice/redeem"), WRITE);
