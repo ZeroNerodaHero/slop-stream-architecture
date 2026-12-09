@@ -90,6 +90,7 @@ every change to a group is one `group` entry on the `events` stream (`presence::
 | `channel_about` | `channel` (the name, the new one after a rename in the same call), `about` | `PUT .../channels/:channel` with a new `about` |
 | `channel_order` | `order`: every channel's name, top to bottom | `PUT .../channels` |
 | `about` | `about` | `PUT .../about` |
+| `title` | `title`, `renamed_at` (unix seconds) | `PUT .../name`. the page's lists follow (the sidebar, `/groups`) |
 | `color` | `color` (`#rrggbb`) | `PUT .../color`. the page's lists follow (the sidebar, `/groups`, home's squares, the badges on lines already said) |
 | `access` | `public` | `PUT .../access` |
 | `order` | `order` | `PUT .../order` |
@@ -177,6 +178,7 @@ members (`GET .../members`) are anyone's on a public group and a member's or a s
 | DELETE | `/api/groups/:group/channels/:channel/pins/:message` | 204, also when it was not pinned. the channels power; 401, 403 `you can't unpin here`, 404, 400 `bad id` as for a pin. an `unpin` fact when one went. a channel's pins go with it (deleted), and follow it through a rename |
 | PUT    | `/api/groups/:group/channels/:channel/read` | 204: the login has the channel on screen; its inbox rows for it are read, and a `chat_read` fact tells its other devices. the room page sends it as it shows a channel and as lines land in the one shown. 401 nobody |
 | PUT    | `/api/groups/:group/about`             | `{ about }` → `{ about }`. appearance. |
+| PUT    | `/api/groups/:group/name`              | `{ name }` → `{ title, renamed_at }`: the shown name (`title`) changes; the slug, its links, members, emotes, badges and chat stay as they are. appearance. `group_name` as on create (400 `bad name. use a-z 0-9 _ - (1 to 32)`, 409 `name taken` for `bot`); titles are not unique, the tag is. once per 180 days (`renamed_at`, migration 0039): 409 `rename in <n>d` (code `rename_cooldown`). the name shown now is a no-op that keeps the clock. a group never renamed can rename at once |
 | PUT    | `/api/groups/:group/color`             | `{ color }` → `{ color }`, `#rrggbb` (`clean_color`, as on create: trimmed, lower case). appearance. 400 `color: #rrggbb` |
 | PUT    | `/api/groups/:group/icon`              | a jpeg, 256kb, → `{ icon }` unix seconds. an owner, or a site admin: 403 `only an owner changes the pictures` for anyone else, whatever their roles. 400 `not a jpeg`, 413 `picture too big`. no DELETE: there is no remove. GET is the jpeg, public, 404 `no picture` |
 | PUT    | `/api/groups/:group/banner`            | a jpeg, 1mb, → `{ banner }`. the same rules |

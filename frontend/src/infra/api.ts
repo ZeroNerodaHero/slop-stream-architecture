@@ -345,6 +345,7 @@ export interface GroupRoom {
   adult_locked?: boolean;
   title?: string | null;
   tab_title?: string | null;
+  renamed_at?: number | null;
   tag?: number | null;
   member_order?: string;
   icon: number | null;
@@ -785,6 +786,8 @@ export const api = {
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins/${encodeURIComponent(id)}`),
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   readChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`),
+  saveGroupName: (name: string, title: string) =>
+    request<{ title: string; renamed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
   saveGroupAbout: (name: string, about: string) => request<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
   saveGroupTabTitle: (name: string, tabTitle: string) =>
     request<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),
