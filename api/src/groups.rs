@@ -21,6 +21,7 @@ pub(crate) const BOT_GROUP: &str = "bot";
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
 pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
+pub(crate) const RENAME_DAYS: i32 = 180;
 const GROUPS_PER_MEMBER: i64 = 100;
 const MEMBERSHIP_LOCK: i32 = 839_202;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
@@ -183,6 +184,57 @@ pub(crate) fn clean_tab_title(raw: &str) -> Result<Option<String>, ApiError> {
         n if n <= MAX_TAB_TITLE_CHARS => Ok(Some(title)),
         _ => Err(ApiError::new(StatusCode::BAD_REQUEST, format!("tab title: {MAX_TAB_TITLE_CHARS} characters at most"))),
     }
+}
+
+fn shown_title(name: &str, title: Option<&str>) -> String {
+    match title.filter(|t| !t.is_empty()) {
+        Some(t) => t.to_string(),
+        None => {
+            let bare = name.trim_end_matches(|c: char| c.is_ascii_digit());
+            match bare.strip_suffix('-') {
+                Some(head) if !head.is_empty() && bare.len() < name.len() => head.to_string(),
+                _ => name.to_string(),
+            }
+        }
+    }
+}
+
+fn rename_wait(days: i64) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, format!("rename in {days}d")).code("rename_cooldown")
+}
+
+pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<(String, Option<i64>), ApiError> {
+    let title = group_name(raw)?;
+    if title == BOT_GROUP {
+        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
+    }
+    let (now, at): (Option<String>, Option<i64>) = sqlx::query_as("SELECT title, (EXTRACT(EPOCH FROM renamed_at))::bigint FROM groups WHERE name = $1")
+        .bind(group)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(no_such_group)?;
+    if shown_title(group, now.as_deref()) == title {
+        return Ok((title, at));
+    }
+    let renamed: Option<i64> = sqlx::query_scalar(
+        "UPDATE groups SET title = $2, renamed_at = now()
+         WHERE name = $1 AND (renamed_at IS NULL OR renamed_at <= now() - make_interval(days => $3))
+         RETURNING (EXTRACT(EPOCH FROM renamed_at))::bigint",
+    )
+    .bind(group)
+    .bind(&title)
+    .bind(RENAME_DAYS)
+    .fetch_optional(db)
+    .await?;
+    if let Some(at) = renamed {
+        return Ok((title, Some(at)));
+    }
+    let days: i64 = sqlx::query_scalar("SELECT GREATEST(1, ceil(EXTRACT(EPOCH FROM (renamed_at + make_interval(days => $2) - now())) / 86400))::bigint FROM groups WHERE name = $1")
+        .bind(group)
+        .bind(RENAME_DAYS)
+        .fetch_one(db)
+        .await?;
+    Err(rename_wait(days))
 }
 
 async fn held_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<i64, sqlx::Error> {
@@ -1638,6 +1690,65 @@ mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = ANY($1)").bind(vec![fresh, old, text]).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM streamers WHERE id = $1").bind(who).execute(&pool).await.unwrap();
+    }
+
+    #[test]
+    fn the_shown_title_falls_back_to_the_bare_slug() {
+        assert_eq!(shown_title("t4t-7236", None), "t4t");
+        assert_eq!(shown_title("t4t-7236", Some("")), "t4t");
+        assert_eq!(shown_title("t4t-7236", Some("bunni")), "bunni");
+        assert_eq!(shown_title("bunni", None), "bunni");
+        assert_eq!(shown_title("123", None), "123");
+        assert_eq!(shown_title("-0001", None), "-0001");
+    }
+
+    #[test]
+    fn a_rename_wait_says_the_days_left() {
+        use axum::response::IntoResponse;
+        let err = rename_wait(142);
+        assert_eq!(err.message(), "rename in 142d");
+        assert_eq!(err.3, Some("rename_cooldown"));
+        assert_eq!(err.into_response().status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_group_renames_once_per_180_days() {
+        let pool = crate::auth::tests::test_db().await;
+        let run = std::process::id();
+        let prefix = format!("ren{run}-");
+        let name = format!("ren{run}");
+        let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
+        let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}old"), "T", "#ffffff", "", true, 2).await.expect("made");
+        let (other, _) = make_group(&pool, who, &name, &format!("{prefix}new"), "T", "#ffffff", "", true, 2).await.expect("made another");
+        assert_eq!(rename_group(&pool, &slug, "BAD NAME!").await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, &"x".repeat(33)).await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "").await.unwrap_err().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "bot").await.unwrap_err().status(), StatusCode::CONFLICT);
+        assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine").await.unwrap_err().status(), StatusCode::NOT_FOUND);
+        let (same, at) = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("same name is a no-op");
+        assert_eq!(same, format!("{prefix}old"));
+        assert_eq!(at, None);
+        let (title, at) = rename_group(&pool, &slug, &format!(" {}New ", prefix.to_uppercase())).await.expect("first rename");
+        assert_eq!(title, format!("{prefix}new"));
+        assert!(at.is_some());
+        let stored: (String, Option<String>) = sqlx::query_as("SELECT name, title FROM groups WHERE name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
+        assert_eq!(stored, (slug.clone(), Some(format!("{prefix}new"))));
+        assert!(member(&pool, who, &slug).await.unwrap());
+        assert_eq!(badges_named(&pool, std::slice::from_ref(&slug)).await.unwrap()[0].title.as_deref(), Some(format!("{prefix}new").as_str()));
+        let err = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect_err("second rename too soon");
+        assert_eq!(err.status(), StatusCode::CONFLICT);
+        assert_eq!(err.message(), "rename in 180d");
+        sqlx::query("UPDATE groups SET renamed_at = now() - interval '179 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        assert_eq!(rename_group(&pool, &slug, &format!("{prefix}again")).await.expect_err("a day short").message(), "rename in 1d");
+        sqlx::query("UPDATE groups SET renamed_at = now() - interval '180 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
+        let (title, _) = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect("after 180 days");
+        assert_eq!(title, format!("{prefix}again"));
+        let (shared, _) = rename_group(&pool, &other, &format!("{prefix}again")).await.expect("titles are not unique, slugs are");
+        assert_eq!(shared, format!("{prefix}again"));
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM groups WHERE name = ANY($1) ORDER BY name").bind([slug.clone(), other.clone()]).fetch_all(&pool).await.unwrap();
+        assert_eq!(names.len(), 2);
+        clean_up(&pool, &prefix, who).await;
     }
 
     async fn bare_groups(pool: &PgPool, prefix: &str, count: usize) -> Vec<String> {

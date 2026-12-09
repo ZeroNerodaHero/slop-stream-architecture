@@ -114,6 +114,7 @@ import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { previewStreamsAtom, setHomePreviews } from '@/infra/preview';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
+import { GROUP_NAME_CAP, renameWait, renameWords } from '@/infra/group-rename';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP, groupTabTitle } from '@/infra/tab-title';
 import { clickInput, type Upload, useUpload } from '@/infra/upload';
@@ -2371,6 +2372,7 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {tab === 'about' && (
               <div className="divide-y divide-primaryStroke">
                 <ProfileSections server={server} room={room} run={run} />
+                <NameSection server={server} room={room} run={run} />
                 <AboutSection server={server} room={room} run={run} />
                 <TabTitleSection server={server} room={room} run={run} />
                 <PrivacySection server={server} room={room} run={run} />
@@ -2544,6 +2546,50 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
             save
           </Button>
         </div>
+      </form>
+    </Section>
+  );
+}
+
+async function renameGroup(server: string, name: string): Promise<void> {
+  const done = await api.saveGroupName(server, name);
+  const now = store.get(roomAtom);
+  if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at });
+}
+
+function NameSection({ server, room, run }: ManageProps) {
+  const saved = groupTitle({ name: server, title: room.title });
+  const [draft, setDraft] = useState({ base: saved, text: saved });
+  const [now] = useState(() => Date.now());
+  const name = draft.base === saved ? draft.text : saved;
+  const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
+  return (
+    <Section id="manage-name" title="name">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (wait === 0 && name.trim() !== saved) void run(() => renameGroup(server, name.trim()));
+        }}
+      >
+        <input
+          id="group-name"
+          value={wait > 0 ? saved : name}
+          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
+          maxLength={GROUP_NAME_CAP}
+          disabled={wait > 0}
+          aria-label="name"
+          className={cn(INPUT, 'min-w-0 flex-1')}
+        />
+        {wait > 0 ? (
+          <span id="group-name-wait" className="shrink-0 self-center text-sm text-textTertiary">
+            {renameWords(wait)}
+          </span>
+        ) : (
+          <button id="group-name-save" type="submit" className="text-sm font-semibold text-primaryBlue">
+            save
+          </button>
+        )}
       </form>
     </Section>
   );

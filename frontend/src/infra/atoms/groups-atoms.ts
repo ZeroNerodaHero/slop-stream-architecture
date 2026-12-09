@@ -70,6 +70,17 @@ function recolor(name: string, color: string, textColor: string | null) {
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: paint(found.yours), discover: paint(found.discover) });
 }
 
+function retitle(name: string, title: string) {
+  const rename = <T extends { name: string; title?: string | null }>(list: T[]): T[] =>
+    list.some((g) => g.name === name && g.title !== title) ? list.map((g) => (g.name === name ? { ...g, title } : g)) : list;
+  store.set(groupsAtom, rename(store.get(groupsAtom)));
+  const mine = store.get(myServersAtom);
+  if (mine) store.set(myServersAtom, rename(mine));
+  const others = store.get(publicServersAtom);
+  if (others) store.set(publicServersAtom, rename(others));
+  queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: rename(found.yours), discover: rename(found.discover) });
+}
+
 function markFavorite(name: string, favorite: boolean) {
   const mark = <T extends { name: string; favorite?: boolean }>(list: T[]): T[] => list.map((g) => (g.name === name ? { ...g, favorite } : g));
   store.set(groupsAtom, mark(store.get(groupsAtom)));
@@ -97,6 +108,14 @@ store.sub(roomAtom, () => {
   const was = roomColor;
   roomColor = room ? { name: room.name, color: room.color, ink: room.text_color ?? null } : null;
   if (room && roomColor && was?.name === room.name && (was.color !== room.color || was.ink !== roomColor.ink) && room.color) recolor(room.name, room.color, roomColor.ink);
+});
+
+let roomTitle: { name: string; title: string | null } | null = null;
+store.sub(roomAtom, () => {
+  const room = store.get(roomAtom);
+  const was = roomTitle;
+  roomTitle = room ? { name: room.name, title: room.title ?? null } : null;
+  if (room?.title && was?.name === room.name && was.title !== room.title) retitle(room.name, room.title);
 });
 
 let askingServers: Promise<void> | null = null;
