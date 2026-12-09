@@ -6,6 +6,7 @@ import { loadMe } from '@/infra/atoms/auth-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
 import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
+import { installDropGuard } from '@/infra/file-drop';
 import { installMobileKeyboard } from '@/infra/keyboard';
 import { installPrefetch, loadFirstPage, warmOverlays } from '@/infra/prefetch';
 import { queryClient } from '@/infra/query-client';
@@ -41,6 +42,8 @@ function startSounds() {
 const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
 if (idle) idle(startSounds, { timeout: 2000 });
 else setTimeout(startSounds, 500);
+
+installDropGuard();
 
 document.addEventListener('dragstart', (e) => {
   if (e.target instanceof HTMLImageElement) e.preventDefault();

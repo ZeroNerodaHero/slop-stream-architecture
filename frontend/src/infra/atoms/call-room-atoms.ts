@@ -1,17 +1,19 @@
 import { atom } from 'jotai';
 
 import { api, type GroupRoom } from '@/infra/api';
-import { MEMBER_ROW_PX, pageFor, roomAtom, withVoiceChange } from '@/infra/atoms/room-atoms';
+import { MEMBER_ROW_PX, pageFor, roomAtom } from '@/infra/atoms/room-atoms';
 import { voiceCallAtom, voiceUidsAtom } from '@/infra/atoms/voice-state';
 import { isDmRoom } from '@/infra/dm-call';
 import { holdPresence, onEvents, releasePresence } from '@/infra/events';
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import { store } from '@/infra/store';
+import { replaysOnLoad, replayVoice, withVoiceChange } from '@/infra/voice-facts';
 
 export const callRoomAtom = atom<GroupRoom | null>(null);
 
 let held = '';
 let asked = 0;
+const loads = new Set<GroupChange[]>();
 
 function callServer(): string {
   const call = store.get(voiceCallAtom);
@@ -24,11 +26,15 @@ function onPage(server: string): boolean {
 
 async function loadCallRoom(server: string): Promise<void> {
   const mine = ++asked;
+  const heard: GroupChange[] = [];
+  loads.add(heard);
   try {
     const room = await api.group(server, pageFor(MEMBER_ROW_PX));
-    if (mine === asked && callServer() === server && !onPage(server)) store.set(callRoomAtom, room);
+    if (mine === asked && callServer() === server && !onPage(server)) store.set(callRoomAtom, replayVoice(room, heard));
   } catch {
     return;
+  } finally {
+    loads.delete(heard);
   }
 }
 
@@ -60,6 +66,7 @@ function renamed(room: GroupRoom, from: string, to: string): GroupRoom {
 }
 
 function apply(change: GroupChange): void {
+  if (replaysOnLoad(change)) for (const heard of loads) heard.push(change);
   const room = store.get(callRoomAtom);
   if (!room) return;
   if (change.what === 'channel_renamed') {

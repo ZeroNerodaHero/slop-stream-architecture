@@ -39,6 +39,7 @@ import { selectAtom } from 'jotai/utils';
 import {
   Fragment,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -84,6 +85,7 @@ import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, serverChat } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
+import type { TakeFiles } from '@/infra/file-drop';
 import { type Presence, PRESENCE_WORD, presenceOfAtom, presencesAtom } from '@/infra/atoms/presence-atoms';
 import {
   channelRenamedAtom,
@@ -125,6 +127,7 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
+import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { RailFace } from '@/shared-components/Friends';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
 import { GroupShareCopy } from '@/shared-components/GroupShareCopy';
@@ -972,6 +975,9 @@ export function ServerPage({ server }: { server: string }) {
   const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
   const roomRef = useRef<HTMLDivElement | null>(null);
   const landed = useRef(false);
+  const [dropSink, setDropSink] = useState<{ take: TakeFiles } | null>(null);
+  const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
+  const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
 
   useEffect(() => {
     if (!ok || me === undefined) return;
@@ -1358,38 +1364,43 @@ export function ServerPage({ server }: { server: string }) {
         </p>
       ) : (
         <>
-          {!mobile && groupHead}
-          <div id="group-room" ref={roomRef} className={cn(ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
-            {!mobile && (
-              <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
-                {channelList}
-                <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} />
-                {liveList}
+          <DropSinkContext.Provider value={offerDrop}>
+            <div id="group-drop" className="contents" {...groupDrop.handlers}>
+              {!mobile && groupHead}
+              <div id="group-room" ref={roomRef} className={cn('relative', ROOM_GRID, roomColumns(membersOpen), mobile && 'flex min-h-0 flex-1 flex-col items-stretch')}>
+                {!mobile && (
+                  <div className={cn('flex min-w-0 flex-col gap-3', STACKED_SNAP)}>
+                    {channelList}
+                    <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditingVoice} onOpen={openVoice} />
+                    {liveList}
+                  </div>
+                )}
+                <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
+                  {voiceView.view ? (
+                    <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
+                  ) : (
+                    <ChatPanel
+                      name={server}
+                      channel={channel}
+                      onChannel={(to) => navigate(to === home ? groupPath(server) : groupPath(server, to))}
+                      headerEnd={mobile ? undefined : <ChannelPins server={server} channel={channel} room={room} />}
+                      lineMark={(line) => (pinnedHere.has(line.id) ? <PinMark /> : null)}
+                      lineActions={room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined}
+                      lineMenu={(line) => lineModItems(room, me, line.channel ?? channel, line)}
+                      embedMod={(line) => lineModItems(room, me, line.channel ?? channel, line).some((item) => item.key === 'delete')}
+                      className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
+                    />
+                  )}
+                </div>
+                {!mobile && (
+                  <div className={cn('flex min-w-0 flex-col', ROSTER_HEIGHT, STACKED_SNAP)}>
+                    <Roster room={room} fill />
+                  </div>
+                )}
+                <DropTarget id="group-drop-target" shown={groupDrop.over} className="rounded-panel" />
               </div>
-            )}
-            <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
-              {voiceView.view ? (
-                <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
-              ) : (
-                <ChatPanel
-                  name={server}
-                  channel={channel}
-                  onChannel={(to) => navigate(to === home ? groupPath(server) : groupPath(server, to))}
-                  headerEnd={mobile ? undefined : <ChannelPins server={server} channel={channel} room={room} />}
-                  lineMark={(line) => (pinnedHere.has(line.id) ? <PinMark /> : null)}
-                  lineActions={room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined}
-                  lineMenu={(line) => lineModItems(room, me, line.channel ?? channel, line)}
-                  embedMod={(line) => lineModItems(room, me, line.channel ?? channel, line).some((item) => item.key === 'delete')}
-                  className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
-                />
-              )}
             </div>
-            {!mobile && (
-              <div className={cn('flex min-w-0 flex-col', ROSTER_HEIGHT, STACKED_SNAP)}>
-                <Roster room={room} fill />
-              </div>
-            )}
-          </div>
+          </DropSinkContext.Provider>
           {mobile && !voiceView.view && (
             <PinSheet
               server={server}

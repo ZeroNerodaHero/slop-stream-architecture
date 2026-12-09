@@ -175,10 +175,10 @@ export function MediaView({ items, at, shown: shownAtFirst = [], onStep, onClose
         ))}
       <div className="flex-1" />
       {item?.sender && (
-        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 h-10 gap-2 pl-1.5 pr-3', many ? 'max-w-[calc(100%-13rem)]' : 'max-w-[calc(100%-9rem)]')}>
+        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 items-center gap-2 pl-1.5 pr-3', many ? 'max-w-[calc(100%-13rem)]' : 'max-w-[calc(100%-9rem)]')}>
           <Face name={item.sender.from} version={item.sender.avatar} className="h-7 w-7 shrink-0 text-xs" />
-          <span className="min-w-0 truncate">{item.sender.from}</span>
-          {item.sender.at > 0 && <span className="shrink-0 text-xs font-normal tabular-nums text-white/70">{clock(item.sender.at)}</span>}
+          <span className="min-w-0 truncate py-1 leading-none [text-box:trim-both_cap_alphabetic]">{item.sender.from}</span>
+          {item.sender.at > 0 && <span className="shrink-0 text-xs font-normal leading-none tabular-nums text-white/70 [text-box:trim-both_cap_alphabetic]">{clock(item.sender.at)}</span>}
         </span>
       )}
       {item?.kind === 'picture' ? (

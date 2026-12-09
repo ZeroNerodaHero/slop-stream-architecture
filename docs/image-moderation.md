@@ -204,7 +204,8 @@ they are: the content type is read from the first bytes (`pictures::mime_of`), s
 out as `image/jpeg` and a new webp as `image/webp`. Assets, about files and chat pictures keep
 their mime on their row, so old rows keep their old key and type. Nothing old is rewritten.
 
-Limits: a chat picture is still 256 KB for a still; an animated one may be up to 4 MB as sent and
+Limits: a still chat picture may be up to 10 MB as sent and 1 MB once it is a webp, kept at its full
+size (quality 82, then 70, 55 and 40 until it fits: `picture too big. 1 mb at most once it is a webp`); an animated one may be up to 4 MB as sent and
 1 MB once it is a webp (`animation too big. 1 mb at most once it is a webp`). Assets and about
 images stay 2 MB, before and after. Emotes stay 512 KB. An animated avatar, group icon or banner
 may be up to 4 MB as sent (`pictures::MAX_ANIMATED_SOURCE_BYTES`, also the body limit of those

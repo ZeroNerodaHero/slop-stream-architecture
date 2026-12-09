@@ -294,12 +294,14 @@ export async function pictureFor(spec: PictureSpec, file: Blob, picture: ImageBi
   throw new Error(`over ${kb(spec.max)} as a ${formatWord(type)}. try a smaller part`);
 }
 
-const CHAT_LINE_PX = 24;
-const CHAT_LINES = 5;
-const CHAT_MAX_H = CHAT_LINE_PX * CHAT_LINES * 2;
-const CHAT_MAX_W = 640;
-const CHAT_MAX_BYTES = 256 * 1024;
+const CHAT_MAX_SIDE = 4096;
+const CHAT_MAX_BYTES = 1024 * 1024;
 export const CHAT_ANIMATED_MAX_BYTES = 4 * 1024 * 1024;
+
+export function chatSize(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, CHAT_MAX_SIDE / width, CHAT_MAX_SIDE / height);
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
 
 export async function compressChatImage(file: Blob): Promise<Blob> {
   if (await isAnimatedFile(file)) {
@@ -313,17 +315,16 @@ export async function compressChatImage(file: Blob): Promise<Blob> {
     throw new Error('not a picture');
   }
   try {
-    const scale = Math.min(1, CHAT_MAX_W / bitmap.width, CHAT_MAX_H / bitmap.height);
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const { width, height } = chatSize(bitmap.width, bitmap.height);
+    if (file.type === 'image/webp' && file.size <= CHAT_MAX_BYTES && width === bitmap.width && height === bitmap.height) return file;
     const rect = { x: 0, y: 0, w: bitmap.width, h: bitmap.height };
     const webp = await chatWebp(bitmap, rect, width, height);
     if (webp) return webp;
-    for (const quality of [0.8, 0.6, 0.45]) {
+    for (const quality of [0.82, 0.7, 0.55, 0.4]) {
       const jpeg = await cutPicture(bitmap, rect, width, height, 'image/jpeg', quality);
       if (jpeg.size <= CHAT_MAX_BYTES) return jpeg;
     }
-    throw new Error('that picture is too big');
+    throw new Error(`that picture is too big. ${kb(CHAT_MAX_BYTES)} at most`);
   } finally {
     bitmap.close();
   }
@@ -331,7 +332,7 @@ export async function compressChatImage(file: Blob): Promise<Blob> {
 
 async function chatWebp(bitmap: ImageBitmap, rect: Rect, width: number, height: number): Promise<Blob | null> {
   try {
-    for (const quality of [0.8, 0.66, 0.5, 0.35]) {
+    for (const quality of [0.82, 0.7, 0.55, 0.4]) {
       const blob = await cutPicture(bitmap, rect, width, height, 'image/webp', quality);
       if (blob.type && blob.type !== 'image/webp') return null;
       if (blob.size <= CHAT_MAX_BYTES) return blob.type === 'image/webp' ? blob : null;
