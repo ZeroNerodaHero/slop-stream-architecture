@@ -25,11 +25,11 @@ With every flag off the only new request a client makes is `GET /api/shield/conf
 openssl rand 32 | basenc --base64url | tr -d =
 ```
 
-Put the output in the edge `.env` only. Never commit it, paste it in a ticket or log it. The api publishes the matching public key as `moderation_keys: [{mkid, ed25519}]` in `/api/shield/config`. Changing the key makes tokens signed by the old one fail to verify on clients, so files already sent show "media couldn't be verified"; only rotate it if it leaked.
+Put the output in the hub `.env` only (the edge VM, which hands it to the api node). Never commit it, paste it in a ticket or log it. The api publishes the matching public key as `moderation_keys: [{mkid, ed25519}]` in `/api/shield/config`. Changing the key makes tokens signed by the old one fail to verify on clients, so files already sent show "media couldn't be verified"; only rotate it if it leaked.
 
 ## Rollout
 
-Phases from the spec, each behind its flag and the allowlist: keys, then DMs, then media and previews, then groups. Turning a flag on is an `.env` edit and recreating `api`. Clearing `SHIELD_ALLOW_NAMES` is the launch.
+Phases from the spec, each behind its flag and the allowlist: keys, then DMs, then media and previews, then groups. Turning a flag on is an edit to the hub `.env` on the edge, then `sudo -n ./scripts/slop-node --refresh-secrets` on the api node so it fetches the new values and recreates `api`. Clearing `SHIELD_ALLOW_NAMES` is the launch.
 
 ## Rollback runbook
 
