@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AboutBlock, dayNotes, kindWord, startDay, todayIndex, WANTS } from '@/infra/about-blocks';
+import { type AboutBlock, kindWord, todayIndex, WANTS } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -72,7 +72,7 @@ export function BlockModal({
   const shade = useRef<HTMLDivElement>(null);
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
-  const [day, setDay] = useState(() => startDay(dayNotes(b), todayIndex()));
+  const [day, setDay] = useState(todayIndex);
   const days = b.kind === 'schedule' ? { day, onDay: setDay } : {};
   useStackedWindow(root, 'about-block');
 
@@ -146,7 +146,7 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
-  const rich = WANTS[b.kind].md === true;
+  const rich = WANTS[b.kind].md === true && b.kind !== 'schedule';
 
   return createPortal(
     <div ref={root} id="about-block-modal" onKeyDown={onKey} className={cn('fixed inset-0 flex justify-center', small ? 'items-end' : 'items-center p-4')}>
@@ -214,7 +214,6 @@ export function BlockModal({
               block={b}
               name={name}
               onPatch={onPatch}
-              {...days}
               upload={upload}
               uploads={uploads}
               size={size}

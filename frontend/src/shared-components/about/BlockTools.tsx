@@ -1,23 +1,7 @@
 import { RiAddLine, RiDeleteBinLine, RiFileCopyLine, RiImageEditLine, RiSubtractLine } from '@remixicon/react';
 import { type ChangeEvent, type ReactNode, useRef, useState } from 'react';
 
-import {
-  type AboutBlock,
-  ALIGNS,
-  type BlockKind,
-  DAY_MAX,
-  FONT_WORD,
-  FONTS,
-  RETIRED_KINDS,
-  type FileKind,
-  WANTS,
-  WEEKDAYS,
-  cleanLink,
-  dayNotes,
-  fileSrc,
-  isVideo,
-  withDay
-} from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, RETIRED_KINDS, type FileKind, WANTS, cleanLink, fileSrc, isVideo } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { Segmented } from '@/shared-components/Segmented';
@@ -27,7 +11,6 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { DayTabs, useWeekdays } from './BlockView';
 import { ColorChip, ColorPick } from './ColorPick';
 
 export const TOOL =
@@ -177,40 +160,6 @@ function FilePick({
   );
 }
 
-function DaySettings({
-  b,
-  name,
-  day,
-  onDay,
-  onPatch
-}: {
-  b: AboutBlock;
-  name: string;
-  day: number;
-  onDay: (day: number) => void;
-  onPatch: (part: Partial<AboutBlock>) => void;
-}) {
-  const on = useWeekdays(name);
-  const word = WEEKDAYS[day] ?? 'mo';
-  return (
-    <section aria-label="days" className={SECTION}>
-      <h3 className={HEAD}>days</h3>
-      <DayTabs id="about-set-days" label="pick a day" on={on} day={day} onDay={onDay} />
-      <div id="about-set-days-panel" role="tabpanel" aria-labelledby={`about-set-days-tab-${word}`}>
-        <input
-          id="about-set-day"
-          aria-label={`${word} description`}
-          value={dayNotes(b)[day] ?? ''}
-          maxLength={DAY_MAX}
-          placeholder="description"
-          onChange={(e) => onPatch({ days: withDay(b, day, e.target.value) })}
-          className={SMALL_INPUT}
-        />
-      </div>
-    </section>
-  );
-}
-
 export function BlockSettings({
   block: b,
   name,
@@ -220,15 +169,11 @@ export function BlockSettings({
   size,
   onDuplicate,
   onPicture,
-  onRemove,
-  day,
-  onDay
+  onRemove
 }: {
   block: AboutBlock;
   name: string;
   onPatch: (part: Partial<AboutBlock>) => void;
-  day?: number;
-  onDay?: (day: number) => void;
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
   size?: Size;
@@ -314,7 +259,6 @@ export function BlockSettings({
 
   const settings = (
     <>
-      {b.kind === 'schedule' && day !== undefined && onDay && <DaySettings b={b} name={name} day={day} onDay={onDay} onPatch={onPatch} />}
       {wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b) && (
         <section aria-label="link" className={SECTION}>
           <h3 className={HEAD}>link</h3>

@@ -98,7 +98,7 @@ export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
-export const DAY_MAX = 80;
+export const DAY_MAX = 500;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -592,12 +592,6 @@ export function todayIndex(now: Date = new Date()): number {
   return (now.getDay() + 6) % 7;
 }
 
-export function startDay(notes: readonly string[], today: number): number {
-  if (notes[today]?.trim()) return today;
-  const first = notes.findIndex((n) => n.trim() !== '');
-  return first >= 0 ? first : today;
-}
-
 export function dayStep(at: number, key: string): number | null {
   const n = WEEKDAYS.length;
   if (key === 'ArrowRight') return (at + 1) % n;
@@ -607,9 +601,16 @@ export function dayStep(at: number, key: string): number | null {
   return null;
 }
 
+export type DayShows = 'day' | 'shared' | 'none';
+
+export function dayShows(notes: readonly string[], day: number, md: string): DayShows {
+  if (notes[day]?.trim()) return 'day';
+  return md.trim() ? 'shared' : 'none';
+}
+
 export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
   const notes = dayNotes(b);
-  notes[at] = text.replace(/[\r\n\t]/g, ' ').slice(0, DAY_MAX);
+  notes[at] = capLines(text, DAY_MAX);
   return notes.some((n) => n.trim() !== '') ? notes : [];
 }
 
@@ -1000,6 +1001,10 @@ export function boldHeads(md: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+|\n+$/g, '');
+}
+
+export function capLines(s: string, max: number): string {
+  return [...s.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')].slice(0, max).join('');
 }
 
 export function capText(s: string, max: number): string {
