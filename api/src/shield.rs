@@ -389,6 +389,31 @@ impl KeyRow {
     }
 }
 
+fn same_key(row: &KeyRow, body: &KeyBody) -> bool {
+    let same = |stored: &[u8], wire: &str| B64U.decode(wire.trim()).is_ok_and(|raw| raw == stored);
+    row.created_ms == body.created_ms
+        && same(&row.kid, &body.kid)
+        && same(&row.x25519, &body.x25519)
+        && same(&row.ed25519, &body.ed25519)
+        && same(&row.binding_sig, &body.binding_sig)
+}
+
+enum KeyPut<'a> {
+    Unchanged(&'a KeyRow),
+    Replace(NewKey),
+}
+
+fn plan_put<'a>(account: Uuid, current: Option<&'a KeyRow>, body: &KeyBody, now_ms: i64) -> Result<KeyPut<'a>, ApiError> {
+    if let Some(row) = current.filter(|row| same_key(row, body)) {
+        return Ok(KeyPut::Unchanged(row));
+    }
+    let key = check_key(account, body, now_ms)?;
+    match current {
+        Some(row) if row.kid == key.kid => Ok(KeyPut::Unchanged(row)),
+        _ => Ok(KeyPut::Replace(key)),
+    }
+}
+
 const KEY_COLUMNS: &str = "k.user_id, s.name, k.kid, k.x25519, k.ed25519, k.binding_sig, k.created_ms";
 
 pub(crate) async fn current_key(db: &PgPool, user: Uuid) -> Result<Option<(Vec<u8>, Vec<u8>, Vec<u8>)>, sqlx::Error> {
@@ -513,13 +538,11 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError>
 async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let Json(body) = body?;
-    let key = check_key(me.id, &body, Utc::now().timestamp_millis())?;
-    if let Some((kid, _, _)) = current_key(&s.db, me.id).await? {
-        if kid == key.kid {
-            let row = key_of(&s.db, me.id).await?.ok_or_else(not_found)?;
-            return Ok(no_store(json!({ "key": row.json() })));
-        }
-    }
+    let current = key_of(&s.db, me.id).await?;
+    let key = match plan_put(me.id, current.as_ref(), &body, Utc::now().timestamp_millis())? {
+        KeyPut::Unchanged(row) => return Ok(no_store(json!({ "key": row.json() }))),
+        KeyPut::Replace(key) => key,
+    };
     crate::auth::limit(&s, &format!("rl:shieldkeys:{}", me.id), DAY_SECS, KEYS_PER_DAY, "too many key changes today").await?;
     let mut tx = s.db.begin().await?;
     sqlx::query(
@@ -755,6 +778,100 @@ mod tests {
         assert!(check_key(other, &body, 1767225600000).is_err());
         let (account, body) = vector_key();
         assert!(check_key(account, &body, 1767225600000 + 2 * CLOCK_SLACK_MS).is_err());
+    }
+
+    const THREE_DAYS_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+
+    fn stored(account: Uuid, body: &KeyBody) -> KeyRow {
+        let key = check_key(account, body, body.created_ms).unwrap();
+        KeyRow {
+            user_id: account,
+            name: "alice".into(),
+            kid: key.kid.to_vec(),
+            x25519: key.x.to_vec(),
+            ed25519: key.ed.to_vec(),
+            binding_sig: key.sig.to_vec(),
+            created_ms: key.created_ms,
+        }
+    }
+
+    fn fresh_key(account: Uuid, seed: u8, created_ms: i64) -> KeyBody {
+        let sk = SigningKey::from_bytes(&[seed; 32]);
+        let ed = sk.verifying_key().to_bytes();
+        let x = [seed.wrapping_add(100); 32];
+        let sig = sk.sign(&binding_transcript(account, &x, &ed, created_ms));
+        KeyBody {
+            kid: B64U.encode(kid_of(&ed, &x)),
+            x25519: B64U.encode(x),
+            ed25519: B64U.encode(ed),
+            binding_sig: B64U.encode(sig.to_bytes()),
+            created_ms,
+        }
+    }
+
+    #[test]
+    fn the_current_key_sent_again_days_later_is_unchanged() {
+        let (account, body) = vector_key();
+        let row = stored(account, &body);
+        for later in [CLOCK_SLACK_MS + 1, THREE_DAYS_MS, 400 * 24 * 60 * 60 * 1000] {
+            let now = body.created_ms + later;
+            assert_eq!(check_key(account, &body, now).unwrap_err().status(), StatusCode::BAD_REQUEST);
+            match plan_put(account, Some(&row), &body, now) {
+                Ok(KeyPut::Unchanged(same)) => assert_eq!(same.kid, row.kid),
+                _ => panic!("the same key {later} ms later was not a no-op"),
+            }
+        }
+        let early = body.created_ms - THREE_DAYS_MS;
+        assert!(matches!(plan_put(account, Some(&row), &body, early), Ok(KeyPut::Unchanged(_))));
+    }
+
+    #[test]
+    fn a_new_key_with_a_stale_clock_is_still_refused() {
+        let (account, body) = vector_key();
+        let now = body.created_ms + THREE_DAYS_MS;
+        assert!(plan_put(account, None, &body, now).is_err());
+        let other = fresh_key(account, 5, body.created_ms);
+        let row = stored(account, &other);
+        assert!(plan_put(account, Some(&row), &body, now).is_err());
+        let stale = fresh_key(account, 6, now - THREE_DAYS_MS);
+        assert!(plan_put(account, Some(&row), &stale, now).is_err());
+        let ahead = fresh_key(account, 6, now + THREE_DAYS_MS);
+        assert!(plan_put(account, Some(&row), &ahead, now).is_err());
+        let fresh = fresh_key(account, 6, now);
+        assert!(matches!(plan_put(account, Some(&row), &fresh, now), Ok(KeyPut::Replace(k)) if B64U.encode(k.kid) == fresh.kid));
+        assert!(matches!(plan_put(account, None, &fresh, now), Ok(KeyPut::Replace(_))));
+    }
+
+    #[test]
+    fn the_shortcut_needs_every_field_to_match_the_stored_row() {
+        let (account, body) = vector_key();
+        let row = stored(account, &body);
+        let now = body.created_ms + THREE_DAYS_MS;
+        let mut moved = vector_key().1;
+        moved.created_ms += 1;
+        assert!(plan_put(account, Some(&row), &moved, now).is_err());
+        let mut forged = vector_key().1;
+        let mut sig = B64U.decode(&forged.binding_sig).unwrap();
+        sig[0] ^= 1;
+        forged.binding_sig = B64U.encode(sig);
+        assert!(plan_put(account, Some(&row), &forged, now).is_err());
+        let mut swapped = vector_key().1;
+        swapped.x25519 = B64U.encode([9u8; 32]);
+        assert!(plan_put(account, Some(&row), &swapped, now).is_err());
+        let mut junk = vector_key().1;
+        junk.kid = "not base64!".into();
+        assert!(plan_put(account, Some(&row), &junk, now).is_err());
+    }
+
+    #[test]
+    fn the_same_kid_signed_again_fresh_is_unchanged_and_stale_is_refused() {
+        let account = vector_key().0;
+        let t0 = 1767225600000;
+        let row = stored(account, &fresh_key(account, 5, t0));
+        let now = t0 + THREE_DAYS_MS;
+        assert!(matches!(plan_put(account, Some(&row), &fresh_key(account, 5, t0), now), Ok(KeyPut::Unchanged(_))));
+        assert!(matches!(plan_put(account, Some(&row), &fresh_key(account, 5, now), now), Ok(KeyPut::Unchanged(r)) if r.created_ms == t0));
+        assert!(plan_put(account, Some(&row), &fresh_key(account, 5, t0 + 1), now).is_err());
     }
 
     struct Fixture {
