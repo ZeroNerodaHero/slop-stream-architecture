@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 
 import {
+  isMyPlaintext,
   keysChangedOf,
   mentionsOf,
   newSeenBook,
@@ -14,7 +15,8 @@ import {
   seenCheck,
   seenPairs,
   sendRoute,
-  unencryptedIds
+  unencryptedIds,
+  withoutLines
 } from '../src/infra/shield/dm-logic.ts';
 import { openDm, sealDm } from '../src/infra/shield/envelope.ts';
 import { controlInner, parseInner, textInner } from '../src/infra/shield/inner.ts';
@@ -196,4 +198,26 @@ test('U-17: local search speaks the server grammar', () => {
   assert.equal(want('x'.repeat(201)), 'too long');
   const parsed = parseLocalSearch('from:bob');
   assert.ok('search' in parsed && !matchesLocal({ id: 9, from: 'alice', at: 0, text: '', images: 0, video: false }, parsed.search));
+});
+
+test('deleting my old plaintext takes only my plaintext lines and marks replies gone', () => {
+  const lines = [
+    { id: 1, from: 'me', text: 'old' },
+    { id: 2, from: 'bob', text: 'theirs', reply: { id: 1 } },
+    { id: 3, from: 'me', text: '', sealed: {} },
+    { id: 4, from: 'me', text: '', notice: 'shield_on' as const, sealed: {} },
+    { id: 5, from: 'me', text: '', call: { state: 'ended' } },
+    { id: 6, from: 'me', text: 'hi', kind: 'mascot' },
+    { id: 7, from: 'bob', text: 'quote', reply: { id: 3 } }
+  ];
+  const mine = new Set(lines.filter((l) => isMyPlaintext(l, 'me')).map((l) => l.id));
+  assert.deepEqual([...mine], [1, 6], 'the server rule: mine, not sealed, not a notice, not a call');
+  const left = withoutLines(lines, mine);
+  assert.deepEqual(
+    left.map((l) => l.id),
+    [2, 3, 4, 5, 7]
+  );
+  assert.deepEqual(left[0]!.reply, { id: 1, gone: true });
+  assert.equal(left[4], lines[6], 'untouched lines keep their identity');
+  assert.equal(withoutLines(left, new Set([1])).length, left.length, 'a repeated frame changes nothing');
 });

@@ -12,7 +12,7 @@ import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
-import { isNotice, NO_MEDIA, type SealedState, sendRoute } from '@/infra/shield/dm-logic';
+import { isMyPlaintext, isNotice, NO_MEDIA, type SealedState, sendRoute, withoutLines } from '@/infra/shield/dm-logic';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
@@ -632,6 +632,49 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
   }
 }
 
+function dropDmLines(name: string, ids: ReadonlySet<number>) {
+  if (ids.size === 0) return;
+  const thread = store.get(dmThreadsAtom)[name];
+  const lines = thread ? withoutLines(thread.lines, ids) : [];
+  if (thread) setThread(name, () => ({ ...thread, lines }));
+  const results = store.get(dmResultsAtom);
+  if (results?.name === name) store.set(dmResultsAtom, { ...results, lines: withoutLines(results.lines, ids) });
+  const dm = find(name);
+  if (dm?.last && ids.has(dm.last.id)) {
+    const last = lines.at(-1);
+    store.set(
+      dmsAtom,
+      store.get(dmsAtom).map((d) => (d.name === name ? { ...d, last } : d))
+    );
+    if (!last) void loadDms();
+  }
+}
+
+export async function deleteMyPlaintext(name: string): Promise<boolean> {
+  try {
+    await api.deleteDmPlaintext(name);
+  } catch (err) {
+    showDmNotice(`could not delete them: ${messageOf(err)}`);
+    return false;
+  }
+  const me = store.get(meAtom);
+  const thread = store.get(dmThreadsAtom)[name];
+  if (me && thread) dropDmLines(name, new Set(thread.lines.filter((l) => isMyPlaintext(l, me)).map((l) => l.id)));
+  return true;
+}
+
+function unsaidManyOn(frame: { ids: number[]; from: string; to: string }) {
+  const me = store.get(meAtom);
+  if (!me || (frame.from !== me && frame.to !== me)) return;
+  const peer = frame.from === me ? frame.to : frame.from;
+  if (frame.from === peer) {
+    const held = frame.ids.filter((id) => unreadHolds(peer, id)).length;
+    const dm = find(peer);
+    if (dm && held > 0) setUnread(peer, Math.max(0, dm.unread - held));
+  }
+  dropDmLines(peer, new Set(frame.ids));
+}
+
 function unsaidOn(frame: { id: number; from: string; to: string }) {
   const me = store.get(meAtom);
   if (!me || (frame.from !== me && frame.to !== me)) return;
@@ -757,6 +800,7 @@ onEvents((event) => {
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
   else if (event.type === 'dm_delete') unsaidOn(event);
+  else if (event.type === 'dm_delete_many') unsaidManyOn(event);
   else if (event.type === 'dm_read') readElsewhere(event);
   else if (event.type === 'link') {
     if (event.phase !== 'open') return;

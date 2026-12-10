@@ -22,6 +22,8 @@ import { cn } from '@/utils/cn';
 
 type Step = { kind: 'idle' } | { kind: 'words'; phrase: string; reset: boolean } | { kind: 'confirm'; phrase: string; reset: boolean; ask: number[] };
 
+const ROW = 'flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5';
+
 const WORD_BOX = 'flex min-w-0 items-baseline gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 py-1 text-sm';
 
 export function ShieldSettingsSection() {
@@ -76,6 +78,9 @@ function Words({ phrase, onNext, onCancel }: { phrase: string; onNext: () => voi
       <div className="flex flex-wrap gap-1.5">
         <Button id="shield-wrote" size="sm" variant="primary" onClick={onNext}>
           i wrote them down
+        </Button>
+        <Button id="shield-print" size="sm" onClick={() => window.print()}>
+          print
         </Button>
         <Button id="shield-cancel" size="sm" onClick={onCancel}>
           cancel
@@ -223,51 +228,58 @@ function Ready({ onReset }: { onReset: () => void }) {
   const [sure, setSure] = useState<'off' | 'new' | null>(null);
 
   return (
-    <div className="flex flex-col gap-2">
-      <p id="shield-on" className="flex flex-wrap items-baseline gap-1.5 text-sm font-semibold">
-        <span className="text-increase">on · this device</span>
-        <span className="font-mono text-xs text-textTertiary">{kid.slice(0, 8)}</span>
-        {storage === 'basic' && <span className="text-xs text-textTertiary">basic key storage</span>}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-col">
+      <div className={ROW}>
+        <p id="shield-on" className="flex flex-wrap items-baseline gap-1.5 text-sm font-semibold">
+          <span className="text-increase">on · this device</span>
+          <span className="font-mono text-xs text-textTertiary">{kid.slice(0, 8)}</span>
+          {storage === 'basic' && <span className="text-xs text-textTertiary">basic key storage</span>}
+        </p>
         <Button id="shield-lock" size="sm" disabled={busy} onClick={() => void lockShield()}>
           lock this device
         </Button>
-        {sure === 'off' ? (
-          <>
-            <Button id="shield-off-sure" size="sm" variant="danger" disabled={busy} onClick={() => void turnOffShield().then(() => setSure(null))}>
-              sure? turn off
-            </Button>
-            <Button size="sm" onClick={() => setSure(null)}>
-              keep
-            </Button>
-          </>
-        ) : sure === 'new' ? (
-          <>
-            <Button id="shield-new-sure" size="sm" variant="danger" onClick={onReset}>
-              sure? old messages stay locked
-            </Button>
-            <Button size="sm" onClick={() => setSure(null)}>
-              keep
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure('new')}>
-              new words
-            </Button>
-            <Button id="shield-off" size="sm" variant="outline-danger" onClick={() => setSure('off')}>
-              turn off
-            </Button>
-          </>
-        )}
       </div>
       {unfurl && (
-        <div className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary">
+        <div className={ROW}>
+          <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary">
+            link previews in private chats
+          </label>
           <input id="shield-previews" type="checkbox" checked={previews} onChange={(e) => setShieldPreviews(e.target.checked)} className={CHECKBOX} />
-          <label htmlFor="shield-previews">link previews in private chats</label>
         </div>
       )}
+      <div className={ROW}>
+        <span className="text-sm font-semibold text-textPrimary">your 12 words</span>
+        <span className="flex flex-wrap gap-1.5">
+          {sure === 'off' ? (
+            <>
+              <Button id="shield-off-sure" size="sm" variant="danger" disabled={busy} onClick={() => void turnOffShield().then(() => setSure(null))}>
+                sure? turn off
+              </Button>
+              <Button size="sm" onClick={() => setSure(null)}>
+                keep
+              </Button>
+            </>
+          ) : sure === 'new' ? (
+            <>
+              <Button id="shield-new-sure" size="sm" variant="danger" onClick={onReset}>
+                sure? old messages stay locked
+              </Button>
+              <Button size="sm" onClick={() => setSure(null)}>
+                keep
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure('new')}>
+                new words
+              </Button>
+              <Button id="shield-off" size="sm" variant="outline-danger" onClick={() => setSure('off')}>
+                turn off
+              </Button>
+            </>
+          )}
+        </span>
+      </div>
       <Status id="shield-status" text={error} quiet />
     </div>
   );

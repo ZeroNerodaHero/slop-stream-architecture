@@ -1,16 +1,18 @@
-import { RiLockLine, RiLockUnlockLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiLockLine, RiLockUnlockLine } from '@remixicon/react';
 import { atom, useAtom, useAtomValue } from 'jotai';
 import { lazy, Suspense, useState } from 'react';
 
-import { dmThreadsAtom, nudgeShield, showDmNotice, toggleShield, verifyPeer } from '@/infra/atoms/dm-atoms';
+import { deleteMyPlaintext, dmThreadsAtom, nudgeShield, showDmNotice, toggleShield, verifyPeer } from '@/infra/atoms/dm-atoms';
 import { shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const SafetyCodeDialog = lazy(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })));
 
 const nudgeForAtom = atom<string | null>(null);
+const PURGE_LABEL = 'delete my old unencrypted messages';
 
 export function useShieldShown(name: string): boolean {
   const gate = useAtomValue(shieldDmsAtom);
@@ -71,6 +73,7 @@ export function ShieldBar({ name }: { name: string }) {
   const thread = useAtomValue(dmThreadsAtom)[name];
   const [nudgeFor, setNudgeFor] = useAtom(nudgeForAtom);
   const [codeOpen, setCodeOpen] = useState(false);
+  const [purging, setPurging] = useState<'ask' | 'busy' | null>(null);
   const [busy, setBusy] = useState(false);
   if (!shown || !thread?.shield) return null;
   const them = thread.keys?.them ?? null;
@@ -106,10 +109,36 @@ export function ShieldBar({ name }: { name: string }) {
     <div id="friend-chat-shield-bar" data-verified={thread.verified || undefined} className="flex shrink-0 items-center gap-2 border-b border-primaryStroke px-3 py-1 text-xs text-textSecondary">
       <RiLockLine aria-hidden size={12} className="shrink-0 text-increase" />
       <span className="min-w-0 flex-1 truncate">{thread.verified ? 'private · verified' : 'private'}</span>
+      <Tooltip content={PURGE_LABEL}>
+        <button
+          id="friend-chat-delete-plaintext"
+          type="button"
+          aria-label={PURGE_LABEL}
+          onClick={() => setPurging('ask')}
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-control border border-transparent text-textTertiary hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none"
+        >
+          <RiDeleteBinLine aria-hidden size={14} />
+        </button>
+      </Tooltip>
       {them && (
         <Button id="friend-chat-safety-code" size="sm" onClick={() => setCodeOpen(true)}>
           safety code
         </Button>
+      )}
+      {purging && (
+        <ConfirmDialog
+          id="friend-chat-delete-plaintext-confirm"
+          title={`${PURGE_LABEL}?`}
+          yes="delete"
+          no="cancel"
+          stayOpen
+          busy={purging === 'busy'}
+          onYes={() => {
+            setPurging('busy');
+            void deleteMyPlaintext(name).then(() => setPurging(null));
+          }}
+          onNo={() => setPurging(null)}
+        />
       )}
       {codeOpen && them && (
         <Suspense fallback={null}>

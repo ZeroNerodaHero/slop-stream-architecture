@@ -872,3 +872,20 @@ body {
     transform: translateY(0);
   }
 }
+
+@media print {
+  body:has(#shield-words) * {
+    visibility: hidden;
+  }
+  body:has(#shield-words) ::backdrop {
+    background: transparent;
+  }
+  #shield-words,
+  #shield-words * {
+    visibility: visible;
+  }
+  #shield-words {
+    position: fixed;
+    inset: 0 0 auto 0;
+  }
+}
