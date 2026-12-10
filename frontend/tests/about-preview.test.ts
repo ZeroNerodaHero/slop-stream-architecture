@@ -22,10 +22,13 @@ test('preview shows the draft through the real about and profile parts', () => {
   const modal = src('shared-components/about/AboutPreview.tsx');
   assert.match(modal, /<AboutDoc\.Provider/);
   assert.match(modal, /<ProfileCard /);
-  for (const v of ['stream', 'phone', 'profile']) assert.match(modal, new RegExp(`value: '${v}', label: '${v}'`));
+  for (const [v, l] of [['stream', 'stream'], ['phone', 'mobile'], ['profile', 'profile']]) assert.match(modal, new RegExp(`value: '${v}', label: '${l}'`));
   assert.match(modal, /https:\/\/nodentity\.xyz/);
   assert.match(modal, /'\/about-me\/'|\/about-me\//);
   assert.match(modal, /content="nothing to publish"/);
+  assert.doesNotMatch(modal, /<div inert|\binert\b/);
+  assert.match(modal, /const LIVE_IN_PREVIEW = '\[data-kind="schedule"\] \[role=tablist\]';/);
+  assert.match(modal, /onClickCapture=\{stopDead\}/);
   const about = src('shared-components/About.tsx');
   assert.match(about, /const doc = useAboutDoc\(\);/);
 });

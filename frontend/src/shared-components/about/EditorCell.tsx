@@ -34,10 +34,7 @@ export const EditorCell = memo(function EditorCell({
   b,
   name,
   meta,
-  phone,
-  gridOn,
   cols,
-  pcols,
   on,
   ghost,
   keyMove,
@@ -55,10 +52,7 @@ export const EditorCell = memo(function EditorCell({
   b: AboutBlock;
   name: string;
   meta: PageMeta;
-  phone: boolean;
-  gridOn: boolean;
   cols: number;
-  pcols: number;
   on: boolean;
   ghost: boolean;
   keyMove: boolean;
@@ -73,7 +67,6 @@ export const EditorCell = memo(function EditorCell({
   docked: boolean;
   h: CellHandlers;
 }) {
-  const stacked = tools && phone;
   const room = roomW > 0 && roomH > 0;
   const onHeld = (held: boolean) => h.sizeHeld(b.id, held);
   return (
@@ -81,12 +74,11 @@ export const EditorCell = memo(function EditorCell({
       data-block={b.id}
       data-kind={b.kind}
       data-ghost={ghost || keyMove || undefined}
-      style={cellStyle(b, !gridOn, cols, pcols)}
+      style={cellStyle(b)}
       className={cn(
         'group/block relative min-w-0',
         ghost && 'pointer-events-none opacity-0',
         keyMove && 'opacity-40',
-        stacked && 'flex flex-col gap-1',
         landed && 'motion-safe:animate-[about-land_160ms_ease-out]',
         born && 'motion-safe:animate-[about-new_200ms_ease-out]'
       )}
@@ -97,7 +89,7 @@ export const EditorCell = memo(function EditorCell({
         aria-label={`edit ${blockWord(b)}`}
         aria-haspopup="dialog"
         aria-pressed={on}
-        aria-keyshortcuts={gridOn ? 'e m Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowRight Alt+Shift+ArrowDown' : 'e'}
+        aria-keyshortcuts="e m Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowRight Alt+Shift+ArrowDown"
         onPointerDown={(e) => h.startMove(e, b.id)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
@@ -105,8 +97,7 @@ export const EditorCell = memo(function EditorCell({
         onBlur={() => h.gripBlur(b)}
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
-          stacked ? 'min-h-0 flex-1' : 'h-full',
-          gridOn ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+          'h-full cursor-grab active:cursor-grabbing',
           keyMove
             ? 'outline-dashed outline-1 outline-primaryBlue'
             : on
@@ -114,9 +105,9 @@ export const EditorCell = memo(function EditorCell({
               : 'hover:outline hover:outline-1 hover:outline-secondaryStroke'
         )}
       >
-        <div data-fit className={cn('pointer-events-none h-full', gridOn && 'overflow-hidden')}>
+        <div data-fit className="pointer-events-none h-full overflow-hidden">
           <UploadProgress kind="bucket" state={busy} className="h-full">
-            <BlockView b={b} name={name} meta={meta} phone={phone} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
+            <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
           </UploadProgress>
         </div>
       </div>
@@ -124,11 +115,7 @@ export const EditorCell = memo(function EditorCell({
       {tools && (
         <>
           {!docked && (
-            <div
-              role="toolbar"
-              aria-label="block"
-              className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute left-2 right-5 top-4')}
-            >
+            <div role="toolbar" aria-label="block" className="pointer-events-none absolute left-2 right-5 top-4 flex flex-wrap justify-end gap-1">
               {!RETIRED_KINDS.has(b.kind) && (
                 <Tooltip content="duplicate">
                   <button
@@ -174,7 +161,7 @@ export const EditorCell = memo(function EditorCell({
             ))}
         </>
       )}
-      {pill !== null && gridOn && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
+      {pill !== null && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
     </div>
   );
 });
