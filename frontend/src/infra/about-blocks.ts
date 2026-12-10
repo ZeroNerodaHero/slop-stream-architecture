@@ -2,7 +2,7 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery']);
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
@@ -485,8 +485,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
       return { md: '' };
-    case 'panel':
-      return { title: 'panel', md: 'what this panel is about.' };
     case 'buttons':
       return { items: [{ file: 0, label: 'my link', href: '' }] };
     case 'schedule':

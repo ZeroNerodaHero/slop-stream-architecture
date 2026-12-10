@@ -474,17 +474,17 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });
 
-test('the add picker offers every kind except heading, quote, divider and gallery', () => {
-  for (const k of ['heading', 'quote', 'divider', 'gallery'] as const) assert.ok(!ADD_KINDS.includes(k));
+test('the add picker offers every kind except heading, quote, divider, gallery and panel', () => {
+  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel'] as const) assert.ok(!ADD_KINDS.includes(k));
   assert.deepEqual(
     ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery')
+    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel')
   );
-  assert.equal(ADD_KINDS.length, 9);
+  assert.equal(ADD_KINDS.length, 8);
 });
 
-test('existing quote, divider and gallery blocks still load and render', () => {
-  for (const k of ['quote', 'divider', 'gallery'] as const) {
+test('existing quote, divider, gallery and panel blocks still load and render', () => {
+  for (const k of ['quote', 'divider', 'gallery', 'panel'] as const) {
     assert.ok(BLOCK_KINDS.includes(k));
     assert.ok(RETIRED_KINDS.has(k));
     assert.ok(startRows(k, NEW_COLS) >= 1);
@@ -493,9 +493,10 @@ test('existing quote, divider and gallery blocks still load and render', () => {
   assert.match(view, /case 'quote':/);
   assert.match(view, /case 'divider':/);
   assert.match(view, /case 'gallery':/);
+  assert.match(view, /case 'panel':/);
 });
 
-test('quote, divider and gallery blocks cannot be duplicated', () => {
+test('quote, divider, gallery and panel blocks cannot be duplicated', () => {
   assert.match(aboutSrc('AboutEditor.tsx'), /RETIRED_KINDS\.has\(src\.kind\)/);
   assert.match(aboutSrc('BlockTools.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Button id="about-duplicate"/);
 });
@@ -596,4 +597,12 @@ test('gallery has no settings editor', () => {
   const tools = aboutSrc('BlockTools.tsx');
   assert.doesNotMatch(tools, /'gallery'/);
   assert.doesNotMatch(tools, /about-.*item-add|add a tile/);
+});
+
+test('panel settings show only size, style and delete, and new blocks never seed a panel', () => {
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.doesNotMatch(tools, /'panel', 'clip'/);
+  assert.match(tools, /wants\.href && !RETIRED_KINDS\.has\(b\.kind\)/);
+  assert.doesNotMatch(tools, /wants\.button/);
+  for (const k of ADD_KINDS) assert.notEqual(starterBlock(k, NEW_COLS).kind, 'panel');
 });
