@@ -1,12 +1,15 @@
+import type { ReactNode } from 'react';
+
 import { cn } from '@/utils/cn';
 
 interface OfflinePictureProps {
   id: string;
   src: string;
   className?: string;
+  children?: ReactNode;
 }
 
-export function OfflinePicture({ id, src, className }: OfflinePictureProps) {
+export function OfflinePicture({ id, src, className, children }: OfflinePictureProps) {
   return (
     <span className={cn('relative block aspect-video overflow-hidden rounded-card border border-primaryStroke bg-black', className)}>
       <img
@@ -24,6 +27,7 @@ export function OfflinePicture({ id, src, className }: OfflinePictureProps) {
           not streaming yet
         </span>
       </span>
+      {children}
     </span>
   );
 }

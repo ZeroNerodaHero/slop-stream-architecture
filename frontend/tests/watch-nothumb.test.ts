@@ -7,6 +7,7 @@ import { ago } from '../src/utils/since.ts';
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
 const watch = read('app/watch/WatchPage.tsx');
+const pills = read('shared-components/PlayerPills.tsx');
 const blurred = read('shared-components/BlurredPicture.tsx');
 const face = read('shared-components/Face.tsx');
 
@@ -26,11 +27,15 @@ test('the strong blur is cover, 1.2x, 40px blur under a 50% black wash, and the 
 test('the player adds no centred avatar or name, keeps the offline chip and puts last live bottom right clear of the chat button', () => {
   const frame = watch.slice(watch.indexOf('<div id="profile"'), watch.indexOf('<SceneView'));
   assert.doesNotMatch(frame, /justify-center|text-xl|h-24 w-24/);
-  assert.match(frame, /'absolute bottom-2 left-2 flex max-w-\[calc\(100%-5rem\)\] items-center gap-1\.5 rounded-control border border-white\/10 bg-black\/70 px-2 py-0\.5 text-xs font-semibold text-white'/);
-  assert.match(frame, /\{phase === 'waiting' && lastLive && \(\s*<span\s+id="last-live"/);
-  assert.match(frame, /'absolute bottom-2 flex items-center rounded-control border border-white\/10 bg-black\/70 px-2 py-0\.5 text-xs font-semibold text-white'/);
+  assert.match(frame, /<OfflinePill title=\{offlineNote \|\| undefined\} note=\{offlineNote\}/);
+  assert.match(frame, /\{phase === 'waiting' && lastLive && \(\s*<LastLivePill\s+id="last-live" at=\{lastLive\} now=\{now\}/);
   assert.match(frame, /!mobile && !chatTab \? 'right-14' : 'right-2'/);
-  assert.match(frame, /last live \{ago\(lastLive, now\)\}/);
+  assert.match(
+    pills,
+    /'absolute bottom-2 left-2 flex max-w-\[calc\(100%-5rem\)\] items-center gap-1\.5 rounded-control border border-white\/10 bg-black\/70 px-2 py-0\.5 text-xs font-semibold text-white'/
+  );
+  assert.match(pills, /'absolute bottom-2 flex items-center rounded-control border border-white\/10 bg-black\/70 px-2 py-0\.5 text-xs font-semibold text-white'/);
+  assert.match(pills, /last live \{ago\(at, now\)\}/);
   assert.match(watch, /const lastLive = card\?\.last_live \?\? null;/);
   assert.doesNotMatch(frame, /shadow|ring-|\/\/ |\/\*/);
 });
