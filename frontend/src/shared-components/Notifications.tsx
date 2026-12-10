@@ -1,4 +1,4 @@
-import { RiAtLine, RiBroadcastLine, RiChat3Line, RiCloseLine, RiHashtag, RiNotification3Line, RiSettings3Line, RiUserFollowLine } from '@remixicon/react';
+import { RiAtLine, RiBroadcastLine, RiChat3Line, RiCloseLine, RiHashtag, RiLockLine, RiNotification3Line, RiSettings3Line, RiUserFollowLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -52,9 +52,10 @@ const KIND_ICON: Record<NotificationKind, typeof RiBroadcastLine> = {
   follow: RiUserFollowLine,
   dm: RiChat3Line,
   chat: RiHashtag,
-  mention: RiAtLine
+  mention: RiAtLine,
+  shield: RiLockLine
 };
-const KIND_WORDS: Record<NotificationKind, string> = { live: 'went live', follow: 'followed you', dm: '', chat: '', mention: 'mentioned you' };
+const KIND_WORDS: Record<NotificationKind, string> = { live: 'went live', follow: 'followed you', dm: '', chat: '', mention: 'mentioned you', shield: 'private messages' };
 
 function channelPath(at: { server: string; channel: string }): string {
   const server = encodeURIComponent(at.server);
@@ -94,7 +95,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
   const at = roomOf(n);
   const [onTime, setOnTime] = useState(false);
   const stream = n.kind === 'mention' && !at && n.room ? n.room : null;
-  const lined = n.kind === 'dm' || n.kind === 'chat' || n.kind === 'mention';
+  const lined = n.kind === 'dm' || n.kind === 'chat' || n.kind === 'mention' || n.kind === 'shield';
   const servers = useAtomValue(myServersAtom);
   const found = at ? (n.badge ?? servers?.find((s) => s.name === at.server)) : null;
   const group = found?.badge ? found : null;
@@ -119,7 +120,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm">
           <Who name={n.name} verified={n.verified} className="max-w-full" />
-          {n.kind === 'mention' && <span className="text-textSecondary">{KIND_WORDS[n.kind]}</span>}
+          {(n.kind === 'mention' || n.kind === 'shield') && <span className="text-textSecondary">{KIND_WORDS[n.kind]}</span>}
           {stream && <span className="truncate text-textSecondary">in {stream}&apos;s chat</span>}
           {(n.kind === 'chat' || n.kind === 'mention') && at && (
             <span className="flex min-w-0 max-w-full items-center gap-1.5 text-textSecondary">

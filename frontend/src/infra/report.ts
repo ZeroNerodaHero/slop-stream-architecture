@@ -18,7 +18,7 @@ const STATS_WAIT_MS = 300;
 const lastSent = new Map<string, number>();
 const sent: Record<ReportKind, number> = { crash: 0, error: 0, rejection: 0, soft: 0, api: 0 };
 
-const SECRET_KEYS = /^(sealed|sealedMedia|env|text|key|iv|token|phrase)$/i;
+const SECRET_KEYS = /^(sealed|sealedMedia|env|text|key|iv|token|phrase|seed|ct|prf|prfOut|prf_out|prf_salt|wk|link|epk)$/i;
 
 export const redactShield = (key: string, value: unknown): unknown => (SECRET_KEYS.test(key) ? '…' : value);
 

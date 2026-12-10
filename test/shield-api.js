@@ -700,6 +700,112 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
     await ann.delete(`/api/groups/${group}`);
   }
 
+  if (config?.enabled?.keys && config?.allowed) {
+    const DEE = 'shd' + RUN;
+    const dee = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+    const signed = await dee.post('/api/signup', { data: { name: DEE, password: PW } });
+    if (signed.status() !== 201) throw new Error(`signup of ${DEE} got ${signed.status()}`);
+    const deeId = (await body(await dee.get('/api/me')))?.id;
+    let deeKeys = newKeys(deeId);
+    await dee.put('/api/shield/keys', { data: deeKeys.body });
+    const passkeyBody = (kid, n = 0) => {
+      const credId = crypto.randomBytes(20 + n);
+      return { cred_id: b64u(credId), prf_salt: b64u(crypto.randomBytes(32)), kid: b64u(kid), iv: b64u(crypto.randomBytes(12)), ct: b64u(crypto.randomBytes(80)), label: `key ${n}`, transports: ['internal'], credHash: b64u(sha256(credId)) };
+    };
+    const post = (ctx, p) => {
+      const { credHash: _drop, ...data } = p;
+      return ctx.post('/api/shield/passkeys', { data });
+    };
+
+    if (!config.enabled.passkeys) {
+      await step('I-24 flags off: every passkey route is a 404', async () => {
+        const list = await dee.get('/api/shield/passkeys');
+        const add = await post(dee, passkeyBody(deeKeys.kid));
+        const gone = await dee.delete(`/api/shield/passkeys/${b64u(crypto.randomBytes(32))}`);
+        expect(list.status() === 404 && add.status() === 404 && gone.status() === 404, `list ${list.status()}, add ${add.status()}, delete ${gone.status()}`);
+        if (LOCAL) {
+          const rows = sql(`SELECT count(*) FROM shield_passkeys`);
+          expect(/^\d+$/.test(rows), `the rows stay: ${rows}`);
+        }
+        return 'flags off';
+      });
+    } else {
+      await step('I-22 passkeys: add, list no-store, rename, other users 404, cap, duplicate, delete', async () => {
+        const first = passkeyBody(deeKeys.kid);
+        const made = await post(dee, first);
+        expect(made.status() === 201, `add got ${made.status()}: ${JSON.stringify(await body(made))}`);
+        const row = (await body(made)).passkey;
+        expect(row.cred_hash === first.credHash, `the server computed the cred hash: ${row.cred_hash}`);
+        const list = await dee.get('/api/shield/passkeys');
+        expect(/no-store/.test(list.headers()['cache-control'] ?? ''), `cache-control ${list.headers()['cache-control']}`);
+        const listed = (await body(list)).passkeys;
+        expect(listed.length === 1 && listed[0].ct === first.ct && listed[0].prf_salt === first.prf_salt, `listed ${JSON.stringify(listed)}`);
+        const renamed = await dee.patch(`/api/shield/passkeys/${row.cred_hash}`, { data: { label: '  my\u0007 phone ' } });
+        expect(renamed.status() === 200 && (await body(renamed)).passkey.label === 'my phone', `rename got ${renamed.status()}`);
+        const used = await dee.post(`/api/shield/passkeys/${row.cred_hash}/used`);
+        expect(used.status() === 204, `used got ${used.status()}`);
+        const theirs = await ann.delete(`/api/shield/passkeys/${row.cred_hash}`);
+        const theirRename = await ann.patch(`/api/shield/passkeys/${row.cred_hash}`, { data: { label: 'x' } });
+        expect([404].includes(theirs.status()) && theirRename.status() === 404, `another user got ${theirs.status()} / ${theirRename.status()}`);
+        const again = await post(dee, first);
+        expect(again.status() === 409 && (await body(again))?.error === 'already added', `a duplicate got ${again.status()}`);
+        for (let n = 1; n < 10; n++) {
+          const more = await post(dee, passkeyBody(deeKeys.kid, n));
+          if (more.status() === 429) return 'stopped by the daily bucket before the cap';
+          expect(more.status() === 201, `passkey ${n + 1} got ${more.status()}`);
+        }
+        const eleventh = await post(dee, passkeyBody(deeKeys.kid, 11));
+        expect([400, 429].includes(eleventh.status()), `the 11th got ${eleventh.status()}`);
+        const removed = await dee.delete(`/api/shield/passkeys/${row.cred_hash}`);
+        expect(removed.status() === 204, `delete got ${removed.status()}`);
+        const twice = await dee.delete(`/api/shield/passkeys/${row.cred_hash}`);
+        expect([404, 429].includes(twice.status()), `a second delete got ${twice.status()}`);
+        return 'crud holds';
+      });
+
+      await step('I-23 passkeys: a stale kid is 409 keys changed', async () => {
+        const stale = await post(dee, passkeyBody(crypto.randomBytes(16)));
+        expect(stale.status() === 409 && (await body(stale))?.error === 'keys changed', `a stale kid got ${stale.status()}`);
+        return '409';
+      });
+
+      await step('I-24 passkeys: a key change drops old-kid rows, turn off drops them all', async () => {
+        const before = (await body(await dee.get('/api/shield/passkeys')))?.passkeys ?? [];
+        expect(before.length > 0, 'there are rows to drop');
+        deeKeys = newKeys(deeId);
+        const changed = await dee.put('/api/shield/keys', { data: deeKeys.body });
+        expect(changed.status() === 200, `the key change got ${changed.status()}`);
+        const after = (await body(await dee.get('/api/shield/passkeys')))?.passkeys ?? [];
+        expect(after.length === 0, `old rows left: ${after.length}`);
+        await post(dee, passkeyBody(deeKeys.kid, 20));
+        const off = await dee.delete('/api/shield/keys');
+        expect(off.status() === 204, `turn off got ${off.status()}`);
+        if (LOCAL) {
+          const left = sql(`SELECT count(*) FROM shield_passkeys WHERE user_id = '${deeId}'`);
+          expect(left === '0', `rows after turn off: ${left}`);
+        }
+        return 'lifecycle holds';
+      });
+
+      await step('I-27 notifications: passkey added and removed, nothing secret in them', async () => {
+        const inbox = await body(await dee.get('/api/notifications'));
+        const notes = (inbox?.items ?? []).filter((n) => n.kind === 'shield');
+        expect(notes.some((n) => /^passkey added/.test(n.text)) && notes.some((n) => /^passkey removed/.test(n.text)), `notes ${JSON.stringify(notes)}`);
+        const flat = JSON.stringify(notes);
+        expect(!/"ct"|"prf_salt"|"iv"|"cred_id"/.test(flat), `a note carries a blob field: ${flat}`);
+        let limited = null;
+        for (let i = 0; i < 130 && !limited; i++) {
+          const res = await dee.get('/api/shield/passkeys');
+          if (res.status() === 429) limited = res;
+        }
+        expect(limited, 'the read bucket never said 429');
+        expect(limited.headers()['retry-after'] || (await body(limited))?.wait !== undefined, 'the 429 has no wait');
+        return 'notified';
+      });
+    }
+    await dee.dispose();
+  }
+
   await ann.post(`/api/streamers/${BEN}/unfollow`);
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} passed`);

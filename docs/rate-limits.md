@@ -87,6 +87,10 @@ load, per action), not a measurement.
 | ✅ | `GET /api/shield/blobs/{id}` | Fetch an encrypted file | none (new) | **600** (read tier) | account | 1 min | medium (per sealed file shown) |
 | ✅ | `DELETE /api/shield/blobs/{id}` | Site admin takedown of an encrypted file | none (new) | **120** (moderate) | account | 10 min | rare |
 | ✅ | `POST /api/shield/unfurl` | Link preview card for a sealed message, fetched by the sender | none (new) | `rl:unfurl:<id>` 20 (shared, on a page cache miss) **+ 120** (write tier) | account | 1 min | low (per sent link, off in settings) |
+| ✅ | `GET /api/shield/passkeys` | My passkey unlock rows (wrapped seeds, `shield.md`) | none (new) | **120 / account** (`rl:shieldpk:get:<id>`) **+ 600** (read tier) | account | 1 h; 1 min | low (per unlock sheet or settings open) |
+| ✅ | `POST /api/shield/passkeys`, `DELETE /api/shield/passkeys/{cred}` | Add or remove a passkey unlock (cap 10 per account) | none (new) | **10 / account** (`rl:shieldpk:<id>`, shared by add and remove) **+ 120** (write tier) | account | 24 h; 1 min | rare (a click each) |
+| ✅ | `PATCH /api/shield/passkeys/{cred}` | Rename a passkey | none (new) | **120** (write tier) | account | 1 min | rare |
+| ✅ | `POST /api/shield/passkeys/{cred}/used` | Stamp a passkey's last use | none (new) | **60 / account** (`rl:shieldpk:used:<id>`) **+ 120** (write tier) | account | 1 h; 1 min | low (per passkey unlock) |
 | ✅ | `GET /api/groups/{group}/shield`, `/shield/keys` | A private group's epochs, my wraps, keepers, members' keys | none (new) | **600** (read tier) | account | 1 min | low (per open of a private group) |
 | ✅ | `POST /api/groups/{group}/shield` | Make a group private (epoch 1 and a wrap per member) | none (new) | **120** (moderate) | account | 10 min | rare (owner, once) |
 | ✅ | `POST /api/groups/{group}/shield/epochs`, `/shield/rotation/claim`, `/shield/wraps` | New epoch after a leave, kick or ban; its lease; key handover to joiners | none (new); the lease is `shield:rot:<group>` (`SET NX PX 30000`) | **120** (write tier) | account | 1 min | low (per removal, per join) |

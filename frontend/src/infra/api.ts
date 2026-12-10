@@ -773,8 +773,22 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
-export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean };
-export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; link?: boolean };
+export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; rp_id?: string; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldPasskey = {
+  cred_hash: string;
+  cred_id: string;
+  prf_salt: string;
+  kid: string;
+  iv: string;
+  ct: string;
+  label: string;
+  aaguid: string | null;
+  transports: string[];
+  created_at: number;
+  last_used_at: number | null;
+};
+export type ShieldPasskeyBody = { cred_id: string; prf_salt: string; kid: string; iv: string; ct: string; label: string; aaguid?: string; transports?: string[] };
 export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
@@ -787,6 +801,12 @@ export const api = {
   deleteShieldKeys: () => request<null>('DELETE', '/api/shield/keys', undefined, { report: false }),
   shieldKeysOf: (name: string) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { report: false }),
   shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
+  shieldPasskeys: () => request<{ passkeys: ShieldPasskey[] }>('GET', '/api/shield/passkeys', undefined, { report: false }),
+  addShieldPasskey: (body: ShieldPasskeyBody) => request<{ passkey: ShieldPasskey }>('POST', '/api/shield/passkeys', body, { report: false }),
+  renameShieldPasskey: (cred: string, label: string) =>
+    request<{ passkey: ShieldPasskey }>('PATCH', `/api/shield/passkeys/${encodeURIComponent(cred)}`, { label }, { report: false }),
+  usedShieldPasskey: (cred: string) => request<null>('POST', `/api/shield/passkeys/${encodeURIComponent(cred)}/used`, undefined, { report: false }),
+  removeShieldPasskey: (cred: string) => request<null>('DELETE', `/api/shield/passkeys/${encodeURIComponent(cred)}`, undefined, { report: false }),
   destinations: () => request<Destinations>('GET', '/api/destinations', undefined, { report: false }),
   setExternalChat: (mode: ExternalChat) => request<{ external_chat: ExternalChat }>('PUT', '/api/destinations/external-chat', { mode }),
   chatSources: (name: string) => request<ChatSources>('GET', `/api/streamers/${encodeURIComponent(name)}/chat-sources`, undefined, { report: false }),

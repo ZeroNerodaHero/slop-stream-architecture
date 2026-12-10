@@ -13,11 +13,24 @@ All read once at startup into `AppState.shield` (`api/src/shield.rs`, `Config::f
 | `SHIELD_MEDIA` | off | No attachments while a thread or group is private. `GET /api/shield/blobs/{id}` keeps working for files already sent. Also off while `SHIELD_TOKEN_KEY` is empty. |
 | `SHIELD_GROUPS` | off | No "make private". Groups that are already private stay readable and keep sending sealed lines, so no group is stranded. |
 | `SHIELD_UNFURL` | off | No link preview cards in sealed messages. |
+| `SHIELD_PASSKEYS` | off | No passkey unlock UI, no recovery-kit setup, copy as before. `/api/shield/passkeys*` are 404. Rows already stored stay (never wiped on rollback). Needs `SHIELD_KEYS`. |
+| `SHIELD_LINK` | off | No "link a phone", no "scan qr code". `/api/shield/links*` are 404. Needs `SHIELD_KEYS`. |
+| `SHIELD_RP_ID` | `nodentity.xyz` | The WebAuthn relying party id passkeys are made for, sent as `rp_id` in `/api/shield/config`. Local dev sets `localhost`. Changing it strands every passkey already added. |
 | `SHIELD_ALLOW_NAMES` | empty | Comma-separated account names allowed to use Shield before launch. Empty means everyone once a flag is on. Anyone else gets the same 404 as flag off. |
 | `SHIELD_GROUP_MAX_MEMBERS` | `500` | Largest group that can be made private. |
 | `SHIELD_TOKEN_KEY` | empty | Secret. The 32-byte Ed25519 seed (base64url, no padding) that signs media moderation tokens. Media stays off without it. |
 
 With every flag off the only new request a client makes is `GET /api/shield/config`.
+
+### Passkey unlock
+
+With `SHIELD_PASSKEYS` on, a device can wrap the 64-byte root seed under a passkey's WebAuthn PRF output and store the 80-byte blob in `shield_passkeys` (migration `0047`). The server never sees the PRF output, the wrapping key or the seed, and never verifies an assertion: a passkey unlocks private messages only, it never logs anyone in. Every add and remove writes a `shield` inbox notification to the owner and sends a `shield_unlock {what: "passkeys"}` frame to the owner's own sockets. A key change (new words) deletes the passkey rows for the old kid; turning Shield off deletes them all. Logs carry only the first 4 bytes of the cred hash in hex.
+
+Unlocked devices also keep a sealed copy of the seed (`link` in the IndexedDB `self` row, under a fresh non-extractable AES key per unlock) so they can add a passkey or link a phone later. Settings has a per-device toggle, "this device can link phones", that deletes it. Logout and lock wipe it with everything else.
+
+### Permissions-Policy
+
+Passkeys and the phone scanner need WebAuthn and the camera on our own origin. Keep `Permissions-Policy` unset (the default allows both same-origin). If one is ever added to `frontend/Caddyfile`, `Caddyfile.edge` or the Tauri config, it must include `camera=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)`.
 
 ### Making `SHIELD_TOKEN_KEY`
 
@@ -83,6 +96,8 @@ Counts only, never content. Grep the api log:
 | Sweeper | `shield sweep:` |
 | Key rotations | `keys rotate after a` and `epoch` |
 | Plaintext purges | `plaintext dms to` |
+| Passkeys added and removed | `shield passkey added`, `shield passkey removed` |
+| Passkeys dropped by a key change | `shield passkeys dropped on key change` |
 | CSP reports by directive | `csp report` |
 
 Not in the log, checked by hand:

@@ -248,6 +248,10 @@ pub(crate) async fn publish_shield_keys<C: AsyncCommands>(r: &mut C, name: &str,
     .await;
 }
 
+pub(crate) async fn publish_shield_unlock<C: AsyncCommands>(r: &mut C, name: &str, what: &str) {
+    publish(r, &[("type", "shield_unlock".into()), ("name", name.into()), ("what", what.into())]).await;
+}
+
 pub(crate) async fn publish_call<C: AsyncCommands>(r: &mut C, caller: &str, callee: &str, what: &str, data: &serde_json::Value) {
     publish(r, &[("type", "call".into()), ("name", callee.into()), ("caller", caller.into()), ("what", what.into()), ("data", data.to_string())]).await;
 }

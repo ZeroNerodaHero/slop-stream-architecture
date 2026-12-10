@@ -401,6 +401,11 @@ mod tests {
         assert_eq!(api_rule(&get, "/api/shield/blobs/{id}"), READ);
         assert_eq!(api_rule(&del, "/api/shield/blobs/{id}"), MODERATE);
         assert_eq!(api_rule(&post, "/api/shield/unfurl"), WRITE);
+        assert_eq!(api_rule(&get, "/api/shield/passkeys"), READ);
+        assert_eq!(api_rule(&post, "/api/shield/passkeys"), WRITE);
+        assert_eq!(api_rule(&Method::PATCH, "/api/shield/passkeys/{cred}"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/passkeys/{cred}/used"), WRITE);
+        assert_eq!(api_rule(&del, "/api/shield/passkeys/{cred}"), WRITE);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);
