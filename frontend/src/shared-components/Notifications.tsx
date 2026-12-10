@@ -144,7 +144,6 @@ function Row({ n, fresh, now, onPick }: RowProps) {
           </span>
         </Tooltip>
       </span>
-      {fresh && <span aria-label="new" className="mt-2 h-2 w-2 shrink-0 bg-primaryBlue" />}
     </>
   );
   const tip = (words: string) => (onTime ? null : words);

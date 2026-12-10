@@ -2,6 +2,7 @@ import type { ShieldKey, ShieldKeyBody } from '../api.ts';
 import { b64u } from './codec.ts';
 import { type Derived, deriveFromSeed, publicOf, toWire } from './keys.ts';
 import type { SelfRecord } from './keystore.ts';
+import { unlockPlan } from './unlock.ts';
 
 export type SeedDeps = {
   put: (body: ShieldKeyBody) => Promise<{ key: ShieldKey }>;
@@ -17,15 +18,13 @@ export const useSeedWith = async (deps: SeedDeps, seed: Uint8Array, expectKid: s
   try {
     const kid = b64u.encode(keys.kid);
     if (expectKid && kid !== expectKid) return { result: 'mismatch', key: current };
+    const plan = unlockPlan(kid, current, deps.now());
     let key = current;
-    let createdMs = current?.created_ms ?? deps.now();
-    if (!current || current.kid !== kid) {
-      const pub = publicOf(keys, myId, expectKid ? createdMs : deps.now());
-      const { user_id: _drop, ...body } = toWire(pub);
+    if (plan.put) {
+      const { user_id: _drop, ...body } = toWire(publicOf(keys, myId, plan.createdMs));
       key = (await deps.put(body)).key;
-      createdMs = pub.createdMs;
     }
-    const record = await deps.keep(keys, myId, createdMs, seed);
+    const record = await deps.keep(keys, myId, plan.createdMs, seed);
     await deps.ready(record);
     return { result: 'ok', key };
   } finally {

@@ -2,7 +2,8 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading');
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider']);
+export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
 export const FILLS = ['none', 'card', 'accent', 'image'] as const;
@@ -483,7 +484,7 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
     case 'heading':
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
-      return { md: '### hi\na few words about you.' };
+      return { md: '' };
     case 'panel':
       return { title: 'panel', md: 'what this panel is about.' };
     case 'buttons':
@@ -492,8 +493,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { items: [] };
     case 'schedule':
       return { title: "when i'm on" };
-    case 'quote':
-      return { md: 'something someone said.', sub: 'someone' };
     case 'stats':
       return { socials: true };
     default:
@@ -943,6 +942,24 @@ export function htmlToMarkdown(html: string): string {
       return b.lines.join('\n');
     })
     .join('\n\n');
+}
+
+export function boldHeads(md: string): string {
+  const out: string[] = [];
+  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+    const head = /^\s*#{1,6} +(.*\S)\s*$/.exec(raw);
+    if (!head) {
+      out.push(raw);
+      continue;
+    }
+    const text = (head[1] ?? '').replace(/^\*\*(.+)\*\*$/, '$1');
+    if (out.length && out[out.length - 1]?.trim()) out.push('');
+    out.push(`**${text}**`, '');
+  }
+  return out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+|\n+$/g, '');
 }
 
 export function capText(s: string, max: number): string {
