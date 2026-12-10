@@ -7,9 +7,7 @@ import type { PageMeta } from './BlockView';
 export interface AboutDocValue {
   blocks: readonly AboutBlock[];
   cols: number;
-  pcols: number;
   meta: PageMeta;
-  phone?: boolean;
 }
 
 export const AboutDoc = createContext<AboutDocValue | null>(null);

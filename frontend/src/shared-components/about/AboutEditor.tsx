@@ -48,8 +48,6 @@ import {
   newId,
   occupancy,
   occupant,
-  pcolsOf,
-  PHONE_PRESETS,
   readingOrder,
   rectOf,
   rescaled,
@@ -74,7 +72,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { GridFrame, PHONE_AT, useWidth } from './AboutGrid';
 import { useAboutBar } from './AboutBar';
 import { AboutPreview } from './AboutPreview';
 import { AboutSettings } from './AboutSettings';
@@ -87,12 +85,11 @@ import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 
-type View = 'desktop' | 'phone';
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
-type Snap = { blocks: AboutBlock[]; cols: number; pcols?: number };
+type Snap = { blocks: AboutBlock[]; cols: number };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -150,10 +147,8 @@ export function AboutEditor({
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
   const [cols, setCols] = useState(() => colsOf(start.cols));
-  const [pcols, setPcols] = useState(() => pcolsOf(start.pcols));
   const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
   const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
-  const [view, setView] = useState<View>('desktop');
   const [zoom, setZoom] = useState(false);
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
@@ -213,7 +208,7 @@ export function AboutEditor({
   const saving = useRef<Promise<boolean>>(Promise.resolve(true));
   const latest = useRef(blocks);
   const latestCols = useRef(cols);
-  const latestPcols = useRef(pcols);
+  const keptPcols = start.pcols;
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
   const setMoving = useCallback((m: Moving | null) => {
@@ -237,8 +232,7 @@ export function AboutEditor({
   useLayoutEffect(() => {
     latest.current = blocks;
     latestCols.current = cols;
-    latestPcols.current = pcols;
-  }, [blocks, cols, pcols]);
+  }, [blocks, cols]);
   const occOf = (list: AboutBlock[] = latest.current, at: number = latestCols.current): Occupancy => {
     const c = occCache.current;
     if (c && c.list === list && c.cols === at) return c.occ;
@@ -251,7 +245,7 @@ export function AboutEditor({
     (list: AboutBlock[], at: number) => {
       const run = saving.current.then(async () => {
         try {
-          const page = await api.saveAboutDraft(name, list.map(wireBlock), at, latestPcols.current);
+          const page = await api.saveAboutDraft(name, list.map(wireBlock), at, keptPcols);
           setChanged(page.changed ?? true);
           setUnsaved(false);
           setStatus('');
@@ -299,7 +293,7 @@ export function AboutEditor({
       dirty.current = false;
       void save(latest.current, latestCols.current);
     }, wait);
-  }, [blocks, cols, pcols, save]);
+  }, [blocks, cols, save]);
 
   useEffect(
     () => () => {
@@ -309,18 +303,16 @@ export function AboutEditor({
     [save]
   );
 
-  const apply = (next: AboutBlock[], nextCols = latestCols.current, nextPcols = latestPcols.current) => {
+  const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
     latest.current = next;
     latestCols.current = nextCols;
-    latestPcols.current = nextPcols;
     dirty.current = true;
     setChanged(true);
     setBlocks(next);
     setCols(nextCols);
-    setPcols(nextPcols);
   };
   const counted = () => setSteps({ back: past.current.length, ahead: future.current.length });
-  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current, pcols: latestPcols.current });
+  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current });
 
   const record = (key?: string) => {
     const mark = marked(key);
@@ -346,7 +338,7 @@ export function AboutEditor({
     to.current = [...to.current, snap()].slice(-HISTORY);
     lastKey.current = null;
     counted();
-    apply(next.blocks, next.cols, pcolsOf(next.pcols));
+    apply(next.blocks, next.cols);
     keepSel(next.blocks);
   };
   const undo = () => step(past, future);
@@ -437,7 +429,7 @@ export function AboutEditor({
     saveNow.current = true;
     const back = gridded(live.blocks, live.cols).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
     record();
-    apply(back, live.cols, pcolsOf(live.pcols));
+    apply(back, live.cols);
     keepSel(back);
   };
   const pickDensity = (p: GridPreset) => {
@@ -448,13 +440,6 @@ export function AboutEditor({
     record(`density:${switches.current}`);
     apply(rescaled(latest.current, from, to), to);
     if (sel) reveal.current = sel;
-  };
-  const pickPhoneDensity = (p: GridPreset) => {
-    const to = PHONE_PRESETS[p];
-    if (to === latestPcols.current) return;
-    switches.current += 1;
-    record(`phone-density:${switches.current}`);
-    apply(latest.current, latestCols.current, to);
   };
   const retry = () => {
     void flush().catch(() => undefined);
@@ -573,9 +558,7 @@ export function AboutEditor({
   };
 
   const small = width > 0 && width < PHONE_AT;
-  const phone = view === 'phone';
-  const gridOn = !phone;
-  const scaled = small && gridOn;
+  const scaled = small;
   const scale = !scaled ? 1 : zoom ? Math.max(1, TOUCH_CELL / cellPx(DESIGN_WIDTH, cols)) : width > 0 ? Math.min(1, width / DESIGN_WIDTH) : 1;
   useLayoutEffect(() => {
     zoomRef.current = scale;
@@ -838,7 +821,7 @@ export function AboutEditor({
     },
     []
   );
-  const offNow = !gridOn || Boolean(moving || paint || resizing || pick || lifted);
+  const offNow = Boolean(moving || paint || resizing || pick || lifted);
   useLayoutEffect(() => {
     hoverOff.current = offNow;
     if (offNow) hideHover();
@@ -851,10 +834,10 @@ export function AboutEditor({
     if (!on) pillTimer.current = window.setTimeout(() => setPill(null), 250);
   };
 
-  const gripKey = (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => {
+  const gripKey = (e: KeyboardEvent<HTMLElement>, b: AboutBlock) => {
     const cur = movingRef.current;
     const m = cur && cur.keys && cur.id === b.id ? cur : null;
-    if (e.key === ' ' || e.key === 'Enter') {
+    if (e.key === ' ' || e.key === 'Enter' || e.key === 'm') {
       e.preventDefault();
       e.stopPropagation();
       if (!m) {
@@ -913,17 +896,16 @@ export function AboutEditor({
     setSay('dropped');
   };
 
-  const startMove = (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => {
-    if (press.current || phone) return;
+  const startMove = (e: PointerEvent<HTMLElement>, id: string) => {
+    if (press.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (!grip && strayAt(e)) return;
-    const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
-    if (!grip && e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
+    if (strayAt(e)) return;
+    const sole = scaled && e.pointerType === 'touch' && id === sel;
+    if (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
     if (!grid) return;
-    if (grip) e.stopPropagation();
-    const held = e.pointerType === 'touch' && !grip && !sole;
-    const slow = e.pointerType !== 'touch' && !grip;
+    const held = e.pointerType === 'touch' && !sole;
+    const slow = e.pointerType !== 'touch';
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -1095,11 +1077,11 @@ export function AboutEditor({
 
   useLayoutEffect(() => {
     const m = movingRef.current;
-    if (m && !m.keys && gridOn) drawFoot(svgRef.current, footRef.current, geo, m);
+    if (m && !m.keys) drawFoot(svgRef.current, footRef.current, geo, m);
   });
 
   useLayoutEffect(() => {
-    if (!gridOn || resizing || movingRef.current || press.current) return;
+    if (resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
     const pt = pitchOf(g.getBoundingClientRect().width / zoomRef.current);
@@ -1117,7 +1099,7 @@ export function AboutEditor({
     if (grow.size === 0) return;
     const last = lastKey.current?.key;
     touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), last?.startsWith('density:') ? last : 'grow');
-  }, [blocks, cols, view, width, gridOn, resizing, moving]);
+  }, [blocks, cols, width, resizing, moving]);
 
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
 
@@ -1144,12 +1126,17 @@ export function AboutEditor({
       return;
     }
     const step = ARROWS[e.key];
-    if (gridOn && step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    const cur = movingRef.current;
+    if ((cur && cur.keys && cur.id === b.id) || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+      gripKey(e, b);
+      return;
+    }
+    if (step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       nudge(b, step);
       return;
     }
-    if (gridOn ? stepFrom(b, e.key) : false) {
+    if (stepFrom(b, e.key)) {
       e.preventDefault();
       return;
     }
@@ -1176,32 +1163,16 @@ export function AboutEditor({
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
     openModal(b.id);
   };
-  const sizeTo = (id: string, w: number, n: number) => {
-    const b = latest.current.find((x) => x.id === id);
+  const sizeTo = (id: string, r: Rect) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
-    if (!b || !el) return;
-    const r = { ...rectOf(b), w, h: n };
+    if (!el) return;
     el.style.gridColumn = `${r.col} / span ${r.w}`;
     el.style.gridRow = `${r.row} / span ${r.h}`;
     const tag = el.querySelector('#about-size-pill');
     if (tag) tag.textContent = `${r.w}×${r.h}`;
     drawKnock(svgRef.current, id, r, geoRef.current);
   };
-  const sizeFits = (id: string, w: number, n: number) => {
-    const b = latest.current.find((x) => x.id === id);
-    return b !== undefined && fitsIn(occOf(), { ...rectOf(b), w, h: n }, id);
-  };
-  const sizePreview = (id: string, axis: 'w' | 'h', n: number) => {
-    const b = latest.current.find((x) => x.id === id);
-    const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
-    if (!b || !el) return;
-    const r = { ...rectOf(b), [axis]: n };
-    el.style.gridColumn = `${r.col} / span ${r.w}`;
-    el.style.gridRow = `${r.row} / span ${r.h}`;
-    const tag = el.querySelector('#about-size-pill');
-    if (tag) tag.textContent = `${r.w}×${r.h}`;
-    drawKnock(svgRef.current, id, r, geoRef.current);
-  };
+  const sizeFits = (id: string, r: Rect) => fitsIn(occOf(), r, id);
   const sizeHeld = (id: string, held: boolean) => {
     setResizing(held);
     showPill(id, held);
@@ -1213,12 +1184,11 @@ export function AboutEditor({
     },
     click: cellClick,
     keyDown: cellKey,
-    gripKey,
     gripBlur,
     patch,
     remove,
+    duplicate: copy,
     pitch,
-    sizePreview,
     sizeTo,
     sizeFits,
     sizeHeld
@@ -1234,39 +1204,33 @@ export function AboutEditor({
       contextMenu: (...a) => at().contextMenu(...a),
       click: (...a) => at().click(...a),
       keyDown: (...a) => at().keyDown(...a),
-      gripKey: (...a) => at().gripKey(...a),
       gripBlur: (...a) => at().gripBlur(...a),
       patch: (...a) => at().patch(...a),
       remove: (...a) => at().remove(...a),
+      duplicate: (...a) => at().duplicate(...a),
       pitch: () => at().pitch(),
-      sizePreview: (...a) => at().sizePreview(...a),
       sizeTo: (...a) => at().sizeTo(...a),
       sizeFits: (...a) => at().sizeFits(...a),
       sizeHeld: (...a) => at().sizeHeld(...a)
     };
   });
 
-  const shown = phone ? readingOrder(blocks.filter((b) => shownOn(b, true))) : blocks;
-  const blockNodes = shown.map((b) => {
+  const blockNodes = blocks.map((b) => {
     const keyMove = moving?.id === b.id && moving.keys;
     const ghost = moving?.id === b.id && !moving.keys;
     const on = b.id === sel && !ghost;
     const tools = on;
-    const room = gridOn && tools ? biggest(blocks, b, cols) : null;
+    const room = tools ? biggest(blocks, b, cols) : null;
     return (
       <EditorCell
         key={b.id}
         b={b}
         name={name}
         meta={meta}
-        phone={phone}
-        gridOn={gridOn}
         cols={cols}
-        pcols={pcols}
         on={on}
         ghost={ghost}
         keyMove={keyMove}
-        anyMoving={moving !== null}
         tools={tools}
         roomW={room?.w ?? 0}
         roomH={room?.h ?? 0}
@@ -1281,15 +1245,16 @@ export function AboutEditor({
     );
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
-  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && <BlockDock b={selBlock} onRemove={() => h.remove(selBlock.id)} />;
+  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
+    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => h.remove(selBlock.id)} />
+  );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
-  const modalRoom = modalBlock && gridOn ? biggest(blocks, modalBlock, cols) : null;
+  const modalRoom = modalBlock ? biggest(blocks, modalBlock, cols) : null;
   const modalNode = modalBlock && (
     <BlockModal
       b={modalBlock}
       name={name}
       meta={meta}
-      phone={phone}
       small={small}
       cell={modalCell}
       size={modalRoom && modalRoom.w > 0 && modalRoom.h > 0 ? { w: modalBlock.w, h: modalBlock.h, maxW: modalRoom.w, maxH: modalRoom.h } : undefined}
@@ -1310,7 +1275,7 @@ export function AboutEditor({
   );
 
   const quietCells = Boolean(moving || paint || resizing);
-  const marks = gridOn && gridWidth > 0 && (
+  const marks = gridWidth > 0 && (
     <>
       <MarkerLayer
         g={geo}
@@ -1324,7 +1289,7 @@ export function AboutEditor({
       <HoverMark g={geo} markRef={hoverRef} />
     </>
   );
-  const cursor = gridOn && homeAt && (
+  const cursor = homeAt && (
     <CellCursor
       col={homeAt.col}
       row={homeAt.row}
@@ -1341,12 +1306,10 @@ export function AboutEditor({
 
   const canvasProps = { id: 'about-canvas' };
 
-  const pickView = (next: View) => setView(next);
   const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
 
   const grid = (
     <GridFrame
-      phone={false}
       rows={rows}
       cols={cols}
       fixed
@@ -1367,7 +1330,7 @@ export function AboutEditor({
   );
 
   const canvas = (
-    <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')} {...pictureDrop}>
+    <div className="relative" {...pictureDrop}>
       {scaled ? (
         <div id="about-fit" data-zoom={zoom || undefined} className={cn(zoom && '-mx-4 -mb-3 overflow-x-auto overscroll-x-contain px-4 pb-3')}>
           <div style={{ width: DESIGN_WIDTH * scale, height: (rows * cellPx(DESIGN_WIDTH, cols) + (rows - 1) * gapFor(cols)) * scale }}>
@@ -1376,27 +1339,23 @@ export function AboutEditor({
             </div>
           </div>
         </div>
-      ) : gridOn ? (
+      ) : (
         <div className="[@media(pointer:coarse)]:-mx-4 [@media(pointer:coarse)]:-mb-3 [@media(pointer:coarse)]:overflow-x-auto [@media(pointer:coarse)]:overscroll-x-contain [@media(pointer:coarse)]:px-4 [@media(pointer:coarse)]:pb-3">
           <div style={touchMin} className="[@media(pointer:coarse)]:min-w-[var(--grid-min)]">
             {grid}
           </div>
         </div>
-      ) : (
-        <GridFrame phone rows={0} cols={cols} pcols={pcols} gridRef={setGrid} {...canvasProps} className="relative">
-          {blockNodes}
-        </GridFrame>
       )}
       <span role="status" aria-live="polite" className="sr-only">
         {say}
       </span>
-      {pick && gridOn && (
+      {pick && (
         <CellPicker anchor={() => document.getElementById('about-footprint')} frame={() => gridRef.current} onPick={choose} onHover={setPickKind} onClose={closePick} />
       )}
     </div>
   );
 
-  const addButton = (phone || scaled) && (
+  const addButton = scaled && (
     <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
       <RiAddLine size={16} aria-hidden />
       add
@@ -1410,7 +1369,7 @@ export function AboutEditor({
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const tools = (
     <>
-      <AboutSettings cols={cols} pcols={pcols} phone={phone} tool={bar ? tool : undefined} onDensity={pickDensity} onPhoneDensity={pickPhoneDensity} onView={pickView} />
+      <AboutSettings cols={cols} tool={bar ? tool : undefined} onDensity={pickDensity} />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">
           <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
@@ -1537,7 +1496,6 @@ export function AboutEditor({
           name={name}
           blocks={blocks}
           cols={cols}
-          pcols={pcols}
           meta={meta}
           changed={changed}
           busy={publishing || unsaved}
@@ -1556,10 +1514,10 @@ export function AboutEditor({
           className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
         >
           {scale === 1 ? (
-            <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
+            <BlockView b={lifted.block} name={name} meta={meta} edit />
           ) : (
             <div style={{ width: lifted.w / scale, height: lifted.h / scale, transform: `scale(${scale})` }} className="origin-top-left">
-              <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
+              <BlockView b={lifted.block} name={name} meta={meta} edit />
             </div>
           )}
         </div>

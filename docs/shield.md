@@ -96,7 +96,7 @@ Gaps that stay open:
 - The server could swap a public key unless two people compare safety codes (emoji, digits or the QR in the safety code dialog). The pinned-key "keys changed" notice catches a swap after first contact.
 - The server can drop, delay or withhold a message or a deletion. Signatures stop forgery and replay, not suppression.
 - No forward secrecy. A leaked phrase reads everything stored for that account.
-- A lost phrase loses all private history. There is no recovery by design. Setup makes the user confirm 3 words and offers a print of the words on that device only.
+- A lost phrase loses all private history. There is no recovery by design. Setup is a modal: the user writes the 12 words down (no download or print) and confirms 2 of them.
 
 ## Deleting old plaintext
 

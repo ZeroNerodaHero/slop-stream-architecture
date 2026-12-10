@@ -63,7 +63,7 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
@@ -1140,7 +1140,7 @@ export function FriendChat() {
         label: DM_PROMPT_WORDS.setup.action,
         run: () => {
           clearDmPrompt(peer);
-          openUserModal('security');
+          openShieldSetup();
         }
       };
     if (kind === 'unlock')

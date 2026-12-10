@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CHUNK_RELOAD_KEY, CHUNK_RELOAD_QUIET_MS, claimChunkReload, isChunkLoadError, sameOriginAssets } from '../src/infra/chunk-reload.ts';
+import {
+  CHUNK_RELOAD_KEY,
+  CHUNK_RELOAD_QUIET_MS,
+  claimChunkReload,
+  claimReloadFor,
+  isChunkLoadError,
+  preloadFailure,
+  sameOriginAssets
+} from '../src/infra/chunk-reload.ts';
 
 function memory(): { getItem(key: string): string | null; setItem(key: string, value: string): void; data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -63,4 +71,22 @@ test('only our own built assets get fetched again', () => {
     ),
     ['https://nodentity.xyz/assets/index-Dm1_yGcZ.js', 'https://nodentity.xyz/assets/WatchPage-DRQL-CZ9.js']
   );
+});
+
+test('a failed preload reloads once, and the same failure after that reload shows the crash page', () => {
+  const store = memory();
+  const event = Object.assign(new Event('vite:preloadError'), {
+    payload: new TypeError('Failed to fetch dynamically imported module: https://nodentity.xyz/assets/AboutEditor-old.js')
+  });
+  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000), true);
+  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000 + 2_000), false);
+  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000 + CHUNK_RELOAD_QUIET_MS), true);
+});
+
+test('an ordinary crash never spends the reload', () => {
+  const store = memory();
+  assert.equal(claimReloadFor(new TypeError("cannot read properties of undefined (reading 'x')"), store, 1_000), false);
+  assert.equal(store.data.has(CHUNK_RELOAD_KEY), false);
+  assert.equal(claimReloadFor(preloadFailure(new Event('vite:preloadError')), store, 1_000), false);
+  assert.equal(claimReloadFor(new Error('Unable to preload CSS for /assets/index-old.css'), store, 1_000), true);
 });

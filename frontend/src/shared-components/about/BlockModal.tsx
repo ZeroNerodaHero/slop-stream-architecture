@@ -11,6 +11,7 @@ import { cn } from '@/utils/cn';
 import { BlockSettings, type Size, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { FormatRow } from './FormatTools';
+import { KIND_ICON } from './GridParts';
 
 type Fit = { w: number; h: number; k: number };
 
@@ -38,7 +39,6 @@ export function BlockModal({
   b,
   name,
   meta,
-  phone,
   small,
   cell,
   size,
@@ -53,7 +53,6 @@ export function BlockModal({
   b: AboutBlock;
   name: string;
   meta: PageMeta;
-  phone: boolean;
   small: boolean;
   cell: () => HTMLElement | null;
   size?: Size;
@@ -77,7 +76,7 @@ export function BlockModal({
   useStackedWindow(root, 'about-block');
 
   useLayoutEffect(() => {
-    const at = cell();
+    const at = cell()?.querySelector<HTMLElement>('[data-fit]');
     const room = stage.current;
     if (!at || !room) return;
     const measure = () => {
@@ -162,8 +161,11 @@ export function BlockModal({
         )}
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-primaryStroke px-3 py-2">
-          <h2 id="about-modal-title" className="min-w-0 flex-1 truncate border-l-4 border-primaryBlue pl-3 text-sm font-semibold">
-            {word}
+          <h2 id="about-modal-title" className="flex min-w-0 flex-1 items-center gap-1.5 border-l-4 border-primaryBlue pl-3 text-sm font-semibold">
+            <span id="about-modal-kind" className="flex size-5 shrink-0 items-center justify-center">
+              {KIND_ICON[b.kind]}
+            </span>
+            <span className="min-w-0 truncate">{word}</span>
           </h2>
           {rich && <FormatRow root={pop} boldOnly={b.kind === 'text'} big={small} />}
           <Tooltip content="close">
@@ -188,15 +190,12 @@ export function BlockModal({
                 style={{ width: fit.w * fit.k, height: fit.h * fit.k }}
                 className="shrink-0"
               >
-                <div style={{ width: fit.w, height: fit.h, zoom: fit.k }}>
-                  <BlockView
-                    b={b}
-                    name={name}
-                    meta={meta}
-                    phone={phone}
-                    edit
-                    ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }}
-                  />
+                <div
+                  id="about-modal-face"
+                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
+                  className="overflow-hidden"
+                >
+                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }} />
                 </div>
               </div>
             )}

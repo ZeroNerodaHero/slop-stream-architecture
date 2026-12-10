@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { acceptShield, askShield, closeShieldScreen, dmsAtom, dmThreadsAtom, dropShieldAsk, openShieldScreenAfterUnlock } from '@/infra/atoms/dm-atoms';
-import { openUnlockSheet, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { openShieldSetup, openUnlockSheet, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { OPTIN_SUBTEXT, type OptinMode, optinMode } from '@/infra/shield/dm-logic';
 import { Button } from '@/shared-components/Button';
@@ -98,6 +98,11 @@ function Screen({ name }: { name: string }) {
     openUserModal('security');
   }
 
+  function toSetup() {
+    close();
+    openShieldSetup();
+  }
+
   async function accept() {
     locking.current = true;
     setBusy(true);
@@ -115,7 +120,7 @@ function Screen({ name }: { name: string }) {
   if (mode === 'request' && needsSetup) {
     actions = (
       <>
-        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSettings}>
+        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSetup}>
           set up
         </Button>
         <Button id="shield-optin-close" className="w-full max-md:min-h-12" onClick={close}>
@@ -163,7 +168,7 @@ function Screen({ name }: { name: string }) {
   } else if (mode === 'pending-theirs' && needsSetup) {
     actions = (
       <>
-        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSettings}>
+        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSetup}>
           set up
         </Button>
         <Button id="shield-optin-decline" className="w-full max-md:min-h-12" disabled={busy} onClick={() => void run(() => dropShieldAsk(name, 'decline'))}>

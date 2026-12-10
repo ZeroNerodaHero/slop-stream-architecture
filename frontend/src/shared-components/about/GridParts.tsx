@@ -7,7 +7,7 @@ import {
   RiGalleryView2,
   RiGroupLine,
   RiHeading,
-  RiImageLine,
+  RiMultiImageLine,
   RiMusic2Line,
   RiSeparator,
   RiStackLine,
@@ -30,7 +30,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, LEGACY_COLS, PICK_COLS, PICK_GRID, type Rect } from '@/infra/about-blocks';
+import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, LEGACY_COLS, PICK_COLS, PICK_GRID, type Rect, reach, type Edge } from '@/infra/about-blocks';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -38,7 +38,7 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   heading: <RiHeading size={14} aria-hidden />,
   text: <RiText size={14} aria-hidden />,
   panel: <RiStackLine size={14} aria-hidden />,
-  image: <RiImageLine size={14} aria-hidden />,
+  image: <RiMultiImageLine size={14} aria-hidden />,
   gallery: <RiGalleryView2 size={14} aria-hidden />,
   buttons: <RiCheckboxBlankLine size={14} aria-hidden />,
   socials: <RiGroupLine size={14} aria-hidden />,
@@ -471,169 +471,158 @@ export function buzz() {
   if (typeof navigator.vibrate === 'function') navigator.vibrate(6);
 }
 
-export function Resize({
-  axis,
-  value,
-  max,
+export const EDGES: readonly Edge[] = ['e', 's', 'w', 'n', 'se', 'ne', 'sw', 'nw'];
+
+const EDGE_ID: Record<Edge, string> = {
+  e: 'about-resize-w',
+  s: 'about-resize-h',
+  w: 'about-resize-left',
+  n: 'about-resize-top',
+  se: 'about-resize-wh',
+  ne: 'about-resize-ne',
+  sw: 'about-resize-sw',
+  nw: 'about-resize-nw'
+};
+const EDGE_AT: Record<Edge, string> = {
+  e: '-right-2 top-1/2 -translate-y-1/2',
+  w: '-left-2 top-1/2 -translate-y-1/2',
+  s: '-bottom-2 left-1/2 -translate-x-1/2',
+  n: '-top-2 left-1/2 -translate-x-1/2',
+  se: '-bottom-1.5 -right-1.5',
+  ne: '-right-1.5 -top-1.5',
+  sw: '-bottom-1.5 -left-1.5',
+  nw: '-left-1.5 -top-1.5'
+};
+const EDGE_CURSOR: Record<Edge, string> = {
+  e: 'cursor-ew-resize',
+  w: 'cursor-ew-resize',
+  s: 'cursor-ns-resize',
+  n: 'cursor-ns-resize',
+  se: 'cursor-nwse-resize',
+  nw: 'cursor-nwse-resize',
+  ne: 'cursor-nesw-resize',
+  sw: 'cursor-nesw-resize'
+};
+
+const same = (a: Rect, b: Rect) => a.col === b.col && a.row === b.row && a.w === b.w && a.h === b.h;
+
+export function Resizer({
+  edge,
+  rect,
+  cols,
+  maxH,
+  rows,
   pitch,
+  fits,
   onSize,
   onPreview,
   onHeld,
   big = false
 }: {
-  axis: 'w' | 'h';
-  value: number;
-  max: number;
+  edge: Edge;
+  rect: Rect;
+  cols: number;
+  maxH: number;
+  rows: number;
   pitch: () => number;
-  onSize: (n: number) => void;
-  onPreview: (n: number) => void;
+  fits: (r: Rect) => boolean;
+  onSize: (r: Rect) => void;
+  onPreview: (r: Rect) => void;
   onHeld: (on: boolean) => void;
   big?: boolean;
 }) {
-  const grab = useRef<{ at: number; value: number; pitch: number; max: number; shown: number } | null>(null);
+  const grab = useRef<{ x: number; y: number; pitch: number; from: Rect; shown: Rect } | null>(null);
   const [held, setHeldState] = useState(false);
   const setHeld = (on: boolean) => {
     setHeldState(on);
     onHeld(on);
   };
-  const across = axis === 'w';
+  const corner = edge.length === 2;
+  const across = edge === 'e' || edge === 'w';
+  const to = (dx: number, dy: number, from: Rect) => reach(from, edge, dx, dy, cols, maxH, rows, fits);
   const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    grab.current = { at: across ? e.clientX : e.clientY, value, pitch: pitch(), max, shown: value };
+    grab.current = { x: e.clientX, y: e.clientY, pitch: pitch(), from: rect, shown: rect };
     setHeld(true);
   };
   const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
     if (!g) return;
-    const next = Math.max(1, Math.min(g.max, Math.round(g.value + ((across ? e.clientX : e.clientY) - g.at) / g.pitch)));
-    if (next === g.shown) return;
+    const next = to(Math.round((e.clientX - g.x) / g.pitch), Math.round((e.clientY - g.y) / g.pitch), g.from);
+    if (same(next, g.shown)) return;
     g.shown = next;
-    e.currentTarget.setAttribute('aria-valuenow', String(next));
+    if (!corner) e.currentTarget.setAttribute('aria-valuenow', String(across ? next.w : next.h));
     if (big) buzz();
     onPreview(next);
   };
   const end = (e: PointerEvent<HTMLButtonElement>) => {
     const g = grab.current;
     grab.current = null;
-    if (g && g.shown !== g.value) {
+    if (g && !same(g.shown, g.from)) {
       if (e.type === 'pointerup') onSize(g.shown);
       else {
-        e.currentTarget.setAttribute('aria-valuenow', String(g.value));
-        onPreview(g.value);
+        if (!corner) e.currentTarget.setAttribute('aria-valuenow', String(across ? g.from.w : g.from.h));
+        onPreview(g.from);
       }
     }
     setHeld(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const by = e.key === (across ? 'ArrowRight' : 'ArrowDown') ? 1 : e.key === (across ? 'ArrowLeft' : 'ArrowUp') ? -1 : 0;
-    if (!by) return;
+    const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (across ? !dx : !dy) return;
     e.preventDefault();
     e.stopPropagation();
-    const next = Math.max(1, Math.min(max, value + by));
-    if (next !== value) onSize(next);
+    const next = to(dx, dy, rect);
+    if (!same(next, rect)) onSize(next);
   };
+  const label = across ? 'width' : 'height';
   return (
-    <span className={cn('absolute flex', across ? '-right-2 top-1/2 -translate-y-1/2' : '-bottom-2 left-1/2 -translate-x-1/2', big && 'scale-[var(--about-unzoom)]')}>
-      <Tooltip content={held ? null : 'drag to resize'} at="bottom">
-        <button
-          id={`about-resize-${axis}`}
-          type="button"
-          role="slider"
-          aria-label={across ? 'width' : 'height'}
-          aria-orientation={across ? 'horizontal' : 'vertical'}
-          aria-valuemin={1}
-          aria-valuemax={max}
-          aria-valuenow={value}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={end}
-          onPointerCancel={end}
-          onKeyDown={onKeyDown}
-          className={cn(
-            "relative touch-none rounded-control border border-primaryBlue bg-primaryBlue before:absolute before:content-['']",
-            across ? 'h-10 w-3 cursor-ew-resize before:-inset-x-2 before:-inset-y-1' : 'h-3 w-10 cursor-ns-resize before:-inset-x-1 before:-inset-y-2',
-            big && (across ? 'before:-inset-x-4 before:-inset-y-2' : 'before:-inset-x-2 before:-inset-y-4'),
-            held && 'bg-textPrimary'
-          )}
-        />
-      </Tooltip>
-    </span>
-  );
-}
-
-export function ResizeCorner({
-  w,
-  h,
-  maxW,
-  maxH,
-  pitch,
-  fits,
-  onSize,
-  onPreview,
-  onHeld
-}: {
-  w: number;
-  h: number;
-  maxW: number;
-  maxH: number;
-  pitch: () => number;
-  fits: (w: number, h: number) => boolean;
-  onSize: (w: number, h: number) => void;
-  onPreview: (w: number, h: number) => void;
-  onHeld: (on: boolean) => void;
-}) {
-  const grab = useRef<{ x: number; y: number; pitch: number; w: number; h: number } | null>(null);
-  const [held, setHeldState] = useState(false);
-  const setHeld = (on: boolean) => {
-    setHeldState(on);
-    onHeld(on);
-  };
-  const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    grab.current = { x: e.clientX, y: e.clientY, pitch: pitch(), w, h };
-    setHeld(true);
-  };
-  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
-    const g = grab.current;
-    if (!g) return;
-    const nw = Math.max(1, Math.min(maxW, Math.round(w + (e.clientX - g.x) / g.pitch)));
-    const nh = Math.max(1, Math.min(maxH, Math.round(h + (e.clientY - g.y) / g.pitch)));
-    if ((nw === g.w && nh === g.h) || !fits(nw, nh)) return;
-    g.w = nw;
-    g.h = nh;
-    buzz();
-    onPreview(nw, nh);
-  };
-  const end = (e: PointerEvent<HTMLButtonElement>) => {
-    const g = grab.current;
-    grab.current = null;
-    if (g && (g.w !== w || g.h !== h)) {
-      if (e.type === 'pointerup') onSize(g.w, g.h);
-      else onPreview(w, h);
-    }
-    setHeld(false);
-  };
-  return (
-    <span className="absolute -bottom-2 -right-2 flex scale-[var(--about-unzoom)]">
-      <Tooltip content={held ? null : 'drag to resize'} at="bottom">
-        <button
-          id="about-resize-wh"
-          type="button"
-          aria-label="resize"
-          tabIndex={-1}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={end}
-          onPointerCancel={end}
-          className={cn(
-            "relative size-4 cursor-nwse-resize touch-none rounded-control border border-primaryBlue bg-primaryBlue before:absolute before:-inset-3.5 before:content-['']",
-            held && 'bg-textPrimary'
-          )}
-        />
+    <span className={cn('absolute flex', EDGE_AT[edge], big && 'scale-[var(--about-unzoom)]')}>
+      <Tooltip content={held ? null : 'drag to resize'} at={edge.startsWith('n') ? 'top' : 'bottom'}>
+        {corner ? (
+          <button
+            id={EDGE_ID[edge]}
+            type="button"
+            aria-label="resize"
+            tabIndex={-1}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={end}
+            onPointerCancel={end}
+            className={cn(
+              "relative size-3 touch-none rounded-control border border-primaryBlue bg-backgroundSecondary before:absolute before:content-['']",
+              EDGE_CURSOR[edge],
+              big ? 'before:-inset-3.5' : 'before:-inset-1.5',
+              held && 'bg-primaryBlue'
+            )}
+          />
+        ) : (
+          <button
+            id={EDGE_ID[edge]}
+            type="button"
+            role="slider"
+            aria-label={edge === 'w' ? 'width from the left' : edge === 'n' ? 'height from the top' : label}
+            aria-orientation={across ? 'horizontal' : 'vertical'}
+            aria-valuemin={1}
+            aria-valuemax={across ? cols : maxH}
+            aria-valuenow={across ? rect.w : rect.h}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onKeyDown={onKeyDown}
+            className={cn(
+              "relative touch-none rounded-control border border-primaryBlue bg-primaryBlue before:absolute before:content-['']",
+              EDGE_CURSOR[edge],
+              across ? 'h-10 w-3 before:-inset-x-2 before:-inset-y-1' : 'h-3 w-10 before:-inset-x-1 before:-inset-y-2',
+              big && (across ? 'before:-inset-x-4 before:-inset-y-2' : 'before:-inset-x-2 before:-inset-y-4'),
+              held && 'bg-textPrimary'
+            )}
+          />
+        )}
       </Tooltip>
     </span>
   );

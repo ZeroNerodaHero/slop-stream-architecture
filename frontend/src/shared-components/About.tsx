@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 
-import { type AboutPage, isBlank, pcolsOf } from '@/infra/about-blocks';
+import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
-import { useNarrow } from '@/shared-components/about/AboutGrid';
 import { AboutEditor } from '@/shared-components/about/AboutEditor';
 import { PageView } from '@/shared-components/about/PageView';
 
@@ -25,21 +24,18 @@ export function About(props: AboutProps) {
 
 function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDocValue }) {
   const box = id ?? `about-${name}`;
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const narrow = useNarrow(frame);
-  const phone = doc.phone ?? narrow;
   const shown = doc.blocks.filter((b) => !isBlank(b, doc.meta.socials.links.length));
   if (shown.length === 0) {
     return (
-      <p ref={setFrame} id={box} data-draft className="text-sm text-textSecondary">
+      <p id={box} data-draft className="text-sm text-textSecondary">
         {name} hasn't made a page yet.
       </p>
     );
   }
   return (
-    <div ref={setFrame} data-draft className="flex flex-col gap-3">
+    <div data-draft className="flex flex-col gap-3">
       <section id={box} aria-label={`about ${name}`}>
-        <PageView blocks={doc.blocks} cols={doc.cols} pcols={doc.pcols} meta={doc.meta} name={name} phone={phone} id={box} />
+        <PageView blocks={doc.blocks} cols={doc.cols} meta={doc.meta} name={name} id={box} />
       </section>
     </div>
   );
@@ -53,8 +49,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const [draft, setDraft] = useState<AboutPage | null>(null);
   const [draftError, setDraftError] = useState('');
   const [draftTries, setDraftTries] = useState(0);
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const phone = useNarrow(frame);
   const bar = useAboutBar();
 
   useEffect(() => {
@@ -197,16 +191,16 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
       );
     }
     return (
-      <div ref={setFrame} id={box} data-empty className="flex flex-col gap-3">
+      <div id={box} data-empty className="flex flex-col gap-3">
         <p className="text-sm text-textSecondary">nothing on your about yet.</p>
       </div>
     );
   }
 
   return (
-    <div ref={setFrame} className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <section id={box} aria-label={`about ${name}`}>
-        <PageView blocks={page.blocks} cols={page.cols} pcols={pcolsOf(page.pcols)} meta={page} name={name} phone={phone} id={box} />
+        <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} id={box} />
       </section>
     </div>
   );

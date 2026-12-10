@@ -24,11 +24,6 @@ import {
   cellAtPoint,
   cellPx,
   colsOf,
-  pcolsOf,
-  phonePresetOf,
-  phoneColumns,
-  PHONE_COLS,
-  PHONE_PRESETS,
   covering,
   editRows,
   firstEmpty,
@@ -79,7 +74,9 @@ import {
   hasNotes,
   todayIndex,
   withDay,
-  dayShows
+  dayShows,
+  grown,
+  reach
 } from '../src/infra/about-blocks.ts';
 
 test('markdown becomes the same tags the server allows', () => {
@@ -173,11 +170,13 @@ test('blank blocks stay off the viewer page', () => {
   assert.equal(blockWord(blankBlock('text', { md: '### hi there' })), 'text · hi there');
   assert.equal(kindWord('buttons'), 'links');
   assert.equal(kindWord('gallery'), 'gallery');
+  assert.equal(kindWord('image'), 'media');
+  assert.equal(blankBlock('image').kind, 'image');
   assert.equal(blockWord(blankBlock('buttons', { items: [{ file: 0, label: 'discord', href: '' }] })), 'links · discord');
 });
 
 test('an image block has no caption, even an old saved one', () => {
-  assert.equal(blockWord(blankBlock('image', { file: 3, title: 'my desk' })), 'image');
+  assert.equal(blockWord(blankBlock('image', { file: 3, title: 'my desk' })), 'media');
   assert.equal(blockWord(blankBlock('panel', { title: 'setup' })), 'panel · setup');
 });
 
@@ -540,6 +539,8 @@ test('block settings live in the modal with duplicate and no layout', () => {
   assert.match(tools, /about-change-image/);
   const cellAndDock = aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx');
   assert.doesNotMatch(cellAndDock, /about-copy|<BlockTools|<BlockSettings|about-change-image/);
+  assert.match(aboutSrc('EditorCell.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Tooltip content="duplicate">/);
+  assert.doesNotMatch(aboutSrc('EditorCell.tsx'), /about-grip|RiDraggable/);
   assert.match(aboutSrc('BlockModal.tsx'), /<BlockSettings/);
 });
 
@@ -752,21 +753,16 @@ test('old links blocks keep their buttons and new blocks never seed one', () => 
   assert.equal(old.items[0]?.href, 'https://discord.gg/x');
 });
 
-test('phone grid size defaults to two columns and keeps the old spans', () => {
-  assert.equal(PHONE_COLS, 2);
-  assert.equal(pcolsOf(undefined), 2);
-  for (const bad of [null, 0, 4, 16, '3']) assert.equal(pcolsOf(bad), 2);
-  for (const n of [1, 2, 3]) assert.equal(pcolsOf(n), n);
-  assert.equal(phonePresetOf(PHONE_PRESETS.small), 'small');
-  assert.equal(phonePresetOf(PHONE_PRESETS.normal), 'normal');
-  assert.equal(phonePresetOf(PHONE_PRESETS.large), 'large');
-  assert.equal(phonePresetOf(5), null);
-  assert.deepEqual([phoneColumns('full'), phoneColumns('half'), phoneColumns('hide')], [2, 1, 0]);
-  assert.deepEqual([phoneColumns('full', 3), phoneColumns('half', 3), phoneColumns('hide', 3)], [3, 1, 0]);
-  assert.deepEqual([phoneColumns('full', 1), phoneColumns('half', 1)], [1, 1]);
-  const page = { blocks: [], cols: 16, followers: 0, streams: 0, joined: null, avatar: null, socials: { links: [] } } as unknown as Parameters<typeof withCols>[0];
-  assert.equal(withCols(page).pcols, 2);
-  assert.equal(withCols({ ...page, pcols: 3 }).pcols, 3);
+test('phones render the same grid as desktop, scaled to fit', () => {
+  const page = { blocks: [], cols: 16, pcols: 3, followers: 0, streams: 0, joined: null, avatar: null, socials: { links: [] } } as unknown as Parameters<typeof withCols>[0];
+  assert.equal(withCols(page).pcols, 3);
+  const grid = aboutSrc('AboutGrid.tsx');
+  assert.match(grid, /export function cellStyle\(b: AboutBlock\): CSSProperties \{\n  return \{ gridColumn: `\$\{b\.col\} \/ span \$\{b\.w\}`, gridRow: `\$\{b\.row\} \/ span \$\{b\.h\}` \};/);
+  assert.doesNotMatch(grid, /grid-cols-2|shownOn|phoneColumns/);
+  const view = aboutSrc('PageView.tsx');
+  assert.match(view, /zoom: fit/);
+  assert.doesNotMatch(view, /phone|readingOrder/);
+  for (const f of ['AboutSettings.tsx', 'AboutEditor.tsx', 'EditorCell.tsx', 'BlockView.tsx', 'AboutDoc.tsx']) assert.doesNotMatch(aboutSrc(f), /phone=\{|pcols=|about-view|PHONE_PRESETS/, f);
 });
 
 test('a schedule day is the whole body and falls back to the old shared text', () => {
@@ -778,4 +774,13 @@ test('a schedule day is the whole body and falls back to the old shared text', (
   const view = aboutSrc('BlockView.tsx');
   assert.doesNotMatch(view, /<ul aria-label="days streamed/);
   assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /about-set-day/);
+});
+
+test('resize grows from every edge and corner within the grid', () => {
+  const r = { col: 4, row: 4, w: 3, h: 3 };
+  assert.deepEqual(grown(r, 'w', -2, 0, 16, 12, 60), { col: 2, row: 4, w: 5, h: 3 });
+  assert.deepEqual(grown(r, 'n', 0, -5, 16, 12, 60), { col: 4, row: 1, w: 3, h: 6 });
+  assert.deepEqual(grown(r, 'nw', 9, 9, 16, 12, 60), { col: 6, row: 6, w: 1, h: 1 });
+  assert.deepEqual(grown(r, 'se', 20, 20, 16, 12, 60), { col: 4, row: 4, w: 13, h: 12 });
+  assert.deepEqual(reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8), { col: 4, row: 4, w: 5, h: 3 });
 });

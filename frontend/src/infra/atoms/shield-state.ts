@@ -60,6 +60,15 @@ export const openUnlockSheet = () => {
 
 export const closeUnlockSheet = () => store.set(unlockSheetAtom, false);
 
+export const shieldSetupAtom = atom<{ reset: boolean } | null>(null);
+export const shieldOfferAtom = atom<string | null>(null);
+
+export const openShieldSetup = (reset = false) => {
+  if (!store.get(shieldSetupAtom)) store.set(shieldSetupAtom, { reset });
+};
+
+export const closeShieldSetup = () => store.set(shieldSetupAtom, null);
+
 const AUTO_KEY = 'shield:sheet-auto';
 
 const autoOpened = (): string | null => {
@@ -74,8 +83,7 @@ const markAutoOpened = (id: string | null) => {
   try {
     if (id) globalThis.sessionStorage?.setItem(AUTO_KEY, id);
     else globalThis.sessionStorage?.removeItem(AUTO_KEY);
-  } catch {
-  }
+  } catch {}
 };
 
 store.sub(shieldStateAtom, () => {
@@ -101,6 +109,8 @@ function boot() {
   const was = bootedFor;
   bootedFor = id;
   store.set(shieldPasskeysAtom, null);
+  store.set(shieldOfferAtom, null);
+  closeShieldSetup();
   if (!id) {
     if (was) markAutoOpened(null);
     store.set(unlockSheetAtom, false);

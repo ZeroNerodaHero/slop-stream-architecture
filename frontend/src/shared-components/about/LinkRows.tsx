@@ -14,7 +14,7 @@ type Item = AboutBlock['items'][number];
 
 const FIELD = cn(INPUT, 'h-8 py-1 text-sm max-md:h-11');
 
-export function LinkRows({ id, items, phone, onItems }: { id: string; items: readonly Item[]; phone: boolean; onItems: (items: Item[]) => void }) {
+export function LinkRows({ id, items, onItems }: { id: string; items: readonly Item[]; onItems: (items: Item[]) => void }) {
   const fresh = useRef(false);
   const keys = items.map((_, i) => String(i));
   const reorder = useReorder({
@@ -40,7 +40,7 @@ export function LinkRows({ id, items, phone, onItems }: { id: string; items: rea
             const bad = item.href.trim() !== '' && cleanLink(item.href) === null;
             return (
               <li key={k} {...reorder.item(k)} className="flex min-w-0 items-start gap-1">
-                {!phone && <DragHandle id={`${id}-${i}-drag`} {...reorder.handle(k)} className="h-8" />}
+                <DragHandle id={`${id}-${i}-drag`} {...reorder.handle(k)} className="h-8" />
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <input
                     id={`${id}-${i}-label`}

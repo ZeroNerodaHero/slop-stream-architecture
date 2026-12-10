@@ -79,8 +79,6 @@ export function inkOn(hex: string): string {
 
 export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
 export type GridPreset = keyof typeof GRID_PRESETS;
-export const PHONE_PRESETS = { small: 1, normal: 2, large: 3 } as const;
-export const PHONE_COLS = PHONE_PRESETS.normal;
 export const LEGACY_COLS = 10;
 export const NEW_COLS = GRID_PRESETS.normal;
 const SPARE = 20;
@@ -112,16 +110,8 @@ export function colsOf(raw: unknown): number {
   return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
 }
 
-export function phonePresetOf(pcols: number): GridPreset | null {
-  return GRID_PRESET_NAMES.find((p) => PHONE_PRESETS[p] === pcols) ?? null;
-}
-
-export function pcolsOf(raw: unknown): number {
-  return typeof raw === 'number' && phonePresetOf(raw) !== null ? raw : PHONE_COLS;
-}
-
 export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols), pcols: pcolsOf(page.pcols) };
+  return { ...page, cols: colsOf(page.cols) };
 }
 
 function scaled(n: number, cols: number): number {
@@ -356,6 +346,33 @@ export function freeRun(blocks: readonly (Rect & { id: string })[], col: number,
   return { col: a, row, w: z - a + 1, h: 1 };
 }
 
+export type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+export function grown(r: Rect, edge: Edge, dx: number, dy: number, cols: number, maxH: number, rows: number): Rect {
+  let { col, row, w, h } = r;
+  if (edge.includes('e')) w = Math.max(1, Math.min(cols - col + 1, r.w + dx));
+  if (edge.includes('w')) {
+    const x = Math.max(1 - r.col, Math.min(r.w - 1, dx));
+    col = r.col + x;
+    w = r.w - x;
+  }
+  if (edge.includes('s')) h = Math.max(1, Math.min(maxH, rows - row + 1, r.h + dy));
+  if (edge.includes('n')) {
+    const y = Math.max(1 - r.row, r.h - maxH, Math.min(r.h - 1, dy));
+    row = r.row + y;
+    h = r.h - y;
+  }
+  return { col, row, w, h };
+}
+
+export function reach(r: Rect, edge: Edge, dx: number, dy: number, cols: number, maxH: number, rows: number, fits: (r: Rect) => boolean): Rect {
+  let x = dx;
+  while (x !== 0 && !fits(grown(r, edge, x, 0, cols, maxH, rows))) x -= Math.sign(x);
+  let y = dy;
+  while (y !== 0 && !fits(grown(r, edge, x, y, cols, maxH, rows))) y -= Math.sign(y);
+  return grown(r, edge, x, y, cols, maxH, rows);
+}
+
 export function biggest(blocks: readonly (Rect & { id: string })[], b: Rect & { id: string }, cols: number): { w: number; h: number } {
   let w = b.w;
   while (fits(blocks, { ...b, w: w + 1 }, cols, b.id)) w += 1;
@@ -545,10 +562,6 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     link: cleanLink(b.link) ?? '',
     items: b.items.slice(0, ITEMS_MAX).map((item) => ({ ...item, href: cleanLink(item.href) ?? '' }))
   };
-}
-
-export function phoneColumns(phone: Phone, pcols: number = PHONE_COLS): number {
-  return phone === 'full' ? pcols : phone === 'half' ? 1 : 0;
 }
 
 export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {
@@ -821,8 +834,10 @@ export function isBlank(b: AboutBlock, socials: number): boolean {
   }
 }
 
+const KIND_WORDS: Partial<Record<BlockKind, string>> = { buttons: 'links', image: 'media' };
+
 export function kindWord(kind: BlockKind): string {
-  return kind === 'buttons' ? 'links' : kind;
+  return KIND_WORDS[kind] ?? kind;
 }
 
 export function blockWord(b: AboutBlock): string {
