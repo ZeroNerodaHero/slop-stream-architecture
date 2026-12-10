@@ -1,6 +1,6 @@
 import { RiArrowRightLine, RiCloseLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { api } from '@/infra/api';
@@ -97,33 +97,11 @@ function LiveStream({ name, onGo, backdrop }: { name: string; onGo: () => void; 
   );
 }
 
-function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
-  const { name } = target;
-  useTabTitle(name);
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-  const pressedBackdrop = useRef(false);
-  const { pathname } = useLocation();
-  const [openedOn] = useState(pathname);
-  const [tab, setTab] = useState<PopupTab>('about');
+export function useProfileCard(name: string) {
   const [failed, setFailed] = useState(false);
   const card = useAtomValue(peeksAtom)[name]?.card;
   const heard = useAtomValue(presencesAtom).get(name);
   const [trusted, setTrusted] = useState(() => wantsPresence(name));
-  const friend = useAtomValue(followingAtom)?.find((f) => f.name === name && f.mutual);
-  const mine = useAtomValue(myNameAtom) === name;
-  const viewers = useAtomValue(homeStreamsAtom)?.find((s) => s.name === name)?.viewers ?? null;
-  const [now] = useState(() => Date.now());
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    closeRef.current?.focus();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
 
   useEffect(() => {
     if (failed) return;
@@ -145,6 +123,32 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
     [name]
   );
 
+  const presence = (trusted ? heard : undefined) ?? card?.presence;
+  return { card, presence, failed, retry: () => setFailed(false) };
+}
+
+export type ProfilePeek = ReturnType<typeof useProfileCard>;
+
+function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
+  const { name } = target;
+  useTabTitle(name);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const pressedBackdrop = useRef(false);
+  const { pathname } = useLocation();
+  const [openedOn] = useState(pathname);
+  const peek = useProfileCard(name);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    closeRef.current?.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
   useEffect(() => {
     if (pathname !== openedOn) closeProfilePopup();
   }, [pathname, openedOn]);
@@ -152,26 +156,6 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const close = () => dialogRef.current?.close();
   useSheetBack(close);
   const mobile = useIsMobile();
-  const heardUid = useHeardUid(name);
-
-  const presence = (trusted ? heard : undefined) ?? card?.presence;
-  const live = presence === 'streaming';
-  const verified = card?.verified ?? target.verified;
-  const oauthVerified = card?.oauth_verified ?? target.oauth_verified;
-  const avatar = card ? card.avatar : target.avatar;
-  const offline = card?.offline ?? null;
-  const thumb = card?.thumbs?.[0] !== undefined ? api.streamThumbUrl(name, card.thumbs[0]) : null;
-  const backdrop = thumb !== null || avatar !== null ? <BlurredPicture name={name} version={avatar} src={thumb} /> : null;
-  const picture = live || offline !== null || backdrop !== null;
-  const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
-  const page = `/watch/${encodeURIComponent(name)}`;
-  const lastLive = card?.last_live ?? null;
-  const pills = (
-    <>
-      <OfflinePill id="profile-popup-offline-pill" />
-      {lastLive && <LastLivePill id="profile-popup-last-live" at={lastLive} now={now} className="right-2" />}
-    </>
-  );
 
   return (
     <dialog
@@ -179,7 +163,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
       id="profile-popup"
       data-card-beside=""
       data-name={name}
-      data-presence={presence}
+      data-presence={peek.presence}
       data-sheet={mobile ? '' : undefined}
       aria-labelledby="profile-popup-title"
       onPointerDown={(e) => {
@@ -203,6 +187,54 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
       )}
     >
       <SheetGrab onDismiss={close} tall />
+      <ProfileCard target={target} peek={peek} openedOn={openedOn} close={close} closeRef={closeRef} />
+    </dialog>
+  );
+}
+
+export function ProfileCard({
+  target,
+  peek,
+  openedOn,
+  close,
+  closeRef
+}: {
+  target: ProfilePopupTarget;
+  peek: ProfilePeek;
+  openedOn: string;
+  close: () => void;
+  closeRef?: RefObject<HTMLButtonElement | null>;
+}) {
+  const { name } = target;
+  const { card, presence, failed } = peek;
+  const [tab, setTab] = useState<PopupTab>('about');
+  const friend = useAtomValue(followingAtom)?.find((f) => f.name === name && f.mutual);
+  const mine = useAtomValue(myNameAtom) === name;
+  const viewers = useAtomValue(homeStreamsAtom)?.find((s) => s.name === name)?.viewers ?? null;
+  const [now] = useState(() => Date.now());
+  const mobile = useIsMobile();
+  const heardUid = useHeardUid(name);
+
+  const live = presence === 'streaming';
+  const verified = card?.verified ?? target.verified;
+  const oauthVerified = card?.oauth_verified ?? target.oauth_verified;
+  const avatar = card ? card.avatar : target.avatar;
+  const offline = card?.offline ?? null;
+  const thumb = card?.thumbs?.[0] !== undefined ? api.streamThumbUrl(name, card.thumbs[0]) : null;
+  const backdrop = thumb !== null || avatar !== null ? <BlurredPicture name={name} version={avatar} src={thumb} /> : null;
+  const picture = live || offline !== null || backdrop !== null;
+  const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
+  const page = `/watch/${encodeURIComponent(name)}`;
+  const lastLive = card?.last_live ?? null;
+  const pills = (
+    <>
+      <OfflinePill id="profile-popup-offline-pill" />
+      {lastLive && <LastLivePill id="profile-popup-last-live" at={lastLive} now={now} className="right-2" />}
+    </>
+  );
+
+  return (
+    <>
       <header className="flex shrink-0 items-start gap-4 px-5 pt-5 max-md:pt-0">
         <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
         <div className="min-w-0 flex-1">
@@ -282,7 +314,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
         {failed ? (
           <p id="profile-popup-failed" className="text-textSecondary">
             could not load {name}.{' '}
-            <button type="button" className={WORDS} onClick={() => setFailed(false)}>
+            <button type="button" className={WORDS} onClick={peek.retry}>
               try again
             </button>
           </p>
@@ -360,6 +392,6 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
           </>
         )}
       </div>
-    </dialog>
+    </>
   );
 }
