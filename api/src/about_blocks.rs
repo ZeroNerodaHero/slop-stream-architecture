@@ -41,6 +41,8 @@ const SUB_MAX: usize = 160;
 const LABEL_MAX: usize = 40;
 const MD_MAX: usize = 10_000;
 const ITEMS_MAX: usize = 12;
+pub(crate) const DAYS: usize = 7;
+const DAY_MAX: usize = 80;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const CARD_X: i32 = 1600;
@@ -90,6 +92,8 @@ pub(crate) struct Block {
     pub(crate) link: String,
     pub(crate) socials: bool,
     pub(crate) items: Vec<Item>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) days: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -413,6 +417,9 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     if kind == "stats" {
         out.socials = b.socials;
     }
+    if kind == "schedule" {
+        out.days = days(&b.days);
+    }
     if w.items {
         if strict && b.items.len() > ITEMS_MAX {
             return Err(bad(format!("{ITEMS_MAX} items in a block at most")));
@@ -423,6 +430,15 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
         }
     }
     Ok(out)
+}
+
+fn days(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = raw.iter().take(DAYS).map(|d| line(d, DAY_MAX)).collect();
+    if out.iter().all(String::is_empty) {
+        return Vec::new();
+    }
+    out.resize(DAYS, String::new());
+    out
 }
 
 fn good_id(id: &str) -> bool {
@@ -1093,6 +1109,39 @@ mod tests {
         let mut gallery = block("gallery");
         gallery.items = vec![Item { file: 7, label: "wip rig".into(), href: String::new() }];
         assert_eq!(clean(&gallery, &have, true).unwrap().items[0].file, 7);
+    }
+
+    #[test]
+    fn a_schedule_keeps_a_short_line_for_each_day() {
+        let have = files();
+        let mut schedule = block("schedule");
+        schedule.days = vec!["  chill\nzone  ".into(), String::new(), "x".repeat(200)];
+        let kept = clean(&schedule, &have, true).unwrap();
+        assert_eq!(kept.days.len(), DAYS);
+        assert_eq!(kept.days[0], "chill zone");
+        assert_eq!(kept.days[2].chars().count(), DAY_MAX);
+        assert!(kept.days[6].is_empty());
+        schedule.days = (0..12).map(|i| format!("d{i}")).collect();
+        assert_eq!(clean(&schedule, &have, true).unwrap().days, (0..7).map(|i| format!("d{i}")).collect::<Vec<_>>());
+        schedule.days = vec![" ".into(); 7];
+        assert!(clean(&schedule, &have, true).unwrap().days.is_empty());
+        let mut text = block("text");
+        text.days = vec!["dropped".into()];
+        assert!(clean(&text, &have, true).unwrap().days.is_empty());
+    }
+
+    #[test]
+    fn an_old_schedule_reads_back_without_days() {
+        let have = files();
+        let old: Block = serde_json::from_value(json!({ "id": "bold", "kind": "schedule", "col": 1, "row": 1, "w": 4, "h": 3, "title": "when i'm on" })).unwrap();
+        let kept = normalize(&[old], &have, LEGACY_COLS);
+        assert!(kept[0].days.is_empty());
+        let out = serde_json::to_value(&kept[0]).unwrap();
+        assert!(out.get("days").is_none());
+        let mut with = kept[0].clone();
+        with.days = days(&["stream".into()]);
+        let back: Block = serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();
+        assert_eq!(normalize(&[back], &have, LEGACY_COLS)[0].days[0], "stream");
     }
 
     #[test]
