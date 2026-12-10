@@ -62,7 +62,14 @@ import {
   moved,
   newId,
   weekdaysOf,
-  wireBlock
+  wireBlock,
+  DAY_MAX,
+  dayNotes,
+  dayStep,
+  hasNotes,
+  startDay,
+  todayIndex,
+  withDay
 } from '../src/infra/about-blocks.ts';
 
 test('markdown becomes the same tags the server allows', () => {
@@ -605,4 +612,42 @@ test('panel settings show only size, style and delete, and new blocks never seed
   assert.match(tools, /wants\.href && !RETIRED_KINDS\.has\(b\.kind\)/);
   assert.doesNotMatch(tools, /wants\.button/);
   for (const k of ADD_KINDS) assert.notEqual(starterBlock(k, NEW_COLS).kind, 'panel');
+});
+
+test('schedule days pick today when it has a description', () => {
+  const notes = ['', 'chill', '', 'ranked', '', '', ''];
+  assert.equal(startDay(notes, 3), 3);
+  assert.equal(startDay(notes, 0), 1);
+  assert.equal(startDay(['', '', '', '', '', '', ''], 4), 4);
+  assert.equal(todayIndex(new Date(2026, 11, 7)), 0);
+  assert.equal(todayIndex(new Date(2026, 11, 13)), 6);
+});
+
+test('schedule day tabs move with the arrow keys and wrap', () => {
+  assert.equal(dayStep(0, 'ArrowRight'), 1);
+  assert.equal(dayStep(6, 'ArrowRight'), 0);
+  assert.equal(dayStep(0, 'ArrowLeft'), 6);
+  assert.equal(dayStep(4, 'Home'), 0);
+  assert.equal(dayStep(2, 'End'), 6);
+  assert.equal(dayStep(2, 'Enter'), null);
+  assert.equal(dayStep(2, 'ArrowDown'), null);
+});
+
+test('old schedule blocks have no day descriptions and stay that way', () => {
+  const old = blankBlock('schedule', { title: "when i'm on" });
+  assert.equal(old.days, undefined);
+  assert.deepEqual(dayNotes(old), ['', '', '', '', '', '', '']);
+  assert.equal(hasNotes(old), false);
+  assert.equal('days' in wireBlock(old), false);
+  assert.deepEqual(dayNotes({ days: ['a', 'b'] }), ['a', 'b', '', '', '', '', '']);
+});
+
+test('editing a day keeps the rest and caps the length', () => {
+  const b = blankBlock('schedule');
+  const one = withDay(b, 2, 'just chatting\nlate');
+  assert.deepEqual(one, ['', '', 'just chatting late', '', '', '', '']);
+  const two = withDay({ days: one }, 5, 'x'.repeat(200));
+  assert.equal(two[2], 'just chatting late');
+  assert.equal(two[5]?.length, DAY_MAX);
+  assert.deepEqual(withDay({ days: one }, 2, ''), []);
 });

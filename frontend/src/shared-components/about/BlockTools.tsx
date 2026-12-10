@@ -7,14 +7,18 @@ import {
   ALIGNS,
   type BlockKind,
   type ColorKey,
+  DAY_MAX,
   FILLS,
   FONT_WORD,
   FONTS,
   RETIRED_KINDS,
   type FileKind,
   WANTS,
+  WEEKDAYS,
   cleanLink,
-  fileSrc
+  dayNotes,
+  fileSrc,
+  withDay
 } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -25,6 +29,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
+import { DayTabs, useWeekdays } from './BlockView';
 import { ColorChip, ColorPick, RAINBOW } from './ColorPick';
 
 export const TOOL =
@@ -174,6 +179,40 @@ function FilePick({
   );
 }
 
+function DaySettings({
+  b,
+  name,
+  day,
+  onDay,
+  onPatch
+}: {
+  b: AboutBlock;
+  name: string;
+  day: number;
+  onDay: (day: number) => void;
+  onPatch: (part: Partial<AboutBlock>) => void;
+}) {
+  const on = useWeekdays(name);
+  const word = WEEKDAYS[day] ?? 'mo';
+  return (
+    <section aria-label="days" className={SECTION}>
+      <h3 className={HEAD}>days</h3>
+      <DayTabs id="about-set-days" label="pick a day" on={on} day={day} onDay={onDay} />
+      <div id="about-set-days-panel" role="tabpanel" aria-labelledby={`about-set-days-tab-${word}`}>
+        <input
+          id="about-set-day"
+          aria-label={`${word} description`}
+          value={dayNotes(b)[day] ?? ''}
+          maxLength={DAY_MAX}
+          placeholder="description"
+          onChange={(e) => onPatch({ days: withDay(b, day, e.target.value) })}
+          className={SMALL_INPUT}
+        />
+      </div>
+    </section>
+  );
+}
+
 export function BlockSettings({
   block: b,
   name,
@@ -183,11 +222,15 @@ export function BlockSettings({
   size,
   onDuplicate,
   onPicture,
-  onRemove
+  onRemove,
+  day,
+  onDay
 }: {
   block: AboutBlock;
   name: string;
   onPatch: (part: Partial<AboutBlock>) => void;
+  day?: number;
+  onDay?: (day: number) => void;
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
   size?: Size;
@@ -359,6 +402,7 @@ export function BlockSettings({
 
   const settings = (
     <>
+      {b.kind === 'schedule' && day !== undefined && onDay && <DaySettings b={b} name={name} day={day} onDay={onDay} onPatch={onPatch} />}
       {wants.href && !RETIRED_KINDS.has(b.kind) && (
         <section aria-label="link" className={SECTION}>
           <h3 className={HEAD}>link</h3>
