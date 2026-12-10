@@ -710,7 +710,8 @@ test('block style is flat colors only, old accent and image fills still render',
   assert.equal(blankBlock('heading').fill, 'card');
   const tools = aboutSrc('BlockTools.tsx');
   assert.doesNotMatch(tools, /FILLS|ACCENTS|about-set-fill|about-set-accent|about-set-bg|label="gradient"|label="accent"/);
-  assert.match(tools, /<Row label="colors">/);
+  assert.match(tools, /<Swatch/);
+  assert.doesNotMatch(tools, /LINKY|shown.push\('tint'\)|uppercase/);
   assert.match(tools, /fill: 'card'/);
   const view = aboutSrc('BlockView.tsx');
   assert.match(view, /b\.fill === 'accent'/);
