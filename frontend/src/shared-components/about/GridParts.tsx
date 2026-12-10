@@ -472,7 +472,8 @@ export function Resize({
   pitch,
   onSize,
   onPreview,
-  onHeld
+  onHeld,
+  big = false
 }: {
   axis: 'w' | 'h';
   value: number;
@@ -481,6 +482,7 @@ export function Resize({
   onSize: (n: number) => void;
   onPreview: (n: number) => void;
   onHeld: (on: boolean) => void;
+  big?: boolean;
 }) {
   const grab = useRef<{ at: number; value: number; pitch: number; max: number; shown: number } | null>(null);
   const [held, setHeldState] = useState(false);
@@ -526,7 +528,7 @@ export function Resize({
     if (next !== value) onSize(next);
   };
   return (
-    <span className={cn('absolute flex', across ? '-right-2 top-1/2 -translate-y-1/2' : '-bottom-2 left-1/2 -translate-x-1/2')}>
+    <span className={cn('absolute flex', across ? '-right-2 top-1/2 -translate-y-1/2' : '-bottom-2 left-1/2 -translate-x-1/2', big && 'scale-[var(--about-unzoom)]')}>
       <Tooltip content={held ? null : 'drag to resize'} at="bottom">
         <button
           id={`about-resize-${axis}`}

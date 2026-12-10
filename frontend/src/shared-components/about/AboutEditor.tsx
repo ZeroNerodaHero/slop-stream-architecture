@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -69,6 +69,7 @@ import { cn } from '@/utils/cn';
 import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
+import { BlockDock } from './BlockDock';
 import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
@@ -86,6 +87,7 @@ type Snap = { blocks: AboutBlock[]; cols: number };
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
 const TOUCH_CELL = 28;
+const DESIGN_WIDTH = 800;
 const HISTORY = 50;
 const COALESCE_MS = 1000;
 const EDGE = 64;
@@ -148,7 +150,8 @@ export function AboutEditor({
   const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
   const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
-  const [wideOnSmall, setWideOnSmall] = useState(false);
+  const [zoom, setZoom] = useState(false);
+  const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
   const [changed, setChangedState] = useState(Boolean(start.changed));
   const changedRef = useRef(Boolean(start.changed));
@@ -515,8 +518,13 @@ export function AboutEditor({
   };
 
   const small = width > 0 && width < PHONE_AT;
-  const phone = view === 'phone' || (small && !wideOnSmall);
+  const phone = view === 'phone';
   const gridOn = !phone && !preview;
+  const scaled = small && gridOn;
+  const scale = !scaled ? 1 : zoom ? Math.max(1, TOUCH_CELL / cellPx(DESIGN_WIDTH, cols)) : width > 0 ? Math.min(1, width / DESIGN_WIDTH) : 1;
+  useLayoutEffect(() => {
+    zoomRef.current = scale;
+  }, [scale]);
 
   useEffect(() => {
     if (!landed) return;
@@ -541,13 +549,15 @@ export function AboutEditor({
   };
   const pitch = () => {
     const g = gridRef.current;
-    return g ? pitchOf(g.getBoundingClientRect().width) : unitPx(latestCols.current);
+    const s = zoomRef.current;
+    return g ? pitchOf(g.getBoundingClientRect().width / s) * s : unitPx(latestCols.current);
   };
   const cellAt = (x: number, y: number) => {
     const g = gridRef.current?.getBoundingClientRect();
     if (!g) return null;
     const at = latestCols.current;
-    return cellAtPoint(x - g.left, y - g.top, pitchOf(g.width), at, rowsMax(at));
+    const s = zoomRef.current;
+    return cellAtPoint((x - g.left) / s, (y - g.top) / s, pitchOf(g.width / s), at, rowsMax(at));
   };
 
   const bottom = (r: Rect) => r.row + r.h - 1;
@@ -567,7 +577,7 @@ export function AboutEditor({
     if (c >= 1 && c <= cols && r >= 1 && r <= rows && occupant(occ, c, r, skip) === null) return { col: c, row: r };
     return firstEmpty(occ, rows, skip);
   })();
-  const geo = geoOf(gridWidth, cols, rows);
+  const geo = geoOf(scaled && gridWidth > 0 ? DESIGN_WIDTH : gridWidth, cols, rows);
   const geoRef = useRef(geo);
   useLayoutEffect(() => {
     rowsRef.current = rows;
@@ -681,10 +691,11 @@ export function AboutEditor({
       return;
     }
     const box = g.getBoundingClientRect();
-    const x = at.x - box.left;
-    const y = at.y - box.top;
+    const s = zoomRef.current;
+    const x = (at.x - box.left) / s;
+    const y = (at.y - box.top) / s;
     const geo = geoRef.current;
-    if (x < 0 || y < 0 || x >= box.width || y >= box.height) {
+    if (x < 0 || y < 0 || x >= box.width / s || y >= box.height / s) {
       hideHover();
       return;
     }
@@ -817,7 +828,8 @@ export function AboutEditor({
       const b = latest.current.find((x) => x.id === id);
       if (!b) return null;
       const g = grid.getBoundingClientRect();
-      const pt = pitchOf(g.width);
+      const s = zoomRef.current;
+      const pt = pitchOf(g.width / s) * s;
       const at = latestCols.current;
       const a = liftAt.current;
       const rect = {
@@ -978,7 +990,7 @@ export function AboutEditor({
     if (!gridOn || resizing || movingRef.current || press.current) return;
     const g = gridRef.current;
     if (!g) return;
-    const pt = pitchOf(g.getBoundingClientRect().width);
+    const pt = pitchOf(g.getBoundingClientRect().width / zoomRef.current);
     const list = latest.current;
     const grow = new Map<string, number>();
     for (const b of list) {
@@ -1150,10 +1162,26 @@ export function AboutEditor({
         busy={cellUpload(b.id)}
         uploads={tools ? uploads.states : null}
         pill={pill?.id === b.id ? pill.on : null}
+        docked={scaled}
         h={h}
       />
     );
   });
+  const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
+  const selRoom = selBlock ? biggest(blocks, selBlock, cols) : null;
+  const dock = selBlock && !typing && !moving && !lifted && !pick && !sheet && (
+    <BlockDock
+      b={selBlock}
+      name={name}
+      roomW={selRoom?.w ?? 0}
+      roomH={selRoom?.h ?? 0}
+      upload={h.upload}
+      uploads={uploads.states}
+      onPatch={(part) => h.patch(selBlock.id, part)}
+      onCopy={() => h.copy(selBlock.id)}
+      onRemove={() => h.remove(selBlock.id)}
+    />
+  );
 
   const quietCells = Boolean(moving || paint || resizing);
   const marks = gridOn && gridWidth > 0 && (
@@ -1205,36 +1233,45 @@ export function AboutEditor({
     }
   };
 
-  const pickView = (next: View) => {
-    setView(next);
-    setWideOnSmall(next === 'desktop');
-  };
+  const pickView = (next: View) => setView(next);
   const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
+
+  const grid = (
+    <GridFrame
+      phone={false}
+      rows={rows}
+      cols={cols}
+      fixed
+      gridRef={setGrid}
+      role="group"
+      aria-label="page grid"
+      {...canvasProps}
+      onPointerDown={onGridDown}
+      onPointerMove={onGridMove}
+      onPointerLeave={onGridLeave}
+      className={cn('relative', moving && !moving.keys && 'cursor-grabbing [&_*]:cursor-grabbing')}
+    >
+      {marks}
+      {cursor}
+      {blockNodes}
+      {foot && <Footprint rect={foot.rect} bad={foot.bad} rows={rows} footRef={footRef} />}
+    </GridFrame>
+  );
 
   const canvas = (
     <div className={cn('relative', phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')} {...pictureDrop}>
-      {gridOn ? (
+      {scaled ? (
+        <div id="about-fit" data-zoom={zoom || undefined} className={cn(zoom && '-mx-4 -mb-3 overflow-x-auto overscroll-x-contain px-4 pb-3')}>
+          <div style={{ width: DESIGN_WIDTH * scale, height: (rows * cellPx(DESIGN_WIDTH, cols) + (rows - 1) * gapFor(cols)) * scale }}>
+            <div style={{ width: DESIGN_WIDTH, transform: `scale(${scale})`, '--about-unzoom': 1 / scale } as CSSProperties} className="origin-top-left">
+              {grid}
+            </div>
+          </div>
+        </div>
+      ) : gridOn ? (
         <div className="[@media(pointer:coarse)]:-mx-4 [@media(pointer:coarse)]:-mb-3 [@media(pointer:coarse)]:overflow-x-auto [@media(pointer:coarse)]:overscroll-x-contain [@media(pointer:coarse)]:px-4 [@media(pointer:coarse)]:pb-3">
           <div style={touchMin} className="[@media(pointer:coarse)]:min-w-[var(--grid-min)]">
-            <GridFrame
-              phone={false}
-              rows={rows}
-              cols={cols}
-              fixed
-              gridRef={setGrid}
-              role="group"
-              aria-label="page grid"
-              {...canvasProps}
-              onPointerDown={onGridDown}
-              onPointerMove={onGridMove}
-              onPointerLeave={onGridLeave}
-              className={cn('relative', moving && !moving.keys && 'cursor-grabbing [&_*]:cursor-grabbing')}
-            >
-              {marks}
-              {cursor}
-              {blockNodes}
-              {foot && <Footprint rect={foot.rect} bad={foot.bad} rows={rows} footRef={footRef} />}
-            </GridFrame>
+            {grid}
           </div>
         </div>
       ) : (
@@ -1251,7 +1288,7 @@ export function AboutEditor({
     </div>
   );
 
-  const addButton = phone && (
+  const addButton = (phone || scaled) && (
     <Button id="about-add" size="sm" variant="outline" className="h-11 w-full gap-1.5" aria-haspopup="dialog" onClick={() => setSheet(true)}>
       <RiAddLine size={16} aria-hidden />
       add
@@ -1261,7 +1298,7 @@ export function AboutEditor({
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
 
   return (
-    <div ref={setFrame} id="about-editor" className="flex flex-col gap-3">
+    <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
       <div className="flex flex-wrap items-center gap-2">
         <AboutSettings cols={cols} phone={phone} onDensity={pickDensity} onView={pickView} />
         <div className="flex gap-1">
@@ -1283,6 +1320,20 @@ export function AboutEditor({
               <RiArrowGoForwardLine size={14} aria-hidden />
             </button>
           </Tooltip>
+          {scaled && (
+            <Tooltip content={zoom ? 'fit to screen' : 'zoom in'}>
+              <button
+                id="about-zoom"
+                type="button"
+                aria-label={zoom ? 'fit to screen' : 'zoom in'}
+                aria-pressed={zoom}
+                onClick={() => setZoom((z) => !z)}
+                className={cn(TOOL, zoom && 'border-primaryBlue text-primaryBlue')}
+              >
+                {zoom ? <RiZoomOutLine size={14} aria-hidden /> : <RiZoomInLine size={14} aria-hidden />}
+              </button>
+            </Tooltip>
+          )}
         </div>
         <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
           <span className="min-w-0 truncate">{unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '')}</span>
@@ -1338,11 +1389,18 @@ export function AboutEditor({
           style={{ width: lifted.w, height: lifted.h }}
           className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60"
         >
-          <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
+          {scale === 1 ? (
+            <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
+          ) : (
+            <div style={{ width: lifted.w / scale, height: lifted.h / scale, transform: `scale(${scale})` }} className="origin-top-left">
+              <BlockView b={lifted.block} name={name} meta={meta} phone={phone} edit />
+            </div>
+          )}
         </div>
       )}
       {small && typing && !sheet && <FormatDock rich={typing === 'rich'} onDone={stopTyping} />}
-      {phone && sheet && (
+      {dock}
+      {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
           <div className="grid grid-cols-3 gap-2 pb-2">
             {BLOCK_KINDS.map((kind) => (

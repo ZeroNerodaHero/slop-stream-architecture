@@ -52,6 +52,7 @@ export const EditorCell = memo(function EditorCell({
   busy,
   uploads,
   pill,
+  docked,
   h
 }: {
   b: AboutBlock;
@@ -74,6 +75,7 @@ export const EditorCell = memo(function EditorCell({
   busy: UploadState | null;
   uploads: Readonly<Record<string, UploadState>> | null;
   pill: boolean | null;
+  docked: boolean;
   h: CellHandlers;
 }) {
   const picture = b.kind === 'image';
@@ -138,6 +140,7 @@ export const EditorCell = memo(function EditorCell({
             className={cn(
               TOOL,
               'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
+              docked && 'scale-[var(--about-unzoom)]',
               on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
               keyMove && 'border-primaryBlue text-primaryBlue'
             )}
@@ -148,36 +151,38 @@ export const EditorCell = memo(function EditorCell({
       )}
       {tools && (
         <>
-          <div
-            role="toolbar"
-            aria-label="block"
-            className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
-          >
-            <BlockTools
-              block={b}
-              name={name}
-              onPatch={onPatch}
-              upload={h.upload}
-              uploads={uploads ?? NO_UPLOADS}
-              size={room ? { w: b.w, h: b.h, maxW: roomW, maxH: roomH } : undefined}
-            />
-            <Tooltip content="copy">
-              <button id="about-copy" type="button" aria-label="copy" onClick={() => h.copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
-                <RiFileCopyLine size={14} aria-hidden />
-              </button>
-            </Tooltip>
-            <Tooltip content="delete">
-              <button
-                id="about-delete"
-                type="button"
-                aria-label="delete"
-                onClick={() => h.remove(b.id)}
-                className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
-              >
-                <RiDeleteBinLine size={14} aria-hidden />
-              </button>
-            </Tooltip>
-          </div>
+          {!docked && (
+            <div
+              role="toolbar"
+              aria-label="block"
+              className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
+            >
+              <BlockTools
+                block={b}
+                name={name}
+                onPatch={onPatch}
+                upload={h.upload}
+                uploads={uploads ?? NO_UPLOADS}
+                size={room ? { w: b.w, h: b.h, maxW: roomW, maxH: roomH } : undefined}
+              />
+              <Tooltip content="copy">
+                <button id="about-copy" type="button" aria-label="copy" onClick={() => h.copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
+                  <RiFileCopyLine size={14} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content="delete">
+                <button
+                  id="about-delete"
+                  type="button"
+                  aria-label="delete"
+                  onClick={() => h.remove(b.id)}
+                  className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
+                >
+                  <RiDeleteBinLine size={14} aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
+          )}
           {room && (
             <>
               <Resize
@@ -188,6 +193,7 @@ export const EditorCell = memo(function EditorCell({
                 onSize={(w) => h.patch(b.id, { w })}
                 onPreview={(w) => h.sizePreview(b.id, 'w', w)}
                 onHeld={onHeld}
+                big={docked}
               />
               <Resize
                 axis="h"
@@ -197,6 +203,7 @@ export const EditorCell = memo(function EditorCell({
                 onSize={(n) => h.patch(b.id, { h: n })}
                 onPreview={(n) => h.sizePreview(b.id, 'h', n)}
                 onHeld={onHeld}
+                big={docked}
               />
             </>
           )}
