@@ -12,7 +12,6 @@ import {
   FONTS,
   RETIRED_KINDS,
   type FileKind,
-  ITEMS_MAX,
   LABEL_MAX,
   WANTS,
   cleanLink,
@@ -53,7 +52,7 @@ const FALLBACK: Record<ColorKey, string> = {
 };
 const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
-const MORE: ReadonlySet<BlockKind> = new Set(['panel', 'clip', 'sound', 'stats', 'gallery']);
+const MORE: ReadonlySet<BlockKind> = new Set(['panel', 'clip', 'sound', 'stats']);
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
@@ -236,7 +235,6 @@ export function BlockSettings({
       setBusy(err instanceof Error ? err.message : 'could not upload');
     }
   };
-  const setItem = (i: number, part: Partial<AboutBlock['items'][number]>) => onPatch({ items: b.items.map((item, j) => (j === i ? { ...item, ...part } : item)) });
   const status = busy && (
     <p role="status" className="text-xs text-textTertiary">
       {busy}
@@ -436,57 +434,6 @@ export function BlockSettings({
             className="w-full"
           />
         </Row>
-      )}
-      {b.kind === 'gallery' && (
-        <div className="flex flex-col gap-2">
-          {b.items.map((item, i) => (
-            <div key={i} id={id(`item-${i}`)} className="flex flex-col gap-1.5 rounded-card border border-primaryStroke p-2">
-              <div className="flex items-center gap-1.5">
-                <input
-                  id={id(`item-${i}-label`)}
-                  aria-label={`item ${i + 1} label`}
-                  value={item.label}
-                  maxLength={LABEL_MAX}
-                  placeholder="label"
-                  onChange={(e) => setItem(i, { label: e.target.value })}
-                  className={SMALL_INPUT}
-                />
-                <Tooltip content="remove">
-                  <button
-                    id={id(`item-${i}-remove`)}
-                    type="button"
-                    aria-label={`remove item ${i + 1}`}
-                    onClick={() => onPatch({ items: b.items.filter((_, j) => j !== i) })}
-                    className={ICON_BUTTON}
-                  >
-                    <RiDeleteBinLine size={14} aria-hidden />
-                  </button>
-                </Tooltip>
-              </div>
-              <LinkInput id={id(`item-${i}-href`)} label={`item ${i + 1} link`} value={item.href} onChange={(href) => setItem(i, { href })} />
-              <FilePick
-                id={id(`item-${i}-file`)}
-                name={name}
-                kind="image"
-                value={item.file}
-                upload={uploads[key(`item-${i}`)]}
-                onPick={(f) => void send('image', f, `item-${i}`, (file) => setItem(i, { file }))}
-                onClear={() => setItem(i, { file: 0 })}
-              />
-            </div>
-          ))}
-          {b.items.length < ITEMS_MAX && (
-            <Button
-              id={id('item-add')}
-              size="sm"
-              className="gap-1 self-start px-2 py-1 text-xs max-md:min-h-0"
-              onClick={() => onPatch({ items: [...b.items, { file: 0, label: '', href: '' }] })}
-            >
-              <RiAddLine size={14} aria-hidden />
-              add a tile
-            </Button>
-          )}
-        </div>
       )}
     </>
   );
