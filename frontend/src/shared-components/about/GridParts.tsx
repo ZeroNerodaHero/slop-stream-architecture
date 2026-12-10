@@ -118,9 +118,10 @@ function eachBand(root: Element | null, fn: (svg: SVGSVGElement, band: Band) => 
   for (const svg of root.querySelectorAll<SVGSVGElement>('svg[data-band]')) fn(svg, { y: Number(svg.dataset.y), h: Number(svg.dataset.h) });
 }
 
-export function footClass(bad: boolean): string {
+export function footClass(bad: boolean, rect: Rect, rows: number): string {
   return cn(
-    'pointer-events-none relative rounded-card border-[1.5px] border-dashed',
+    'pointer-events-none rounded-card border-[1.5px] border-dashed',
+    rect.row + rect.h - 1 <= rows ? 'absolute inset-0' : 'relative',
     bad ? 'border-decrease bg-decrease/[0.16]' : 'border-primaryBlue bg-primaryBlue/[0.07]'
   );
 }
@@ -129,7 +130,7 @@ export function drawFoot(root: Element | null, el: HTMLElement | null, g: Geo, f
   if (el) {
     el.style.gridColumn = `${foot.rect.col} / span ${foot.rect.w}`;
     el.style.gridRow = `${foot.rect.row} / span ${foot.rect.h}`;
-    el.className = footClass(foot.bad);
+    el.className = footClass(foot.bad, foot.rect, g.rows);
     if (foot.bad) el.dataset.bad = 'true';
     else delete el.dataset.bad;
   }
@@ -358,8 +359,8 @@ export function CellCursor({
   );
 }
 
-export function Footprint({ rect, bad, footRef }: { rect: Rect; bad: boolean; footRef?: Ref<HTMLDivElement> }) {
-  return <div ref={footRef} aria-hidden id="about-footprint" data-bad={bad || undefined} style={area(rect)} className={footClass(bad)} />;
+export function Footprint({ rect, bad, rows, footRef }: { rect: Rect; bad: boolean; rows: number; footRef?: Ref<HTMLDivElement> }) {
+  return <div ref={footRef} aria-hidden id="about-footprint" data-bad={bad || undefined} style={area(rect)} className={footClass(bad, rect, rows)} />;
 }
 
 export function CellPicker({

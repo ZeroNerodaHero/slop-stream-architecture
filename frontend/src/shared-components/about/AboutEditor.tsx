@@ -1233,7 +1233,7 @@ export function AboutEditor({
               {marks}
               {cursor}
               {blockNodes}
-              {foot && <Footprint rect={foot.rect} bad={foot.bad} footRef={footRef} />}
+              {foot && <Footprint rect={foot.rect} bad={foot.bad} rows={rows} footRef={footRef} />}
             </GridFrame>
           </div>
         </div>
