@@ -474,17 +474,17 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });
 
-test('the add picker offers every kind except heading, quote and divider', () => {
-  for (const k of ['heading', 'quote', 'divider'] as const) assert.ok(!ADD_KINDS.includes(k));
+test('the add picker offers every kind except heading, quote, divider and gallery', () => {
+  for (const k of ['heading', 'quote', 'divider', 'gallery'] as const) assert.ok(!ADD_KINDS.includes(k));
   assert.deepEqual(
     ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider')
+    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery')
   );
-  assert.equal(ADD_KINDS.length % 5, 0);
+  assert.equal(ADD_KINDS.length, 9);
 });
 
-test('existing quote and divider blocks still load and render', () => {
-  for (const k of ['quote', 'divider'] as const) {
+test('existing quote, divider and gallery blocks still load and render', () => {
+  for (const k of ['quote', 'divider', 'gallery'] as const) {
     assert.ok(BLOCK_KINDS.includes(k));
     assert.ok(RETIRED_KINDS.has(k));
     assert.ok(startRows(k, NEW_COLS) >= 1);
@@ -492,9 +492,10 @@ test('existing quote and divider blocks still load and render', () => {
   const view = aboutSrc('BlockView.tsx');
   assert.match(view, /case 'quote':/);
   assert.match(view, /case 'divider':/);
+  assert.match(view, /case 'gallery':/);
 });
 
-test('quote and divider blocks cannot be duplicated', () => {
+test('quote, divider and gallery blocks cannot be duplicated', () => {
   assert.match(aboutSrc('AboutEditor.tsx'), /RETIRED_KINDS\.has\(src\.kind\)/);
   assert.match(aboutSrc('BlockTools.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Button id="about-duplicate"/);
 });
@@ -588,4 +589,11 @@ test('picker arrow keys step by the rendered column count', () => {
   const picker = /id="about-cell-picker"[\s\S]*?grid-cols-(\d+)/.exec(src)?.[1];
   assert.equal(cols, Number(picker));
   assert.equal(ADD_KINDS.length % cols, 0);
+  assert.match(aboutSrc('AboutEditor.tsx'), new RegExp(`grid grid-cols-${cols} gap-2 pb-2">\\s*\\{ADD_KINDS\\.map`));
+});
+
+test('gallery has no settings editor', () => {
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.doesNotMatch(tools, /'gallery'/);
+  assert.doesNotMatch(tools, /about-.*item-add|add a tile/);
 });

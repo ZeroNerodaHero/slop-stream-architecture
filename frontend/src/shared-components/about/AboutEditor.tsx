@@ -1461,7 +1461,7 @@ export function AboutEditor({
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
-          <div className="grid grid-cols-5 gap-2 pb-2">
+          <div className="grid grid-cols-3 gap-2 pb-2">
             {ADD_KINDS.map((kind) => (
               <Button
                 key={kind}
