@@ -1,4 +1,4 @@
-import { RiAddLine, RiDeleteBinLine, RiEqualizerLine, RiLayoutColumnLine, RiLink, RiPaletteLine, RiSubtractLine } from '@remixicon/react';
+import { RiAddLine, RiDeleteBinLine, RiEqualizerLine, RiFileCopyLine, RiSettings3Line, RiSubtractLine } from '@remixicon/react';
 import { type ChangeEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -14,7 +14,6 @@ import {
   type FileKind,
   ITEMS_MAX,
   LABEL_MAX,
-  PHONES,
   WANTS,
   cleanLink,
   fileSrc
@@ -37,6 +36,8 @@ const ACCEPT: Record<FileKind, string> = { image: 'image/*', video: 'video/mp4,v
 const FILE_WORD: Record<FileKind, string> = { image: 'picture', video: 'clip', sound: 'sound' };
 const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
+const SECTION = 'flex flex-col gap-2.5 border-t border-primaryStroke pt-2.5 first:border-t-0 first:pt-0';
+const HEAD = 'text-xs font-semibold text-textSecondary';
 const SMALL_INPUT = cn(INPUT, 'py-1 text-sm');
 const ICON_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -54,11 +55,9 @@ const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', 
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
 const MORE: ReadonlySet<BlockKind> = new Set(['panel', 'clip', 'sound', 'stats', 'gallery']);
 
-type Tool = 'layout' | 'style' | 'link' | 'more';
+type Tool = 'settings' | 'more';
 const TOOL_ICON: Record<Tool, ReactNode> = {
-  layout: <RiLayoutColumnLine size={14} aria-hidden />,
-  style: <RiPaletteLine size={14} aria-hidden />,
-  link: <RiLink size={14} aria-hidden />,
+  settings: <RiSettings3Line size={14} aria-hidden />,
   more: <RiEqualizerLine size={14} aria-hidden />
 };
 
@@ -299,7 +298,8 @@ export function BlockTools({
   onPatch,
   upload,
   uploads,
-  size
+  size,
+  onDuplicate
 }: {
   block: AboutBlock;
   name: string;
@@ -307,6 +307,7 @@ export function BlockTools({
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
   size?: Size;
+  onDuplicate?: () => void;
 }) {
   const [open, setOpen] = useState<Tool | null>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -314,8 +315,7 @@ export function BlockTools({
   const [busy, setBusy] = useState('');
   const [color, setColor] = useState<ColorKey | null>(null);
   const wants = WANTS[b.kind];
-  const tools: Tool[] = ['layout', 'style'];
-  if (wants.href) tools.push('link');
+  const tools: Tool[] = ['settings'];
   if (MORE.has(b.kind)) tools.push('more');
 
   const id = (part: string) => `about-set-${part}`;
@@ -362,31 +362,6 @@ export function BlockTools({
     <p role="status" className="text-xs text-textTertiary">
       {busy}
     </p>
-  );
-
-  const layout = (
-    <>
-      {size && (
-        <>
-          <Row label="width">
-            <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
-          </Row>
-          <Row label="height">
-            <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
-          </Row>
-        </>
-      )}
-      <Row label="phone">
-        <Segmented
-          id={id('phone')}
-          label="on phones"
-          value={b.phone}
-          options={PHONES.map((p) => ({ value: p, label: p }))}
-          onChange={(phone) => onPatch({ phone })}
-          className="w-full"
-        />
-      </Row>
-    </>
   );
 
   const style = (
@@ -507,10 +482,48 @@ export function BlockTools({
     </>
   );
 
-  const link = (
-    <Row label="link" htmlFor={id('href')}>
-      <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
-    </Row>
+  const settings = (
+    <>
+      {wants.href && (
+        <section aria-label="link" className={SECTION}>
+          <h3 className={HEAD}>link</h3>
+          <Row label="link" htmlFor={id('href')}>
+            <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
+          </Row>
+        </section>
+      )}
+      {size && (
+        <section aria-label="size" className={SECTION}>
+          <h3 className={HEAD}>size</h3>
+          <Row label="width">
+            <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
+          </Row>
+          <Row label="height">
+            <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
+          </Row>
+        </section>
+      )}
+      <section aria-label="style" className={SECTION}>
+        <h3 className={HEAD}>style</h3>
+        {style}
+      </section>
+      {onDuplicate && (
+        <div className={SECTION}>
+          <Button
+            id="about-duplicate"
+            size="sm"
+            className="w-full gap-1.5"
+            onClick={() => {
+              close(false);
+              onDuplicate();
+            }}
+          >
+            <RiFileCopyLine size={14} aria-hidden />
+            duplicate
+          </Button>
+        </div>
+      )}
+    </>
   );
 
   const more = (
@@ -617,7 +630,7 @@ export function BlockTools({
     </>
   );
 
-  const body: Record<Tool, ReactNode> = { layout, style, link, more };
+  const body: Record<Tool, ReactNode> = { settings, more };
 
   return (
     <>
