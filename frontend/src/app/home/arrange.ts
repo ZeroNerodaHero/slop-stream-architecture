@@ -135,6 +135,11 @@ export function favoritesFirst<G extends { favorite?: boolean }>(groups: readonl
   return [...groups].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
 }
 
+export function favoritesInOrder<G extends Named & { favorite?: boolean }>(groups: readonly G[], rank: ReadonlyMap<string, number>): G[] {
+  const at = (g: G) => rank.get(g.name) ?? Number.MAX_SAFE_INTEGER;
+  return [...groups].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || at(a) - at(b));
+}
+
 export function sortGroups<G extends Joined>(groups: readonly G[], sort: GroupSort): G[] {
   const order = (a: G, b: G) => (sort === 'members' ? b.members - a.members : sort === 'recent' ? joinedAt(b) - joinedAt(a) : joinedAt(a) - joinedAt(b));
   return [...groups].sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || order(a, b));
