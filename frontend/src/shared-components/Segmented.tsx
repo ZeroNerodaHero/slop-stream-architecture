@@ -1,10 +1,12 @@
-import { type KeyboardEvent, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useRef } from 'react';
 
+import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  icon?: ReactNode;
 }
 
 const KEYS: Record<string, (i: number, n: number) => number> = {
@@ -34,6 +36,7 @@ export function Segmented<T extends string>({
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = options.findIndex((o) => o.value === value);
   const none = index < 0;
+  const icons = options.some((o) => o.icon);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const move = KEYS[e.key];
     if (!move) return;
@@ -52,6 +55,7 @@ export function Segmented<T extends string>({
       onKeyDown={onKeyDown}
       className={cn(
         'relative inline-grid h-7 auto-cols-fr grid-flow-col rounded-control border border-primaryStroke bg-backgroundSecondary text-xs font-semibold',
+        icons && 'max-md:h-10',
         className
       )}
     >
@@ -64,7 +68,7 @@ export function Segmented<T extends string>({
       )}
       {options.map((o, i) => {
         const on = i === index;
-        return (
+        const button = (
           <button
             key={o.value}
             ref={(el) => {
@@ -74,15 +78,24 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={on}
+            aria-label={o.icon ? o.label : undefined}
             tabIndex={on || (none && i === 0) ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
               'relative rounded-control border border-transparent px-2.5 outline-none transition-colors duration-100 focus-visible:border-primaryBlue',
+              o.icon && 'flex w-7 items-center justify-center px-0 max-md:w-10',
               on ? 'text-textPrimary' : 'text-textSecondary hover:text-textPrimary'
             )}
           >
-            {o.label}
+            {o.icon ?? o.label}
           </button>
+        );
+        return o.icon ? (
+          <Tooltip key={o.value} content={o.label}>
+            {button}
+          </Tooltip>
+        ) : (
+          button
         );
       })}
     </div>
