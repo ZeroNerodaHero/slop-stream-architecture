@@ -239,6 +239,53 @@ async function deploysTab(browser, MON) {
   }
 }
 
+async function deploysThousand(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1400, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const hex = (n) => n.toString(16).padStart(7, '0');
+  const deploys = Array.from({ length: 1000 }, (_, k) => {
+    const id = 2000 - k;
+    return { id, release: `v${id}`, commit: hex(id).repeat(6).slice(0, 40), subject: `change ${id} (#${id})`, pr: id, deployed_by: 'billy', build: k === 950 ? 'old0950' : hex(id), deployed_at: new Date(Date.UTC(2026, 11, 10) - k * 3600e3).toISOString() };
+  });
+  const asked = [];
+  await page.route(/\/api\/monitor\/deploys(\?|$)/, (route) => {
+    const u = new URL(route.request().url());
+    asked.push(u.search);
+    const have = u.searchParams.get('have');
+    const log = { version: 3, count: 1000, keep: 1000, events: [], event_days: 7, ...(have === '3' ? { same: true } : { deploys }) };
+    const pages = { current: hex(2000), files: 10, bytes: 1000, loose_files: 0, loose_bytes: 0, scanned_at: '2026-12-10T00:00:00Z', releases: [{ seq: 1, build: 'old0950', published_at: '2026-11-01T00:00:00Z', listed: 3, present: 3, bytes: 300, new_files: 3, new_bytes: 300, current: false }] };
+    route.fulfill({ json: { from: 'hub', tried: [], log, machines: [{ name: 'hub', hub: true, reported: true, pages }], now: new Date().toISOString() } });
+  });
+  try {
+    await page.goto(`${MON}/#tab=deploys`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('table.dps tbody tr td a', { timeout: 20000 });
+    const rows = () => page.$$eval('table.dps', (ts) => ts[0].querySelectorAll('tbody tr').length);
+    expect((await rows()) === 100, `${await rows()} rows before the toggle, want the newest 100`);
+    expect((await page.textContent('.dpall')) === 'show all 1000', `the toggle reads ${await page.textContent('.dpall')}`);
+    const tag = await page.evaluate(() => document.querySelectorAll('table.dps')[1].querySelector('tbody tr').children[2].textContent);
+    expect(tag === 'v1050', `the build kept from deploy 951 maps to ${tag}, want v1050`);
+    const t0 = Date.now();
+    await page.click('.dpall');
+    await page.waitForFunction(() => document.querySelectorAll('table.dps')[0].querySelectorAll('tbody tr').length === 1000, null, { timeout: 5000 });
+    const ms = Date.now() - t0;
+    expect((await page.textContent('.dpall')) === 'show newest 100', 'the toggle does not offer the newest 100 back');
+    const last = await page.$eval('table.dps tbody tr:last-child', (r) => r.children[0].textContent);
+    expect(last === 'v1001', `the last row is ${last}, want v1001`);
+    await page.click('#views button[data-id="host"]');
+    await page.click('#views button[data-id="deploys"]');
+    await page.waitForFunction(() => document.querySelectorAll('table.dps').length > 0, null, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    expect(asked.some((q) => q === '?have=3'), `the page never sent the version it has: ${asked.join(' ')}`);
+    expect((await rows()) === 1000, `after a same answer the table has ${await rows()} rows`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `1000 deploys: the newest 100 first, all 1000 in ${ms} ms on the toggle, a build kept from deploy 951 maps to its tag, a same answer keeps the rows`;
+  } finally {
+    await context.close();
+  }
+}
+
 async function machineRowAndSidebar(browser, MON) {
   const context = await signedIn(browser, MON, { viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
@@ -632,7 +679,7 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -640,7 +687,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, deploysTab, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, deploysThousand, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {
