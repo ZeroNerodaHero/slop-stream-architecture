@@ -606,3 +606,16 @@ test('panel settings show only size, style and delete, and new blocks never seed
   assert.doesNotMatch(tools, /wants\.button/);
   for (const k of ADD_KINDS) assert.notEqual(starterBlock(k, NEW_COLS).kind, 'panel');
 });
+
+test('block style is flat colors only, old accent and image fills still render', () => {
+  for (const kind of BLOCK_KINDS) assert.ok(['none', 'card'].includes(blankBlock(kind).fill), kind);
+  assert.equal(blankBlock('heading').fill, 'card');
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.doesNotMatch(tools, /FILLS|ACCENTS|about-set-fill|about-set-accent|about-set-bg|label="gradient"|label="accent"/);
+  assert.match(tools, /<Row label="colors">/);
+  assert.match(tools, /fill: 'card'/);
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /b\.fill === 'accent'/);
+  assert.match(view, /b\.fill === 'image' && b\.bg > 0/);
+  assert.match(view, /blendBg\(b\)/);
+});
