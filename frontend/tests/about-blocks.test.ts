@@ -651,3 +651,16 @@ test('editing a day keeps the rest and caps the length', () => {
   assert.equal(two[5]?.length, DAY_MAX);
   assert.deepEqual(withDay({ days: one }, 2, ''), []);
 });
+
+test('block style is flat colors only, old accent and image fills still render', () => {
+  for (const kind of BLOCK_KINDS) assert.ok(['none', 'card'].includes(blankBlock(kind).fill), kind);
+  assert.equal(blankBlock('heading').fill, 'card');
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.doesNotMatch(tools, /FILLS|ACCENTS|about-set-fill|about-set-accent|about-set-bg|label="gradient"|label="accent"/);
+  assert.match(tools, /<Row label="colors">/);
+  assert.match(tools, /fill: 'card'/);
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /b\.fill === 'accent'/);
+  assert.match(view, /b\.fill === 'image' && b\.bg > 0/);
+  assert.match(view, /blendBg\(b\)/);
+});
