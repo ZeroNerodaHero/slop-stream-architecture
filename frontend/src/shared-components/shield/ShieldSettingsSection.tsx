@@ -1,20 +1,14 @@
-import './shield-kit-print.css';
-
 import { useAtomValue } from 'jotai';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 
-import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
   addShieldPasskey,
-  confirmSetup,
   hasLinkCopy,
   loadShield,
   lockShield,
   type PasskeyUnlock,
   removeShieldPasskey,
   renameShieldPasskey,
-  resetShield,
   setLinkPhones,
   shieldBusyAtom,
   shieldCanLinkAtom,
@@ -25,19 +19,20 @@ import {
 import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import {
   loadShieldPasskeys,
+  openShieldSetup,
   openUnlockSheet,
   shieldConfigAtom,
   shieldLinkOnAtom,
   shieldMeAtom,
+  shieldOfferAtom,
   shieldPasskeysAtom,
   shieldPasskeysOnAtom,
   shieldStateAtom,
   shieldUnlockOnAtom
 } from '@/infra/atoms/shield-state';
 import type { ShieldPasskey } from '@/infra/api';
-import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport, resetNudge } from '@/infra/shield/passkey';
-import { confirmPositions, newPhrase, normalize } from '@/infra/shield/phrase';
-import { kitFileName, kitText } from '@/infra/shield/unlock-logic';
+import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
@@ -46,17 +41,7 @@ import { cn } from '@/utils/cn';
 
 const LinkGiver = lazy(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })));
 
-type Step =
-  | { kind: 'idle' }
-  | { kind: 'intro' }
-  | { kind: 'words'; phrase: string; reset: boolean }
-  | { kind: 'confirm'; phrase: string; reset: boolean; ask: number[] }
-  | { kind: 'offer'; phrase: string }
-  | { kind: 'done' };
-
 const ROW = 'flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5';
-
-const WORD_BOX = 'flex min-w-0 items-baseline gap-1.5 rounded-control border border-primaryStroke bg-backgroundSecondary px-2 py-1 text-sm';
 
 const passkeyWords = (result: PasskeyUnlock | null): string => (result && result !== 'ok' ? PASSKEY_WORDS[result] : '');
 
@@ -76,8 +61,8 @@ export function ShieldSettingsSection() {
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
+  const offer = useAtomValue(shieldOfferAtom);
   const support = usePrfSupport(passkeysOn);
-  const [step, setStep] = useState<Step>({ kind: 'idle' });
 
   useEffect(() => {
     void loadShield();
@@ -89,216 +74,26 @@ export function ShieldSettingsSection() {
 
   if (state === 'hidden') return null;
 
-  const start = (reset: boolean) => setStep(unlockOn && !reset ? { kind: 'intro' } : { kind: 'words', phrase: newPhrase(), reset });
-  const finish = (phrase: string, reset: boolean) => {
-    if (reset) resetNudge();
-    if (unlockOn && passkeysOn && support === 'maybe') setStep({ kind: 'offer', phrase });
-    else setStep(unlockOn ? { kind: 'done' } : { kind: 'idle' });
-  };
+  const reset = () => openShieldSetup(true);
+  const offering = offer !== null && state === 'ready' && unlockOn && passkeysOn && support === 'maybe';
 
   return (
     <Block id="shield-settings" title="private messages" tip={unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'}>
       {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
-      {step.kind === 'intro' && <Intro onNext={() => setStep({ kind: 'words', phrase: newPhrase(), reset: false })} onCancel={() => setStep({ kind: 'idle' })} />}
-      {step.kind === 'words' &&
-        (unlockOn ? (
-          <Kit phrase={step.phrase} onNext={() => setStep({ ...step, kind: 'confirm', ask: confirmPositions() })} onCancel={() => setStep({ kind: 'idle' })} />
-        ) : (
-          <Words phrase={step.phrase} onNext={() => setStep({ ...step, kind: 'confirm', ask: confirmPositions() })} onCancel={() => setStep({ kind: 'idle' })} />
-        ))}
-      {step.kind === 'confirm' && (
-        <Confirm
-          phrase={step.phrase}
-          ask={step.ask}
-          reset={step.reset}
-          onBack={() => setStep({ kind: 'words', phrase: step.phrase, reset: step.reset })}
-          onDone={() => finish(step.phrase, step.reset)}
-        />
-      )}
-      {step.kind === 'offer' && <Offer phrase={step.phrase} onDone={() => setStep({ kind: 'done' })} />}
-      {step.kind === 'done' && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p id="shield-setup-done" className="text-sm font-semibold text-increase">
-            private messages are on
-          </p>
-          <Button id="shield-setup-close" size="sm" onClick={() => setStep({ kind: 'idle' })}>
-            done
-          </Button>
-        </div>
-      )}
-      {step.kind === 'idle' && state === 'off' && (
-        <Button id="shield-setup" size="sm" variant="primary" onClick={() => start(false)}>
+      {state === 'off' && (
+        <Button id="shield-setup" size="sm" variant="primary" onClick={() => openShieldSetup()}>
           set up
         </Button>
       )}
-      {step.kind === 'idle' &&
-        state === 'locked' &&
+      {state === 'locked' &&
         (unlockOn ? (
-          <LockedSheet onReset={() => start(true)} />
+          <LockedSheet onReset={reset} />
         ) : (
-          <WordsUnlock idPrefix="shield" hint="enter your 12 words to read" lost={{ label: 'lost my words', onReset: () => start(true) }} />
+          <WordsUnlock idPrefix="shield" hint="enter your 12 words to read" lost={{ label: 'lost my words', onReset: reset }} />
         ))}
-      {step.kind === 'idle' && state === 'ready' && <Ready onReset={() => start(true)} support={support} />}
+      {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
+      {state === 'ready' && !offering && <Ready onReset={reset} support={support} />}
     </Block>
-  );
-}
-
-function Intro({ onNext, onCancel }: { onNext: () => void; onCancel: () => void }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <p id="shield-intro" className="text-sm text-textSecondary">
-        only your devices hold the keys
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        <Button id="shield-intro-next" size="sm" variant="primary" onClick={onNext}>
-          next
-        </Button>
-        <Button id="shield-cancel" size="sm" onClick={onCancel}>
-          cancel
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function WordGrid({ id, words }: { id: string; words: string[] }) {
-  return (
-    <ol id={id} aria-label="your 12 words" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-      {words.map((word, i) => (
-        <li key={i} className={WORD_BOX}>
-          <span className="w-5 shrink-0 text-right text-xs text-textTertiary">{i + 1}</span>
-          <span className="truncate font-semibold">{word}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function Words({ phrase, onNext, onCancel }: { phrase: string; onNext: () => void; onCancel: () => void }) {
-  const words = phrase.split(' ');
-  return (
-    <div className="flex flex-col gap-2">
-      <WordGrid id="shield-words" words={words} />
-      <p className="text-sm text-textSecondary">write these down. no reset.</p>
-      <div className="flex flex-wrap gap-1.5">
-        <Button id="shield-wrote" size="sm" variant="primary" onClick={onNext}>
-          i wrote them down
-        </Button>
-        <Button id="shield-print" size="sm" onClick={() => window.print()}>
-          print
-        </Button>
-        <Button id="shield-cancel" size="sm" onClick={onCancel}>
-          cancel
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function download(name: string, words: string[]) {
-  const url = URL.createObjectURL(new Blob([kitText(name, words, new Date())], { type: 'text/plain;charset=utf-8' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = kitFileName(name);
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-function Kit({ phrase, onNext, onCancel }: { phrase: string; onNext: () => void; onCancel: () => void }) {
-  const name = useAtomValue(meAtom) ?? '';
-  const words = phrase.split(' ');
-  const [today] = useState(() => new Date().toISOString().slice(0, 10));
-  return (
-    <div className="flex flex-col gap-2">
-      <p id="shield-kit-title" className="text-sm font-semibold text-textPrimary">
-        your recovery kit
-      </p>
-      <p className="text-sm text-textSecondary">only if you lose every device</p>
-      <WordGrid id="shield-kit-words" words={words} />
-      <div className="flex flex-wrap gap-1.5">
-        <Button id="shield-kit-download" size="sm" onClick={() => download(name, words)}>
-          download
-        </Button>
-        <Button id="shield-kit-print-button" size="sm" onClick={() => window.print()}>
-          print
-        </Button>
-        <Button id="shield-wrote" size="sm" variant="primary" onClick={onNext}>
-          i saved it
-        </Button>
-        <Button id="shield-cancel" size="sm" onClick={onCancel}>
-          cancel
-        </Button>
-      </div>
-      {createPortal(
-        <section id="shield-kit-print" aria-hidden>
-          <h1>nodentity recovery kit</h1>
-          <p>
-            {name} · {today}
-          </p>
-          <ol>
-            {words.map((word, i) => (
-              <li key={i}>
-                {i + 1}. {word}
-              </li>
-            ))}
-          </ol>
-          <p>Anyone with these words can read your private messages</p>
-        </section>,
-        document.body
-      )}
-    </div>
-  );
-}
-
-function Confirm({ phrase, ask, reset, onBack, onDone }: { phrase: string; ask: number[]; reset: boolean; onBack: () => void; onDone: () => void }) {
-  const busy = useAtomValue(shieldBusyAtom);
-  const error = useAtomValue(shieldErrorAtom);
-  const words = phrase.split(' ');
-  const [typed, setTyped] = useState<string[]>(() => ask.map(() => ''));
-  const [miss, setMiss] = useState(false);
-  const all = typed.every((t) => t.trim());
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const ok = ask.every((at, i) => normalize(typed[i] ?? '') === words[at]);
-    setMiss(!ok);
-    if (!ok) return;
-    const done = await (reset ? resetShield(phrase) : confirmSetup(phrase));
-    if (done === 'ok') onDone();
-  }
-
-  return (
-    <form className="flex flex-col gap-2" onSubmit={(e) => void submit(e)}>
-      <div className="flex flex-wrap gap-1.5">
-        {ask.map((at, i) => (
-          <label key={at} className="flex min-w-0 flex-1 basis-28 flex-col gap-1 text-sm font-semibold text-textSecondary">
-            word {at + 1}
-            <input
-              id={`shield-confirm-${at + 1}`}
-              value={typed[i] ?? ''}
-              onChange={(e) => setTyped((t) => t.map((v, j) => (j === i ? e.target.value : v)))}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="word"
-              className={INPUT}
-            />
-          </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        <Button id="shield-confirm" type="submit" size="sm" variant="primary" disabled={busy || !all}>
-          confirm
-        </Button>
-        <Button id="shield-back" size="sm" onClick={onBack}>
-          back
-        </Button>
-      </div>
-      <Status id="shield-confirm-status" text={miss ? 'not a match' : error} quiet />
-    </form>
   );
 }
 
