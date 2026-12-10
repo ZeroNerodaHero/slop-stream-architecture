@@ -62,6 +62,7 @@ import {
   moved,
   newId,
   weekdaysOf,
+  WANTS,
   wireBlock,
   DAY_MAX,
   dayNotes,
@@ -481,17 +482,17 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });
 
-test('the add picker offers every kind except heading, quote, divider, gallery and panel', () => {
-  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel'] as const) assert.ok(!ADD_KINDS.includes(k));
+test('the add picker offers every kind except heading, quote, divider, gallery, panel and links', () => {
+  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel', 'buttons'] as const) assert.ok(!ADD_KINDS.includes(k));
   assert.deepEqual(
     ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel')
+    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel' && k !== 'buttons')
   );
-  assert.equal(ADD_KINDS.length, 8);
+  assert.equal(ADD_KINDS.length, 7);
 });
 
-test('existing quote, divider, gallery and panel blocks still load and render', () => {
-  for (const k of ['quote', 'divider', 'gallery', 'panel'] as const) {
+test('existing quote, divider, gallery, panel and links blocks still load and render', () => {
+  for (const k of ['quote', 'divider', 'gallery', 'panel', 'buttons'] as const) {
     assert.ok(BLOCK_KINDS.includes(k));
     assert.ok(RETIRED_KINDS.has(k));
     assert.ok(startRows(k, NEW_COLS) >= 1);
@@ -501,9 +502,10 @@ test('existing quote, divider, gallery and panel blocks still load and render', 
   assert.match(view, /case 'divider':/);
   assert.match(view, /case 'gallery':/);
   assert.match(view, /case 'panel':/);
+  assert.match(view, /case 'buttons':\s*return <Buttons /);
 });
 
-test('quote, divider, gallery and panel blocks cannot be duplicated', () => {
+test('quote, divider, gallery, panel and links blocks cannot be duplicated', () => {
   assert.match(aboutSrc('AboutEditor.tsx'), /RETIRED_KINDS\.has\(src\.kind\)/);
   assert.match(aboutSrc('BlockTools.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Button id="about-duplicate"/);
 });
@@ -596,7 +598,8 @@ test('picker arrow keys step by the rendered column count', () => {
   const cols = Number(/const PICK_COLS = (\d+);/.exec(src)?.[1]);
   const picker = /id="about-cell-picker"[\s\S]*?grid-cols-(\d+)/.exec(src)?.[1];
   assert.equal(cols, Number(picker));
-  assert.equal(ADD_KINDS.length % cols, 0);
+  assert.equal(Math.ceil(ADD_KINDS.length / cols), 2);
+  assert.ok(ADD_KINDS.length % cols !== 1);
   assert.match(aboutSrc('AboutEditor.tsx'), new RegExp(`grid grid-cols-${cols} gap-2 pb-2">\\s*\\{ADD_KINDS\\.map`));
 });
 
@@ -663,4 +666,39 @@ test('block style is flat colors only, old accent and image fills still render',
   assert.match(view, /b\.fill === 'accent'/);
   assert.match(view, /b\.fill === 'image' && b\.bg > 0/);
   assert.match(view, /blendBg\(b\)/);
+});
+
+test('a text block with a link is one anchor through the leave check and never shows the url', () => {
+  const view = aboutSrc('BlockView.tsx');
+  const text = /function TextBlock[\s\S]*?\n}\n/.exec(view)?.[0] ?? '';
+  assert.match(text, /<ExternalLink\s+id=\{`about-text-link-\$\{b\.id\}`\}[^>]*href=\{b\.href\}\s+from=\{FROM\}/);
+  assert.match(text, /const linked = Boolean\(b\.href\) && !ink && !edit;/);
+  assert.match(text, /<HtmlView html=\{html\} plain=\{linked\}/);
+  assert.doesNotMatch(text, /MoreLink|shortLink/);
+  assert.doesNotMatch(text, /title=|shadow|ring-/);
+  const html = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about/HtmlView.tsx'), 'utf8');
+  assert.match(html, /if \(plain\)\s*return \(\s*<span data-link/);
+  const ext = fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/ExternalLink.tsx'), 'utf8');
+  assert.match(ext, /store\.get\(linkWarningAtom\)/);
+});
+
+test('text links keep only http and https addresses', () => {
+  assert.equal(WANTS.text.href, true);
+  const bad = wireBlock(blankBlock('text', { md: 'hi', href: 'javascript:alert(1)' }));
+  assert.equal(bad.href, '');
+  assert.equal(wireBlock(blankBlock('text', { md: 'hi', href: 'ftp://x.example' })).href, '');
+  assert.equal(wireBlock(blankBlock('text', { md: 'hi', href: 'kit.co/wolf' })).href, 'https://kit.co/wolf');
+  assert.equal(wireBlock(blankBlock('text', { md: 'hi', href: 'https://kit.co/wolf' })).href, 'https://kit.co/wolf');
+  assert.equal(cleanLink('javascript:alert(1)'), null);
+  assert.match(aboutSrc('BlockTools.tsx'), /<LinkInput id=\{id\('href'\)\} value=\{b\.href\}/);
+});
+
+test('old links blocks keep their buttons and new blocks never seed one', () => {
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /function Buttons[\s\S]*?<ExternalLink data-link key=\{`\$\{item\.label\}-\$\{i\}`\} href=\{item\.href\} from=\{FROM\}/);
+  assert.ok(RETIRED_KINDS.has('buttons'));
+  for (const k of ADD_KINDS) assert.notEqual(starterBlock(k, NEW_COLS).kind, 'buttons');
+  const old = wireBlock(blankBlock('buttons', { items: [{ file: 0, label: 'discord', href: 'discord.gg/x' }] }));
+  assert.equal(old.kind, 'buttons');
+  assert.equal(old.items[0]?.href, 'https://discord.gg/x');
 });
