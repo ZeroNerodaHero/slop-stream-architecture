@@ -50,7 +50,7 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   divider: <RiSeparator size={14} aria-hidden />
 };
 
-const PICK_COLS = 5;
+const PICK_COLS = 3;
 const MARGIN = 8;
 
 export function area(r: Rect): CSSProperties {
@@ -443,7 +443,7 @@ export function CellPicker({
       data-tool-pop=""
       onKeyDown={onKeyDown}
       onPointerLeave={() => onHover(null)}
-      className="fixed left-0 top-0 z-[60] grid grid-cols-5 gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 text-textSecondary motion-safe:animate-[about-pop_160ms_ease-out]"
+      className="fixed left-0 top-0 z-[60] grid grid-cols-3 gap-1 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 text-textSecondary motion-safe:animate-[about-pop_160ms_ease-out]"
     >
       {ADD_KINDS.map((kind) => (
         <Tooltip key={kind} content={kindWord(kind)}>
