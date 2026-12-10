@@ -118,7 +118,6 @@ export function VoiceTab() {
                   <Button id="voice-allow-mic" size="sm" variant="outline" onClick={allow}>
                     allow mic
                   </Button>
-                  <span className="text-sm text-textTertiary">the browser names the devices once the mic is allowed</span>
                 </div>
               )}
               <div className="flex flex-col gap-1">
