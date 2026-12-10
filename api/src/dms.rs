@@ -689,7 +689,7 @@ pub(crate) const NOT_YOUR_LINE: &str = "only who sent it deletes it";
 #[derive(Debug, Default, PartialEq)]
 struct Unsaid {
     pictures: Vec<String>,
-    audio: Option<String>,
+    audio: Vec<String>,
     blobs: Vec<Uuid>,
 }
 
@@ -721,7 +721,7 @@ async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, ot
     if let Some(video) = Video::parse(video.as_deref()) {
         pictures.push(video.poster);
     }
-    Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id), blobs })
+    Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id).into_iter().collect(), blobs })
 }
 
 async fn still_said(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
@@ -754,8 +754,8 @@ async fn let_go(s: &AppState, me: &Account, unsaid: Unsaid) {
             Err(e) => log::warn!("{}: let go of dm picture {id}: {e}", me.name),
         }
     }
-    if let Some(raw) = unsaid.audio {
-        let Ok(id) = Uuid::parse_str(&raw) else { return };
+    for raw in unsaid.audio {
+        let Ok(id) = Uuid::parse_str(&raw) else { continue };
         let row: Result<Option<(String, Option<String>)>, sqlx::Error> = async {
             if still_said(&s.db, &raw).await? {
                 return Ok(None);
@@ -785,6 +785,63 @@ async fn delete(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: R
     log::info!("{}: deleted dm {} to {}", me.name, body.id, other.name);
     let_go(&s, &me, unsaid).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+const PURGE_BATCH: i64 = 500;
+const DMPURGE_PER_HOUR: i64 = 5;
+
+async fn unsay_plaintext<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, other: &Account) -> Result<(Vec<i64>, Unsaid), ApiError> {
+    let gone: Vec<(i64, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "WITH pick AS (
+            SELECT id FROM dms WHERE from_id = $1 AND to_id = $2 AND sealed IS NULL AND notice IS NULL AND call IS NULL ORDER BY id LIMIT $3
+         )
+         DELETE FROM dms d USING pick WHERE d.id = pick.id RETURNING d.id, d.image, d.video, d.audio",
+    )
+    .bind(me.id)
+    .bind(other.id)
+    .bind(PURGE_BATCH)
+    .fetch_all(db)
+    .await?;
+    if gone.is_empty() {
+        return Ok((Vec::new(), Unsaid::default()));
+    }
+    if let Err(e) = notify::dm_unsaid(db, other.id, me.id).await {
+        log::warn!("{}: clear the dm notice to {}: {e}", me.name, other.name);
+    }
+    let mut ids = Vec::with_capacity(gone.len());
+    let mut unsaid = Unsaid::default();
+    for (id, image, video, audio) in gone {
+        ids.push(id);
+        unsaid.pictures.extend(split_pictures(image));
+        if let Some(video) = Video::parse(video.as_deref()) {
+            unsaid.pictures.push(video.poster);
+        }
+        if let Some(audio) = Audio::parse(audio.as_deref()) {
+            unsaid.audio.push(audio.id);
+        }
+    }
+    ids.sort_unstable();
+    presence::publish_dm_delete_many(r, &me.name, &other.name, &ids).await;
+    Ok((ids, unsaid))
+}
+
+async fn delete_plaintext(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> ApiResult {
+    let me = shield::gate(&s, me, s.shield.dms)?;
+    let other = peer(&s.db, &me, name).await?;
+    crate::auth::limit(&s, &format!("rl:dmpurge:{}", me.id), HOUR_SECS, DMPURGE_PER_HOUR, "slow down").await?;
+    let mut r = s.redis.clone();
+    let mut deleted = 0;
+    loop {
+        let (ids, unsaid) = unsay_plaintext(&s.db, &mut r, &me, &other).await?;
+        deleted += ids.len();
+        let last = (ids.len() as i64) < PURGE_BATCH;
+        let_go(&s, &me, unsaid).await;
+        if last {
+            break;
+        }
+    }
+    log::info!("{}: deleted {deleted} plaintext dms to {}", me.name, other.name);
+    Ok(Json(json!({ "deleted": deleted })))
 }
 
 async fn mark_read(db: &PgPool, reader: Uuid, peer: Uuid, id: i64) -> Result<bool, sqlx::Error> {
@@ -1058,6 +1115,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/dm/{name}/react", put(react))
         .route("/api/dm/{name}/embed/hide", post(hide_embed))
         .route("/api/dm/{name}/delete", post(delete))
+        .route("/api/dm/{name}/delete-plaintext", post(delete_plaintext))
         .route("/api/dm/{name}/search", get(search))
         .route("/api/dm/{name}/shield", put(set_shield))
         .route("/api/dm/{name}/shield/nudge", post(nudge))
@@ -1101,6 +1159,75 @@ mod tests {
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("d.sent_at >= $4") && sql.ends_with("LIMIT $5"));
         assert_eq!(binds.len(), 2);
+    }
+
+    #[test]
+    fn deleting_old_plaintext_is_a_404_until_dms_are_on_and_the_name_is_allowed() {
+        let me = Account { id: Uuid::nil(), name: "billy".into() };
+        let off = shield::Config::from_vars(|_| None);
+        assert_eq!(shield::gate_with(&off, Some(me.clone()), off.dms).unwrap_err().status(), StatusCode::NOT_FOUND);
+        let others = shield::Config::from_vars(|k| match k {
+            "SHIELD_DMS" => Some("1".to_string()),
+            "SHIELD_ALLOW_NAMES" => Some("alice".to_string()),
+            _ => None,
+        });
+        assert_eq!(shield::gate_with(&others, Some(me.clone()), others.dms).unwrap_err().status(), StatusCode::NOT_FOUND);
+        let on = shield::Config::from_vars(|k| (k == "SHIELD_DMS").then(|| "1".to_string()));
+        assert_eq!(shield::gate_with(&on, Some(me), on.dms).unwrap().name, "billy");
+        assert_eq!(crate::ratelimit::api_rule(&axum::http::Method::POST, "/api/dm/{name}/delete-plaintext"), crate::ratelimit::WRITE);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn deleting_old_plaintext_takes_only_my_plaintext_lines_and_tells_both_sides() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut r = crate::connect_redis(&url).await;
+        let p = format!("dp{}-", std::process::id());
+        let me = Account { id: row(&pool, &format!("{p}m"), Some("h")).await, name: format!("{p}m") };
+        let friend = Account { id: row(&pool, &format!("{p}f"), Some("h")).await, name: format!("{p}f") };
+        let third = Account { id: row(&pool, &format!("{p}t"), Some("h")).await, name: format!("{p}t") };
+        let mut mine = Vec::new();
+        for i in 0..(PURGE_BATCH + 3) {
+            mine.push(insert(&pool, me.id, friend.id, &format!("old {i}"), None, None, (None, None), &[]).await.unwrap().0);
+        }
+        let (theirs, _) = insert(&pool, friend.id, me.id, "mine to keep", None, None, (None, None), &[]).await.unwrap();
+        let (elsewhere, _) = insert(&pool, me.id, third.id, "another thread", None, None, (None, None), &[]).await.unwrap();
+        let env = json!({ "v": 1 });
+        let (sealed, _) = insert_sealed(&pool, me.id, friend.id, &env, &[1u8; 16], None).await.unwrap();
+        let (notice, _) = insert_sealed(&pool, me.id, friend.id, &env, &[2u8; 16], Some("shield_on")).await.unwrap();
+        let call: i64 = sqlx::query_scalar("INSERT INTO dms (from_id, to_id, text, call) VALUES ($1, $2, '', '{}'::jsonb) RETURNING id")
+            .bind(me.id)
+            .bind(friend.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let since: String = {
+            let reply: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut r, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+            reply.ids.first().map(|e| e.id.clone()).unwrap_or_else(|| "0".into())
+        };
+        let (first, unsaid) = unsay_plaintext(&pool, &mut r, &me, &friend).await.unwrap();
+        assert_eq!(first, mine[..PURGE_BATCH as usize].to_vec());
+        assert_eq!(unsaid, Unsaid::default());
+        let (second, _) = unsay_plaintext(&pool, &mut r, &me, &friend).await.unwrap();
+        assert_eq!(second, mine[PURGE_BATCH as usize..].to_vec());
+        let (none, _) = unsay_plaintext(&pool, &mut r, &me, &friend).await.unwrap();
+        assert!(none.is_empty());
+
+        let left: Vec<i64> = sqlx::query_scalar("SELECT id FROM dms WHERE (from_id = $1 OR to_id = $1) ORDER BY id").bind(me.id).fetch_all(&pool).await.unwrap();
+        assert_eq!(left, vec![theirs, elsewhere, sealed, notice, call], "their lines, other threads, sealed lines, notices and calls stay");
+
+        let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut r, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+        let told: Vec<&redis::streams::StreamId> = after.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("dm_delete_many") && e.get::<String>("from").as_deref() == Some(me.name.as_str())).collect();
+        assert_eq!(told.len(), 2, "one frame per batch");
+        assert_eq!(told[0].get::<String>("name").as_deref(), Some(friend.name.as_str()));
+        let ids: Vec<i64> = told.iter().flat_map(|e| e.get::<String>("ids").unwrap().split(',').map(|id| id.parse().unwrap()).collect::<Vec<i64>>()).collect();
+        assert_eq!(ids, mine);
+
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me.id, friend.id, third.id]).execute(&pool).await.unwrap();
     }
 
     #[tokio::test]

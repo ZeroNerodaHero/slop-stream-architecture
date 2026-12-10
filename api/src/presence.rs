@@ -275,6 +275,15 @@ pub(crate) async fn publish_dm_delete<C: AsyncCommands>(r: &mut C, from: &str, t
     publish(r, &dm_delete_fields(from, to, id)).await;
 }
 
+pub(crate) fn dm_delete_many_fields(from: &str, to: &str, ids: &[i64]) -> Vec<(&'static str, String)> {
+    let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    vec![("type", "dm_delete_many".into()), ("name", to.into()), ("from", from.into()), ("ids", ids)]
+}
+
+pub(crate) async fn publish_dm_delete_many<C: AsyncCommands>(r: &mut C, from: &str, to: &str, ids: &[i64]) {
+    publish(r, &dm_delete_many_fields(from, to, ids)).await;
+}
+
 pub(crate) async fn publish_dm_read<C: AsyncCommands>(r: &mut C, reader: &str, peer: &str, peer_id: &str, id: i64) {
     publish(r, &[("type", "dm_read".into()), ("name", reader.into()), ("peer", peer.into()), ("peer_id", peer_id.into()), ("id", id.to_string())]).await;
 }
@@ -381,6 +390,12 @@ pub(crate) fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dm_delete_many_names_every_line_in_one_entry() {
+        let fields = dm_delete_many_fields("alice", "billy", &[3, 5, 8]);
+        assert_eq!(fields, vec![("type", "dm_delete_many".to_owned()), ("name", "billy".to_owned()), ("from", "alice".to_owned()), ("ids", "3,5,8".to_owned())]);
+    }
 
     #[test]
     fn a_dm_delete_goes_to_the_reader_and_names_the_writer_and_the_line() {

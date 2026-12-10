@@ -421,6 +421,7 @@ pub(crate) async fn key_json(db: &PgPool, user: Uuid) -> Result<Option<Value>, s
 pub(crate) async fn keys_changed(db: &PgPool, me: Uuid, them: Uuid) -> Result<(StatusCode, Json<Value>), ApiError> {
     let mine = key_json(db, me).await?;
     let theirs = key_json(db, them).await?;
+    log::info!("shield refused: keys changed");
     Ok((StatusCode::CONFLICT, Json(json!({ "error": "keys changed", "keys": { "me": mine, "them": theirs } }))))
 }
 

@@ -1,0 +1,94 @@
+# Shield: operator notes
+
+Shield is end-to-end encryption for DMs and private groups. Each account has 12 words that derive its keys on the device; the server stores public keys, sealed envelopes and encrypted files, never a phrase, a private key, a group key or decrypted text. This page is for running it. The CSP it depends on is in `csp.md`, the route limits in `rate-limits.md`.
+
+## Flags
+
+All read once at startup into `AppState.shield` (`api/src/shield.rs`, `Config::from_vars`) and sent to clients by `GET /api/shield/config`. A flag is on when it is `1`, `true` or `on`. Each is a pass-through in the api service's `environment:` in `docker-compose.yml` and an empty line in `.env.example`.
+
+| Flag | Default | When off |
+|---|---|---|
+| `SHIELD_KEYS` | off | No setup or unlock UI. The key routes are 404. |
+| `SHIELD_DMS` | off | No toggle in DMs. Sealed send, the toggle, the nudge and `delete-plaintext` are 404. Sealed rows already stored still load and decrypt. |
+| `SHIELD_MEDIA` | off | No attachments while a thread or group is private. `GET /api/shield/blobs/{id}` keeps working for files already sent. Also off while `SHIELD_TOKEN_KEY` is empty. |
+| `SHIELD_GROUPS` | off | No "make private". Groups that are already private stay readable and keep sending sealed lines, so no group is stranded. |
+| `SHIELD_UNFURL` | off | No link preview cards in sealed messages. |
+| `SHIELD_ALLOW_NAMES` | empty | Comma-separated account names allowed to use Shield before launch. Empty means everyone once a flag is on. Anyone else gets the same 404 as flag off. |
+| `SHIELD_GROUP_MAX_MEMBERS` | `500` | Largest group that can be made private. |
+| `SHIELD_TOKEN_KEY` | empty | Secret. The 32-byte Ed25519 seed (base64url, no padding) that signs media moderation tokens. Media stays off without it. |
+
+With every flag off the only new request a client makes is `GET /api/shield/config`.
+
+### Making `SHIELD_TOKEN_KEY`
+
+```sh
+openssl rand 32 | basenc --base64url | tr -d =
+```
+
+Put the output in the edge `.env` only. Never commit it, paste it in a ticket or log it. The api publishes the matching public key as `moderation_keys: [{mkid, ed25519}]` in `/api/shield/config`. Changing the key makes tokens signed by the old one fail to verify on clients, so files already sent show "media couldn't be verified"; only rotate it if it leaked.
+
+## Rollout
+
+Phases from the spec, each behind its flag and the allowlist: keys, then DMs, then media and previews, then groups. Turning a flag on is an `.env` edit and recreating `api`. Clearing `SHIELD_ALLOW_NAMES` is the launch.
+
+## Rollback runbook
+
+The rule is **read-only, never wipe**. Turning a flag off stops new use and keeps every ciphertext readable.
+
+1. Turn `SHIELD_DMS` and `SHIELD_GROUPS` off first and recreate `api`. Clients lose the toggle and the flip on the next config fetch; existing sealed DMs and private groups stay readable, and private groups keep working.
+2. Only then roll code back if needed. Every Shield migration is additive and old code ignores the new columns and tables. Old code shows a sealed DM row as an empty line, which is why step 1 comes first.
+3. Leave `SHIELD_KEYS` on if anyone already has keys, so they can still unlock on a new device and read their history.
+4. Never drop, truncate or `DELETE` from `shield_keys`, `shield_key_history`, `dms` (sealed rows), `dm_shield`, `shield_blobs`, `sealed_lines`, `group_epochs` or `group_key_wraps`, and never empty the S3 prefix for encrypted files. There is no copy anywhere else: a wiped row is a message nobody can ever read again.
+5. To get back to normal, turn the flags on again. Nothing needs to be re-run.
+
+## What the server can and cannot see
+
+It **cannot** see:
+
+- the text of a sealed DM or group line, replies, mentions inside the envelope, or link preview cards;
+- the bytes of an encrypted file, except one pass through `POST /api/shield/media/check` in memory for moderation (the edge sees that upload in transit, and OpenAI sees the images and video frames it is asked to classify);
+- a phrase, a private key, a group key or a cache key.
+
+It **can** see:
+
+- who talks to whom and when, message sizes (padded to buckets), counts, media counts and padded sizes, reactions (the emoji on a message id), read marks, deletes, shield on/off, group membership, keepers, epochs and invite use;
+- the sha256 of each checked file (`uploads`, kept for abuse matching);
+- the URLs a sender previews when link previews are on (fetched by `/api/shield/unfurl`, not stored or logged);
+- group mention targets, by name, so the inbox can say "mentioned you".
+
+Gaps that stay open:
+
+- Whoever controls the origin can serve JavaScript that reads keys and plaintext. The CSP narrows this; a web app cannot close it.
+- The server could swap a public key unless two people compare safety codes (emoji, digits or the QR in the safety code dialog). The pinned-key "keys changed" notice catches a swap after first contact.
+- The server can drop, delay or withhold a message or a deletion. Signatures stop forgery and replay, not suppression.
+- No forward secrecy. A leaked phrase reads everything stored for that account.
+- A lost phrase loses all private history. There is no recovery by design. Setup makes the user confirm 3 words and offers a print of the words on that device only.
+
+## Deleting old plaintext
+
+`POST /api/dm/{name}/delete-plaintext` deletes the caller's own plaintext lines in one thread: `from_id = me AND sealed IS NULL AND notice IS NULL AND call IS NULL`. It never touches the other person's lines, sealed lines, notices or calls. It works in batches of 500 through the same media cleanup as a single delete, publishes one `dm_delete_many {from, to, ids}` frame per batch to both sides, and answers `{deleted: n}`. It is behind `SHIELD_DMS` and the allowlist, and limited to 5 an hour per account (`rl:dmpurge:<id>`). In the app it is the bin button on the "private" bar of a thread whose shield is on.
+
+## Monitoring
+
+Counts only, never content. Grep the api log:
+
+| What | Log line |
+|---|---|
+| Sealed DM sends | `sealed dm to` |
+| Sealed group sends | `sealed line in` |
+| 409 keys changed | `shield refused: keys changed` |
+| 409 stale epoch | `shield refused: stale epoch` |
+| Media checks by verdict | `shield media check:` |
+| Encrypted bytes uploaded | `shield blob:` |
+| Sweeper | `shield sweep:` |
+| Key rotations | `keys rotate after a` and `epoch` |
+| Plaintext purges | `plaintext dms to` |
+| CSP reports by directive | `csp report` |
+
+Not in the log, checked by hand:
+
+- rotation time: `SELECT name, now() - shield_rotate_since FROM groups WHERE shield_rotate_since IS NOT NULL;` (should be empty or seconds old);
+- join requests waiting over a day: `SELECT group_name, count(*) FROM group_join_requests WHERE requested_at < now() - interval '24 hours' GROUP BY 1;`;
+- events stream memory: `redis-cli MEMORY USAGE events` (sealed facts are up to ~16 KiB each, so 1000 entries is at most ~16 MiB).
+
+Nothing Shield logs may carry an envelope, inner text, a key, a token string or a phrase. `frontend/src/infra/report.ts` redacts keys named `sealed`, `sealedMedia`, `env`, `text`, `key`, `iv`, `token` and `phrase` before an error report leaves the browser.

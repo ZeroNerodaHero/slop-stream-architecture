@@ -76,6 +76,14 @@ export const seenPairs = (book: SeenBook): [string, number][] => book.order.map(
 
 type WindowLine = { id: number; sealed?: unknown; notice?: DmNotice | null; call?: unknown; kind?: string };
 
+export function isMyPlaintext(line: WindowLine & { from: string }, me: string): boolean {
+  return line.from === me && !line.sealed && !line.notice && !line.call;
+}
+
+export function withoutLines<T extends { id: number; reply?: { id: number; gone?: boolean } | null }>(lines: readonly T[], ids: ReadonlySet<number>): T[] {
+  return lines.filter((l) => !ids.has(l.id)).map((l) => (l.reply && ids.has(l.reply.id) && !l.reply.gone ? { ...l, reply: { id: l.reply.id, gone: true } } : l));
+}
+
 export function unencryptedIds(lines: readonly WindowLine[], onNow: boolean): Set<number> {
   const firstFlip = lines.find((l) => l.notice === 'shield_on' || l.notice === 'shield_off');
   let on = firstFlip ? firstFlip.notice === 'shield_off' : onNow;

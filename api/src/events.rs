@@ -61,6 +61,10 @@ fn only_of(field: Option<String>) -> Option<Vec<Uuid>> {
     field.map(|only| serde_json::from_str(&only).unwrap_or_default())
 }
 
+fn parse_ids(raw: &str) -> Vec<i64> {
+    raw.split(',').filter_map(|id| id.parse().ok()).collect()
+}
+
 fn hears(only: Option<&[Uuid]>, account: Option<Uuid>) -> bool {
     only.is_none_or(|only| account.is_some_and(|id| only.contains(&id)))
 }
@@ -229,6 +233,8 @@ enum Out {
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
     #[serde(rename = "dm_delete")]
     DmDelete { id: i64, from: String, to: String },
+    #[serde(rename = "dm_delete_many")]
+    DmDeleteMany { ids: Vec<i64>, from: String, to: String },
     #[serde(rename = "dm_embed")]
     DmEmbed { id: i64, from: String, to: String, embed: Option<crate::unfurl::Embed> },
     #[serde(rename = "dm_read")]
@@ -860,6 +866,14 @@ impl Gateway {
                 let (Some(from), Some(id)): (Option<String>, Option<i64>) = (entry.get("from"), entry.get("id")) else { return };
                 self.tell(&[&from, &name], Out::DmDelete { id, from: from.clone(), to: name.clone() }).await;
             }
+            "dm_delete_many" => {
+                let (Some(from), Some(ids)): (Option<String>, Option<String>) = (entry.get("from"), entry.get("ids")) else { return };
+                let ids = parse_ids(&ids);
+                if ids.is_empty() {
+                    return;
+                }
+                self.tell(&[&from, &name], Out::DmDeleteMany { ids, from: from.clone(), to: name.clone() }).await;
+            }
             "dm_embed" => {
                 let (Some(from), Some(id)): (Option<String>, Option<i64>) = (entry.get("from"), entry.get("id")) else { return };
                 let embed = crate::unfurl::parse_stored(entry.get::<String>("embed").as_deref());
@@ -1416,6 +1430,13 @@ mod tests {
         assert_eq!(regate_around("deleted"), (false, true));
         assert_eq!(regate_around("voice"), (false, false));
         assert_eq!(regate_around("held"), (false, false));
+    }
+
+    #[test]
+    fn a_dm_delete_many_frame_lists_the_lines_and_both_sides() {
+        let text = serde_json::to_string(&Out::DmDeleteMany { ids: parse_ids("4,9,x,,12"), from: "alice".into(), to: "billy".into() }).unwrap();
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "dm_delete_many", "ids": [4, 9, 12], "from": "alice", "to": "billy" }));
     }
 
     #[test]

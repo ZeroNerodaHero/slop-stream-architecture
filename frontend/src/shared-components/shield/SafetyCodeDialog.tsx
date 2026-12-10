@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { ShieldKey } from '@/infra/api';
 import { shieldSigner } from '@/infra/atoms/shield-atoms';
 import { b64u } from '@/infra/shield/codec';
+import { qrNumeric, qrPath } from '@/infra/shield/qr';
 import { safetyCode } from '@/infra/shield/safety-code';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
@@ -43,6 +44,12 @@ function CodeBox({ name, them, verified, onVerify, onClose }: SafetyCodeDialogPr
       return null;
     }
   }, [them]);
+  const [qr, setQr] = useState(false);
+  const drawn = useMemo(() => {
+    if (!qr || !code) return null;
+    const { size, dark } = qrNumeric(code.numeric);
+    return { size, path: qrPath(size, dark) };
+  }, [qr, code]);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -83,22 +90,42 @@ function CodeBox({ name, them, verified, onVerify, onClose }: SafetyCodeDialogPr
       </h2>
       {code ? (
         <div className="mt-4 flex flex-col gap-3">
-          <p id="safety-code-emoji" role="img" aria-label={`safety code: ${code.emoji.join(' ')}`} className="grid grid-cols-6 gap-2 text-center text-3xl leading-none">
-            {code.emoji.map((e, i) => (
-              <span key={i} aria-hidden>
-                {e}
-              </span>
-            ))}
-          </p>
-          <p id="safety-code-digits" className="font-mono text-sm tabular-nums tracking-wide text-textSecondary">
-            {code.numeric}
-          </p>
+          {drawn ? (
+            <svg
+              id="safety-code-qr"
+              role="img"
+              aria-label="safety code qr"
+              viewBox={`-4 -4 ${drawn.size + 8} ${drawn.size + 8}`}
+              shapeRendering="crispEdges"
+              className="mx-auto aspect-square w-full max-w-60 rounded-card bg-background fill-textPrimary"
+            >
+              <path d={drawn.path} />
+            </svg>
+          ) : (
+            <>
+              <p id="safety-code-emoji" role="img" aria-label={`safety code: ${code.emoji.join(' ')}`} className="grid grid-cols-6 gap-2 text-center text-3xl leading-none">
+                {code.emoji.map((e, i) => (
+                  <span key={i} aria-hidden>
+                    {e}
+                  </span>
+                ))}
+              </p>
+              <p id="safety-code-digits" className="font-mono text-sm tabular-nums tracking-wide text-textSecondary">
+                {code.numeric}
+              </p>
+            </>
+          )}
           <p className="text-sm text-textSecondary">same code on both screens means safe</p>
         </div>
       ) : (
         <p className="mt-4 text-sm text-textSecondary">unlock private messages first</p>
       )}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
+        {code && (
+          <Button id="safety-code-view" size="sm" aria-pressed={qr} onClick={() => setQr((q) => !q)}>
+            {qr ? 'show emoji' : 'show qr'}
+          </Button>
+        )}
         <Button id="safety-code-close" size="sm" onClick={close}>
           close
         </Button>

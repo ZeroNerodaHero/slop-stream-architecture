@@ -131,7 +131,12 @@ impl IntoResponse for Fail {
     fn into_response(self) -> Response {
         match self {
             Fail::Api(e) => e.into_response(),
-            Fail::No(r) => no_store(r.status(), r.body()),
+            Fail::No(r) => {
+                if let Refusal::Stale(epoch) = &r {
+                    log::info!("shield refused: stale epoch (now {epoch})");
+                }
+                no_store(r.status(), r.body())
+            }
         }
     }
 }

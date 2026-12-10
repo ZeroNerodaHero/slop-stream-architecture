@@ -1002,6 +1002,7 @@ export const api = {
   readDm: (name: string, id: number) => request<null>('PUT', `/api/dm/${encodeURIComponent(name)}/read`, { id }),
   hideDmEmbed: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/embed/hide`, { id }),
   deleteDm: (name: string, id: number) => request<null>('POST', `/api/dm/${encodeURIComponent(name)}/delete`, { id }),
+  deleteDmPlaintext: (name: string) => request<{ deleted: number }>('POST', `/api/dm/${encodeURIComponent(name)}/delete-plaintext`),
   startDmCall: (name: string, tab: string) => request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call`, { tab }, { report: false }),
   acceptDmCall: (name: string, id: string, tab: string) =>
     request<DmCallAnswer>('POST', `/api/dm/${encodeURIComponent(name)}/call/accept`, { id, tab }, { report: false }),
