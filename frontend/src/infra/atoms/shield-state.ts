@@ -82,7 +82,7 @@ store.sub(shieldStateAtom, () => {
     if (store.get(shieldStateAtom) !== 'ready') closeUnlockSheet();
     return;
   }
-  if (!id || autoOpened() === id || !store.get(shieldUnlockOnAtom)) return;
+  if (!id || autoOpened() === id || !store.get(shieldUnlockOnAtom) || globalThis.location?.pathname === '/link') return;
   markAutoOpened(id);
   openUnlockSheet();
 });
@@ -96,10 +96,11 @@ let bootedFor: string | null | undefined;
 function boot() {
   const id = store.get(myIdAtom);
   if (id === bootedFor) return;
+  const was = bootedFor;
   bootedFor = id;
   store.set(shieldPasskeysAtom, null);
   if (!id) {
-    markAutoOpened(null);
+    if (was) markAutoOpened(null);
     store.set(unlockSheetAtom, false);
     store.set(shieldStateAtom, 'hidden');
     return;

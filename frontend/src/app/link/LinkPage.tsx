@@ -35,6 +35,8 @@ export function LinkPage() {
 
   const loading = me === undefined || (!!me && state === 'hidden' && (config === null || linkOn));
   const ready = !!me && linkOn && state === 'locked' && entry !== undefined;
+  const [linking, setLinking] = useState(false);
+  if (ready && !linking) setLinking(true);
 
   useEffect(() => {
     if (!held || ready) return;
@@ -72,7 +74,7 @@ export function LinkPage() {
           <p id="link-off" className="text-sm text-textSecondary">
             not available
           </p>
-        ) : state === 'ready' ? (
+        ) : state === 'ready' && !linking ? (
           <p id="link-ready" className="text-sm font-semibold text-increase">
             this phone is already unlocked
           </p>
@@ -80,9 +82,9 @@ export function LinkPage() {
           <p id="link-expired" className="text-sm text-textSecondary">
             code expired
           </p>
-        ) : ready ? (
+        ) : ready || linking ? (
           <Suspense fallback={null}>
-            <LinkReceiver entry={entry} onDone={() => navigate('/')} />
+            <LinkReceiver entry={entry ?? null} onDone={() => navigate('/')} />
           </Suspense>
         ) : state === 'off' ? (
           <p className="text-sm text-textSecondary">set up private messages first</p>
