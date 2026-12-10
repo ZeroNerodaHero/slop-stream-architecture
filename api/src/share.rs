@@ -37,6 +37,7 @@ pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
 const WATCH_CTA: &str = "watch on nodentity, no account needed";
+const ABOUT_CTA: &str = "links and more on nodentity";
 const SITE_MARK: &str = "join, no account needed";
 const GROUP_RENDER: &str = "6";
 const CARD_BANNER: f32 = 340.0;
@@ -383,9 +384,23 @@ pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thu
     }
 }
 
+pub(crate) fn about_head(origin: &str, p: &Profile) -> Head {
+    let og_title = format!("{} · about", p.name);
+    Head {
+        title: format!("{og_title} · {SITE}"),
+        description: invite(&p.bio, ABOUT_CTA),
+        url: format!("{origin}/about-me/{}", p.name),
+        image: format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, false)),
+        og_title,
+        sized: true,
+        theme: None,
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     Group(String),
+    About(String),
     Site,
 }
 
@@ -401,7 +416,29 @@ pub(crate) fn route_of(path: &str) -> Route {
                 Route::Site
             }
         }
+        (Some("about-me"), Some(name), None) => {
+            let name = name.to_lowercase();
+            if valid_name(&name) {
+                Route::About(name)
+            } else {
+                Route::Site
+            }
+        }
         _ => Route::Site,
+    }
+}
+
+async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
+    if !matches!(crate::test_streamers::hidden(&s.db, s.hide_test, name).await, Ok(false)) {
+        return head_out(&site_head(origin), HEAD_CACHE);
+    }
+    match profile::load_profile(&s.db, name).await {
+        Ok(p) if p.verified => head_out(&about_head(origin, &p), HEAD_CACHE),
+        Ok(_) => head_out(&site_head(origin), HEAD_CACHE),
+        Err(e) => {
+            log::warn!("postgres: about card for {name}: {e}");
+            head_out(&site_head(origin), NO_STORE)
+        }
     }
 }
 
@@ -472,6 +509,7 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
                 head_out(&site_head(&origin), NO_STORE)
             }
         },
+        Route::About(name) => about_card(s, &origin, &name).await,
         Route::Site => head_out(&site_head(&origin), HEAD_CACHE),
     }
 }
@@ -1049,6 +1087,11 @@ mod tests {
         assert_eq!(route_of(""), Route::Site);
         assert_eq!(route_of("live"), Route::Site);
         assert_eq!(route_of("watch/bob"), Route::Site);
+        assert_eq!(route_of("about-me/Bob"), Route::About("bob".into()));
+        assert_eq!(route_of("/about-me/bob/"), Route::About("bob".into()));
+        assert_eq!(route_of("about-me/bob/x"), Route::Site);
+        assert_eq!(route_of("about-me/%3Cx%3E"), Route::Site);
+        assert_eq!(route_of("about-me"), Route::Site);
     }
 
     fn profile(bio: &str, note: &str) -> Profile {
@@ -1087,6 +1130,18 @@ mod tests {
         assert_eq!(no_thumb.description, "live now · watch on nodentity, no account needed");
         assert!(no_thumb.image.contains("/api/og/watch/bob.png"));
         assert_ne!(no_thumb.image, bare.image);
+    }
+
+    #[test]
+    fn an_about_card_names_the_page_and_the_face() {
+        let h = about_head("https://x", &profile("making beats", "back at 9"));
+        assert_eq!(h.og_title, "bob · about");
+        assert_eq!(h.title, "bob · about · nodentity");
+        assert_eq!(h.description, "making beats · links and more on nodentity");
+        assert_eq!(h.url, "https://x/about-me/bob");
+        assert!(h.image.starts_with("https://x/api/og/watch/bob.png?v="));
+        assert!(h.sized);
+        assert_eq!(about_head("https://x", &profile("", "")).description, "links and more on nodentity");
     }
 
     #[test]
