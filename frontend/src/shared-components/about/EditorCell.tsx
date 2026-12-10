@@ -38,6 +38,7 @@ export const EditorCell = memo(function EditorCell({
   phone,
   gridOn,
   cols,
+  pcols,
   on,
   ghost,
   keyMove,
@@ -59,6 +60,7 @@ export const EditorCell = memo(function EditorCell({
   phone: boolean;
   gridOn: boolean;
   cols: number;
+  pcols: number;
   on: boolean;
   ghost: boolean;
   keyMove: boolean;
@@ -82,7 +84,7 @@ export const EditorCell = memo(function EditorCell({
       data-block={b.id}
       data-kind={b.kind}
       data-ghost={ghost || keyMove || undefined}
-      style={cellStyle(b, !gridOn, cols)}
+      style={cellStyle(b, !gridOn, cols, pcols)}
       className={cn(
         'group/block relative min-w-0',
         ghost && 'pointer-events-none opacity-0',

@@ -185,6 +185,7 @@ export function AboutPreview({
   name,
   blocks,
   cols,
+  pcols,
   meta,
   changed,
   busy,
@@ -195,6 +196,7 @@ export function AboutPreview({
   name: string;
   blocks: readonly AboutBlock[];
   cols: number;
+  pcols: number;
   meta: PageMeta;
   changed: boolean;
   busy: boolean;
@@ -208,9 +210,9 @@ export function AboutPreview({
   const small = useIsMobile();
   const peek = useProfileCard(name);
   const [now] = useState(() => Date.now());
-  const desk = useMemo(() => ({ blocks, cols, meta, phone: false }), [blocks, cols, meta]);
-  const hand = useMemo(() => ({ blocks, cols, meta, phone: true }), [blocks, cols, meta]);
-  const loose = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
+  const desk = useMemo(() => ({ blocks, cols, pcols, meta, phone: false }), [blocks, cols, pcols, meta]);
+  const hand = useMemo(() => ({ blocks, cols, pcols, meta, phone: true }), [blocks, cols, pcols, meta]);
+  const loose = useMemo(() => ({ blocks, cols, pcols, meta }), [blocks, cols, pcols, meta]);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const room = useWidth(stage);
   const fit = room > 0 && room < STAGE ? room / STAGE : 1;

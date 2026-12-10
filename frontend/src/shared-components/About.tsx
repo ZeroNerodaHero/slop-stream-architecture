@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { type AboutPage, isBlank } from '@/infra/about-blocks';
+import { type AboutPage, isBlank, pcolsOf } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
@@ -39,7 +39,7 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   return (
     <div ref={setFrame} data-draft className="flex flex-col gap-3">
       <section id={box} aria-label={`about ${name}`}>
-        <PageView blocks={doc.blocks} cols={doc.cols} meta={doc.meta} name={name} phone={phone} id={box} />
+        <PageView blocks={doc.blocks} cols={doc.cols} pcols={doc.pcols} meta={doc.meta} name={name} phone={phone} id={box} />
       </section>
     </div>
   );
@@ -206,7 +206,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   return (
     <div ref={setFrame} className="flex flex-col gap-3">
       <section id={box} aria-label={`about ${name}`}>
-        <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} phone={phone} id={box} />
+        <PageView blocks={page.blocks} cols={page.cols} pcols={pcolsOf(page.pcols)} meta={page} name={name} phone={phone} id={box} />
       </section>
     </div>
   );
