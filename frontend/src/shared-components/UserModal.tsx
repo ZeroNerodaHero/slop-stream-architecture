@@ -24,7 +24,6 @@ import { Face } from '@/shared-components/Face';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { HERE } from '@/infra/here';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 import { TAB_OFF, TAB_ON } from '@/utils/tabs';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -258,21 +257,19 @@ function Pane({ tab, onClose }: { tab: UserTab; onClose: () => void }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col sm:relative">
       <div className="absolute right-3 top-3 z-10 max-sm:right-1 max-sm:top-px">
-        <Tooltip content="close" at="left">
-          <button
-            id="user-modal-close"
-            type="button"
-            aria-label="close"
-            aria-keyshortcuts="Escape"
-            onClick={onClose}
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-              SHEET_CLOSE
-            )}
-          >
-            <RiCloseLine aria-hidden size={20} />
-          </button>
-        </Tooltip>
+        <button
+          id="user-modal-close"
+          type="button"
+          aria-label="close"
+          aria-keyshortcuts="Escape"
+          onClick={onClose}
+          className={cn(
+            'flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+            SHEET_CLOSE
+          )}
+        >
+          <RiCloseLine aria-hidden size={20} />
+        </button>
       </div>
 
       <div

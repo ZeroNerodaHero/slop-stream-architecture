@@ -701,17 +701,15 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
         >
           <div className="flex items-center justify-between gap-2 border-b border-primaryStroke px-3 py-1.5">
             <span className="font-semibold">pinned messages</span>
-            <Tooltip content="close">
-              <button
-                type="button"
-                id="group-pins-close"
-                aria-label="close"
-                onClick={() => setOpen(false)}
-                className="flex h-6 w-6 items-center justify-center text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
-              >
-                <RiCloseLine aria-hidden size={16} />
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              id="group-pins-close"
+              aria-label="close"
+              onClick={() => setOpen(false)}
+              className="flex h-6 w-6 items-center justify-center text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
+            >
+              <RiCloseLine aria-hidden size={16} />
+            </button>
           </div>
           {error ? (
             <p id="group-pins-error" className="px-3 py-2 text-decrease">
@@ -2402,21 +2400,19 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
       </div>
 
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <Tooltip content="close" at="left">
-          <button
-            id="group-manage-close"
-            type="button"
-            aria-label="close"
-            aria-keyshortcuts="Escape"
-            onClick={close}
-            className={cn(
-              'absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-              SHEET_CLOSE
-            )}
-          >
-            <RiCloseLine aria-hidden size={20} />
-          </button>
-        </Tooltip>
+        <button
+          id="group-manage-close"
+          type="button"
+          aria-label="close"
+          aria-keyshortcuts="Escape"
+          onClick={close}
+          className={cn(
+            'absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+            SHEET_CLOSE
+          )}
+        >
+          <RiCloseLine aria-hidden size={20} />
+        </button>
         <div
           key={tab ?? 'none'}
           id={tab ? `manage-panel-${tab}` : undefined}

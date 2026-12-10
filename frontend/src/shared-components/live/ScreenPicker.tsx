@@ -90,11 +90,9 @@ export function ScreenPicker() {
         <h2 id="screen-picker-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
           share a screen or a window
         </h2>
-        <Tooltip content="close">
-          <button id="screen-picker-close" type="button" aria-label="close" onClick={() => answerScreen(null)} className={ICON_BUTTON}>
-            <RiCloseLine aria-hidden size={18} />
-          </button>
-        </Tooltip>
+        <button id="screen-picker-close" type="button" aria-label="close" onClick={() => answerScreen(null)} className={ICON_BUTTON}>
+          <RiCloseLine aria-hidden size={18} />
+        </button>
       </header>
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-3">
         {choices.length === 0 && <p className="text-sm text-textTertiary">nothing to share: no screen or window is open</p>}

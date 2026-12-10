@@ -23,7 +23,6 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -124,11 +123,9 @@ function SetupDialog({ reset }: { reset: boolean }) {
         </span>
         <span className="sr-only">step {n} of 3</span>
       </h2>
-      <Tooltip at="left" content="close">
-        <button id="shield-setup-close" type="button" aria-label="close" onClick={leave} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
-          <RiCloseLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
+      <button id="shield-setup-close" type="button" aria-label="close" onClick={leave} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <RiCloseLine size={14} aria-hidden />
+      </button>
       <div className="mt-4 grid">
         <div aria-hidden inert className={cn(STEP, 'invisible')}>
           <Words words={GHOST} footer={<GhostFooter />} />
