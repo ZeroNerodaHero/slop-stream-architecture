@@ -56,7 +56,7 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { shieldOptinAtom } from '@/infra/atoms/shield-state';
+import { shieldOptinAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
@@ -103,11 +103,12 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { noticeWords, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
+import { noticeWords, plainHere, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
-import { SealedMark } from '@/shared-components/shield/SealedMark';
+import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
+import { SealedRaw } from '@/shared-components/shield/SealedRaw';
 import { ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 
 const NO_IDS: ReadonlySet<number> = new Set();
@@ -572,6 +573,8 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
       words={
         mascot ? (
           <MascotWords line={line} kind={mascot} me={me} />
+        ) : locked === 'locked' ? (
+          <SealedRaw sealed={line.sealed} />
         ) : locked ? (
           <SealedPlaceholder state={locked} />
         ) : text ? (
@@ -583,7 +586,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         ) : null
       }
       mark={
-        line.sealed ? <SealedMark /> : undefined
+        line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined
       }
       media={
         line.images.length > 0 || line.video ? (
@@ -781,7 +784,8 @@ export function FriendChat() {
   const recorder = useVoiceRecorder(showDmNotice);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
-  const noMedia = !!shieldOn && !mediaOn;
+  const shieldState = useAtomValue(shieldStateAtom);
+  const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
   const sending = sendingFor !== null && sendingFor === name;
   const replyTo = (name && replies[name]) || null;
   const latest = useRef({ drafts, replies });

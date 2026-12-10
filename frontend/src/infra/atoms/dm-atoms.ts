@@ -12,7 +12,7 @@ import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
-import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, type SealedState, sendRoute, type ShieldReqFrame, withoutLines } from '@/infra/shield/dm-logic';
+import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, plainHere, type SealedState, sendRoute, type ShieldReqFrame, withoutLines } from '@/infra/shield/dm-logic';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
@@ -380,12 +380,12 @@ export async function sendDm(
   const plainMedia = images.length > 0 || !!video || !!audio;
   const sealedMedia = !!parts && (parts.images.length > 0 || !!parts.video || !!parts.audio);
   if (!text && !plainMedia && !sealedMedia) return 'nothing to say';
-  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, plainMedia || sealedMedia, store.get(shieldMediaAtom));
+  const route = sendRoute(!!store.get(dmThreadsAtom)[name]?.shield?.on, plainMedia || sealedMedia, store.get(shieldMediaAtom), !plainHere(store.get(shieldStateAtom)));
   if (route === 'refuse') return refused(NO_MEDIA);
   if (route === 'sealed') return plainMedia ? refused(RESEND) : sendSealed(name, text, reply, parts);
   if (sealedMedia) return refused(RESEND);
   try {
-    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio);
+    const line = await api.sendDm(name, encodeEmotes(text), images, reply, video, audio, route === 'unsealed');
     append(name, lineOf(line));
     return null;
   } catch (err) {
@@ -537,7 +537,7 @@ store.sub(shieldStateAtom, () => {
 const dmAttachments = new Map<string, Attachments>();
 
 function sealingFor(name: string): Sealing | null {
-  if (!store.get(dmThreadsAtom)[name]?.shield?.on || !store.get(shieldMediaAtom)) return null;
+  if (!store.get(dmThreadsAtom)[name]?.shield?.on || !store.get(shieldMediaAtom) || plainHere(store.get(shieldStateAtom))) return null;
   return {
     picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, `dm:${name}`, onProgress)),
     video: (file, onProgress) => mediaMod().then((m) => m.sealVideo(file, `dm:${name}`, onProgress)),

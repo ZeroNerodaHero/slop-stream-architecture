@@ -11,6 +11,8 @@ import {
   newSeenBook,
   noticeWords,
   PLACEHOLDER,
+  plainHere,
+  rawSealed,
   seenAdd,
   seenCheck,
   seenPairs,
@@ -79,6 +81,22 @@ test('a thread with the shield on never sends plaintext', () => {
   assert.equal(sendRoute(true, true), 'refuse', 'media waits for phase 3, it never goes plain');
   assert.equal(sendRoute(false, false), 'plain');
   assert.equal(sendRoute(false, true), 'plain');
+});
+
+test('a device without keys sends text unsealed, never media', () => {
+  assert.equal(sendRoute(true, false, true, false), 'unsealed');
+  assert.equal(sendRoute(true, true, true, false), 'refuse');
+  assert.equal(sendRoute(false, false, false, false), 'plain');
+  assert.equal(sendRoute(true, false, true, true), 'sealed');
+  for (const state of ['locked', 'off', 'unsupported']) assert.equal(plainHere(state), true, state);
+  for (const state of ['ready', 'hidden']) assert.equal(plainHere(state), false, `${state} never downgrades to plaintext`);
+});
+
+test('a locked device shows the stored ciphertext as is', () => {
+  assert.equal(rawSealed({ v: 1, t: 'dm', ct: 'q83vEjRWeJA' }), 'q83vEjRWeJA');
+  assert.equal(rawSealed({ v: 1, t: 'dm' }), '{"v":1,"t":"dm"}');
+  assert.equal(rawSealed(null), '');
+  assert.equal(rawSealed('x'), '');
 });
 
 test('a resend is a fresh seal: new mid, iv and ciphertext', async () => {

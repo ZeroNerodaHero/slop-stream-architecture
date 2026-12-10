@@ -304,6 +304,7 @@ async fn shield_on(s: &AppState, a: Uuid, b: Uuid) -> Result<bool, sqlx::Error> 
 }
 
 const SHIELD_ON: &str = "the shield is on in this chat. turn it off to send unencrypted";
+const PLAIN_KIND: &str = "plain";
 
 #[derive(Deserialize)]
 struct SearchQuery {
@@ -415,8 +416,8 @@ struct TextBody {
 
 fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
     match body.kind.as_deref() {
-        None | Some("text") if body.mascot.is_none() => Ok(None),
-        None | Some("text") => Err(NO_SUCH_KIND),
+        None | Some("text") | Some(PLAIN_KIND) if body.mascot.is_none() => Ok(None),
+        None | Some("text") | Some(PLAIN_KIND) => Err(NO_SUCH_KIND),
         Some(MASCOT_KIND) => {
             let mascot = body.mascot.as_deref().and_then(Mascot::parse).ok_or(NO_SUCH_MASCOT)?;
             let alone = body.text.trim().is_empty() && body.image.is_none() && body.images.is_empty() && body.video.is_none() && body.audio.is_none() && body.reply.is_none();
@@ -428,6 +429,10 @@ fn asked_mascot(body: &TextBody) -> Result<Option<Mascot>, &'static str> {
         }
         Some(_) => Err(NO_SUCH_KIND),
     }
+}
+
+fn sends_unsealed(kind: Option<&str>, media: bool) -> bool {
+    kind == Some(PLAIN_KIND) && !media
 }
 
 async fn insert_mascot(db: &PgPool, from: Uuid, to: Uuid, mascot: Mascot) -> Result<Option<(i64, i64)>, sqlx::Error> {
@@ -518,7 +523,8 @@ async fn send(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Res
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
     }
-    if shield_on(&s, me.id, other.id).await? {
+    let unsealed = sends_unsealed(body.kind.as_deref(), !images.is_empty() || video.is_some() || audio.is_some());
+    if !unsealed && shield_on(&s, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_ON));
     }
     crate::auth::limit(&s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
@@ -1192,6 +1198,18 @@ mod tests {
         let (sql, binds) = search_sql(&s, None);
         assert!(sql.contains("d.sent_at >= $4") && sql.ends_with("LIMIT $5"));
         assert_eq!(binds.len(), 2);
+    }
+
+    #[test]
+    fn a_plain_send_from_a_locked_device_is_text_only() {
+        assert!(sends_unsealed(Some("plain"), false));
+        assert!(!sends_unsealed(Some("plain"), true), "media never goes plain into a shielded chat");
+        assert!(!sends_unsealed(None, false));
+        assert!(!sends_unsealed(Some("text"), false));
+        let plain: TextBody = serde_json::from_value(json!({ "kind": "plain", "text": "hi" })).unwrap();
+        assert!(matches!(asked_mascot(&plain), Ok(None)));
+        let odd: TextBody = serde_json::from_value(json!({ "kind": "plain", "mascot": "wave" })).unwrap();
+        assert_eq!(asked_mascot(&odd).err(), Some(NO_SUCH_KIND));
     }
 
     #[test]
