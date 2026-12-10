@@ -77,6 +77,7 @@ import { useAboutBar } from './AboutBar';
 import { AboutPreview } from './AboutPreview';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
+import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
 import { TOOL, type Upload } from './BlockTools';
@@ -763,7 +764,7 @@ export function AboutEditor({
     const g = gridRef.current;
     const el = hoverRef.current;
     if (!at || !g || !el) return;
-    if (hoverOff.current || press.current || (at.target instanceof Element && at.target.closest('[data-block]'))) {
+    if (hoverOff.current || press.current || (at.target instanceof Element && at.target.closest('[data-block], #about-cell-actions'))) {
       hideHover();
       return;
     }
@@ -803,6 +804,7 @@ export function AboutEditor({
     return at && at.row <= rowsRef.current && occupant(occOf(), at.col, at.row) === null ? at : null;
   };
   const onGridDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.target instanceof Element && e.target.closest('#about-cell-actions')) return;
     const onBlock = e.target instanceof Element && e.target.closest('[data-block]') !== null;
     if (onBlock && (!(e.target instanceof Element) || e.target.closest(NO_GRAB) || !strayAt(e))) return;
     if (onBlock) stray.current = e.timeStamp;
@@ -1245,6 +1247,8 @@ export function AboutEditor({
     );
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
+  const actBlock = scaled || resizing || lifted || (moving?.id === sel && !moving.keys) ? undefined : blocks.find((b) => b.id === sel);
+  const actions = actBlock && <BlockActions b={actBlock} onDuplicate={() => h.duplicate(actBlock.id)} onRemove={() => h.remove(actBlock.id)} />;
   const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
     <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => h.remove(selBlock.id)} />
   );
@@ -1325,6 +1329,7 @@ export function AboutEditor({
       {marks}
       {cursor}
       {blockNodes}
+      {actions}
       {foot && <Footprint rect={foot.rect} bad={foot.bad} rows={rows} footRef={footRef} />}
     </GridFrame>
   );

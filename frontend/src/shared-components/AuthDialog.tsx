@@ -5,7 +5,6 @@ import { useLayoutEffect, useRef } from 'react';
 import { type AuthMode, authDialogAtom, closeAuthDialog } from '@/infra/atoms/auth-atoms';
 import { AuthForm } from '@/shared-components/AuthForm';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, focusOnOpen, useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export function AuthDialog() {
@@ -55,21 +54,19 @@ function AuthBox({ mode }: { mode: AuthMode }) {
       <SheetGrab onDismiss={close} />
       <div className="relative">
         <div className="absolute -right-2 -top-2">
-          <Tooltip content="close" at="left">
-            <button
-              id="auth-close"
-              type="button"
-              aria-label="close"
-              aria-keyshortcuts="Escape"
-              onClick={close}
-              className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-                SHEET_CLOSE
-              )}
-            >
-              <RiCloseLine aria-hidden size={18} />
-            </button>
-          </Tooltip>
+          <button
+            id="auth-close"
+            type="button"
+            aria-label="close"
+            aria-keyshortcuts="Escape"
+            onClick={close}
+            className={cn(
+              'flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+              SHEET_CLOSE
+            )}
+          >
+            <RiCloseLine aria-hidden size={18} />
+          </button>
         </div>
         <h2 id="auth-title" className="border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
           nodentity

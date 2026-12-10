@@ -386,19 +386,17 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
             {shown?.joined ? `joined ${joinedWords(shown.joined)}` : missing || ' '}
           </p>
         </div>
-        <Tooltip content="close" at="left">
-          <button
-            type="button"
-            aria-label="close"
-            onClick={close}
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary hover:border-primaryStroke hover:text-textPrimary',
-              SHEET_CLOSE
-            )}
-          >
-            ×
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          aria-label="close"
+          onClick={close}
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent text-textTertiary hover:border-primaryStroke hover:text-textPrimary',
+            SHEET_CLOSE
+          )}
+        >
+          ×
+        </button>
       </div>
       <div className="flex flex-col gap-3 border-b border-primaryStroke p-4">
         {(row.chips.length > 0 || row.offers.length > 0) && (
