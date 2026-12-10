@@ -57,7 +57,19 @@ export type GroupChange =
   | { what: 'voice_mute'; who: string; uid: string; muted: boolean }
   | { what: 'voice'; who: string; uid: string; channel: string; muted?: boolean; avatar?: number | null }
   | { what: 'voice_left'; who: string; uid: string; channel: string }
-  | { what: 'deleted' };
+  | { what: 'deleted' }
+  | { what: 'shield'; shield_id: string; epoch: number }
+  | { what: 'epoch'; epoch: number; by: string; reason: string }
+  | { what: 'rotate'; reason: string; since: number | string }
+  | { what: 'wrapped'; who: string[]; epoch: number }
+  | { what: 'keys_pending'; who: string[] }
+  | { what: 'keepers'; keepers: string[] }
+  | { what: 'sealed'; channel: string; line: unknown }
+  | { what: 'sealed_delete'; channel: string; id: string }
+  | { what: 'sealed_react'; channel: string; id: string; emoji: string; who: string; on: boolean }
+  | { what: 'sealed_embed'; channel: string; id: string; hidden: boolean }
+  | { what: 'join_request'; name: string }
+  | { what: 'join_handled'; name: string; approved: boolean };
 
 export type CallChange =
   | { what: 'ringing'; id: string; server: string; channel: string; avatar: number | null; ring: number }

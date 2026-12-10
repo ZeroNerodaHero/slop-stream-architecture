@@ -403,6 +403,17 @@ async fn key_of(db: &PgPool, user: Uuid) -> Result<Option<KeyRow>, sqlx::Error> 
     Ok(row.map(KeyRow::from))
 }
 
+pub(crate) async fn keys_of_group(db: &PgPool, group: &str) -> Result<Vec<Value>, sqlx::Error> {
+    let rows: Vec<KeyTuple> = sqlx::query_as(&format!(
+        "SELECT {KEY_COLUMNS} FROM shield_keys k JOIN streamers s ON s.id = k.user_id
+         JOIN memberships m ON m.user_id = k.user_id AND m.group_name = $1 ORDER BY s.name"
+    ))
+    .bind(group)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|t| KeyRow::from(t).json()).collect())
+}
+
 pub(crate) async fn key_json(db: &PgPool, user: Uuid) -> Result<Option<Value>, sqlx::Error> {
     Ok(key_of(db, user).await?.as_ref().map(KeyRow::json))
 }

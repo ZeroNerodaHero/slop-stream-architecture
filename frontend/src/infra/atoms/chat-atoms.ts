@@ -7,7 +7,7 @@ import { record } from '@/infra/atoms/inspector-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
 import { hideBotsAtom } from '@/infra/atoms/settings-atoms';
-import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, wordsOf } from '@/infra/chat-attach';
+import { type Attached, Attachments, idsOf, isPictureRefusal, MAX_CHAT_IMAGES, releaseAttached, type Sealing, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
@@ -21,6 +21,8 @@ import { fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
+import type { SealedState } from '@/infra/shield/dm-logic';
+import type { SealedMedia } from '@/infra/shield/inner';
 import { applyReaction, type Reaction, reacted, reactionsOf } from '@/shared-components/reaction-list';
 
 export interface ChatLine {
@@ -45,6 +47,18 @@ export interface ChatLine {
   source?: ChatSourceLine;
   guest?: string;
   pending?: 'sending' | 'failed';
+  sealed?: unknown;
+  fromId?: string;
+  lock?: SealedState;
+  sealedMedia?: SealedMedia;
+  embedHidden?: boolean;
+}
+
+export interface SealHooks {
+  send: (channel: string, text: string, reply: ChatLine | null, taken: Attached) => Promise<string | null>;
+  older: (channel: string, before: string) => Promise<{ lines: ChatLine[]; next: string | null }>;
+  react: (channel: string, line: ChatLine, emoji: string, on: boolean) => void;
+  sealing: () => Sealing | null;
 }
 
 export interface ChatReply {
@@ -305,7 +319,14 @@ export class ChatRoom {
   readonly loadedAtom: PrimitiveAtom<boolean> = atom(false);
   readonly countAtom: PrimitiveAtom<number> = atom(0);
   readonly draftAtom: PrimitiveAtom<string> = atom('');
-  readonly attach: Attachments = new Attachments((text) => this.showNotice(text));
+  readonly attach: Attachments = new Attachments(
+    (text) => this.showNotice(text),
+    () => this.seal?.sealing() ?? null
+  );
+  seal: SealHooks | null = null;
+  readonly sealHoldAtom: PrimitiveAtom<string> = atom('');
+  readonly sealedAtom: PrimitiveAtom<boolean> = atom(false);
+  private sealNext = new Map<string, string | null>();
   readonly picturesAtom = this.attach.picturesAtom;
   readonly videoAtom = this.attach.videoAtom;
   readonly voiceAtom = this.attach.voiceAtom;
@@ -393,9 +414,10 @@ export class ChatRoom {
     const sending = this.sendingAtom;
     const phase = this.phaseAtom;
     const reader = this.readerAtom;
+    const sealed = this.sealedAtom;
     this.canSendAtom = atom((get) => {
       const length = chars(trimBlankLines(get(draft)));
-      return !get(sending) && get(phase) === 'open' && !get(reader) && length <= MAX_CHAT_CHARS && (length > 0 || get(attached));
+      return !get(sending) && (get(phase) === 'open' || get(sealed)) && !get(reader) && length <= MAX_CHAT_CHARS && (length > 0 || get(attached));
     });
   }
 
@@ -605,6 +627,10 @@ export class ChatRoom {
       return;
     }
     const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
+    if (line.sealed && this.seal) {
+      this.seal.react(line.channel ?? this.channel, line, emoji, on);
+      return;
+    }
     if (this.rt) {
       if (store.get(this.phaseAtom) !== 'open') {
         this.showNotice('chat is down, try again');
@@ -627,7 +653,7 @@ export class ChatRoom {
     ws.send(JSON.stringify(frame));
   }
 
-  private applyReact(channel: string | null, id: string, emoji: string, who: string, on: boolean) {
+  applyReact(channel: string | null, id: string, emoji: string, who: string, on: boolean) {
     const me = store.get(meAtom);
     const touch = (lines: ChatLine[]) => {
       const at = lines.findIndex((l) => l.id === id);
@@ -657,7 +683,7 @@ export class ChatRoom {
     }
   }
 
-  private patchLine(channel: string | null, id: string, next: (line: ChatLine) => ChatLine) {
+  patchLine(channel: string | null, id: string, next: (line: ChatLine) => ChatLine) {
     const touch = (lines: ChatLine[]) => {
       const at = lines.findIndex((l) => l.id === id);
       const line = lines[at];
@@ -752,6 +778,7 @@ export class ChatRoom {
       this.showNotice(error, 4000);
       return;
     }
+    if (this.seal) return this.sendSealed(this.seal);
     const ws = this.ws;
     const text = trimBlankLines(store.get(this.draftAtom));
     const pictures = this.attach.pictures();
@@ -827,6 +854,53 @@ export class ChatRoom {
     store.set(this.draftAtom, '');
     store.set(this.replyAtom, null);
     this.toLatest();
+  }
+
+  private async sendSealed(seal: SealHooks) {
+    const channel = this.channel;
+    const hold = store.get(this.sealHoldAtom);
+    if (hold || !channel) {
+      if (hold) this.showNotice(hold);
+      return;
+    }
+    const text = trimBlankLines(store.get(this.draftAtom));
+    if (chars(text) > MAX_CHAT_CHARS) return this.showNotice('too long');
+    const reply = store.get(this.replyAtom);
+    const taken = this.attach.take();
+    store.set(this.draftAtom, '');
+    store.set(this.replyAtom, null);
+    store.set(this.sendingAtom, true);
+    try {
+      const error = await seal.send(channel, text, reply, taken);
+      if (!error) {
+        releaseAttached(taken);
+        this.toLatest();
+        return;
+      }
+      if (!store.get(this.draftAtom)) store.set(this.draftAtom, text);
+      store.set(this.replyAtom, reply);
+      this.attach.restore(taken);
+      this.showNotice(error);
+    } finally {
+      store.set(this.sendingAtom, false);
+    }
+  }
+
+  addSealed(channel: string, line: ChatLine) {
+    if (channel === this.channel) this.appendLine(line);
+    else this.shelfAppend(channel, line);
+  }
+
+  putSealed(channel: string, lines: ChatLine[], next?: string | null) {
+    const plainGone = next !== undefined && next !== null;
+    if (next !== undefined) this.sealNext.set(channel, next);
+    const fold = (have: ChatLine[]) => mergeLines(plainGone ? have.filter((l) => l.sealed) : have, lines);
+    if (channel !== this.channel) {
+      this.tails.set(channel, fold(this.tails.get(channel) ?? []));
+      return;
+    }
+    if (this.pinned && this.savedTail) this.savedTail = fold(this.savedTail);
+    else store.set(this.linesAtom, fold(store.get(this.linesAtom)));
   }
 
   private tier(): ChatTier {
@@ -1195,7 +1269,7 @@ export class ChatRoom {
 
   seedChannels(lines: Record<string, ChatLine[]>) {
     for (const [name, raw] of Object.entries(lines)) {
-      const fresh = Array.isArray(raw) ? raw.map(fromWire) : [];
+      const fresh = Array.isArray(raw) && !this.sealNext.get(name) ? raw.map(fromWire) : [];
       if (name === this.channel) {
         if (this.pinned && this.savedTail) this.savedTail = mergeLines(this.savedTail, fresh);
         else {
@@ -1303,12 +1377,11 @@ export class ChatRoom {
     if (!this.server) return;
     const since: Record<string, string> = {};
     for (const [name, tail] of this.tails) {
-      const last = tail[tail.length - 1];
+      const last = tail.findLast((l) => !l.sealed);
       if (last && name !== this.channel) since[name] = last.id;
     }
     if (this.channel) {
-      const tail = this.liveTail();
-      const last = tail[tail.length - 1];
+      const last = this.liveTail().findLast((l) => !l.sealed);
       if (last) since[this.channel] = last.id;
     }
     if (Object.keys(since).length === 0) return;
@@ -1389,11 +1462,21 @@ export class ChatRoom {
 
   async loadOlder() {
     const name = this.httpRoom();
-    const oldest = store.get(this.linesAtom)[0];
-    if (!name || !oldest || this.olderBusy || this.noMoreOlder || this.olderPaused) return;
+    const all = store.get(this.linesAtom);
+    const oldest = all.find((l) => !l.sealed);
+    const cursor = this.sealNext.get(this.channel);
+    if (!name || all.length === 0 || this.olderBusy || this.noMoreOlder || this.olderPaused) return;
     this.olderBusy = true;
     try {
-      const lines = await chatGet(`/chat/${chatPath(name)}/before?id=${encodeURIComponent(oldest.id)}`);
+      if (cursor && this.seal) {
+        const page = await this.seal.older(this.channel, cursor);
+        if (this.httpRoom() !== name) return;
+        this.sealNext.set(this.channel, page.next);
+        this.scrollPlan = 'keep';
+        this.putSealed(this.channel, page.lines);
+        return;
+      }
+      const lines = await chatGet(oldest ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(oldest.id)}` : latestPath(name));
       if (this.httpRoom() !== name) return;
       const have = new Set(store.get(this.linesAtom).map((l) => l.id));
       const older = lines.filter((l) => !have.has(l.id));
@@ -1548,12 +1631,16 @@ function compareIds(a: string, b: string): number {
   return ams === bms ? aseq - bseq : ams - bms;
 }
 
+function lineOrder(a: ChatLine, b: ChatLine): number {
+  return a.sealed || b.sealed ? a.at - b.at || (a.sealed ? 1 : 0) - (b.sealed ? 1 : 0) : compareIds(a.id, b.id);
+}
+
 function mergeLines(have: ChatLine[], more: ChatLine[]): ChatLine[] {
   if (more.length === 0) return have;
   const byId = new Map<string, ChatLine>();
   for (const line of have) byId.set(line.id, line);
   for (const line of more) byId.set(line.id, line);
-  const all = [...byId.values()].sort((a, b) => compareIds(a.id, b.id));
+  const all = [...byId.values()].sort(lineOrder);
   return all.length > KEEP_LINES ? all.slice(all.length - KEEP_LINES) : all;
 }
 

@@ -45,6 +45,7 @@ mod og;
 mod share;
 mod shield;
 mod shield_media;
+mod shield_groups;
 mod oauth;
 mod pictures;
 mod pins;
@@ -923,6 +924,7 @@ fn routes(state: AppState) -> Router {
         .merge(csp_report::routes())
         .merge(shield::routes())
         .merge(shield_media::routes())
+        .merge(shield_groups::routes())
         .merge(voice::routes())
         .merge(janny::routes())
         .merge(analytics::routes())

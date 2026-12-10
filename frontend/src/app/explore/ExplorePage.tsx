@@ -329,9 +329,9 @@ function FeaturedGroup({ group, streams }: { group: Server; streams: LiveStream[
     }
     if (!me || busy) return;
     setBusy(true);
-    const ok = await joinGroup(group.name);
+    const joined = await joinGroup(group.name);
     setBusy(false);
-    if (ok) navigate(groupPath(group.name));
+    if (joined) navigate(groupPath(group.name));
   }
 
   return (

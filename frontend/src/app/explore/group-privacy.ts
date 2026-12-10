@@ -5,11 +5,12 @@ export interface PrivacyRoom {
   adult?: boolean;
   adult_locked?: boolean;
   owner?: boolean;
+  shield?: unknown;
 }
 
 export function privacyToggle(room: PrivacyRoom): { isPublic: boolean; disabled: boolean } {
-  const nsfw = room.adult === true;
-  return { isPublic: !nsfw && room.public !== false, disabled: nsfw };
+  const locked = room.adult === true || !!room.shield;
+  return { isPublic: !locked && room.public !== false, disabled: locked };
 }
 
 export function nsfwLock(room: PrivacyRoom): string | null {

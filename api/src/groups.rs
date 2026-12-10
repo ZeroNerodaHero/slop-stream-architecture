@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use redis::streams::StreamRangeReply;
@@ -22,7 +23,7 @@ const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
 pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
 pub(crate) const RENAME_DAYS: i32 = 180;
-const GROUPS_PER_MEMBER: i64 = 100;
+pub(crate) const GROUPS_PER_MEMBER: i64 = 100;
 const MEMBERSHIP_LOCK: i32 = 839_202;
 const SLUG_LOCK: i64 = 839_203;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
@@ -236,7 +237,7 @@ pub(crate) async fn slug_of(db: &PgPool, group: &str) -> Result<Option<String>, 
 pub(crate) fn group_segment(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/groups/")?;
     let (slug, tail) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
-    (valid_name(slug) && slug != BOT_GROUP).then_some((slug, tail))
+    (valid_name(slug) && slug != BOT_GROUP && slug != "join").then_some((slug, tail))
 }
 
 pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
@@ -332,9 +333,8 @@ pub(crate) async fn add_member(db: &PgPool, user: Uuid, name: &str, group: &str)
     Ok(done.rows_affected() > 0)
 }
 
-pub(crate) async fn drop_member(db: &PgPool, user: Uuid, group: &str) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(group).execute(db).await?;
-    Ok(done.rows_affected() > 0)
+pub(crate) async fn drop_member(db: &PgPool, user: Uuid, group: &str) -> Result<(bool, Option<i64>), sqlx::Error> {
+    crate::shield_groups::remove(db, user, group).await
 }
 
 pub(crate) async fn set_favorite(db: &PgPool, user: Uuid, group: &str, on: bool) -> Result<(), ApiError> {
@@ -574,7 +574,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
     Ok((StatusCode::CREATED, Json(group_json((slug.clone(), badge, color, about, Some(maker.name.clone()), 1, true, body.public, Some(title), Some(tag), None, false, false, text_color, slug)))))
 }
 
-async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
+async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<axum::response::Response, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
     let group = group_name(&group)?;
     if group == BOT_GROUP {
@@ -590,13 +590,16 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
         .fetch_one(&s.db)
         .await?;
     if already {
-        return Ok(StatusCode::NO_CONTENT);
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
     if crate::group_mod::banned(&s.db, me.id, &group).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you are banned"));
     }
+    if let Some(asked) = crate::shield_groups::join_instead(&s, &me, &group).await? {
+        return Ok(asked);
+    }
     if !add_member(&s.db, me.id, &me.name, &group).await? {
-        return Ok(StatusCode::NO_CONTENT);
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
     log::info!("{}: joined {group}", me.name);
     let row: Option<(Option<i64>, i64)> = sqlx::query_as(
@@ -610,7 +613,7 @@ async fn join(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) 
     let (avatar, joined) = row.unwrap_or((None, 0));
     let members = member_count(&s.db, &group).await?;
     tell(&s, &group, "joined", json!({ "who": me.name, "avatar": avatar, "joined": joined, "members": members })).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -629,11 +632,13 @@ async fn leave(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me)
         }
     }
     crate::group_mod::drop_roles(&s.db, &group, me.id).await?;
-    if drop_member(&s.db, me.id, &group).await? {
+    let (gone, rotate) = drop_member(&s.db, me.id, &group).await?;
+    if gone {
         log::info!("{}: left {group}", me.name);
         crate::voice::drop_from_voice(&s, &group, me.id).await;
         let members = member_count(&s.db, &group).await?;
         tell(&s, &group, "left", json!({ "who": me.name, "by": "leave", "members": members })).await;
+        crate::shield_groups::tell_rotate(&s, &group, "leave", rotate).await;
     }
     delete_if_empty(&s, &group).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -778,16 +783,26 @@ pub(crate) async fn is_home(db: &PgPool, server: &str, channel: &str) -> Result<
 
 pub(crate) async fn visible_text_channels(db: &PgPool, server: &str, user: Option<Uuid>, admin: bool) -> Result<Vec<String>, sqlx::Error> {
     let sql = format!(
-        "SELECT c.name FROM channels c WHERE c.server = $1 AND c.kind = 'text' AND {} ORDER BY c.position, c.created_at, c.name",
-        sees_sql("$2", "$3")
+        "SELECT c.name FROM channels c WHERE c.server = $1 AND c.kind = 'text' AND {} AND {} ORDER BY c.position, c.created_at, c.name",
+        sees_sql("$2", "$3"),
+        shield_sql("$2", "$3")
     );
     sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await
 }
 
+pub(crate) fn shield_sql(user: &str, admin: &str) -> String {
+    format!(
+        "({admin}
+          OR NOT EXISTS (SELECT 1 FROM groups sg WHERE sg.name = c.server AND sg.shield_id IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM memberships sm WHERE sm.group_name = c.server AND sm.user_id = {user}))"
+    )
+}
+
 pub(crate) async fn may_see_text(db: &PgPool, server: &str, channel: &str, user: Option<Uuid>, admin: bool) -> Result<bool, sqlx::Error> {
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM channels c WHERE c.server = $1 AND c.name = $4 AND c.kind = 'text' AND {})",
-        sees_sql("$2", "$3")
+        "SELECT EXISTS (SELECT 1 FROM channels c WHERE c.server = $1 AND c.name = $4 AND c.kind = 'text' AND {} AND {})",
+        sees_sql("$2", "$3"),
+        shield_sql("$2", "$3")
     );
     sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).fetch_one(db).await
 }
@@ -803,9 +818,11 @@ pub(crate) struct ChannelView {
     cooldown: i32,
     kind: String,
     user_limit: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uid: Option<Uuid>,
 }
 
-type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool);
+type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid);
 
 pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, admin: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
     let may_manage = match user {
@@ -813,7 +830,7 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
         None => false,
     };
     let sql = format!(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
          LEFT JOIN streamers maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
@@ -821,11 +838,11 @@ pub(crate) async fn channels_of(s: &AppState, server: &str, user: Option<Uuid>, 
     let rows: Vec<ChannelRow> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(&s.db).await?;
     Ok(rows
         .into_iter()
-        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home)| {
+        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid)| {
             let mine = user.is_some() && made_by_id == user;
             let can_edit = mine || may_manage || admin;
             let can_delete = !home && can_edit;
-            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit }
+            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid) }
         })
         .collect())
 }
@@ -1051,7 +1068,8 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 made_by,
                 cooldown: row.cooldown.unwrap_or(0),
                 kind: row.kind.unwrap_or_else(|| "text".into()),
-                user_limit: row.user_limit.unwrap_or(0)
+                user_limit: row.user_limit.unwrap_or(0),
+                uid: None
             });
         }
     }
@@ -1267,7 +1285,7 @@ async fn edit_channel(
         None => channel.clone(),
     };
     let row: Option<ChannelRow> = sqlx::query_as(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid FROM channels c
          LEFT JOIN streamers maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND c.name = $2",
     )
@@ -1275,7 +1293,7 @@ async fn edit_channel(
     .bind(&channel)
     .fetch_optional(&s.db)
     .await?;
-    let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home)) = row else {
+    let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home, uid)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
     if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
@@ -1292,6 +1310,7 @@ async fn edit_channel(
         cooldown,
         kind: kind.clone(),
         user_limit,
+        uid: Some(uid),
     });
     let renaming = name != channel;
     if !renaming && about == was_about {
@@ -1986,7 +2005,7 @@ mod tests {
         is_group_limit(add_member(&pool, who, &name, &groups[100]).await.expect_err("the 101st"));
         is_group_limit(make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect_err("making one is joining one"));
         assert_eq!(memberships_of(&pool, who).await, 100);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap());
+        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
         let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}made"), "T", "#ffffff", "", true, 2).await.expect("room again after leaving");
         assert!(slug.starts_with(&prefix));
         assert_eq!(memberships_of(&pool, who).await, 100);
@@ -2104,7 +2123,7 @@ mod tests {
         set_favorite(&pool, who, &groups[1], true).await.unwrap();
         set_favorite(&pool, who, &groups[1], false).await.expect("unfavorite");
         assert_eq!(favorites(groups[1].clone()).await, 0);
-        assert!(drop_member(&pool, who, &groups[0]).await.unwrap());
+        assert!(drop_member(&pool, who, &groups[0]).await.unwrap().0);
         assert_eq!(favorites(groups[0].clone()).await, 0, "leaving drops the favorite");
         assert_eq!(set_favorite(&pool, who, &groups[0], true).await.expect_err("left").status(), StatusCode::FORBIDDEN);
         add_member(&pool, who, &name, &groups[0]).await.unwrap();

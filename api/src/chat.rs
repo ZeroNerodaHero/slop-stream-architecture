@@ -1567,48 +1567,95 @@ const TIMED_OUT: &str = "timed out";
 const COOLDOWN: &str = "cooldown";
 const CHANNEL_COOLDOWN: &str = "channel cooldown";
 
-type Membership = (bool, bool, Option<i64>, i32, i32);
+type Membership = (bool, bool, Option<i64>, i32, i32, bool);
+type Cooldowns = Vec<(String, i64, &'static str)>;
+
+async fn say_standing(db: &PgPool, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(bool, Cooldowns), Refused> {
+    let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
+        "SELECT m.owner,
+                EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
+                         WHERE rm.user_id = $1 AND r.group_name = $2 AND (r.perms & 4) <> 0),
+                (SELECT (EXTRACT(EPOCH FROM (t.until - now())) * 1000)::bigint FROM timeouts t
+                  WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now()),
+                (SELECT COALESCE(max(r.cooldown), 0) FROM role_members rm JOIN roles r ON r.id = rm.role_id
+                  WHERE rm.user_id = $1 AND r.group_name = $2),
+                COALESCE((SELECT c.cooldown FROM channels c WHERE c.server = $2 AND c.name = $3 AND c.kind = 'text'), 0),
+                EXISTS (SELECT 1 FROM groups g WHERE g.name = $2 AND g.shield_id IS NOT NULL)
+         FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
+    )
+    .bind(id)
+    .bind(server)
+    .bind(channel)
+    .fetch_optional(db)
+    .await;
+    let (owner, manages, timed_out, role_secs, channel_secs, shielded) = match standing {
+        Ok(Some(standing)) => standing,
+        Ok(None) => return Err("join the server first".into()),
+        Err(e) => {
+            log::warn!("{server}/{channel}: membership: {e}");
+            return Err("chat is busy, try again".into());
+        }
+    };
+    if let Some(ms) = timed_out {
+        return Err(Refused::Wait(TIMED_OUT, ms.max(1) as u64));
+    }
+    let mut cooldowns: Cooldowns = Vec::new();
+    let free = owner || admin;
+    if role_secs > 0 && !free {
+        cooldowns.push((format!("cd:{server}:{id}"), i64::from(role_secs) * 1000, COOLDOWN));
+    }
+    if channel_secs > 0 && !free && !manages {
+        cooldowns.push((format!("cdc:{server}/{channel}:{id}"), i64::from(channel_secs) * 1000, CHANNEL_COOLDOWN));
+    }
+    Ok((shielded, cooldowns))
+}
+
+async fn spend_cooldowns(redis: &Redis, room: &str, cooldowns: &Cooldowns) -> Result<(), Refused> {
+    if cooldowns.is_empty() {
+        return Ok(());
+    }
+    let mut r = redis.clone();
+    let mut look = redis::pipe();
+    for (key, _, _) in cooldowns {
+        look.cmd("PTTL").arg(key);
+    }
+    let left: Vec<i64> = match look.query_async(&mut r).await {
+        Ok(left) => left,
+        Err(e) => {
+            log::warn!("{room}: cooldown: {e}");
+            return Err("chat is down, try again".into());
+        }
+    };
+    if let Some((ms, words)) = cooldowns.iter().zip(&left).filter(|(_, ms)| **ms > 0).map(|((_, _, words), ms)| (*ms, *words)).max() {
+        return Err(Refused::Wait(words, ms as u64));
+    }
+    let mut set = redis::pipe();
+    for (key, ms, _) in cooldowns {
+        set.cmd("SET").arg(key).arg("1").arg("PX").arg(*ms).ignore();
+    }
+    if let Err(e) = set.query_async::<()>(&mut r).await {
+        log::warn!("{room}: cooldown: {e}");
+        return Err("chat is down, try again".into());
+    }
+    Ok(())
+}
+
+pub(crate) async fn may_say(db: &PgPool, redis: &Redis, server: &str, channel: &str, id: Uuid, admin: bool) -> Result<(), Refused> {
+    let (_, cooldowns) = say_standing(db, server, channel, id, admin).await?;
+    spend_cooldowns(redis, &format!("{server}/{channel}"), &cooldowns).await
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>) -> Result<Option<String>, Refused> {
-    let mut cooldowns: Vec<(String, i64, &'static str)> = Vec::new();
+    let mut cooldowns: Cooldowns = Vec::new();
     if let Some(server) = server {
         let Some(id) = w.user_id else { return Err("join the server first".into()) };
         let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
-        let standing: Result<Option<Membership>, sqlx::Error> = sqlx::query_as(
-            "SELECT m.owner,
-                    EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
-                             WHERE rm.user_id = $1 AND r.group_name = $2 AND (r.perms & 4) <> 0),
-                    (SELECT (EXTRACT(EPOCH FROM (t.until - now())) * 1000)::bigint FROM timeouts t
-                      WHERE t.group_name = $2 AND t.user_id = $1 AND t.until > now()),
-                    (SELECT COALESCE(max(r.cooldown), 0) FROM role_members rm JOIN roles r ON r.id = rm.role_id
-                      WHERE rm.user_id = $1 AND r.group_name = $2),
-                    COALESCE((SELECT c.cooldown FROM channels c WHERE c.server = $2 AND c.name = $3 AND c.kind = 'text'), 0)
-             FROM memberships m WHERE m.user_id = $1 AND m.group_name = $2",
-        )
-        .bind(id)
-        .bind(server)
-        .bind(channel)
-        .fetch_optional(&s.db)
-        .await;
-        let (owner, manages, timed_out, role_secs, channel_secs) = match standing {
-            Ok(Some(standing)) => standing,
-            Ok(None) => return Err("join the server first".into()),
-            Err(e) => {
-                log::warn!("{room}: membership: {e}");
-                return Err("chat is busy, try again".into());
-            }
-        };
-        if let Some(ms) = timed_out {
-            return Err(Refused::Wait(TIMED_OUT, ms.max(1) as u64));
+        let (shielded, owed) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+        if shielded {
+            return Err(crate::shield_groups::SHIELDED.into());
         }
-        let free = owner || s.is_admin(Some(w));
-        if role_secs > 0 && !free {
-            cooldowns.push((format!("cd:{server}:{id}"), i64::from(role_secs) * 1000, COOLDOWN));
-        }
-        if channel_secs > 0 && !free && !manages {
-            cooldowns.push((format!("cdc:{room}:{id}"), i64::from(channel_secs) * 1000, CHANNEL_COOLDOWN));
-        }
+        cooldowns = owed;
     }
     if server.is_none() {
         if let Some(refused) = stream_refusal(s, room, w).await {
@@ -1638,31 +1685,8 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: Option<&str>, w: &
     };
     let (face, mentions) = tokio::join!(face_now(&s.db, room, w), crate::mentions::resolve(&s.db, text));
     let avatar = face.avatar.map(|v| v.to_string());
+    spend_cooldowns(&s.redis, room, &cooldowns).await?;
     let mut r = s.redis.clone();
-    if !cooldowns.is_empty() {
-        let mut look = redis::pipe();
-        for (key, _, _) in &cooldowns {
-            look.cmd("PTTL").arg(key);
-        }
-        let left: Vec<i64> = match look.query_async(&mut r).await {
-            Ok(left) => left,
-            Err(e) => {
-                log::warn!("{room}: cooldown: {e}");
-                return Err("chat is down, try again".into());
-            }
-        };
-        if let Some((ms, words)) = cooldowns.iter().zip(&left).filter(|(_, ms)| **ms > 0).map(|((_, _, words), ms)| (*ms, *words)).max() {
-            return Err(Refused::Wait(words, ms as u64));
-        }
-        let mut set = redis::pipe();
-        for (key, ms, _) in &cooldowns {
-            set.cmd("SET").arg(key).arg("1").arg("PX").arg(*ms).ignore();
-        }
-        if let Err(e) = set.query_async::<()>(&mut r).await {
-            log::warn!("{room}: cooldown: {e}");
-            return Err("chat is down, try again".into());
-        }
-    }
     if !images.is_empty() || video.is_some() || audio.is_some() {
         if let Err(e) = mark_posted(&s.db, &crate::media::Place::room(room, server), images, video.as_ref(), audio.as_ref()).await {
             log::warn!("{room}: posted: {e}");

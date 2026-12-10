@@ -210,11 +210,18 @@ export function setGroupListed(name: string, isPublic: boolean): Promise<boolean
   return act(isPublic ? 'public' : 'private', () => api.setGroupPublic(name, isPublic), false);
 }
 
-export async function joinGroup(name: string): Promise<boolean> {
+export async function joinGroup(name: string): Promise<{ pending: boolean } | null> {
   store.set(joinErrorAtom, '');
-  const ok = await act('joined', () => api.joinGroup(name), true);
+  let pending = false;
+  const ok = await act(
+    'joined',
+    async () => {
+      pending = (await api.joinGroup(name))?.pending === true;
+    },
+    true
+  );
   if (!ok) store.set(joinErrorAtom, store.get(groupsStatusAtom));
-  return ok;
+  return ok ? { pending } : null;
 }
 
 export function leaveGroup(name: string): Promise<boolean> {

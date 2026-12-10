@@ -331,7 +331,7 @@ fn only_for(kept: Option<bool>, seers: &[Uuid], admins: &[Uuid], subject: Option
     Some(only)
 }
 
-fn kept_fact(server: &str, what: &str, data: &Value, only: &[Uuid]) -> [(&'static str, String); 5] {
+pub(crate) fn kept_fact(server: &str, what: &str, data: &Value, only: &[Uuid]) -> [(&'static str, String); 5] {
     [("type", "group".into()), ("name", server.into()), ("what", what.into()), ("data", data.to_string()), ("only", json!(only).to_string())]
 }
 
@@ -356,7 +356,7 @@ async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Opti
     Ok((kept, seers))
 }
 
-async fn seers_of(s: &AppState, server: &str, channel: &str, subject: Option<Uuid>) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+pub(crate) async fn seers_of(s: &AppState, server: &str, channel: &str, subject: Option<Uuid>) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
     let (kept, seers) = kept_to(&s.db, server, channel).await?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     Ok(only_for(kept, &seers, &admins, subject))

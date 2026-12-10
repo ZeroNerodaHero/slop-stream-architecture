@@ -806,6 +806,13 @@ pub(crate) async fn sweep_once(s: &AppState) -> Result<(u64, usize), sqlx::Error
             break;
         }
     }
+    for _ in 0..SWEEP_ROUNDS {
+        let n = drop_orphans(&s.db).await?;
+        stale += n;
+        if n < SWEEP_BATCH as u64 {
+            break;
+        }
+    }
     let mut gone = 0;
     for _ in 0..SWEEP_ROUNDS {
         let (claimed, done) = drain_gone(s).await?;
@@ -825,6 +832,19 @@ pub(crate) async fn drop_unposted(db: &PgPool, older_than_secs: i64) -> Result<u
          )",
     )
     .bind(older_than_secs as f64)
+    .bind(SWEEP_BATCH)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
+pub(crate) async fn drop_orphans(db: &PgPool) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM shield_blobs WHERE id IN (
+            SELECT id FROM shield_blobs WHERE posted_at IS NOT NULL AND dm_id IS NULL AND line_id IS NULL
+            ORDER BY posted_at LIMIT $1 FOR UPDATE SKIP LOCKED
+         )",
+    )
     .bind(SWEEP_BATCH)
     .execute(db)
     .await?

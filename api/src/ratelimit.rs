@@ -112,6 +112,8 @@ fn is_moderation(method: &Method, path: &str) -> bool {
     match rest {
         "" => method == Method::DELETE,
         "/join" | "/leave" => false,
+        "/shield/epochs" | "/shield/rotation/claim" | "/shield/wraps" | "/join-requests/mine" => false,
+        "/channels/{channel}/sealed" | "/channels/{channel}/sealed/{id}/react" => false,
         r if r.ends_with("/read") || r.ends_with("/mute") => false,
         r if r.starts_with("/voice/") => false,
         _ => true,
@@ -451,6 +453,27 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/dm/{name}"), WRITE);
         assert_eq!(api_rule(&put, "/api/dm/{name}/shield"), WRITE);
         assert_eq!(api_rule(&post, "/api/dm/{name}/shield/nudge"), WRITE);
+        assert_eq!(api_rule(&get, "/api/groups/{group}/shield"), READ);
+        assert_eq!(api_rule(&get, "/api/groups/{group}/shield/keys"), READ);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/shield"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/shield/epochs"), WRITE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/shield/rotation/claim"), WRITE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/shield/wraps"), WRITE);
+        assert_eq!(api_rule(&put, "/api/groups/{group}/keepers"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/invites"), MODERATE);
+        assert_eq!(api_rule(&get, "/api/groups/{group}/invites"), READ);
+        assert_eq!(api_rule(&del, "/api/groups/{group}/invites/{code}"), MODERATE);
+        assert_eq!(api_rule(&get, "/api/groups/join/{code}"), READ);
+        assert_eq!(api_rule(&post, "/api/groups/join/{code}"), WRITE);
+        assert_eq!(api_rule(&get, "/api/groups/{group}/join-requests"), READ);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/join-requests/{name}/approve"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/join-requests/{name}/deny"), MODERATE);
+        assert_eq!(api_rule(&del, "/api/groups/{group}/join-requests/mine"), WRITE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/sealed"), WRITE);
+        assert_eq!(api_rule(&get, "/api/groups/{group}/channels/{channel}/sealed"), READ);
+        assert_eq!(api_rule(&put, "/api/groups/{group}/channels/{channel}/sealed/{id}/react"), WRITE);
+        assert_eq!(api_rule(&del, "/api/groups/{group}/channels/{channel}/messages/{id}"), MODERATE);
+        assert_eq!(api_rule(&post, "/api/groups/{group}/channels/{channel}/messages/{id}/embed/hide"), MODERATE);
         assert_eq!(api_rule(&get, "/api/dm/{name}"), READ);
         assert_eq!(api_rule(&get, "/api/dms"), READ);
         assert_eq!(api_rule(&put, "/api/streamers/{name}"), WRITE);

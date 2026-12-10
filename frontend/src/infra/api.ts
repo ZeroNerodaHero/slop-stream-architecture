@@ -278,6 +278,7 @@ export interface Channel {
   cooldown?: number;
   kind?: ChannelKind;
   user_limit?: number;
+  uid?: string;
 }
 
 export type ChannelKind = 'text' | 'voice';
@@ -390,6 +391,17 @@ export interface GroupRoom {
   roster_next?: string | null;
   holders?: Record<string, string[]> | null;
   bans?: GroupBan[] | null;
+  shield?: GroupShield | null;
+  join?: { pending: boolean } | null;
+}
+
+export interface GroupShield {
+  id: string;
+  epoch: number;
+  rotate_since: number | string | null;
+  keeper: boolean;
+  keepers: string[];
+  pending_count: number;
 }
 
 export type PinnedLine = ChatLine & { pinned_by: string | null; pinned_at: number };
@@ -601,7 +613,7 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
   const raw = body instanceof Blob;
   const res = fetch(path, {
     method,
@@ -811,7 +823,7 @@ export const api = {
   rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
   groups: () => request<Group[]>('GET', '/api/groups').then(learnedAll),
   createGroup: (group: NewGroup) => request<Group>('POST', '/api/groups', group),
-  joinGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
+  joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`),
   leaveGroup: (name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(name)}/leave`),
   setPrimaryGroup: (name: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(name)}/primary`),
   clearPrimaryGroup: (name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(name)}/primary`),

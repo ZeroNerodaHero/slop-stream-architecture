@@ -498,6 +498,11 @@ function apply(change: GroupChange): void {
     case 'deleted':
       store.set(roomGoneAtom, true);
       return;
+    case 'shield':
+      return void loadRoom();
+    case 'join_handled':
+      if (about(change.name)) return void loadRoom();
+      return;
     default:
       return;
   }
