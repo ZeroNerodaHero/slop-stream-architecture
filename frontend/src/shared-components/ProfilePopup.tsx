@@ -25,6 +25,7 @@ import { FollowButton } from '@/shared-components/FollowButton';
 import { SHEET_CLOSE, SHEET_DIALOG, SHEET_TALL, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { OfflinePicture } from '@/shared-components/OfflinePicture';
 import { Who, Word } from '@/shared-components/PersonRow';
+import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Socials } from '@/shared-components/Socials';
 import { StreamStill } from '@/shared-components/StreamStill';
@@ -112,6 +113,7 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const friend = useAtomValue(followingAtom)?.find((f) => f.name === name && f.mutual);
   const mine = useAtomValue(myNameAtom) === name;
   const viewers = useAtomValue(homeStreamsAtom)?.find((s) => s.name === name)?.viewers ?? null;
+  const [now] = useState(() => Date.now());
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -163,6 +165,13 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
   const picture = live || offline !== null || backdrop !== null;
   const socials = useMemo(() => cleanSocials(card?.socials), [card?.socials]);
   const page = `/watch/${encodeURIComponent(name)}`;
+  const lastLive = card?.last_live ?? null;
+  const pills = (
+    <>
+      <OfflinePill id="profile-popup-offline-pill" />
+      {lastLive && <LastLivePill id="profile-popup-last-live" at={lastLive} now={now} className="right-2" />}
+    </>
+  );
 
   return (
     <dialog
@@ -288,11 +297,14 @@ function ProfileDialog({ target }: { target: ProfilePopupTarget }) {
             {live ? (
               <LiveStream name={name} onGo={close} backdrop={backdrop} />
             ) : offline !== null ? (
-              <OfflinePicture id="profile-popup-offline" src={api.offlineUrl(name, offline)} className="w-full" />
+              <OfflinePicture id="profile-popup-offline" src={api.offlineUrl(name, offline)} className="w-full">
+                {pills}
+              </OfflinePicture>
             ) : (
               backdrop !== null && (
                 <span id="profile-popup-backdrop" className="relative block aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
                   {backdrop}
+                  {pills}
                 </span>
               )
             )}
