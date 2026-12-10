@@ -4,6 +4,7 @@ import { type AboutPage, isBlank, pcolsOf } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
+import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
 import { useNarrow } from '@/shared-components/about/AboutGrid';
 import { AboutEditor } from '@/shared-components/about/AboutEditor';
 import { PageView } from '@/shared-components/about/PageView';
@@ -17,7 +18,34 @@ interface AboutProps {
   id?: string;
 }
 
-export function About({ name, edit = false, editing = false, onEditing, onPending, id }: AboutProps) {
+export function About(props: AboutProps) {
+  const doc = useAboutDoc();
+  return doc ? <AboutDraft name={props.name} id={props.id} doc={doc} /> : <AboutLive {...props} />;
+}
+
+function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDocValue }) {
+  const box = id ?? `about-${name}`;
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const narrow = useNarrow(frame);
+  const phone = doc.phone ?? narrow;
+  const shown = doc.blocks.filter((b) => !isBlank(b, doc.meta.socials.links.length));
+  if (shown.length === 0) {
+    return (
+      <p ref={setFrame} id={box} data-draft className="text-sm text-textSecondary">
+        {name} hasn't made a page yet.
+      </p>
+    );
+  }
+  return (
+    <div ref={setFrame} data-draft className="flex flex-col gap-3">
+      <section id={box} aria-label={`about ${name}`}>
+        <PageView blocks={doc.blocks} cols={doc.cols} pcols={doc.pcols} meta={doc.meta} name={name} phone={phone} id={box} />
+      </section>
+    </div>
+  );
+}
+
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [page, setPage] = useState<AboutPage | null>(null);
   const [failed, setFailed] = useState(false);
