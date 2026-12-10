@@ -12,14 +12,16 @@ import {
   RiUserLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Fragment, type KeyboardEvent, lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import { Fragment, type KeyboardEvent, lazy, type ReactNode, type RefObject, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import { groupsLoadedAtom, myGroupsAtom } from '@/infra/atoms/groups-atoms';
 import { myPresenceAtom, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { DEFAULT_TAB, type UserTab, closeUserModal, pickTab, tabsFor, userModalOpenAtom, userTabAtom } from '@/infra/atoms/user-modal-atoms';
 import { useKeyboard } from '@/infra/keyboard';
 import { useIsMobile } from '@/infra/mobile';
+import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
 import { HERE } from '@/infra/here';
@@ -188,6 +190,36 @@ function useStripPlace(ref: RefObject<HTMLDivElement | null>, tab: UserTab, on: 
   }, [ref, on, height, keyboard]);
 }
 
+const POP = 'motion-safe:animate-[about-new_200ms_ease-out]';
+
+function usePops(key: string | null) {
+  const [seen, setSeen] = useState(key);
+  const [pops, setPops] = useState(0);
+  if (key !== null && key !== seen) {
+    setSeen(key);
+    if (seen !== null) setPops(pops + 1);
+  }
+  return pops;
+}
+
+function YouStatus({ me }: { me: string | null | undefined }) {
+  const badge = useAtomValue(myGroupsAtom).find((g) => g.primary) ?? null;
+  const loaded = useAtomValue(groupsLoadedAtom) === true;
+  const pops = usePops(me && loaded ? (badge?.name ?? '') : null);
+  if (me && badge) {
+    return (
+      <span key={pops} id="modal-you-badge" className={cn('flex h-4 items-center text-xs', pops > 0 && POP)}>
+        <Badge group={badge} card className="min-w-0" />
+      </span>
+    );
+  }
+  return (
+    <span key={pops} className={cn('block text-xs', me ? 'text-increase' : 'text-textTertiary', pops > 0 && POP)}>
+      {me ? 'logged in ✓' : 'not logged in'}
+    </span>
+  );
+}
+
 function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; phone: boolean }) {
   const strip = useRef<HTMLDivElement | null>(null);
   useStripPlace(strip, tab, phone);
@@ -204,7 +236,7 @@ function Rail({ tab, tabs, phone }: { tab: UserTab; tabs: readonly UserTab[]; ph
         </span>
         <span className="min-w-0">
           <span className="block truncate font-semibold leading-tight">{name || 'nobody yet'}</span>
-          <span className={cn('block text-xs', me ? 'text-increase' : 'text-textTertiary')}>{me ? 'logged in ✓' : 'not logged in'}</span>
+          <YouStatus me={me} />
         </span>
       </div>
 
