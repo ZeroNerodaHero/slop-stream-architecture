@@ -223,24 +223,23 @@ export function ProfileTab() {
     <div className="divide-y divide-primaryStroke">
       <section className="flex flex-wrap items-center gap-3 pb-4">
         {canEdit ? (
-          <button
-            id="profile-avatar-open"
-            type="button"
-            aria-label="change picture"
-            aria-haspopup="dialog"
-            onClick={() => setPicking(true)}
-            className="group/avatar relative flex shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
-          >
-            <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
-            <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">
-              <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 [@media(hover:none)]:hidden">
-                <RiCameraLine size={12} />
+          <Tooltip content="change picture">
+            <button
+              id="profile-avatar-open"
+              type="button"
+              aria-label="change picture"
+              aria-haspopup="dialog"
+              onClick={() => setPicking(true)}
+              className="group/avatar relative flex shrink-0 rounded-avatar transition-transform duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100"
+            >
+              <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
+              <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">
+                <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 group-active/avatar:opacity-100">
+                  <RiCameraLine size={12} />
+                </span>
               </span>
-              <span className="absolute bottom-[calc(var(--r-avatar)*0.293)] right-[calc(var(--r-avatar)*0.293)] flex h-5 w-5 items-center justify-center rounded-avatar bg-black/70 text-white group-hover/avatar:opacity-0">
-                <RiCameraLine size={12} />
-              </span>
-            </span>
-          </button>
+            </button>
+          </Tooltip>
         ) : (
           <div className="flex shrink-0">
             <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
