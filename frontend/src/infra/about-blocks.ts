@@ -2,7 +2,7 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'clip']);
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 
 export function pickCols(n: number): number {
@@ -494,8 +494,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
       return { md: '' };
-    case 'buttons':
-      return { items: [{ file: 0, label: 'my link', href: '' }] };
     case 'schedule':
       return { title: "when i'm on" };
     case 'stats':

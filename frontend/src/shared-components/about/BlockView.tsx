@@ -780,14 +780,36 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
   );
 }
 
+const LINKED =
+  'block h-full rounded-card transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue [&>div]:transition-colors';
+const LINKED_CARD = 'hover:[&>div]:border-primaryBlue focus-visible:[&>div]:border-primaryBlue';
+
 function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const html = htmlOf(b);
   if (!html && !edit) return null;
-  return (
+  const linked = Boolean(b.href) && !ink && !edit;
+  const shell = (
     <Shell b={b} name={name}>
-      {ink ? <Rich b={b} ink={ink} /> : html ? <HtmlView html={html} className="[&_h3]:text-sm" /> : <p className="text-sm text-textTertiary">write something</p>}
-      <MoreLink href={b.href} align={b.align} />
+      {ink ? (
+        <Rich b={b} ink={ink} />
+      ) : html ? (
+        <HtmlView html={html} plain={linked} className="[&_h3]:text-sm" />
+      ) : (
+        <p className="text-sm text-textTertiary">write something</p>
+      )}
     </Shell>
+  );
+  if (!linked) return shell;
+  return (
+    <ExternalLink
+      id={`about-text-link-${b.id}`}
+      data-text-link=""
+      href={b.href}
+      from={FROM}
+      className={cn(LINKED, b.fill === 'card' && !b.edge ? LINKED_CARD : 'hover:opacity-80')}
+    >
+      {shell}
+    </ExternalLink>
   );
 }
 
