@@ -44,7 +44,7 @@ const LABEL_MAX: usize = 40;
 const MD_MAX: usize = 10_000;
 const ITEMS_MAX: usize = 12;
 pub(crate) const DAYS: usize = 7;
-const DAY_MAX: usize = 80;
+const DAY_MAX: usize = 500;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const CARD_X: i32 = 1600;
@@ -454,8 +454,13 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
     Ok(out)
 }
 
+fn day_text(raw: &str) -> String {
+    let unix = raw.replace("\r\n", "\n").replace(['\r', '\t'], " ");
+    clean_text(&unix).chars().take(DAY_MAX).collect::<String>().trim().to_owned()
+}
+
 fn days(raw: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = raw.iter().take(DAYS).map(|d| line(d, DAY_MAX)).collect();
+    let mut out: Vec<String> = raw.iter().take(DAYS).map(|d| day_text(d)).collect();
     if out.iter().all(String::is_empty) {
         return Vec::new();
     }
@@ -1172,13 +1177,15 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_keeps_a_short_line_for_each_day() {
+    fn a_schedule_keeps_a_body_for_each_day() {
         let have = files();
         let mut schedule = block("schedule");
-        schedule.days = vec!["  chill\nzone  ".into(), String::new(), "x".repeat(200)];
+        schedule.md = "shared".into();
+        schedule.days = vec!["  chill\r\nzone\tnight  ".into(), String::new(), "x".repeat(900)];
         let kept = clean(&schedule, &have, true).unwrap();
         assert_eq!(kept.days.len(), DAYS);
-        assert_eq!(kept.days[0], "chill zone");
+        assert_eq!(kept.days[0], "chill\nzone night");
+        assert_eq!(kept.md, "shared");
         assert_eq!(kept.days[2].chars().count(), DAY_MAX);
         assert!(kept.days[6].is_empty());
         schedule.days = (0..12).map(|i| format!("d{i}")).collect();

@@ -6,20 +6,22 @@ import {
   ACCENTS,
   type AboutBlock,
   type AboutPage,
+  DAY_MAX,
   SUB_MAX,
   TITLE_MAX,
   WEEKDAYS,
   compactCount,
   dayNotes,
+  dayShows,
   dayStep,
   fileSrc,
   inkOn,
   isVideo,
   joinedWord,
   markdownToHtml,
-  startDay,
   todayIndex,
-  weekdaysOf
+  weekdaysOf,
+  withDay
 } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { hostOf } from '@/infra/socials';
@@ -463,11 +465,27 @@ export function useWeekdays(name: string): boolean[] {
   return data ?? WEEKDAYS.map(() => false);
 }
 
-const DAY_CHIP = 'rounded-control border py-0.5 text-center text-[11px] font-semibold';
+const DAY_CHIP = 'relative min-w-0 cursor-pointer rounded-control border py-0.5 text-center text-[11px] font-semibold transition-colors';
 const DAY_ON = 'border-primaryBlue/50 bg-primaryBlue/15 text-textPrimary';
 const DAY_OFF = 'border-primaryStroke text-textTertiary';
+const DAY_PICKED = 'border-primaryBlue bg-primaryBlue text-background';
+const DAY_TODAY = 'outline outline-2 outline-offset-1 outline-primaryBlue';
 
-export function DayTabs({ id, label, on, day, onDay }: { id: string; label: string; on: readonly boolean[]; day: number; onDay: (day: number) => void }) {
+export function DayTabs({
+  id,
+  label,
+  on,
+  day,
+  today,
+  onDay
+}: {
+  id: string;
+  label: string;
+  on: readonly boolean[];
+  day: number;
+  today: number;
+  onDay: (day: number) => void;
+}) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const next = dayStep(day, e.key);
@@ -478,7 +496,7 @@ export function DayTabs({ id, label, on, day, onDay }: { id: string; label: stri
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKey} className="grid grid-cols-7 gap-1">
+    <div role="tablist" aria-label={label} onKeyDown={onKey} className="grid grid-cols-7 gap-1 p-[3px]">
       {WEEKDAYS.map((d, i) => {
         const picked = i === day;
         return (
@@ -492,17 +510,17 @@ export function DayTabs({ id, label, on, day, onDay }: { id: string; label: stri
             role="tab"
             aria-selected={picked}
             aria-controls={`${id}-panel`}
-            aria-label={`${d}${on[i] ? ', streamed' : ''}`}
+            aria-current={i === today ? 'date' : undefined}
+            aria-label={`${d}${i === today ? ', today' : ''}${on[i] ? ', streamed' : ''}`}
             tabIndex={picked ? 0 : -1}
-            onClick={() => onDay(i)}
-            className={cn(
-              DAY_CHIP,
-              'min-w-0 cursor-pointer transition-colors hover:border-primaryBlue',
-              on[i] ? DAY_ON : DAY_OFF,
-              picked && 'text-textPrimary outline outline-2 -outline-offset-1 outline-current'
-            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDay(i);
+            }}
+            className={cn(DAY_CHIP, picked ? DAY_PICKED : cn('hover:border-primaryBlue', on[i] ? DAY_ON : DAY_OFF), i === today && DAY_TODAY)}
           >
             {d}
+            {on[i] && <span aria-hidden className="absolute top-0.5 right-0.5 size-1 rounded-control bg-current" />}
           </button>
         );
       })}
@@ -513,30 +531,56 @@ export function DayTabs({ id, label, on, day, onDay }: { id: string; label: stri
 function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   const on = useWeekdays(name);
   const notes = dayNotes(b);
-  const [own, setOwn] = useState(() => startDay(notes, todayIndex()));
+  const today = todayIndex();
+  const [own, setOwn] = useState(today);
   const day = ink?.day ?? own;
-  const tabs = ink?.day !== undefined || notes.some((n) => n.trim() !== '');
   const id = ink ? `${ink.id}-days` : `about-days-${b.id}`;
+  const text = notes[day] ?? '';
+  const shows = dayShows(notes, day, b.md);
+  const shared = htmlOf(b);
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      {tabs ? (
-        <>
-          <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} onDay={ink?.onDay ?? setOwn} />
-          <p id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`} className="m-0 min-h-0 break-words text-sm text-textSecondary">
-            {notes[day]}
-          </p>
-        </>
-      ) : (
-        <ul aria-label="days streamed in the last 4 weeks" className="m-0 grid list-none grid-cols-7 gap-1 p-0">
-          {WEEKDAYS.map((d, i) => (
-            <li key={d} aria-label={`${d}${on[i] ? ', streamed' : ''}`} className={cn(DAY_CHIP, on[i] ? DAY_ON : DAY_OFF)}>
-              {d}
-            </li>
-          ))}
-        </ul>
-      )}
-      {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
+      <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} today={today} onDay={ink?.onDay ?? setOwn} />
+      <div
+        id={`${id}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${id}-tab-${WEEKDAYS[day] ?? 'mo'}`}
+        onClick={
+          ink?.editable
+            ? (e) => {
+                if (e.target instanceof Element && e.target.closest('[role=textbox]')) return;
+                const el = document.getElementById(`${id}-text`);
+                if (!el) return;
+                el.focus();
+                window.getSelection()?.selectAllChildren(el);
+                window.getSelection()?.collapseToEnd();
+              }
+            : undefined
+        }
+        className="relative min-h-0 flex-1 text-sm whitespace-pre-wrap text-textSecondary [overflow-wrap:anywhere]"
+      >
+        {ink?.editable ? (
+          <>
+            {shows === 'shared' && <HtmlView html={shared} className="pointer-events-none absolute inset-0 whitespace-normal opacity-50" />}
+            <InlineText
+              id={`${id}-text`}
+              value={text}
+              max={DAY_MAX}
+              label={`${WEEKDAYS[day] ?? 'mo'} text`}
+              placeholder={shows === 'shared' ? '' : 'description'}
+              editable
+              lines
+              onChange={(v) => ink.onPatch({ days: withDay(b, day, v) })}
+              className="min-h-full"
+            />
+          </>
+        ) : shows === 'day' ? (
+          text
+        ) : shows === 'shared' ? (
+          <HtmlView html={shared} className="whitespace-normal" />
+        ) : null}
+      </div>
     </Shell>
   );
 }

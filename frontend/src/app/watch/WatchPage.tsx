@@ -204,6 +204,7 @@ function WatchHeaderSub({ followers }: { followers: number | null }) {
 export function WatchPage() {
   const [tab, setTab] = useState<PhoneTab>('about');
   const [aboutEditing, setAboutEditing] = useState(false);
+  const [aboutPending, setAboutPending] = useState(false);
   const mobile = useIsMobile();
   const [body, narrow] = useNarrowBody(!mobile);
   usePinnedPage(mobile);
@@ -542,22 +543,26 @@ export function WatchPage() {
     </div>
   );
 
+  const draftDot = aboutPending && <span id="about-edit-draft" aria-hidden className="absolute -right-1 -top-1 size-2.5 rounded-control border-2 border-background bg-amber-400" />;
+  const editWord = aboutPending ? 'edit about · draft' : 'edit about';
+  const editLabel = aboutPending ? 'edit about, draft waiting' : 'edit about';
   const editAbout = (on: boolean) =>
     mine &&
     on &&
     !aboutEditing && (
-      <Tooltip content="edit about">
+      <Tooltip content={editWord}>
         <Button
           id="about-edit"
           size="sm"
-          aria-label="edit about"
+          aria-label={editLabel}
           className={cn(
-            'shrink-0 self-start p-0 bubble:-mb-px',
+            'relative shrink-0 self-start p-0 bubble:-mb-px',
             theater ? 'size-8 bubble:size-[calc(2rem+2px)]' : 'size-[calc(1.25em+0.75rem)] text-[length:inherit] bubble:size-[calc(1.25em+0.75rem+2px)]'
           )}
           onClick={() => setAboutEditing(true)}
         >
           <RiPencilLine size={16} aria-hidden />
+          {draftDot}
         </Button>
       </Tooltip>
     );
@@ -579,7 +584,7 @@ export function WatchPage() {
           <div className="[&>div]:mt-0">{status}</div>
           {offlineWords}
           <AboutBar.Provider value={slots}>
-            <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+            <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} onPending={setAboutPending} />
           </AboutBar.Provider>
         </>
       ) : t === 'calendar' ? (
@@ -664,11 +669,11 @@ export function WatchPage() {
           )}
         </PageFrame>
         {mine && shown === 'about' && !aboutEditing && !typing && !keyboard && (
-          <Tooltip content="edit about">
+          <Tooltip content={editWord}>
             <Button
               id="about-edit"
               size="sm"
-              aria-label="edit about"
+              aria-label={editLabel}
               className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-[calc(1rem+env(safe-area-inset-right))] z-30 h-11 gap-1.5 rounded-control border-secondaryStroke bg-backgroundTertiary px-4 py-0 text-textPrimary"
               onClick={() => {
                 openTab('about');
@@ -677,6 +682,7 @@ export function WatchPage() {
             >
               <RiPencilLine size={16} aria-hidden />
               edit
+              {draftDot}
             </Button>
           </Tooltip>
         )}
@@ -760,7 +766,7 @@ export function WatchPage() {
                   <>
                     {offlineWords}
                     <AboutBar.Provider value={slots}>
-                      <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+                      <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} onPending={setAboutPending} />
                     </AboutBar.Provider>
                   </>
                 ) : deskTab === 'calendar' ? (

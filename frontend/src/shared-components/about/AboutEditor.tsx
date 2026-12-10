@@ -1447,17 +1447,11 @@ export function AboutEditor({
       </div>
     </>
   );
-  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '');
+  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
     </Button>
-  );
-  const statusLine = (
-    <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
-      <span className="min-w-0 truncate">{sayNow}</span>
-      {retryButton}
-    </span>
   );
   const previewButton = (
     <Button id="about-preview" size="sm" className={act} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
@@ -1474,7 +1468,7 @@ export function AboutEditor({
       id="about-done"
       size="sm"
       variant="primary"
-      className={bar?.compact ? 'h-11 shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : act}
+      className={bar?.compact ? 'h-11 min-w-[4.75rem] shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : cn(act, inBar && 'min-w-[4.75rem]')}
       disabled={publishing || unsaved}
       aria-busy={publishing}
       onClick={() => void done()}
@@ -1487,19 +1481,16 @@ export function AboutEditor({
     { key: 'preview', id: 'about-preview', label: preview ? 'edit' : 'preview', onPick: () => setPreview((p) => !p) },
     ...(changed && !publishing ? [{ key: 'discard', id: 'about-discard', label: 'discard', danger: true, divider: true, onPick: () => setAsking(true) }] : [])
   ];
-  const barStart = bar?.compact ? (
+  const draftChip = (
+    <span id="about-draft" role="status" className={cn('flex min-w-0 shrink-0 items-center gap-1.5 text-xs font-medium text-textTertiary', !sayNow && 'invisible')}>
+      {(sayNow === 'draft' || !sayNow) && <span aria-hidden className="size-2 shrink-0 rounded-control bg-amber-400" />}
+      <span className="max-w-40 truncate">{sayNow || 'draft'}</span>
+    </span>
+  );
+  const barStart = (
     <>
       {tools}
-      <span role="status" className="sr-only">
-        {sayNow}
-      </span>
-    </>
-  ) : (
-    <>
-      {tools}
-      <span role="status" className="flex min-w-0 items-center text-xs text-textTertiary max-lg:sr-only">
-        <span className="min-w-0 truncate">{sayNow}</span>
-      </span>
+      {draftChip}
     </>
   );
   const barEnd = bar?.compact ? (
@@ -1529,7 +1520,9 @@ export function AboutEditor({
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {tools}
-          {statusLine}
+          {draftChip}
+          <span aria-hidden className="ml-auto" />
+          {retryButton}
           {previewButton}
           {discardButton}
           {doneButton}
