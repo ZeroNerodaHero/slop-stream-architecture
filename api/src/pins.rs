@@ -60,7 +60,29 @@ pub(crate) async fn pinned_ids(db: &PgPool, server: &str, channels: &[String]) -
 
 type PinRow = (Value, Option<Uuid>, Option<String>, i64);
 
-async fn pins_json(db: &PgPool, room: &str, rows: Vec<PinRow>) -> Vec<Value> {
+async fn pins_json(db: &PgPool, room: &str, rows: Vec<PinRow>, viewer: Option<Uuid>) -> Vec<Value> {
+    let sealed_ids: Vec<i64> = rows.iter().filter_map(|(line, _, _, _)| line["sealed_id"].as_i64()).collect();
+    let server = room.split_once('/').map_or(room, |(server, _)| server);
+    let sealed = if sealed_ids.is_empty() {
+        Vec::new()
+    } else {
+        crate::shield_groups::sealed_lines_by_id(db, viewer, server, &sealed_ids).await.unwrap_or_default()
+    };
+    let mut out: Vec<(i64, Value)> = Vec::new();
+    for (line, _, by, at) in &rows {
+        let Some(id) = line["sealed_id"].as_i64() else { continue };
+        let Some(Value::Object(mut one)) = sealed.iter().find(|l| l["id"] == json!(format!("s{id}"))).cloned() else { continue };
+        one.insert("pinned_by".into(), json!(by));
+        one.insert("pinned_at".into(), json!(at));
+        out.push((*at, Value::Object(one)));
+    }
+    let plain = plain_pins(db, room, rows.into_iter().filter(|(line, _, _, _)| line.get("sealed_id").is_none()).collect()).await;
+    out.extend(plain.into_iter().map(|p| (p["pinned_at"].as_i64().unwrap_or(0), p)));
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
+async fn plain_pins(db: &PgPool, room: &str, rows: Vec<PinRow>) -> Vec<Value> {
     let mut kept: Vec<(Line, Option<String>, i64)> = rows
         .into_iter()
         .filter_map(|(line, speaker, by, at)| {
@@ -89,7 +111,7 @@ async fn list(State(s): State<AppState>, Path((group, channel)): Path<(String, S
     let (server, channel, room) = seen(&s, &group, &channel, user).await?;
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 ORDER BY p.pinned_at DESC, p.message_id DESC");
     let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).fetch_all(&s.db).await?;
-    Ok(Json(json!({ "pins": pins_json(&s.db, &room, rows).await })))
+    Ok(Json(json!({ "pins": pins_json(&s.db, &room, rows, user).await })))
 }
 
 async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(String, String, String)>, Me(me): Me) -> ApiResult {
@@ -98,12 +120,26 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     if !allows(&s, who.id, &server, CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't pin here"));
     }
-    let id = history::stream_id(&message)?;
-    let Some(line) = history::line_at(&s.db, &mut s.redis.clone(), &room, &id).await? else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
+    let (id, speaker, kept) = match crate::shield_groups::sealed_id(&message) {
+        Some(n) => {
+            let speaker: Option<Option<Uuid>> = sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3")
+                .bind(n)
+                .bind(&server)
+                .bind(&channel)
+                .fetch_optional(&s.db)
+                .await?;
+            let Some(speaker) = speaker else { return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line")) };
+            (format!("s{n}"), speaker, json!({ "sealed_id": n }))
+        }
+        None => {
+            let id = history::stream_id(&message)?;
+            let Some(line) = history::line_at(&s.db, &mut s.redis.clone(), &room, &id).await? else {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "no such line"));
+            };
+            let kept = serde_json::to_value(&line).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            (id, line.user_id, kept)
+        }
     };
-    let speaker = line.user_id;
-    let kept = serde_json::to_value(&line).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut tx = s.db.begin().await?;
     let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE")
         .bind(&server)
@@ -142,7 +178,7 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     }
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3");
     let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db).await?;
-    let pin = pins_json(&s.db, &room, rows).await.into_iter().next().ok_or_else(no_such_channel)?;
+    let pin = pins_json(&s.db, &room, rows, Some(who.id)).await.into_iter().next().ok_or_else(no_such_channel)?;
     Ok(Json(pin))
 }
 
@@ -152,7 +188,10 @@ async fn unpin(State(s): State<AppState>, Path((group, channel, message)): Path<
     if !allows(&s, who.id, &server, CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't unpin here"));
     }
-    let id = history::stream_id(&message)?;
+    let id = match crate::shield_groups::sealed_id(&message) {
+        Some(n) => format!("s{n}"),
+        None => history::stream_id(&message)?,
+    };
     let gone = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&server)
         .bind(&channel)

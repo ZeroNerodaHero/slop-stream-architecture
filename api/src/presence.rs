@@ -331,6 +331,13 @@ pub(crate) async fn publish_chat_read<C: AsyncCommands>(r: &mut C, reader: &str,
     publish(r, &[("type", "chat_read".into()), ("name", reader.into()), ("room", room.into())]).await;
 }
 
+pub(crate) async fn publish_group_tell<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value, to: &[String]) {
+    if to.is_empty() {
+        return;
+    }
+    publish(r, &[("type", "group_tell".into()), ("name", group.into()), ("what", what.into()), ("data", data.to_string()), ("to", serde_json::json!(to).to_string())]).await;
+}
+
 pub(crate) async fn publish_group<C: AsyncCommands>(r: &mut C, group: &str, what: &str, data: &serde_json::Value) {
     publish(r, &[("type", "group".into()), ("name", group.into()), ("what", what.into()), ("data", data.to_string())]).await;
 }

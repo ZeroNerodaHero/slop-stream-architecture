@@ -14,6 +14,7 @@ import {
   RiHashtag,
   RiInformationLine,
   RiLiveLine,
+  RiLinksLine,
   RiLockLine,
   RiLogoutBoxRLine,
   RiNotificationLine,
@@ -32,7 +33,8 @@ import {
   RiUserUnfollowLine,
   RiVipCrownLine,
   RiVolumeUpLine,
-  type RemixiconComponentType
+  type RemixiconComponentType,
+  RiUserAddLine
 } from '@remixicon/react';
 import { useAtom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
@@ -127,6 +129,11 @@ import { Badge } from '@/shared-components/Badge';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { type ChatSearch, SearchField, SearchFilters, useChatSearch } from '@/shared-components/ChatSearch';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
+import { InvitesSection } from '@/shared-components/shield/InvitesSection';
+import { JoinRequests } from '@/shared-components/shield/JoinRequests';
+import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
+import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { RailFace } from '@/shared-components/Friends';
@@ -943,6 +950,7 @@ export function ServerPage({ server }: { server: string }) {
   const titleId = channel === home ? 'group-title' : 'channel-title';
   const error = useAtomValue(roomErrorAtom);
   const gone = useAtomValue(roomGoneAtom);
+  const keys = useAtomValue(groupKeysAtom);
   const renamed = useAtomValue(channelRenamedAtom);
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -1035,7 +1043,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
-    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere))) setManaging(true);
+    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper)) setManaging(true);
   }
 
   useEffect(() => {
@@ -1093,6 +1101,19 @@ export function ServerPage({ server }: { server: string }) {
     }
   }
 
+  async function cancelJoin() {
+    setBusy(true);
+    setActionError('');
+    try {
+      await groupApi.cancel(server);
+      await reloadRoom();
+    } catch (err) {
+      setActionError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function leave() {
     const lastOne = (room?.members ?? 0) <= 1;
     setBusy(true);
@@ -1126,7 +1147,8 @@ export function ServerPage({ server }: { server: string }) {
   const mine = room.mine;
   const noChannel = !found;
   const power = room.owner || POWERS.some((item) => room.perms[item.key]);
-  const canManage = power || managesChannels(room);
+  const awaitingKeys = keys?.group === server && keys.state === 'awaiting';
+  const canManage = power || managesChannels(room) || !!room.shield?.keeper;
   const lastMember = mine && room.members <= 1;
   const canPicture = ownsPictures(room);
   const onAddVoice = room.perms.channels && mine ? () => setAddingVoice(true) : undefined;
@@ -1182,6 +1204,11 @@ export function ServerPage({ server }: { server: string }) {
             {room.public === false && (
               <span className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs uppercase text-textSecondary', mobile && 'shrink-0')}>private</span>
             )}
+            {awaitingKeys && (
+              <span id="group-awaiting-keys" className={cn('rounded-control bg-primaryStroke px-1.5 py-0.5 text-xs text-textSecondary', mobile && 'shrink-0')}>
+                awaiting keys
+              </span>
+            )}
             <Tooltip content={membersWords}>
               <span id="group-members-count" role="img" aria-label={membersWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
                 {room.members}
@@ -1224,10 +1251,18 @@ export function ServerPage({ server }: { server: string }) {
               </button>
             </Tooltip>
           )}
-          {!mine && me && (
+          {!mine && me && !room.join?.pending && (
             <Button id="group-join" variant="primary" className="px-3 py-1.5 text-sm max-md:min-h-11" disabled={busy} onClick={() => void join()}>
-              join
+              {room.join ? 'ask to join' : 'join'}
             </Button>
+          )}
+          {!mine && me && room.join?.pending && (
+            <span id="group-join-pending" className="flex items-center gap-2">
+              <span className="text-sm text-textSecondary">request sent</span>
+              <Button id="group-join-cancel" size="sm" disabled={busy} onClick={() => void cancelJoin()}>
+                cancel
+              </Button>
+            </span>
           )}
           {!mine && me === null && (
             <Button id="group-login" variant="primary" className="px-3 py-1.5 text-sm max-md:min-h-11" onClick={() => openAuthDialog('login')}>
@@ -2136,7 +2171,7 @@ interface ManageProps {
   run: Run;
 }
 
-type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'timeouts' | 'bans';
+type ManageTab = 'about' | 'channels' | 'roles' | 'emotes' | 'members' | 'requests' | 'invites' | 'timeouts' | 'bans';
 
 const MANAGE_TABS: {
   id: ManageTab;
@@ -2179,6 +2214,20 @@ const MANAGE_TABS: {
     group: 'members',
     icon: <RiGroupLine aria-hidden size={18} />,
     shown: (room) => manages(room)
+  },
+  {
+    id: 'requests',
+    label: 'requests',
+    group: 'members',
+    icon: <RiUserAddLine aria-hidden size={18} />,
+    shown: (room) => !!room.shield?.keeper
+  },
+  {
+    id: 'invites',
+    label: 'invites',
+    group: 'members',
+    icon: <RiLinksLine aria-hidden size={18} />,
+    shown: (room) => !!room.shield?.keeper
   },
   {
     id: 'timeouts',
@@ -2401,6 +2450,8 @@ function ManageDialog({ server, channel, room, me, onClose }: { server: string; 
             {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={roleHead} />}
             {tab === 'emotes' && <EmotesSection server={server} />}
             {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
+            {tab === 'requests' && <JoinRequests server={server} run={run} />}
+            {tab === 'invites' && <InvitesSection server={server} run={run} />}
             {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
             {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
           </div>
@@ -2694,6 +2745,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
           onChange={(next) => void run(() => api.setGroupPublic(server, next))}
         />
       </div>
+      <GroupShieldSection server={server} room={room} />
       {showNsfw && (
         <div>
           <div id="manage-nsfw" className="flex min-h-[34px] items-center justify-between gap-4 max-md:min-h-10">

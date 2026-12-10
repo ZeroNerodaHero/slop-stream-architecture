@@ -18,7 +18,7 @@ type Checked = Part & { meta: Meta; poster: Part | null };
 const UNCHECKED = "media couldn't be checked";
 const OFFLINE = 'could not reach the server';
 
-const place = (name: string) => `place=${encodeURIComponent(`dm:${name}`)}`;
+const placeQuery = (place: string) => `place=${encodeURIComponent(place)}`;
 
 async function failOf(res: Response): Promise<never> {
   const data: unknown = await res.json().catch(() => null);
@@ -53,8 +53,8 @@ async function partOf(form: FormData, file: string, token: string): Promise<Part
   return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type.split(';')[0]!.trim(), token: tok };
 }
 
-async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, name: string): Promise<Checked> {
-  const path = kind === 'video' ? `/api/shield/media/check/video?${place(name)}` : `/api/shield/media/check?kind=${kind}&${place(name)}`;
+async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, place: string): Promise<Checked> {
+  const path = kind === 'video' ? `/api/shield/media/check/video?${placeQuery(place)}` : `/api/shield/media/check?kind=${kind}&${placeQuery(place)}`;
   const res = await post(path, body, body.type || 'application/octet-stream');
   if (!res.ok) return failOf(res);
   const form = await res.formData().catch(() => null);
@@ -104,33 +104,33 @@ async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Pr
   return ref;
 }
 
-export async function sealPicture(file: Blob, name: string, onProgress?: Progress): Promise<MediaRef> {
+export async function sealPicture(file: Blob, place: string, onProgress?: Progress): Promise<MediaRef> {
   const small = await compressChatImage(file);
-  const got = await check('image', small, name);
+  const got = await check('image', small, place);
   return sealPart(got, 'image', got.meta, onProgress);
 }
 
-export async function sealVideo(file: File, name: string, onProgress?: Progress): Promise<NonNullable<Inner['video']>> {
+export async function sealVideo(file: File, place: string, onProgress?: Progress): Promise<NonNullable<Inner['video']>> {
   const { durationMs } = await readVideo(file);
-  const got = await check('video', file, name);
+  const got = await check('video', file, place);
   const poster = await sealPart(got.poster!, 'poster', {});
   const ref = await sealPart(got, 'video', got.meta, onProgress);
   return { ...ref, poster, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), w: got.meta.w ?? 0, h: got.meta.h ?? 0 };
 }
 
-export async function sealVoice(blob: Blob, durationMs: number, peaks: readonly number[] | undefined, name: string, onProgress?: Progress): Promise<NonNullable<Inner['audio']>> {
+export async function sealVoice(blob: Blob, durationMs: number, peaks: readonly number[] | undefined, place: string, onProgress?: Progress): Promise<NonNullable<Inner['audio']>> {
   if (blob.size === 0) throw new Error('nothing was recorded');
   if (blob.size > CAPS.audio) throw new Error('voice message too big. 2 mb at most');
-  const got = await check('audio', blob, name);
+  const got = await check('audio', blob, place);
   const ref = await sealPart(got, 'audio', {}, onProgress);
   const kept = (peaks ?? []).filter((p) => Number.isFinite(p)).slice(0, MAX_PEAKS);
   return { ...ref, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), peaks: kept };
 }
 
-export async function unfurlCard(url: string, name: string): Promise<EmbedCard | null> {
+export async function unfurlCard(url: string, place: string): Promise<EmbedCard | null> {
   const href = safeHttps(url);
   if (!href) return null;
-  const res = await post('/api/shield/unfurl', JSON.stringify({ url: href, place: `dm:${name}` }), 'application/json');
+  const res = await post('/api/shield/unfurl', JSON.stringify({ url: href, place }), 'application/json');
   if (res.status === 204 || !res.ok) return null;
   const form = await res.formData().catch(() => null);
   const raw = form?.get('card');

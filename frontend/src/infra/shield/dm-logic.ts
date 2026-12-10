@@ -9,6 +9,8 @@ export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
   nokey: '🔒 sent for an older key'
 };
 
+export const GROUP_NOKEY = '🔒 sent before you joined';
+
 export const MEDIA_BAD = "🔒 media couldn't be verified";
 export const MEDIA_REMOVED = 'media removed';
 export const MAX_BLOBS = 14;

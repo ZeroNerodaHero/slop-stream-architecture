@@ -86,6 +86,16 @@ load, per action), not a measurement.
 | ✅ | `GET /api/shield/blobs/{id}` | Fetch an encrypted file | none (new) | **600** (read tier) | account | 1 min | medium (per sealed file shown) |
 | ✅ | `DELETE /api/shield/blobs/{id}` | Site admin takedown of an encrypted file | none (new) | **120** (moderate) | account | 10 min | rare |
 | ✅ | `POST /api/shield/unfurl` | Link preview card for a sealed message, fetched by the sender | none (new) | `rl:unfurl:<id>` 20 (shared, on a page cache miss) **+ 120** (write tier) | account | 1 min | low (per sent link, off in settings) |
+| ✅ | `GET /api/groups/{group}/shield`, `/shield/keys` | A private group's epochs, my wraps, keepers, members' keys | none (new) | **600** (read tier) | account | 1 min | low (per open of a private group) |
+| ✅ | `POST /api/groups/{group}/shield` | Make a group private (epoch 1 and a wrap per member) | none (new) | **120** (moderate) | account | 10 min | rare (owner, once) |
+| ✅ | `POST /api/groups/{group}/shield/epochs`, `/shield/rotation/claim`, `/shield/wraps` | New epoch after a leave, kick or ban; its lease; key handover to joiners | none (new); the lease is `shield:rot:<group>` (`SET NX PX 30000`) | **120** (write tier) | account | 1 min | low (per removal, per join) |
+| ✅ | `PUT /api/groups/{group}/keepers` | Pick a private group's keepers | none (new) | **120** (moderate) | account | 10 min | rare (owner) |
+| ✅ | `POST/GET /api/groups/{group}/invites`, `DELETE /invites/{code}` | A private group's invite links | none (new) | **120** (moderate) / **600** (read) | account | 10 min; 1 min | rare (owner/keepers) |
+| ✅ | `GET/POST /api/groups/join/{code}` | Preview and use an invite link | **20 / account** (`rl:invite:<id>`) on the POST (new) | **600** (read) / **120** (write tier) | account | 1 h; 1 min | low |
+| ✅ | `GET /api/groups/{group}/join-requests`, `POST /join-requests/{name}/approve`, `/deny`, `DELETE /join-requests/mine` | Join requests to a private group | none (new) | **600** (read) / **120** (moderate) / **120** (write tier, withdraw) | account | 1 min; 10 min | low |
+| ✅ | `POST /api/groups/{group}/channels/{channel}/sealed` | Send a sealed line to a private group | **3 / account / group** (`rl:sealed:<id>:<group>`), plus the say checks (timeouts, role and channel cooldowns) (new) | **120** (write tier) | account | 10 s; 1 min | medium (per message) |
+| ✅ | `GET /api/groups/{group}/channels/{channel}/sealed` | A private channel's sealed lines | none (new) | **600** (read tier) | account | 1 min | medium (per channel open and page) |
+| ✅ | `PUT /api/groups/{group}/channels/{channel}/sealed/{id}/react` | React to a sealed line | **10 / account** (`rl:sealedreact:<id>`) (new) | **120** (write tier) | account | 10 s; 1 min | medium (a click each) |
 | ✅ | `POST /api/groups/{group}/emotes` | Upload a group emote | 30 / account | same (Retry-After) **+ 60** (upload) | account | 1 h | rare (owner, emotes power) |
 | ✅ | `PATCH`, `DELETE /api/groups/{group}/emotes/{id}` | Rename, delete a group emote | none | **120** (moderate) | account | 10 min | rare |
 | ✅ | `POST /api/chat-images` | Upload a chat image | 30 / account | same (Retry-After) **+ 60** (upload) | account | 10 min; 1 h | low (per pasted image) |

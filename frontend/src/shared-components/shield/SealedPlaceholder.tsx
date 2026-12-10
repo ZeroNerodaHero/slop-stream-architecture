@@ -1,9 +1,9 @@
-import { PLACEHOLDER, type SealedState } from '@/infra/shield/dm-logic';
+import { GROUP_NOKEY, PLACEHOLDER, type SealedState } from '@/infra/shield/dm-logic';
 
-export function SealedPlaceholder({ state }: { state: Exclude<SealedState, 'ok'> }) {
+export function SealedPlaceholder({ state, group = false }: { state: Exclude<SealedState, 'ok'>; group?: boolean }) {
   return (
     <span data-lock={state} className="text-textTertiary">
-      {PLACEHOLDER[state]}
+      {group && state === 'nokey' ? GROUP_NOKEY : PLACEHOLDER[state]}
     </span>
   );
 }

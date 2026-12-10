@@ -305,13 +305,19 @@ pub(crate) fn room_of(server: &str, channel: &str) -> String {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn channel_line(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) {
-    if let Err(e) = chat_rows(db, redis, server, channel, actor, text, admins, told).await {
+    if let Err(e) = chat_rows(db, redis, server, channel, actor, text, admins, told, false).await {
         log::warn!("notify: a line in {}: {}", room_of(server, channel), e.message());
     }
 }
 
+pub(crate) async fn channel_line_sealed(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, admins: &[Uuid], told: &[Uuid]) {
+    if let Err(e) = chat_rows(db, redis, server, channel, actor, "", admins, told, true).await {
+        log::warn!("notify: a sealed line in {}: {}", room_of(server, channel), e.message());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) -> Result<(), ApiError> {
+async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid], sealed: bool) -> Result<(), ApiError> {
     let Some(actor) = actor_by_id(db, actor).await? else { return Ok(()) };
     let room = room_of(server, channel);
     let words: String = text.chars().take(TEXT_CHARS).collect();
@@ -333,8 +339,8 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
             WHERE n.user_id = r.user_id AND n.kind = 'chat' AND n.room = $4 AND n.read_at IS NULL
          ),
          made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, text, room)
-            SELECT r.user_id, 'chat', $3, $5, $4 FROM recipients r
+            INSERT INTO notifications (user_id, kind, actor_id, text, room, sealed)
+            SELECT r.user_id, 'chat', $3, $5, $4, $8 FROM recipients r
             RETURNING id, user_id, at
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
@@ -349,6 +355,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         .bind(&words)
         .bind(admins)
         .bind(told)
+        .bind(sealed)
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -363,7 +370,7 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, acto
         text: words,
         session: None,
         room: Some(room),
-        sealed: false,
+        sealed,
     };
     tell(redis, Kind::Chat, &actor, &made).await;
     Ok(())
@@ -417,7 +424,7 @@ async fn mention_targets(db: &PgPool, place: Place<'_>, actor: Uuid, names: &[St
     }
 }
 
-async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid]) -> Result<Vec<LiveRow>, sqlx::Error> {
+async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets: &[Uuid], sealed: bool) -> Result<Vec<LiveRow>, sqlx::Error> {
     if targets.is_empty() {
         return Ok(Vec::new());
     }
@@ -428,8 +435,8 @@ async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets
             DELETE FROM notifications WHERE user_id = ANY($1) AND kind = 'mention' AND room = $2 AND read_at IS NULL
          ),
          made AS (
-            INSERT INTO notifications (user_id, kind, actor_id, text, room)
-            SELECT t.id, 'mention', $3, $4, $2 FROM unnest($1::uuid[]) AS t(id)
+            INSERT INTO notifications (user_id, kind, actor_id, text, room, sealed)
+            SELECT t.id, 'mention', $3, $4, $2, $5 FROM unnest($1::uuid[]) AS t(id)
             RETURNING id, user_id, at
          )
          SELECT m.id, u.name, m.user_id, (EXTRACT(EPOCH FROM m.at) * 1000)::bigint
@@ -439,6 +446,7 @@ async fn mention_rows(db: &PgPool, room: &str, actor: Uuid, words: &str, targets
     .bind(room)
     .bind(actor)
     .bind(words)
+    .bind(sealed)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -457,8 +465,18 @@ async fn unthrottled(redis: &Redis, actor: Uuid, targets: Vec<Uuid>) -> Vec<Uuid
     kept
 }
 
+pub(crate) async fn mentioned_sealed(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, place, actor, "", names, admins, true).await {
+        Ok(told) => told,
+        Err(e) => {
+            log::warn!("notify: a sealed mention in {}: {}", place.room(), e.message());
+            Vec::new()
+        }
+    }
+}
+
 pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, place, actor, text, names, admins).await {
+    match mention_notes(db, redis, place, actor, text, names, admins, false).await {
         Ok(told) => told,
         Err(e) => {
             log::warn!("notify: a mention in {}: {}", place.room(), e.message());
@@ -467,7 +485,8 @@ pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, place: Place<'_>, acto
     }
 }
 
-async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, ApiError> {
+#[allow(clippy::too_many_arguments)]
+async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid, text: &str, names: &[String], admins: &[Uuid], sealed: bool) -> Result<Vec<Uuid>, ApiError> {
     let targets = mention_targets(db, place, actor, names, admins).await?;
     if targets.is_empty() {
         return Ok(Vec::new());
@@ -476,7 +495,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid
     let targets = unthrottled(redis, actor.id, targets).await;
     let room = place.room();
     let words: String = text.chars().take(MENTION_CHARS).collect();
-    let rows = mention_rows(db, &room, actor.id, &words, &targets).await?;
+    let rows = mention_rows(db, &room, actor.id, &words, &targets, sealed).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -488,7 +507,7 @@ async fn mention_notes(db: &PgPool, redis: &Redis, place: Place<'_>, actor: Uuid
         text: words,
         session: None,
         room: Some(room),
-        sealed: false,
+        sealed,
     };
     tell(redis, Kind::Mention, &actor, &made).await;
     Ok(users)
@@ -696,7 +715,7 @@ mod tests {
 
     async fn says(pool: &PgPool, place: Place<'_>, actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
         let targets = mention_targets(pool, place, actor, names, &[]).await.unwrap();
-        mention_rows(pool, &place.room(), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets).await.unwrap();
+        mention_rows(pool, &place.room(), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets, false).await.unwrap();
         targets
     }
 

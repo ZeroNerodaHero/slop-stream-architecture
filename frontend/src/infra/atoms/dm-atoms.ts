@@ -460,9 +460,9 @@ const dmAttachments = new Map<string, Attachments>();
 function sealingFor(name: string): Sealing | null {
   if (!store.get(dmThreadsAtom)[name]?.shield?.on || !store.get(shieldMediaAtom)) return null;
   return {
-    picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, name, onProgress)),
-    video: (file, onProgress) => mediaMod().then((m) => m.sealVideo(file, name, onProgress)),
-    voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, name, onProgress))
+    picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, `dm:${name}`, onProgress)),
+    video: (file, onProgress) => mediaMod().then((m) => m.sealVideo(file, `dm:${name}`, onProgress)),
+    voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, `dm:${name}`, onProgress))
   };
 }
 

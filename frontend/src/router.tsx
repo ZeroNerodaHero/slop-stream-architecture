@@ -201,6 +201,7 @@ const AuthPage = lazy(() => import('@/app/auth/AuthPage').then((m) => ({ default
 const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ default: m.OAuthPage })));
 const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
 const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
+const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
@@ -255,6 +256,7 @@ export const router = createBrowserRouter([
       { path: '/signup', element: <AuthPage mode="signup" /> },
       { path: '/oauth', element: <OAuthPage /> },
       { path: '/people', element: <PeoplePage /> },
+      { path: '/join/:code', element: <JoinPage /> },
       { path: '/admin', element: <AdminPage /> },
       { path: '*', element: <NotFoundPage /> }
     ]

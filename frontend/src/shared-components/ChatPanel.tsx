@@ -57,6 +57,9 @@ import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
 import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { LinkedText } from '@/shared-components/LinkedText';
+import { SealedMark } from '@/shared-components/shield/SealedMark';
+import { SealedMedia } from '@/shared-components/shield/SealedMedia';
+import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { LiveMark } from '@/shared-components/LiveMark';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { panelClassName } from '@/shared-components/Panel';
@@ -522,6 +525,9 @@ const ChatRow = memo(function ChatRow({
       <ExternalRow line={line} source={line.source} shape={shape} first={first} bucket={bucket} last={last} flashed={flashed} bare={bare} firstInList={firstInList} />
     );
   }
+  const locked = line.sealed && line.lock !== 'ok' ? (line.lock ?? 'pending') : null;
+  const sealedMark = line.sealed && !line.pending ? <SealedMark /> : null;
+  const mark = line.pending ? undefined : lineMark?.(line);
   return (
     <ChatLineShape
       shape={shape}
@@ -540,7 +546,9 @@ const ChatRow = memo(function ChatRow({
       face={<SpeakerFace line={line} shape={shape} />}
       faced
       words={
-        line.text || line.pending === 'failed' ? (
+        locked ? (
+          <SealedPlaceholder state={locked} group />
+        ) : line.text || line.pending === 'failed' ? (
           <>
             {line.text && (
               <span className="whitespace-pre-wrap">
@@ -558,22 +566,43 @@ const ChatRow = memo(function ChatRow({
       pending={line.pending}
       media={
         line.images.length > 0 || line.video ? (
-          <MediaGallery line={line}>
-            <ChatImages ids={line.images} />
-            {line.video && <ChatVideoPlayer video={line.video} />}
-          </MediaGallery>
+          <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
+            <MediaGallery line={line}>
+              <ChatImages ids={line.images} />
+              {line.video && <ChatVideoPlayer video={line.video} />}
+            </MediaGallery>
+          </SealedMedia>
         ) : undefined
       }
       pictures={
         line.audio || line.text || line.embed ? (
           <>
-            {line.audio && <ChatAudioPlayer audio={line.audio} />}
+            {line.audio && (
+              <SealedMedia media={line.sealedMedia} ids={[line.audio.id]}>
+                <ChatAudioPlayer audio={line.audio} />
+              </SealedMedia>
+            )}
             <ChatEmbeds text={line.text} />
-            <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
+            <SealedMedia
+              media={line.sealedMedia}
+              ids={line.embed?.image ? [line.embed.image.id] : []}
+              fallback={<LinkEmbed embed={line.embed && { ...line.embed, image: undefined }} text={line.text} />}
+            >
+              <LinkEmbed embed={line.embed} text={line.text} onHide={hidesEmbed && !line.pending ? () => room.hideEmbed(line) : undefined} />
+            </SealedMedia>
           </>
         ) : undefined
       }
-      mark={line.pending ? undefined : lineMark?.(line)}
+      mark={
+        sealedMark && mark ? (
+          <>
+            {mark}
+            {sealedMark}
+          </>
+        ) : (
+          (sealedMark ?? mark)
+        )
+      }
       actions={
         line.pending ? undefined : (
           <LineActions
@@ -617,7 +646,8 @@ const ChatRow = memo(function ChatRow({
         'data-verified': line.verified || undefined,
         'data-bot': isBotLine(line) || undefined,
         'data-groups': line.groups.length ? line.groups.map((g) => g.name).join(' ') : undefined,
-        'data-mine': mine || undefined
+        'data-mine': mine || undefined,
+        'data-sealed': line.sealed ? '1' : undefined
       }}
       first={first}
       bucket={bucket}
@@ -1074,6 +1104,7 @@ export function ChatPanel({
   const replyTo = useAtomValue(room.replyAtom);
   const replyColor = useRoleColors(room)(replyTo?.verified ? replyTo.from : '');
   const notice = useAtomValue(room.noticeAtom);
+  const sealHold = useAtomValue(room.sealHoldAtom);
   const nick = useAtomValue(nickAtom);
   const nickOk = useAtomValue(nickIsValidAtom);
   const canSend = useAtomValue(room.canSendAtom);
@@ -1312,6 +1343,11 @@ export function ChatPanel({
       </div>
 
       <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
+        {sealHold && (
+          <p id="chat-seal-hold" className="mb-1.5 text-xs text-textTertiary">
+            {sealHold}
+          </p>
+        )}
         {blocked && !held && (
           <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
             {blocked === ACCOUNTS_ONLY ? (

@@ -67,7 +67,7 @@ fn hears(only: Option<&[Uuid]>, account: Option<Uuid>) -> bool {
 
 fn regate_around(what: &str) -> (bool, bool) {
     match what {
-        "access" | "adult" | "joined" => (true, false),
+        "access" | "adult" | "joined" | "shield" => (true, false),
         "left" | "banned" | "deleted" => (false, true),
         _ => (false, false),
     }
@@ -931,6 +931,19 @@ impl Gateway {
                     self.regate(&name, None).await;
                 }
             }
+            "group_tell" => {
+                let Some(what): Option<String> = entry.get("what") else { return };
+                let data = entry
+                    .get::<String>("data")
+                    .and_then(|data| match serde_json::from_str::<Value>(&data) {
+                        Ok(Value::Object(map)) => Some(map),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let to: Vec<String> = entry.get::<String>("to").and_then(|to| serde_json::from_str(&to).ok()).unwrap_or_default();
+                let to: Vec<&str> = to.iter().map(String::as_str).collect();
+                self.tell(&to, Out::Group { group: name.clone(), what, data }).await;
+            }
             "call" => {
                 let (Some(caller), Some(what)): (Option<String>, Option<String>) = (entry.get("caller"), entry.get("what")) else { return };
                 let Some(data) = entry.get::<String>("data").and_then(|data| match serde_json::from_str::<Value>(&data) {
@@ -1394,6 +1407,9 @@ mod tests {
     fn a_change_of_who_may_watch_is_checked_on_the_right_side_of_its_fact() {
         assert_eq!(regate_around("adult"), (true, false));
         assert_eq!(regate_around("access"), (true, false));
+        assert_eq!(regate_around("shield"), (true, false));
+        assert_eq!(regate_around("epoch"), (false, false));
+        assert_eq!(regate_around("sealed"), (false, false));
         assert_eq!(regate_around("joined"), (true, false));
         assert_eq!(regate_around("left"), (false, true));
         assert_eq!(regate_around("banned"), (false, true));

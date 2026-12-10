@@ -445,6 +445,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         (None, None, None)
     };
     let bans = if powers & BAN != 0 { Some(bans_of(&s.db, &group).await?) } else { None };
+    let (shield, join) = crate::shield_groups::room_view(&s.db, &group, user, mine).await?;
     Ok(Json(json!({
         "name": group,
         "slug": slug,
@@ -479,6 +480,8 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "roster_next": roster_next,
         "holders": holders,
         "bans": bans,
+        "shield": shield,
+        "join": join,
     })))
 }
 
@@ -563,7 +566,8 @@ async fn set_access(State(s): State<AppState>, Path(group): Path<String>, Me(me)
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
-    sqlx::query("UPDATE groups SET public = $2 WHERE name = $1").bind(&group).bind(body.public).execute(&s.db).await?;
+    crate::shield_groups::refuse_public(&s.db, &group, body.public).await?;
+    sqlx::query("UPDATE groups SET public = $2 WHERE name = $1 AND (shield_id IS NULL OR NOT $2)").bind(&group).bind(body.public).execute(&s.db).await?;
     groups::tell(&s, &group, "access", json!({ "public": body.public })).await;
     Ok(Json(json!({ "public": body.public })))
 }
@@ -1294,9 +1298,10 @@ async fn kick(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, 
         return Err(ApiError::new(StatusCode::FORBIDDEN, "a group keeps one owner"));
     }
     drop_roles(&s.db, &group, user).await?;
-    sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
+    let (_, rotate) = crate::shield_groups::remove(&s.db, user, &group).await?;
     let members = groups::member_count(&s.db, &group).await?;
     groups::tell(&s, &group, "left", json!({ "who": name, "by": "kick", "members": members })).await;
+    crate::shield_groups::tell_rotate(&s, &group, "remove", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
     log::info!("{}: kicked {name} from {group}", who.name);
@@ -1393,7 +1398,8 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
     }
     let reason = groups::clean_about(&body.reason);
     drop_roles(&s.db, &group, user).await?;
-    sqlx::query("DELETE FROM memberships WHERE user_id = $1 AND group_name = $2").bind(user).bind(&group).execute(&s.db).await?;
+    let (_, rotate) = crate::shield_groups::remove(&s.db, user, &group).await?;
+    sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&s.db).await?;
     sqlx::query(
         "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
          ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
@@ -1406,6 +1412,7 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
     .await?;
     let members = groups::member_count(&s.db, &group).await?;
     groups::tell(&s, &group, "banned", json!({ "who": name, "reason": reason, "members": members })).await;
+    crate::shield_groups::tell_rotate(&s, &group, "ban", rotate).await;
     crate::voice::drop_from_voice(&s, &group, user).await;
     groups::delete_if_empty(&s, &group).await?;
     log::info!("{}: banned {name} from {group}", who.name);
@@ -1590,6 +1597,7 @@ async fn member_messages(State(s): State<AppState>, Path((group, name)): Path<(S
             found.push((room.clone(), line));
         }
     }
+    let sealed = if before.is_none() { crate::shield_groups::member_sealed(&s.db, who.id, &group, &channels, user).await? } else { Vec::new() };
     let (mut lines, next) = merge_log(&group, found, limit as usize);
     crate::chat::with_faces(&s.db, lines.iter_mut().map(|(_, line)| line)).await;
     let out: Vec<Value> = lines
@@ -1600,7 +1608,7 @@ async fn member_messages(State(s): State<AppState>, Path((group, name)): Path<(S
             v
         })
         .collect();
-    Ok(Json(json!({ "lines": out, "next": next })))
+    Ok(Json(json!({ "lines": out, "next": next, "sealed": sealed })))
 }
 
 struct Removable {
@@ -1638,8 +1646,29 @@ async fn removable(s: &AppState, who: &crate::auth::Account, group: &str, channe
     Ok(Removable { group, channel, room, id, line })
 }
 
+async fn sealed_touch(s: &AppState, who: &crate::auth::Account, group: &str, channel: &str, id: i64) -> Result<crate::shield_groups::SealedAt, ApiError> {
+    let (at, author) = crate::shield_groups::may_touch_sealed(s, who, group, channel, id).await?;
+    let author_owner = match author {
+        Some(a) => is_owner(&s.db, a, &at.server).await?,
+        None => false,
+    };
+    let actor_owner = is_owner(&s.db, who.id, &at.server).await?;
+    let moderates = allows(s, who.id, &at.server, KICK).await?;
+    if !may_delete(who.id, actor_owner, moderates, author, author_owner) {
+        return Err(no_power());
+    }
+    paced(s, who.id).await?;
+    Ok(at)
+}
+
 async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
+    if let Some(n) = crate::shield_groups::sealed_id(&id) {
+        let at = sealed_touch(&s, &who, &group, &channel, n).await?;
+        crate::shield_groups::hide_sealed_embed(&s, &at).await?;
+        log::info!("{}: hid the embed on sealed line {id} in #{} of {}", who.name, at.channel, at.server);
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
     crate::unfurl::hide_line(&s.db, &mut s.redis.clone(), &room, &id).await?;
     log::info!("{}: hid the embed on {}'s line {id} in #{channel} of {group}", who.name, line.from);
@@ -1648,6 +1677,12 @@ async fn hide_embed(State(s): State<AppState>, Path((group, channel, id)): Path<
 
 async fn delete_message(State(s): State<AppState>, Path((group, channel, id)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(login)?;
+    if let Some(n) = crate::shield_groups::sealed_id(&id) {
+        let at = sealed_touch(&s, &who, &group, &channel, n).await?;
+        crate::shield_groups::unsay(&s, &at).await?;
+        log::info!("{}: deleted sealed line {id} in #{} of {}", who.name, at.channel, at.server);
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let Removable { group, channel, room, id, line } = removable(&s, &who, &group, &channel, &id).await?;
     let mut r = s.redis.clone();
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")

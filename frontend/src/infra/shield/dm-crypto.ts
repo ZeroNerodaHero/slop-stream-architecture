@@ -5,15 +5,16 @@ import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { codeFree } from '@/infra/code-text';
-import { firstLink, type LinkEmbed } from '@/infra/link-embed';
+import { firstLink } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { b64u } from '@/infra/shield/codec';
 import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, seenAdd, seenCheck, SKEW_MS } from '@/infra/shield/dm-logic';
 import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
-import { controlInner, type EmbedCard, type Inner, type MediaRef, type SealedMedia, type SealedPart, textInner } from '@/infra/shield/inner';
+import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
 import { parseLocalSearch, searchLocal } from '@/infra/shield/search';
+import { blobsOf, mediaOf } from '@/infra/shield/shown';
 import { store } from '@/infra/store';
 import { embedOf } from '@/shared-components/ChatEmbeds';
 
@@ -57,15 +58,7 @@ async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
   if (!store.get(shieldConfigAtom)?.enabled.unfurl || !store.get(shieldPreviewsAtom)) return null;
   const link = firstLink(codeFree(words));
   if (!link || embedOf(link) !== null || !link.startsWith('https:')) return null;
-  return import('@/infra/shield/media').then((m) => m.unfurlCard(link, name)).catch(() => null);
-}
-
-function blobsOf(inner: Inner): string[] {
-  const ids = inner.images.map((r) => r.id);
-  if (inner.video) ids.push(inner.video.id, ...(inner.video.poster ? [inner.video.poster.id] : []));
-  if (inner.audio) ids.push(inner.audio.id);
-  if (inner.embed?.image) ids.push(inner.embed.image.id);
-  return ids;
+  return import('@/infra/shield/media').then((m) => m.unfurlCard(link, `dm:${name}`)).catch(() => null);
 }
 
 export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null = null): Promise<string | null> {
@@ -193,39 +186,6 @@ async function quoteOf(name: string, id: number): Promise<DmReply> {
   const hit = place && cache ? await cacheGet(cache, place, id).catch(() => null) : null;
   if (!hit) return { id, gone: true };
   return { id, from: hit.from === store.get(myIdAtom) ? (store.get(meAtom) ?? '') : name, text: hit.inner.text.slice(0, QUOTE_CHARS), images: hit.inner.images.length };
-}
-
-function mediaOf(inner: Inner, place: string | null, from: string): Partial<DmLine> {
-  const parts: Record<string, SealedPart> = {};
-  const add = (ref: MediaRef, kind: SealedPart['kind']) => {
-    parts[ref.id] = { ref, kind };
-  };
-  const out: Partial<DmLine> = {};
-  if (inner.images.length > 0) {
-    for (const ref of inner.images) add(ref, 'image');
-    out.images = inner.images.map((r) => r.id);
-  }
-  const v = inner.video;
-  if (v?.poster) {
-    add(v, 'video');
-    add(v.poster, 'poster');
-    out.video = { id: v.id, poster: v.poster.id, duration_ms: v.duration_ms || undefined, width: v.w || undefined, height: v.h || undefined, bytes: v.bytes };
-  }
-  if (inner.audio) {
-    add(inner.audio, 'audio');
-    out.audio = { id: inner.audio.id, duration_ms: inner.audio.duration_ms, ...(inner.audio.peaks.length > 0 ? { peaks: inner.audio.peaks } : {}) };
-  }
-  if (inner.embed) {
-    const { url, site, title, description, color, image } = inner.embed;
-    const card: LinkEmbed = { url, ...(site ? { site } : {}), ...(title ? { title } : {}), ...(description ? { description } : {}), ...(color ? { color } : {}) };
-    if (image) {
-      add(image, 'preview');
-      card.image = { id: image.id, width: image.w || 1200, height: image.h || 630 };
-    }
-    out.embed = card;
-  }
-  if (place && Object.keys(parts).length > 0) out.sealedMedia = { place, from, parts } satisfies SealedMedia;
-  return out;
 }
 
 async function shownOf(name: string, inner: Inner, from: string): Promise<Partial<DmLine>> {

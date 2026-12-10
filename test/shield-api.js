@@ -136,6 +136,59 @@ function seal(me, peer, inner, opts = {}) {
   };
 }
 
+const aesKw = (kek, key) => {
+  const kw = crypto.createCipheriv('id-aes256-wrap', kek, Buffer.from('A6A6A6A6A6A6A6A6', 'hex'));
+  return Buffer.concat([kw.update(key), kw.final()]);
+};
+const membersHash = (ids) => sha256(Buffer.concat(ids.map(uuid16).sort(Buffer.compare)));
+
+function groupEpoch(me, sid, n, reason, memberIds, previous) {
+  const K = crypto.randomBytes(32);
+  const commit = crypto.createHmac('sha256', K).update(Buffer.concat([Buffer.from('nodentity/shield/v1/epoch-commit'), uuid16(sid), u64(n)])).digest();
+  const prev = previous ? aesKw(hkdf32(K, uuid16(sid), Buffer.concat([Buffer.from('nodentity/shield/v1/chain'), u64(n)])), previous) : null;
+  const hash = membersHash(memberIds);
+  const transcript = Buffer.concat([
+    enc('nodentity/shield/v1/epoch'),
+    enc(uuid16(sid)),
+    enc(u64(n)),
+    enc(uuid16(me.userId)),
+    enc(me.kid),
+    enc(commit),
+    enc(prev ?? Buffer.alloc(0)),
+    enc(reason),
+    enc(hash)
+  ]);
+  const sig = crypto.sign(null, transcript, me.edSk);
+  return {
+    K,
+    epoch: { epoch: n, created_by: me.userId, creator_kid: b64u(me.kid), commit: b64u(commit), prev: prev ? b64u(prev) : null, members_hash: b64u(hash), reason, sig: b64u(sig) }
+  };
+}
+
+function groupWrap(me, sid, n, member, K) {
+  const eph = crypto.generateKeyPairSync('x25519');
+  const epk = rawPublic(eph.publicKey);
+  const shared = crypto.diffieHellman({ privateKey: eph.privateKey, publicKey: x25519Public(member.xpk) });
+  const kek = hkdf32(shared, Buffer.concat([epk, member.xpk]), Buffer.concat([Buffer.from('nodentity/shield/v1/wrap/group'), uuid16(sid), u64(n), uuid16(member.userId)]));
+  const w = aesKw(kek, K);
+  const transcript = Buffer.concat([enc('nodentity/shield/v1/wrap'), enc(uuid16(sid)), enc(u64(n)), enc(uuid16(member.userId)), enc(member.kid), enc(uuid16(me.userId)), enc(me.kid), enc(epk), enc(w)]);
+  const sig = crypto.sign(null, transcript, me.edSk);
+  return { user: member.userId, epoch: n, recipient_kid: b64u(member.kid), wrapper: me.userId, wrapper_kid: b64u(me.kid), epk: b64u(epk), w: b64u(w), sig: b64u(sig) };
+}
+
+function sealGroupLine(me, sid, cid, n, K, inner) {
+  const mid = crypto.randomBytes(16);
+  const ts = Date.now();
+  const iv = crypto.randomBytes(12);
+  const header = Buffer.concat([enc('nodentity/shield/v1/group'), enc(Buffer.from([1])), enc(uuid16(sid)), enc(uuid16(cid)), enc(u64(n)), enc(uuid16(me.userId)), enc(mid), enc(u64(ts)), enc(me.kid), enc(iv)]);
+  const msgKey = hkdf32(K, mid, Buffer.concat([Buffer.from('nodentity/shield/v1/group-msg'), enc(uuid16(sid)), enc(uuid16(cid))]));
+  const gcm = crypto.createCipheriv('aes-256-gcm', msgKey, iv);
+  gcm.setAAD(header);
+  const ct = Buffer.concat([gcm.update(pad(Buffer.from(JSON.stringify(inner)))), gcm.final(), gcm.getAuthTag()]);
+  const sig = crypto.sign(null, Buffer.concat([enc('nodentity/shield/v1/sig'), header, enc(sha256(ct))]), me.edSk);
+  return { v: 1, t: 'group', sid, cid, epoch: n, from: me.userId, mid: b64u(mid), ts, skid: b64u(me.kid), iv: b64u(iv), ct: b64u(ct), sig: b64u(sig) };
+}
+
 const CRC = Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -500,6 +553,151 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       expect(toggleBack.status() === 409 && (await body(toggleBack)).nudge === true, `on without her keys got ${toggleBack.status()}`);
       return 'off';
     });
+  }
+
+  const groupsOn = !!(config?.enabled?.keys && config?.enabled?.groups && config?.allowed);
+  const GRP = 'shg' + RUN;
+  if (!groupsOn) {
+    await step('I-20 flags off: the private group routes are 404s', async () => {
+      const made = await ann.post('/api/groups', { data: { name: GRP, badge: 'shg', color: '#f2cc60', public: false } });
+      const group = (await body(made))?.name ?? GRP;
+      const flip = await ann.post(`/api/groups/${group}/shield`, { data: {} });
+      const invites = await ann.get(`/api/groups/${group}/invites`);
+      const join = await cat.post('/api/groups/join/aaaaaaaaaaaaaaaaaaaaaa');
+      expect(flip.status() === 404 && invites.status() === 404 && join.status() === 404, `flip ${flip.status()}, invites ${invites.status()}, join ${join.status()}`);
+      const room = await body(await ann.get(`/api/groups/${group}`));
+      expect(room.shield === null && room.join === null, `the room says no shield: ${JSON.stringify({ shield: room.shield, join: room.join })}`);
+      await ann.delete(`/api/groups/${group}`);
+      return 'flags off';
+    });
+  } else {
+    const keys = { [ANN]: newKeys(ids[ANN]), [BEN]: newKeys(ids[BEN]), [CAT]: newKeys(ids[CAT]) };
+    for (const [ctx, name] of [
+      [ann, ANN],
+      [ben, BEN],
+      [cat, CAT]
+    ]) {
+      await ctx.put('/api/shield/keys', { data: keys[name].body });
+    }
+    const made = await ann.post('/api/groups', { data: { name: GRP, badge: 'shg', color: '#f2cc60', public: false } });
+    const group = (await body(made))?.name ?? GRP;
+    await ben.post(`/api/groups/${group}/join`);
+    await cat.post(`/api/groups/${group}/join`);
+    const sid = crypto.randomUUID();
+    const everyone = [ids[ANN], ids[BEN], ids[CAT]];
+    let K1 = null;
+    let K2 = null;
+    let channelUid = null;
+
+    await step('I-15 flip: missing wraps 409; full 201; kick sets rotate_since; epoch 2 wraps checked', async () => {
+      const first = groupEpoch(keys[ANN], sid, 1, 'create', everyone, null);
+      const short = await ann.post(`/api/groups/${group}/shield`, { data: { shield_id: sid, epoch: first.epoch, wraps: [groupWrap(keys[ANN], sid, 1, keys[ANN], first.K)], keepers: [] } });
+      const shortBody = await body(short);
+      expect(short.status() === 409 && shortBody?.error === 'missing wraps' && shortBody.missing.includes(BEN) && shortBody.missing.includes(CAT), `short flip got ${short.status()}: ${JSON.stringify(shortBody)}`);
+      const wraps = [ANN, BEN, CAT].map((n) => groupWrap(keys[ANN], sid, 1, keys[n], first.K));
+      const flip = await ann.post(`/api/groups/${group}/shield`, { data: { shield_id: sid, epoch: first.epoch, wraps, keepers: [] } });
+      expect(flip.status() === 201, `flip got ${flip.status()}: ${JSON.stringify(await body(flip))}`);
+      K1 = first.K;
+      const pub = await ann.put(`/api/groups/${group}/access`, { data: { public: true } });
+      expect(pub.status() === 409, `making it public again got ${pub.status()}`);
+      const room = await body(await ann.get(`/api/groups/${group}`));
+      channelUid = room.channels.find((c) => c.kind === 'text')?.uid;
+      expect(room.shield?.id === sid && room.shield.epoch === 1 && channelUid, `room shield ${JSON.stringify(room.shield)}`);
+      const kick = await ann.post(`/api/groups/${group}/kick`, { data: { name: CAT } });
+      expect(kick.status() === 204, `kick got ${kick.status()}`);
+      const after = await body(await ann.get(`/api/groups/${group}/shield`));
+      expect(after.rotate_since !== null, `rotate_since after the kick: ${after.rotate_since}`);
+      const channel = room.channels.find((c) => c.kind === 'text').name;
+      const held = await ann.post(`/api/groups/${group}/channels/${channel}/sealed`, { data: { sealed: sealGroupLine(keys[ANN], sid, channelUid, 1, K1, textInner('held')), blobs: [], mentions: [] } });
+      expect(held.status() === 409, `a send while keys rotate got ${held.status()}`);
+      const claim = await body(await ben.post(`/api/groups/${group}/shield/rotation/claim`));
+      expect(claim?.granted === true && claim.lease_ms === 30000, `ben's claim: ${JSON.stringify(claim)}`);
+      const second = groupEpoch(keys[BEN], sid, 2, 'remove', [ids[ANN], ids[BEN], ids[CAT]], K1);
+      const withCat = await ben.post(`/api/groups/${group}/shield/epochs`, { data: { epoch: second.epoch, wraps: [ANN, BEN, CAT].map((n) => groupWrap(keys[BEN], sid, 2, keys[n], second.K)) } });
+      expect(withCat.status() === 409, `an epoch wrapped to the kicked member got ${withCat.status()}`);
+      const good = groupEpoch(keys[BEN], sid, 2, 'remove', [ids[ANN], ids[BEN]], K1);
+      const epoch2 = await ben.post(`/api/groups/${group}/shield/epochs`, { data: { epoch: good.epoch, wraps: [ANN, BEN].map((n) => groupWrap(keys[BEN], sid, 2, keys[n], good.K)) } });
+      expect(epoch2.status() === 201, `epoch 2 got ${epoch2.status()}: ${JSON.stringify(await body(epoch2))}`);
+      K2 = good.K;
+      const stale = await ann.post(`/api/groups/${group}/channels/${channel}/sealed`, { data: { sealed: sealGroupLine(keys[ANN], sid, channelUid, 1, K1, textInner('old')), blobs: [], mentions: [] } });
+      expect(stale.status() === 409 && (await body(stale))?.epoch === 2, `a line at epoch 1 got ${stale.status()}`);
+      const sent = await ann.post(`/api/groups/${group}/channels/${channel}/sealed`, { data: { sealed: sealGroupLine(keys[ANN], sid, channelUid, 2, K2, textInner(SENTINEL)), blobs: [], mentions: [BEN] } });
+      expect(sent.status() === 201, `a line at epoch 2 got ${sent.status()}`);
+      const plain = await ann.get(`/api/groups/${group}/channels/${channel}/sealed`);
+      const lines = (await body(plain))?.lines ?? [];
+      expect(lines.length === 1 && lines[0].sealed.epoch === 2 && !JSON.stringify(lines).includes(SENTINEL), `sealed page: ${lines.length} lines`);
+      const notes = await body(await ben.get('/api/notifications'));
+      const mention = notes.items.find((n) => n.kind === 'mention' && n.room?.startsWith(group));
+      expect(mention && mention.text === '' && mention.sealed === true, `ben's mention: ${JSON.stringify(mention)}`);
+      return 'flip, kick, epoch 2';
+    });
+
+    await step('I-16 the kicked member: shield 403, no wraps, sealed lines and new blobs 403', async () => {
+      const shield = await cat.get(`/api/groups/${group}/shield`);
+      const keysRes = await cat.get(`/api/groups/${group}/shield/keys`);
+      expect(shield.status() === 403 && keysRes.status() === 403, `shield ${shield.status()}, keys ${keysRes.status()}`);
+      const room = await body(await ann.get(`/api/groups/${group}`));
+      const channel = room.channels.find((c) => c.kind === 'text').name;
+      const page = await cat.get(`/api/groups/${group}/channels/${channel}/sealed`);
+      expect([403, 404].includes(page.status()), `the sealed page got ${page.status()}`);
+      const history = await cat.get(`/chat/${group}/${channel}/before`);
+      expect(history.status() === 404, `old plaintext history got ${history.status()}`);
+      if (LOCAL) {
+        const wraps = sql(`SELECT count(*) FROM group_key_wraps WHERE group_name = '${group}' AND user_id = '${ids[CAT]}'`);
+        expect(wraps === '0', `cat still has ${wraps} wraps`);
+      }
+      if (config?.enabled?.media) {
+        const res = await checkMedia(ann, 'image', png(8, 8, 3), 'image/png', `group:${group}`);
+        if (res.status() === 200) {
+          const parts = await partsOf(res);
+          const claims = claimsOf(parts.token.toString());
+          const id = crypto.randomUUID();
+          const put = await ann.post(`/api/shield/blobs?id=${id}&token=${claims.tid}`, { headers: { 'content-type': 'application/octet-stream' }, data: sealBlob(id, 'image', parts.file) });
+          expect(put.status() === 201, `the group blob upload got ${put.status()}`);
+          const got = await cat.get(`/api/shield/blobs/${id}`);
+          expect(got.status() === 403, `the kicked member's blob GET got ${got.status()}`);
+        }
+      }
+      return 'locked out';
+    });
+
+    await step('I-17 invites: max_uses, revoked, banned; a non-auto invite asks; approve needs wraps', async () => {
+      const once = await body(await ann.post(`/api/groups/${group}/invites`, { data: { max_uses: 1, auto_approve: true } }));
+      expect(/^[A-Za-z0-9_-]{22}$/.test(once?.code ?? ''), `invite ${JSON.stringify(once)}`);
+      const preview = await body(await cat.get(`/api/groups/join/${once.code}`));
+      expect(preview?.group === group, `preview ${JSON.stringify(preview)}`);
+      const joined = await cat.post(`/api/groups/join/${once.code}`);
+      expect(joined.status() === 200, `the first use got ${joined.status()}`);
+      const shield = await body(await ann.get(`/api/groups/${group}/shield`));
+      expect(shield.pending.some((p) => p.name === CAT), `cat waits for keys: ${JSON.stringify(shield.pending)}`);
+      await cat.post(`/api/groups/${group}/leave`);
+      const room = await body(await ann.get(`/api/groups/${group}/shield`));
+      if (room.rotate_since) {
+        const next = groupEpoch(keys[ANN], sid, room.epoch + 1, 'leave', [ids[ANN], ids[BEN]], K2);
+        await ann.post(`/api/groups/${group}/shield/epochs`, { data: { epoch: next.epoch, wraps: [ANN, BEN].map((n) => groupWrap(keys[ANN], sid, room.epoch + 1, keys[n], next.K)) } });
+      }
+      const twice = await cat.post(`/api/groups/join/${once.code}`);
+      expect(twice.status() >= 400, `the second use got ${twice.status()}`);
+      const revoked = await body(await ann.post(`/api/groups/${group}/invites`, { data: {} }));
+      await ann.delete(`/api/groups/${group}/invites/${revoked.code}`);
+      const late = await cat.post(`/api/groups/join/${revoked.code}`);
+      expect(late.status() >= 400, `a revoked invite got ${late.status()}`);
+      const asks = await body(await ann.post(`/api/groups/${group}/invites`, { data: { auto_approve: false } }));
+      const pending = await cat.post(`/api/groups/join/${asks.code}`);
+      expect(pending.status() === 202 && (await body(pending))?.pending === true, `a non-auto invite got ${pending.status()}`);
+      const requests = await body(await ann.get(`/api/groups/${group}/join-requests`));
+      expect(requests.some((r) => r.name === CAT && r.kid === keys[CAT].body.kid), `requests ${JSON.stringify(requests)}`);
+      const bare = await ann.post(`/api/groups/${group}/join-requests/${CAT}/approve`, { data: { wraps: [] } });
+      expect(bare.status() === 409, `approve without wraps got ${bare.status()}`);
+      await ann.post(`/api/groups/${group}/join-requests/${CAT}/deny`);
+      await ann.post(`/api/groups/${group}/ban`, { data: { name: CAT, reason: '' } });
+      const open = await body(await ann.post(`/api/groups/${group}/invites`, { data: {} }));
+      const banned = await cat.post(`/api/groups/join/${open.code}`);
+      expect(banned.status() === 403, `a banned user got ${banned.status()}`);
+      return 'invites hold';
+    });
+
+    await ann.delete(`/api/groups/${group}`);
   }
 
   await ann.post(`/api/streamers/${BEN}/unfollow`);

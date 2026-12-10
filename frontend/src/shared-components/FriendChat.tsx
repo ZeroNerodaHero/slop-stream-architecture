@@ -104,6 +104,7 @@ import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { noticeWords, PRIVATE_PREVIEW, unencryptedIds } from '@/infra/shield/dm-logic';
 import { KeysChangedNotice } from '@/shared-components/shield/KeysChangedNotice';
+import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
@@ -580,13 +581,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         ) : null
       }
       mark={
-        line.sealed ? (
-          <Tooltip content="private">
-            <span role="img" aria-label="private" className="text-textTertiary">
-              <RiLockLine aria-hidden size={12} />
-            </span>
-          </Tooltip>
-        ) : undefined
+        line.sealed ? <SealedMark /> : undefined
       }
       media={
         line.images.length > 0 || line.video ? (
