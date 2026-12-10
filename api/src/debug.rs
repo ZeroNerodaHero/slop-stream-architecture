@@ -362,7 +362,7 @@ impl From<ErrorTuple> for ErrorRow {
     }
 }
 
-async fn is_admin(s: &AppState, headers: &HeaderMap) -> Result<bool, ApiError> {
+pub(crate) async fn is_admin(s: &AppState, headers: &HeaderMap) -> Result<bool, ApiError> {
     if let Some(token) = &s.ops_token {
         let given = headers
             .get(header::AUTHORIZATION)

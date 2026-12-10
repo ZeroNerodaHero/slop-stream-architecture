@@ -33,6 +33,8 @@ const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
 const KEEP_ERRORS: usize = 100;
 const ERRORS_PULL: usize = 50;
+const DEPLOYS_PULL: usize = 60;
+const DEPLOYS_FRESH: Duration = Duration::from_secs(30);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
@@ -126,6 +128,7 @@ struct App {
     reach: reqwest::Client,
     hooks: reqwest::Client,
     gate: Arc<Gate>,
+    deploy_log: Arc<Mutex<Option<(Instant, Value)>>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1694,6 +1697,65 @@ async fn machines(State(app): State<App>) -> Json<Value> {
     Json(json!({ "now": Utc::now(), "machines": out }))
 }
 
+async fn pull_deploys(client: &reqwest::Client, t: &Target) -> Result<Value, String> {
+    let Some(token) = &t.token else { return Err("no OPS_TOKEN for this box".into()) };
+    let res = client.get(format!("{}/api/deploys?limit={DEPLOYS_PULL}", t.url)).bearer_auth(token).send().await.map_err(|e| error_text(&e))?;
+    match res.status().as_u16() {
+        200 => res.json::<Value>().await.map_err(|e| format!("bad json: {e}")).and_then(|v| if v.get("deploys").is_some_and(Value::is_array) { Ok(v) } else { Err("no deploys in the answer".into()) }),
+        401 => Err("401: token refused. OPS_TOKENS here and OPS_TOKEN in that box's .env must match".into()),
+        404 => Err("404: that api predates /api/deploys, or has no ADMIN_NAMES and no OPS_TOKEN".into()),
+        code => Err(format!("{code}")),
+    }
+}
+
+async fn deploy_log(app: &App) -> Value {
+    let mut cached = app.deploy_log.lock().await;
+    if let Some((at, v)) = cached.as_ref() {
+        if at.elapsed() < DEPLOYS_FRESH {
+            return v.clone();
+        }
+    }
+    let mut targets: Vec<Target> = app.targets().iter().filter(|t| t.token.is_some() && !t.off).cloned().collect();
+    targets.sort_by_key(|t| t.fleet);
+    let mut tried = vec![];
+    let mut out = json!({ "from": null, "log": null });
+    for t in targets {
+        match pull_deploys(&app.client(&t), &t).await {
+            Ok(v) => {
+                out = json!({ "from": t.name, "log": v });
+                break;
+            }
+            Err(e) => tried.push(json!({ "target": t.name, "error": e })),
+        }
+    }
+    out["tried"] = json!(tried);
+    *cached = Some((Instant::now(), out.clone()));
+    out
+}
+
+async fn deploys(State(app): State<App>) -> Json<Value> {
+    let mut out = deploy_log(&app).await;
+    let hub = app.cfg.targets.first().map(|t| t.name.clone());
+    let m = app.metrics.lock().await;
+    let machines: Vec<Value> = app
+        .targets()
+        .iter()
+        .map(|t| {
+            let agent = m.get(&t.name).and_then(|h| h.agent.as_ref());
+            json!({
+                "name": t.name,
+                "hub": !t.fleet && hub.as_deref() == Some(t.name.as_str()),
+                "agent_build": agent.and_then(|a| a.get("build")),
+                "pages": agent.and_then(|a| a.get("pages")).filter(|p| !p.is_null()),
+                "reported": agent.is_some(),
+            })
+        })
+        .collect();
+    out["machines"] = json!(machines);
+    out["now"] = json!(Utc::now());
+    Json(out)
+}
+
 #[derive(Deserialize)]
 struct TargetQuery {
     target: String,
@@ -2096,6 +2158,7 @@ pub async fn run() -> anyhow::Result<()> {
         reach: reqwest::Client::builder().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?,
         hooks: reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?,
         gate,
+        deploy_log: Arc::default(),
     };
     tokio::spawn(check_loop(app.clone()));
     tokio::spawn(errors_loop(app.clone()));
@@ -2133,6 +2196,7 @@ fn router(app: App) -> Router {
         .route("/api/monitor/timings/errors", get(timing_faults))
         .route("/api/monitor/architecture", get(architecture))
         .route("/api/monitor/machines", get(machines))
+        .route("/api/monitor/deploys", get(deploys))
         .route_layer(axum::middleware::from_fn_with_state(app.gate.clone(), crate::monitor_gate::require));
     let doors = Router::new()
         .route("/api/monitor/login", post(crate::monitor_gate::login))
@@ -2692,10 +2756,11 @@ mod tests {
             reach: quick(false),
             hooks: quick(false),
             gate: Arc::new(gate),
+            deploy_log: Arc::default(),
         }
     }
 
-    const DATA: [&str; 7] = [
+    const DATA: [&str; 8] = [
         "/api/monitor",
         "/api/monitor/metrics?target=prod&range=1h",
         "/api/monitor/timings?range=1h",
@@ -2703,6 +2768,7 @@ mod tests {
         "/api/monitor/timings/errors?target=prod&key=x",
         "/api/monitor/architecture?target=prod",
         "/api/monitor/machines",
+        "/api/monitor/deploys",
     ];
 
     async fn sign_in(c: &reqwest::Client, base: &str, user: &str, password: &str) -> reqwest::Response {

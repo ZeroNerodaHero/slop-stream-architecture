@@ -228,6 +228,19 @@
   .eps tr.ep.open td { background: rgb(30 38 56); color: var(--t1); }
   .twrap { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .twrap > .pane { flex: 1 1 auto; }
+  .dpsec { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .dpane { display: flex; flex-direction: column; gap: 16px; padding-bottom: 12px; }
+  .dpblk { display: flex; flex-direction: column; gap: 4px; }
+  .dpblk h2 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .dpblk h2 .dim { font-weight: 400; font-size: 12px; }
+  .dps td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dps th.num, .dps td.num { text-align: right; padding-right: 10px; }
+  .dps td.dsub { max-width: 380px; overflow: hidden; text-overflow: ellipsis; color: var(--t2); }
+  .dps tr.cur td { background: rgb(30 38 56); }
+  .dps .pill { padding: 0 6px; font-size: 11px; }
+  .dps .on-disk { color: var(--up); } .dps .partial { color: var(--warn); } .dps .gone { color: var(--t3); }
+  .dps .hot { color: var(--warn); } .dps .bad { color: var(--down); }
+  @media (max-width: 900px) { .dps .dsub, .dps .dwide { display: none; } .dps td, .dps th { padding-right: 6px; } }
   .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 50%; min-width: min(360px, 100%); max-width: 100%; z-index: 4; display: flex; flex-direction: column; background: var(--bg2); border-left: 1px solid rgb(64 70 84); transform: translateX(100%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
   .drawer.on { transform: none; visibility: visible; transition: transform .18s ease; }
   .drawer::before { content: ''; position: absolute; top: 0; bottom: 0; right: calc(100% + 1px); width: 32px; pointer-events: none; background: linear-gradient(to left, rgb(0 0 0 / .45), rgb(0 0 0 / .2) 35%, rgb(0 0 0 / 0)); }
@@ -504,6 +517,7 @@
     { id: 'containers', label: 'Containers' },
     { id: 'endpoints', label: 'Endpoints' },
     { id: 'calls', label: 'Calls' },
+    { id: 'deploys', label: 'Deploys' },
   ];
   const DIRS = [['in', 'client → backend'], ['out', 'backend → client'], ['inter', 'between services']];
   const DIR_NAME = Object.fromEntries(DIRS);
@@ -676,6 +690,9 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
+  const dp = { data: null, error: null, at: 0, built: null, sig: '' };
+  const DEPLOYS_EVERY = 30000;
+  const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
   let state = null, stateError = null, pageBuild = null;
   const charts = [];
   const tcharts = [];
@@ -831,7 +848,7 @@
     history[push ? 'pushState' : 'replaceState'](null, '', p.toString() ? `#${p}` : location.pathname);
   }
   const allAllowed = () => sel.tab !== 'host';
-  const everyBox = () => sel.tab === 'containers';
+  const everyBox = () => sel.tab === 'containers' || sel.tab === 'deploys';
   function boxShown() {
     if (!state || !state.targets.length) return ALL;
     if (everyBox()) return ALL;
@@ -4068,10 +4085,269 @@
     $box.replaceChildren(open, ul);
   }
 
+  const nz = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const ctTime = (iso) => {
+    const d = new Date(iso || '');
+    if (!iso || Number.isNaN(d.getTime())) return '—';
+    return `${d.toLocaleString('en-US', { timeZone: CHICAGO, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} CT`;
+  };
+  const ctHour = (iso) => {
+    const d = new Date(iso || '');
+    if (!iso || Number.isNaN(d.getTime())) return '—';
+    return `${d.toLocaleString('en-US', { timeZone: CHICAGO, weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} CT`;
+  };
+  const normRelease = (r) => ({ seq: nz(r.seq), build: str(r.build), at: str(r.published_at), listed: nz(r.listed), present: nz(r.present), bytes: nz(r.bytes), newFiles: nz(r.new_files), newBytes: nz(r.new_bytes), current: r.current === true });
+  const normPages = (p) => (p && typeof p === 'object' && !Array.isArray(p)
+    ? { current: str(p.current), files: nz(p.files), bytes: nz(p.bytes), looseFiles: nz(p.loose_files), looseBytes: nz(p.loose_bytes), truncated: p.truncated === true, scannedAt: str(p.scanned_at), releases: list(p.releases).filter((r) => r && typeof r === 'object' && r.build).map(normRelease) }
+    : null);
+  const normDeploys = (d) => {
+    const log = obj(d.log);
+    return {
+      from: str(d.from),
+      hasLog: !!(d.log && typeof d.log === 'object'),
+      tried: list(d.tried).filter((t) => t && typeof t === 'object').map((t) => ({ target: str(t.target), error: str(t.error) })),
+      deploys: list(log.deploys).filter((x) => x && typeof x === 'object' && x.release).map((x) => ({
+        id: nz(x.id), release: str(x.release), commit: /^[0-9a-f]{7,64}$/i.test(str(x.commit)) ? str(x.commit).toLowerCase() : '',
+        subject: str(x.subject), pr: Number.isInteger(x.pr) && x.pr > 0 ? x.pr : null, by: str(x.deployed_by), build: str(x.build), at: str(x.deployed_at),
+      })),
+      events: list(log.events).filter((e) => e && typeof e === 'object' && e.build && e.kind).map((e) => ({ hour: str(e.hour), build: str(e.build), kind: str(e.kind), n: nz(e.n) })),
+      eventDays: nz(log.event_days) || 7,
+      machines: list(d.machines).filter((m) => m && typeof m === 'object' && m.name).map((m) => ({ name: str(m.name), hub: m.hub === true, reported: m.reported === true, agentBuild: str(m.agent_build), pages: normPages(m.pages) })),
+    };
+  };
+  const buildMatches = (build, d) => !!build && (d.build === build || (!d.build && build.length >= 7 && d.commit.startsWith(build)));
+
+  function deployTable(data, machines, counts) {
+    const table = el('table', 'dps');
+    const thead = el('thead');
+    const htr = el('tr');
+    const head = (text, cls, tip) => { const th = el('th', cls, text); if (tip) th.title = tip; return th; };
+    htr.append(
+      head('release'), head('commit'), head('pr'), head('deployed'), head('by'), head('build', 'dwide', 'the frontend build (version.json) that was live when the deploy was recorded'),
+      head('served', null, 'current: the newest deploy. served: an older build whose assets are still on disk, so open tabs on it keep working'),
+      ...machines.map((m) => head(m.name, null, `assets of that build on ${m.name}${m.hub ? ' (hub)' : ''}`)),
+      head('reloads', 'num', `stale-chunk auto-reloads from tabs on that build, last ${data.eventDays} days`),
+      head('stuck', 'num', `chunk failures right after a reload (the reload did not fix it), last ${data.eventDays} days`),
+      head('subject', 'dsub'),
+    );
+    thead.append(htr);
+    const tbody = el('tbody');
+    table.append(thead, tbody);
+    if (!data.deploys.length) {
+      const tr = el('tr');
+      const td = el('td', 'empty', data.hasLog ? 'no deploys recorded yet' : 'no deploy log: no api answered /api/deploys');
+      td.colSpan = 10 + machines.length;
+      tr.append(td);
+      tbody.append(tr);
+    }
+    data.deploys.forEach((d, i) => {
+      const tr = el('tr', i === 0 ? 'cur' : null);
+      const commit = el('td', 'mono');
+      if (d.commit) {
+        const a = el('a', null, d.commit.slice(0, 7));
+        a.href = `${REPO}/commit/${d.commit}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.title = d.subject || d.commit;
+        commit.append(a);
+      } else commit.append(el('span', 'dim', '—'));
+      const pr = el('td', 'mono');
+      if (d.pr) {
+        const a = el('a', null, `#${d.pr}`);
+        a.href = `${REPO}/pull/${d.pr}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        pr.append(a);
+      } else pr.append(el('span', 'dim', '—'));
+      const keptOn = machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
+      const servedTd = el('td', 'mono');
+      const anyKept = keptOn.some((r) => r && r.present > 0);
+      const anyReport = keptOn.some((r) => r !== undefined);
+      if (i === 0) servedTd.append(el('span', 'pill ok', 'current'));
+      else if (!d.build && !anyKept) servedTd.append(el('span', 'dim', '—'));
+      else if (d.build && d.build === data.deploys[0].build) servedTd.append(el('span', 'muted', 'same build'));
+      else if (anyKept) servedTd.append(el('span', 'on-disk', 'served'));
+      else if (anyReport) servedTd.append(el('span', 'gone', 'pruned'));
+      else servedTd.append(el('span', 'dim', 'unknown'));
+      if (!d.build) servedTd.title = 'no frontend build recorded for this deploy (recorded before the deploy log, or by an older api)';
+      const cells = keptOn.map((r, j) => {
+        const td = el('td', 'mono');
+        if (r === undefined) { td.append(el('span', 'dim', '—')); td.title = `${machines[j].name} reports no pages`; }
+        else if (!d.build && !r) td.append(el('span', 'dim', '—'));
+        else if (!r) td.append(el('span', 'gone', 'pruned'));
+        else {
+          const ok = r.present >= r.listed && r.listed > 0;
+          td.append(el('span', ok ? 'on-disk' : 'partial', ok ? `on disk · ${bytes(r.bytes)}` : `${r.present}/${r.listed} · ${bytes(r.bytes)}`));
+          td.title = `release #${r.seq} on ${machines[j].name}: ${r.present} of ${r.listed} files, ${bytes(r.bytes)}, published ${ctTime(r.at)}`;
+        }
+        return td;
+      });
+      const c = counts.get(d.build) || { chunk_reload: 0, chunk_stuck: 0 };
+      const first = !d.build || data.deploys.findIndex((x) => x.build === d.build) === i;
+      const n = (v, cls) => el('td', `num mono${v && first ? ` ${cls}` : ''}`, first ? (v ? count(v) : '·') : '');
+      tr.append(
+        el('td', 'mono', d.release),
+        commit,
+        pr,
+        el('td', 'mono', ctTime(d.at)),
+        el('td', `mono${d.by ? '' : ' dim'}`, d.by || '—'),
+        el('td', `mono dwide${d.build ? '' : ' dim'}`, d.build || '—'),
+        servedTd,
+        ...cells,
+        n(c.chunk_reload, 'hot'),
+        n(c.chunk_stuck, 'bad'),
+        el('td', 'dsub', d.subject),
+      );
+      tbody.append(tr);
+    });
+    return table;
+  }
+
+  function releasesTable(m, data, counts) {
+    const blk = el('div', 'dpblk');
+    const h = el('h2', null, `Builds on disk · ${m.name}`);
+    blk.append(h);
+    const p = m.pages;
+    if (!p) {
+      h.append(el('span', 'dim', m.reported ? `no pages reported: agent ${m.agentBuild || '?'} predates it, or no pages volume mounted (PAGES_DIR)` : 'no agent report yet'));
+      return blk;
+    }
+    h.append(el('span', 'dim', `${p.releases.length} release${p.releases.length === 1 ? '' : 's'} kept · ${count(p.files)} files · ${bytes(p.bytes)}${p.looseFiles ? ` · ${count(p.looseFiles)} loose (${bytes(p.looseBytes)})` : ''}${p.truncated ? ' · scan cut short' : ''} · scanned ${ctTime(p.scannedAt)}`));
+    const table = el('table', 'dps');
+    const thead = el('thead');
+    const htr = el('tr');
+    for (const [t, cls, tip] of [['#', 'num dwide', 'the publish number in .releases'], ['build'], ['release', null, 'deploys recorded with this frontend build'], ['published'], ['files', 'num', 'present / listed'], ['size', 'num'], ['new', 'num dwide', 'files this publish added over the ones kept before it'], ['reloads', 'num'], ['stuck', 'num'], ['state']]) {
+      const th = el('th', cls, t);
+      if (tip) th.title = tip;
+      htr.append(th);
+    }
+    thead.append(htr);
+    const tbody = el('tbody');
+    table.append(thead, tbody);
+    if (!p.releases.length) {
+      const tr = el('tr');
+      const td = el('td', 'empty', 'no .releases lists in the pages volume yet: the pages container has not published with retention');
+      td.colSpan = 10;
+      tr.append(td);
+      tbody.append(tr);
+    }
+    for (const r of p.releases) {
+      const tags = data.deploys.filter((d) => buildMatches(r.build, d)).map((d) => d.release);
+      const tagText = !tags.length ? '—' : tags.length <= 2 ? tags.join(', ') : `${tags[tags.length - 1]} … ${tags[0]} (${tags.length})`;
+      const c = counts.get(r.build) || { chunk_reload: 0, chunk_stuck: 0 };
+      const ok = r.present >= r.listed && r.listed > 0;
+      const tr = el('tr', r.current ? 'cur' : null);
+      const state = el('td', 'mono');
+      state.append(r.current ? el('span', 'pill ok', 'current') : el('span', ok ? 'on-disk' : 'partial', ok ? 'kept' : 'partial'));
+      tr.append(
+        el('td', 'num mono dim dwide', r.seq),
+        el('td', 'mono', r.build === 'previous' ? 'before retention' : r.build),
+        el('td', `mono${tags.length ? '' : ' dim'}`, tagText),
+        el('td', 'mono', ctTime(r.at)),
+        el('td', `num mono${ok ? '' : ' partial'}`, `${count(r.present)}/${count(r.listed)}`),
+        el('td', 'num mono', bytes(r.bytes)),
+        el('td', 'num mono dim dwide', r.newFiles ? `${count(r.newFiles)} · ${bytes(r.newBytes)}` : '·'),
+        el('td', `num mono${c.chunk_reload ? ' hot' : ''}`, c.chunk_reload ? count(c.chunk_reload) : '·'),
+        el('td', `num mono${c.chunk_stuck ? ' bad' : ''}`, c.chunk_stuck ? count(c.chunk_stuck) : '·'),
+        state,
+      );
+      tbody.append(tr);
+    }
+    blk.append(table);
+    return blk;
+  }
+
+  function eventsTable(data) {
+    const blk = el('div', 'dpblk');
+    const total = (k) => data.events.filter((e) => e.kind === k).reduce((a, e) => a + e.n, 0);
+    const h = el('h2', null, 'Stale chunks per hour');
+    h.append(el('span', 'dim', `last ${data.eventDays} days · ${count(total('chunk_reload'))} auto-reloads · ${count(total('chunk_stuck'))} stuck · counted by the page's reload-once handler, build and kind only`));
+    blk.append(h);
+    const rows = new Map();
+    for (const e of data.events) {
+      const k = `${e.hour}|${e.build}`;
+      const r = rows.get(k) || { hour: e.hour, build: e.build, chunk_reload: 0, chunk_stuck: 0 };
+      if (e.kind in r) r[e.kind] += e.n;
+      rows.set(k, r);
+    }
+    const table = el('table', 'dps');
+    const thead = el('thead');
+    const htr = el('tr');
+    for (const [t, cls] of [['hour'], ['build'], ['release'], ['reloads', 'num'], ['stuck', 'num']]) htr.append(el('th', cls, t));
+    thead.append(htr);
+    const tbody = el('tbody');
+    table.append(thead, tbody);
+    const sorted = [...rows.values()].sort((a, b) => b.hour.localeCompare(a.hour) || a.build.localeCompare(b.build)).slice(0, 72);
+    if (!sorted.length) {
+      const tr = el('tr');
+      const td = el('td', 'empty', 'no stale-chunk reloads counted');
+      td.colSpan = 5;
+      tr.append(td);
+      tbody.append(tr);
+    }
+    for (const r of sorted) {
+      const tag = data.deploys.find((d) => buildMatches(r.build, d));
+      const tr = el('tr');
+      tr.append(
+        el('td', 'mono', ctHour(r.hour)),
+        el('td', 'mono', r.build),
+        el('td', `mono${tag ? '' : ' dim'}`, tag ? tag.release : '—'),
+        el('td', `num mono${r.chunk_reload ? ' hot' : ''}`, r.chunk_reload ? count(r.chunk_reload) : '·'),
+        el('td', `num mono${r.chunk_stuck ? ' bad' : ''}`, r.chunk_stuck ? count(r.chunk_stuck) : '·'),
+      );
+      tbody.append(tr);
+    }
+    blk.append(table);
+    return blk;
+  }
+
+  function deploysTab() {
+    const sig = `${dp.data ? dp.data.received || dp.at : 'none'}|${dp.error || ''}`;
+    if (dp.built && dp.sig === sig) return dp.built;
+    const sec = el('section', 'grow dpsec');
+    const bar = el('div', 'tbar');
+    const data = dp.data;
+    if (!data) {
+      bar.append(el('span', dp.error ? 'note' : 'dim', dp.error || 'loading'));
+      sec.append(bar);
+      dp.built = sec;
+      dp.sig = sig;
+      return sec;
+    }
+    const notes = el('span', 'tnotes');
+    notes.append(document.createTextNode(data.hasLog ? `deploy log from ${data.from} · times in America/Chicago (CT)` : 'no deploy log · times in America/Chicago (CT)'));
+    if (!data.hasLog && data.tried.length) notes.append(el('span', 'note', ` · ${data.tried.map((t) => `${t.target}: ${t.error}`).join(' · ')}`));
+    if (dp.error) notes.append(el('span', 'note', ` · ${dp.error}`));
+    notes.title = notes.textContent;
+    bar.append(notes);
+    const pane = el('div', 'pane grow');
+    pane.dataset.scroll = 'deploys';
+    const body = el('div', 'dpane');
+    const counts = new Map();
+    for (const e of data.events) {
+      const c = counts.get(e.build) || { chunk_reload: 0, chunk_stuck: 0 };
+      if (e.kind in c) c[e.kind] += e.n;
+      counts.set(e.build, c);
+    }
+    const reporting = data.machines.filter((m) => m.pages);
+    const dblk = el('div', 'dpblk');
+    const h = el('h2', null, 'Deploys');
+    h.append(el('span', 'dim', `${data.deploys.length} recorded · newest first${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
+    dblk.append(h, deployTable(data, reporting, counts));
+    body.append(dblk);
+    for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
+    body.append(eventsTable(data));
+    pane.append(body);
+    sec.append(bar, pane);
+    dp.built = sec;
+    dp.sig = sig;
+    return sec;
+  }
+
   function renderNav(shown) {
     renderSite(shown);
     renderPicker(shown);
-    $ranges.hidden = sel.tab === 'containers' && sel.cview !== 'table';
+    $ranges.hidden = (sel.tab === 'containers' && sel.cview !== 'table') || sel.tab === 'deploys';
     if ($ranges.dataset.sig !== sel.range) {
       $ranges.dataset.sig = sel.range;
       $ranges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -4173,7 +4449,9 @@
       if (failed) mount([v.ui.sec, failed]);
       return;
     }
-    if (sel.tab === 'containers') {
+    if (sel.tab === 'deploys') {
+      mount([guard('deploys', () => deploysTab())]);
+    } else if (sel.tab === 'containers') {
       mount(containersTab(shown, now));
     } else {
       const t = state.targets.find((x) => x.name === shown);
@@ -4278,6 +4556,21 @@
     return true;
   }
 
+  async function loadDeploys(force) {
+    if (!force && Date.now() - dp.at < DEPLOYS_EVERY) return false;
+    dp.at = Date.now();
+    try {
+      dp.data = normDeploys(await getJson('/api/monitor/deploys'));
+      dp.error = null;
+      problems.delete('deploys');
+    } catch (e) {
+      dp.at = 0;
+      dp.error = `could not load the deploys: ${e.message}`;
+      problems.set('deploys', dp.error);
+    }
+    return true;
+  }
+
   async function loadTimings(force) {
     if (!force && tm.key === sel.range && Date.now() - tm.at < RANGES[sel.range].every) return false;
     tm.key = sel.range;
@@ -4328,6 +4621,7 @@
       else if (sel.cview === 'machines') jobs.push(loadMachines(force));
       else for (const b of boxesShown()) jobs.push(loadSeries(b, force));
     }
+    if (sel.tab === 'deploys') jobs.push(loadDeploys(force));
     const v = views[sel.tab];
     if (v) jobs.push(loadTimings(force).then(async (changed) => { if (changed && v.open) await loadDetail(v); return changed; }));
     if (!jobs.length) return;

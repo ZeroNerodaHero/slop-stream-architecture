@@ -517,6 +517,7 @@ struct App {
     ring: Arc<Mutex<VecDeque<Sample>>>,
     started: Instant,
     faults: crate::timings::FaultLookup,
+    pages: Arc<crate::pages_scan::Scanner>,
 }
 
 fn rate(prev: u64, cur: u64, secs: f64) -> Option<f64> {
@@ -974,10 +975,11 @@ async fn push_loop(app: App, token: String) {
         let newest = samples.last().map(|s| s.at);
         let sent_at = Utc::now();
         let t0 = Instant::now();
+        let pages = app.pages.get().await;
         let body = json!({
             "sent_at": sent_at,
             "link": link,
-            "agent": { "build": app.cfg.build, "up_secs": app.started.elapsed().as_secs(), "every_secs": app.cfg.every.as_secs(), "keep": app.cfg.keep },
+            "agent": { "build": app.cfg.build, "up_secs": app.started.elapsed().as_secs(), "every_secs": app.cfg.every.as_secs(), "keep": app.cfg.keep, "pages": pages },
             "samples": samples,
         });
         let res = http.post(&push.url).bearer_auth(&token).json(&body).send().await;
@@ -1045,6 +1047,7 @@ async fn metrics(State(app): State<App>, headers: HeaderMap, Query(q): Query<Met
             Err(_) => return refuse(StatusCode::BAD_REQUEST, "since: rfc3339, like 2026-10-24T01:00:00Z"),
         },
     };
+    let pages = app.pages.get().await;
     let ring = app.ring.lock().await;
     let samples: Vec<&Sample> = match since {
         Some(t) => ring.iter().filter(|s| s.at > t).collect(),
@@ -1056,6 +1059,7 @@ async fn metrics(State(app): State<App>, headers: HeaderMap, Query(q): Query<Met
             "up_secs": app.started.elapsed().as_secs(),
             "every_secs": app.cfg.every.as_secs(),
             "keep": app.cfg.keep,
+            "pages": pages,
         },
         "samples": samples,
     }))
@@ -1138,7 +1142,18 @@ pub async fn run() -> anyhow::Result<()> {
     if cfg.token.is_none() {
         log::warn!("no OPS_TOKEN: GET /api/metrics answers 404 to everyone. set OPS_TOKEN in .env");
     }
-    let app = App { cfg: cfg.clone(), ring: Arc::new(Mutex::new(VecDeque::with_capacity(cfg.keep + 1))), started: Instant::now(), faults: crate::timings::FaultLookup::from_env() };
+    let pages = crate::pages_scan::Scanner::from_env();
+    match pages.dir() {
+        Some(d) => log::info!("agent: published pages from {} (read only)", d.display()),
+        None => log::info!("agent: no PAGES_DIR, so no frontend builds from this box"),
+    }
+    let app = App {
+        cfg: cfg.clone(),
+        ring: Arc::new(Mutex::new(VecDeque::with_capacity(cfg.keep + 1))),
+        started: Instant::now(),
+        faults: crate::timings::FaultLookup::from_env(),
+        pages: Arc::new(pages),
+    };
     tokio::spawn(sample_loop(app.clone()));
     match (cfg.push.as_ref(), cfg.token.clone()) {
         (Some(p), Some(token)) => {
