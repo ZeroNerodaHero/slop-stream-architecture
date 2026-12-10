@@ -1,7 +1,17 @@
+import { memo, useMemo } from 'react';
+
 import { type AboutBlock, gridded, isBlank, readingOrder, usedRows } from '@/infra/about-blocks';
 
 import { cellStyle, GridFrame, shownOn } from './AboutGrid';
 import { BlockView, type PageMeta } from './BlockView';
+
+const PageCell = memo(function PageCell({ b, cols, meta, name, phone, id }: { b: AboutBlock; cols: number; meta: PageMeta; name: string; phone: boolean; id?: string }) {
+  return (
+    <div id={id ? `${id}-${b.id}` : undefined} data-kind={b.kind} style={cellStyle(b, phone, cols)} className="min-w-0">
+      <BlockView b={b} name={name} meta={meta} phone={phone} />
+    </div>
+  );
+});
 
 export function PageView({
   blocks,
@@ -18,14 +28,15 @@ export function PageView({
   phone: boolean;
   id?: string;
 }) {
-  const kept = gridded(blocks, cols).filter((b) => shownOn(b, phone) && !isBlank(b, meta.socials.links.length));
-  const shown = phone ? readingOrder(kept) : kept;
+  const socials = meta.socials.links.length;
+  const shown = useMemo(() => {
+    const kept = gridded(blocks, cols).filter((b) => shownOn(b, phone) && !isBlank(b, socials));
+    return phone ? readingOrder(kept) : kept;
+  }, [blocks, cols, phone, socials]);
   return (
     <GridFrame phone={phone} rows={usedRows(shown)} cols={cols}>
       {shown.map((b) => (
-        <div key={b.id} id={id ? `${id}-${b.id}` : undefined} data-kind={b.kind} style={cellStyle(b, phone, cols)} className="min-w-0">
-          <BlockView b={b} name={name} meta={meta} phone={phone} />
-        </div>
+        <PageCell key={b.id} b={b} cols={cols} meta={meta} name={name} phone={phone} id={id} />
       ))}
     </GridFrame>
   );

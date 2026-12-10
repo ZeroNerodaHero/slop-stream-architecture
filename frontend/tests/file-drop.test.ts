@@ -78,7 +78,8 @@ test('group view, chats, dms and the about editor take dropped files', () => {
   assert.match(chat, /onPaste=\{canUpload \?/);
   assert.match(chat, /<DropTarget id="chat-drop" shown=\{drop\.over\} \/>/);
   assert.match(src('shared-components/FriendChat.tsx'), /<DropTarget id="friend-chat-drop" shown=\{drop\.over\}/);
-  assert.match(src('shared-components/about/AboutEditor.tsx'), /shown=\{dropOn === b\.id\}/);
+  assert.match(src('shared-components/about/AboutEditor.tsx'), /dropOn=\{dropOn === b\.id\}/);
+  assert.match(src('shared-components/about/EditorCell.tsx'), /<DropTarget id=\{`about-drop-\$\{b\.id\}`\} shown=\{dropOn\}/);
 });
 
 test('the drop target is a dashed primary border with no shadow, ring or z-index', () => {
