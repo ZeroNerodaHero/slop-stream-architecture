@@ -210,6 +210,8 @@ function PrivateBar({ name, label }: { name: string; label: string }) {
   const [codeOpen, setCodeOpen] = useState(false);
   const [purging, setPurging] = useState<'ask' | 'busy' | null>(null);
   const [busy, setBusy] = useState(false);
+  const state = useAtomValue(shieldStateAtom);
+  const unlockOn = useAtomValue(shieldUnlockOnAtom);
   if (!shown || !thread?.shield) return null;
   const them = thread.keys?.them ?? null;
 
@@ -259,6 +261,11 @@ function PrivateBar({ name, label }: { name: string; label: string }) {
           <RiDeleteBinLine aria-hidden size={14} />
         </button>
       </Tooltip>
+      {state === 'locked' && unlockOn && (
+        <Button id="friend-chat-shield-unlock" size="sm" variant="outline" onClick={openUnlockSheet}>
+          unlock
+        </Button>
+      )}
       {them && (
         <Button id="friend-chat-safety-code" size="sm" onClick={() => setCodeOpen(true)}>
           safety code
