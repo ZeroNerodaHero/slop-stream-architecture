@@ -12,7 +12,6 @@ import {
   FONTS,
   RETIRED_KINDS,
   type FileKind,
-  LABEL_MAX,
   WANTS,
   cleanLink,
   fileSrc
@@ -52,7 +51,7 @@ const FALLBACK: Record<ColorKey, string> = {
 };
 const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
-const MORE: ReadonlySet<BlockKind> = new Set(['panel', 'clip', 'sound', 'stats']);
+const MORE: ReadonlySet<BlockKind> = new Set(['clip', 'sound', 'stats']);
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
@@ -360,7 +359,7 @@ export function BlockSettings({
 
   const settings = (
     <>
-      {wants.href && (
+      {wants.href && !RETIRED_KINDS.has(b.kind) && (
         <section aria-label="link" className={SECTION}>
           <h3 className={HEAD}>link</h3>
           <Row label="link" htmlFor={id('href')}>
@@ -400,25 +399,6 @@ export function BlockSettings({
             onClear={() => onPatch({ file: 0 })}
           />
         </Row>
-      )}
-      {wants.button && (
-        <>
-          <Row label="button" htmlFor={id('label')}>
-            <input
-              id={id('label')}
-              value={b.label}
-              maxLength={LABEL_MAX}
-              placeholder="label"
-              onChange={(e) => onPatch({ label: e.target.value })}
-              className={SMALL_INPUT}
-            />
-          </Row>
-          {b.label && (
-            <Row label="goes to" htmlFor={id('link')}>
-              <LinkInput id={id('link')} label="button link" value={b.link} onChange={(next) => onPatch({ link: next })} />
-            </Row>
-          )}
-        </>
       )}
       {b.kind === 'stats' && (
         <Row label="socials">
