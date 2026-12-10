@@ -94,6 +94,8 @@ pub(crate) struct Block {
     pub(crate) items: Vec<Item>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) days: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) video: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -409,7 +411,9 @@ fn clean(b: &Block, have: &Files, strict: bool) -> Result<Block, ApiError> {
         out.link = link(&b.link, strict)?;
     }
     if let Some(want) = w.file {
+        let want = if kind == "image" && matches!(have.get(&b.file), Some((k, _)) if k == "video") { "video" } else { want };
         out.file = file(b.file, want, have, strict)?;
+        out.video = kind == "image" && want == "video" && out.file > 0;
     }
     if out.fill == "image" {
         out.bg = file(b.bg, "image", have, strict)?;
@@ -1178,6 +1182,33 @@ mod tests {
                 assert!([loose.accent, loose.paint, loose.ink, loose.edge, loose.tint, loose.from, loose.to].iter().all(String::is_empty));
             }
         }
+    }
+
+    #[test]
+    fn an_image_block_takes_a_picture_or_a_video() {
+        let have = files();
+        let mut image = block("image");
+        image.file = 7;
+        image.video = true;
+        let pic = clean(&image, &have, true).unwrap();
+        assert_eq!((pic.file, pic.video), (7, false));
+        assert!(serde_json::to_value(&pic).unwrap().get("video").is_none());
+        image.file = 9;
+        image.video = false;
+        let vid = clean(&image, &have, true).unwrap();
+        assert_eq!((vid.file, vid.video), (9, true));
+        assert_eq!(serde_json::to_value(&vid).unwrap()["video"], serde_json::json!(true));
+        image.file = 8;
+        assert_eq!(clean(&image, &have, true).unwrap_err().message(), "that file is a different kind");
+        let loose = clean(&image, &have, false).unwrap();
+        assert_eq!((loose.file, loose.video), (0, false));
+        image.file = 0;
+        image.video = true;
+        assert!(!clean(&image, &have, true).unwrap().video);
+        let mut clip = block("clip");
+        clip.file = 9;
+        let old = clean(&clip, &have, true).unwrap();
+        assert_eq!((old.kind.as_str(), old.file, old.video), ("clip", 9, false));
     }
 
     #[test]

@@ -7,7 +7,11 @@ import path from 'node:path';
 import { AFTER_DRAG, STRAY_TAP, tapOpens } from '../src/shared-components/about/gesture.ts';
 import {
   ADD_KINDS,
+  PICK_COLS,
+  PICK_GRID,
   RETIRED_KINDS,
+  isVideo,
+  pickCols,
   boldHeads,
   htmlToMarkdown,
   BLOCK_KINDS,
@@ -481,17 +485,17 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });
 
-test('the add picker offers every kind except heading, quote, divider, gallery and panel', () => {
-  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel'] as const) assert.ok(!ADD_KINDS.includes(k));
+test('the add picker offers every kind except heading and the retired ones', () => {
+  for (const k of ['heading', 'quote', 'divider', 'gallery', 'panel', 'clip'] as const) assert.ok(!ADD_KINDS.includes(k));
   assert.deepEqual(
     ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel')
+    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider' && k !== 'gallery' && k !== 'panel' && k !== 'clip')
   );
-  assert.equal(ADD_KINDS.length, 8);
+  assert.ok(ADD_KINDS.includes('image'));
 });
 
-test('existing quote, divider, gallery and panel blocks still load and render', () => {
-  for (const k of ['quote', 'divider', 'gallery', 'panel'] as const) {
+test('existing quote, divider, gallery, panel and clip blocks still load and render', () => {
+  for (const k of ['quote', 'divider', 'gallery', 'panel', 'clip'] as const) {
     assert.ok(BLOCK_KINDS.includes(k));
     assert.ok(RETIRED_KINDS.has(k));
     assert.ok(startRows(k, NEW_COLS) >= 1);
@@ -501,6 +505,7 @@ test('existing quote, divider, gallery and panel blocks still load and render', 
   assert.match(view, /case 'divider':/);
   assert.match(view, /case 'gallery':/);
   assert.match(view, /case 'panel':/);
+  assert.match(view, /case 'clip':\s*return <Clip /);
 });
 
 test('quote, divider, gallery and panel blocks cannot be duplicated', () => {
@@ -592,12 +597,49 @@ test('new text blocks start empty for the placeholder', () => {
 });
 
 test('picker arrow keys step by the rendered column count', () => {
+  assert.equal(pickCols(8), 4);
+  assert.equal(pickCols(7), 4);
+  assert.equal(pickCols(6), 3);
+  assert.equal(PICK_COLS, pickCols(ADD_KINDS.length));
+  assert.ok(PICK_GRID[PICK_COLS]);
+  assert.ok(ADD_KINDS.length > PICK_COLS * (Math.ceil(ADD_KINDS.length / PICK_COLS) - 1));
   const src = aboutSrc('GridParts.tsx');
-  const cols = Number(/const PICK_COLS = (\d+);/.exec(src)?.[1]);
-  const picker = /id="about-cell-picker"[\s\S]*?grid-cols-(\d+)/.exec(src)?.[1];
-  assert.equal(cols, Number(picker));
-  assert.equal(ADD_KINDS.length % cols, 0);
-  assert.match(aboutSrc('AboutEditor.tsx'), new RegExp(`grid grid-cols-${cols} gap-2 pb-2">\\s*\\{ADD_KINDS\\.map`));
+  assert.match(src, /e\.key === 'ArrowDown' \? PICK_COLS : e\.key === 'ArrowUp' \? -PICK_COLS/);
+  assert.match(src, /id="about-cell-picker"[\s\S]*?PICK_GRID\[PICK_COLS\]\s*\)\}\s*>\s*\{ADD_KINDS\.map/);
+  assert.doesNotMatch(src, /const PICK_COLS =/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /cn\('grid gap-2 pb-2', PICK_GRID\[PICK_COLS\]\)\}>\s*\{ADD_KINDS\.map/);
+});
+
+test('image blocks play a video when the file is one', () => {
+  const base = blankBlock('image');
+  assert.equal(isVideo(base), false);
+  assert.equal(isVideo({ ...base, file: 4 }), false);
+  assert.equal(isVideo({ ...base, file: 4, video: true }), true);
+  assert.equal(isVideo({ ...base, file: 0, video: true }), false);
+  assert.equal(isVideo({ ...blankBlock('clip'), file: 4 }), true);
+  assert.equal(isVideo({ ...blankBlock('sound'), file: 4, video: true }), false);
+  const view = aboutSrc('BlockView.tsx');
+  const pic = view.slice(view.indexOf('function Picture('), view.indexOf('function Gallery('));
+  assert.match(pic, /if \(isVideo\(b\)\)[\s\S]*<Player src=\{fileSrc\(name, b\.file\)\}/);
+  assert.match(pic, /<img/);
+  const clip = view.slice(view.indexOf('function Clip('), view.indexOf('function Sound('));
+  assert.match(clip, /<TitleRow b=\{b\} ink=\{ink\} \/>\s*<Player src=\{fileSrc\(name, b\.file\)\} className="aspect-video" \/>/);
+  const player = view.slice(view.indexOf('function Player('), view.indexOf('function Clip('));
+  assert.match(player, /preload="metadata"/);
+  assert.match(player, /playsInline/);
+  assert.match(player, /controls=\{on\}/);
+});
+
+test('the image picker takes videos and skips crop for them', () => {
+  const editor = aboutSrc('AboutEditor.tsx');
+  assert.match(editor, /id="about-picture-file" type="file" accept="image\/\*,video\/mp4,video\/webm"/);
+  assert.match(editor, /if \(isVideoFile\(file\)\) await placeVideo\(id, file\);\s*else await cropAndPlace\(id, file\);/);
+  assert.match(editor, /patch\(id, \{ file: saved, video: true \}\)/);
+  assert.match(editor, /patch\(id, \{ file: saved, video: false \}\)/);
+  assert.match(editor, /if \(b\.file === 0 \|\| isVideo\(b\)\) \{\s*pickPicture\(id\);/);
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.match(tools, /isVideo\(b\) \? 'change' : 'crop or change'/);
+  assert.doesNotMatch(tools, /new Set\(\['clip', 'sound', 'stats'\]\)/);
 });
 
 test('gallery has no settings editor', () => {
