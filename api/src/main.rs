@@ -48,6 +48,7 @@ mod shield_media;
 mod shield_passkeys;
 mod shield_link;
 mod shield_groups;
+mod shield_optin;
 mod oauth;
 mod pictures;
 mod pins;
@@ -927,6 +928,7 @@ fn routes(state: AppState) -> Router {
         .merge(shield::routes())
         .merge(shield_passkeys::routes())
         .merge(shield_link::routes())
+        .merge(shield_optin::routes())
         .merge(shield_media::routes())
         .merge(shield_groups::routes())
         .merge(voice::routes())

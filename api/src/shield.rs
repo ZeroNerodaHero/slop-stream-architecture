@@ -68,6 +68,7 @@ pub(crate) struct Config {
     pub(crate) unfurl: bool,
     pub(crate) passkeys: bool,
     pub(crate) link: bool,
+    pub(crate) optin: bool,
     pub(crate) rp_id: String,
     pub(crate) allow: Vec<String>,
     pub(crate) group_max: i64,
@@ -83,7 +84,7 @@ impl Config {
     pub(crate) fn from_env() -> Self {
         let config = Self::from_vars(|k| std::env::var(k).ok());
         log::info!(
-            "shield: keys {} dms {} media {} groups {} unfurl {} passkeys {} link {} allowlist {}",
+            "shield: keys {} dms {} media {} groups {} unfurl {} passkeys {} link {} optin {} allowlist {}",
             config.keys,
             config.dms,
             config.media,
@@ -91,6 +92,7 @@ impl Config {
             config.unfurl,
             config.passkeys,
             config.link,
+            config.optin,
             if config.allow.is_empty() { "off".to_string() } else { format!("{} name(s)", config.allow.len()) }
         );
         config
@@ -116,6 +118,7 @@ impl Config {
             unfurl: on(var("SHIELD_UNFURL")),
             passkeys: on(var("SHIELD_PASSKEYS")),
             link: on(var("SHIELD_LINK")),
+            optin: on(var("SHIELD_OPTIN")),
             rp_id: var("SHIELD_RP_ID").map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_RP_ID.to_string()),
             allow,
             group_max: var("SHIELD_GROUP_MAX_MEMBERS")
@@ -511,7 +514,7 @@ async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
 
 fn config_body(c: &Config, allowed: bool) -> Value {
     json!({
-        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl, "passkeys": c.passkeys, "link": c.link },
+        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl, "passkeys": c.passkeys, "link": c.link, "optin": c.optin },
         "allowed": allowed,
         "rp_id": c.rp_id,
         "moderation_keys": c.signer.iter().map(|k| json!({ "mkid": B64U.encode(k.mkid()), "ed25519": B64U.encode(k.pk()) })).collect::<Vec<_>>(),
@@ -712,6 +715,25 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_env(sk: &SigningKey, from: Uuid, to: Uuid, my_kid: &[u8], peer_kid: &[u8], mid: [u8; 16]) -> Value {
+    use ed25519_dalek::Signer as _;
+    let (epk, iv, ct) = ([3u8; 32], [6u8; 12], vec![7u8; MIN_CT]);
+    let mut keys = vec![(my_kid.to_vec(), vec![5u8; 40]), (peer_kid.to_vec(), vec![4u8; 40])];
+    keys.sort();
+    let header = dm_header(from, to, &mid, 1, my_kid, &epk, &keys, &iv);
+    let mut msg = Vec::with_capacity(header.len() + 64);
+    enc(&mut msg, b"nodentity/shield/v1/sig");
+    msg.extend_from_slice(&header);
+    enc(&mut msg, &Sha256::digest(&ct));
+    json!({
+        "v": 1, "t": "dm", "from": from.to_string(), "to": to.to_string(), "mid": B64U.encode(mid), "ts": 1,
+        "skid": B64U.encode(my_kid), "epk": B64U.encode(epk),
+        "keys": keys.iter().map(|(kid, w)| json!({ "kid": B64U.encode(kid), "w": B64U.encode(w) })).collect::<Vec<_>>(),
+        "iv": B64U.encode(iv), "ct": B64U.encode(&ct), "sig": B64U.encode(sk.sign(&msg).to_bytes()),
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
@@ -724,7 +746,7 @@ mod tests {
     #[test]
     fn every_flag_is_off_unless_set() {
         let c = Config::from_vars(vars(&[]));
-        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl && !c.passkeys && !c.link);
+        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl && !c.passkeys && !c.link && !c.optin);
         assert_eq!(c.group_max, 500);
         assert_eq!(c.rp_id, "nodentity.xyz");
         let c = Config::from_vars(vars(&[("SHIELD_PASSKEYS", "1"), ("SHIELD_LINK", "on"), ("SHIELD_RP_ID", " LocalHost ")]));
@@ -754,7 +776,7 @@ mod tests {
         let c = Config::from_vars(vars(&[]));
         assert!(c.signer.is_none() && !c.token_key);
         let main = json!({
-            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false, "passkeys": false, "link": false },
+            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false, "passkeys": false, "link": false, "optin": false },
             "allowed": true,
             "rp_id": "nodentity.xyz",
             "moderation_keys": [],
@@ -772,7 +794,7 @@ mod tests {
         });
         assert_eq!(config_body(&c, true).to_string(), main.to_string());
         let me = Account { id: Uuid::nil(), name: "billy".into() };
-        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl, c.keys && c.passkeys, c.keys && c.link] {
+        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl, c.keys && c.passkeys, c.keys && c.link, c.keys && c.dms && c.optin] {
             assert_eq!(gate_with(&c, Some(me.clone()), flag).unwrap_err().status(), StatusCode::NOT_FOUND);
             assert_eq!(gate_with(&c, None, flag).unwrap_err().status(), StatusCode::NOT_FOUND);
         }
