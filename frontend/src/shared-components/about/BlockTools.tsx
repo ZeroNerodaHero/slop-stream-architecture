@@ -1,5 +1,15 @@
-import { RiAddLine, RiDeleteBinLine, RiFileCopyLine, RiImageEditLine, RiSubtractLine } from '@remixicon/react';
-import { type ChangeEvent, type ReactNode, useRef, useState } from 'react';
+import {
+  RiAlignCenter,
+  RiAlignLeft,
+  RiAlignRight,
+  RiArrowDownSFill,
+  RiArrowUpSFill,
+  RiDeleteBinLine,
+  RiErrorWarningLine,
+  RiFileCopyLine,
+  RiImageEditLine
+} from '@remixicon/react';
+import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
 import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, RETIRED_KINDS, type FileKind, WANTS, cleanLink, fileSrc, isVideo } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
@@ -11,7 +21,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { ColorChip, ColorPick } from './ColorPick';
+import { ColorPick } from './ColorPick';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -22,58 +32,125 @@ const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
 const SECTION = 'flex flex-col gap-2.5 border-t border-primaryStroke pt-2.5 first:border-t-0 first:pt-0';
 const HEAD = 'text-xs font-semibold text-textSecondary';
-const SMALL_INPUT = cn(INPUT, 'py-1 text-sm');
 const ICON_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
-type Chip = 'paint' | 'ink' | 'edge' | 'tint';
-const FALLBACK: Record<Chip, string> = { paint: '#1b1b24', ink: '#ffffff', edge: '#3a3a4a', tint: '#4f8bff' };
-const COLOR_WORD: Record<Chip, string> = { paint: 'fill', ink: 'text', edge: 'border', tint: 'link' };
+type Chip = 'paint' | 'ink' | 'edge';
+const FALLBACK: Record<Chip, string> = { paint: '#1b1b24', ink: '#ffffff', edge: '#3a3a4a' };
+const COLOR_WORD: Record<Chip, string> = { paint: 'fill', ink: 'text', edge: 'border' };
 const BARE: ReadonlySet<BlockKind> = new Set(['image', 'clip', 'divider']);
-const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
 const FONT_LOOK: Record<AboutBlock['font'], string> = {
   geist: 'font-sans',
   mono: 'font-mono',
   serif: 'font-serif',
-  display: 'font-sans font-extrabold uppercase tracking-wide'
+  display: 'font-sans font-extrabold tracking-wide'
 };
 const MORE: ReadonlySet<BlockKind> = new Set(['sound', 'stats']);
 const UNSTYLED: ReadonlySet<BlockKind> = new Set(['image']);
+const ALIGN_ICON: Record<AboutBlock['align'], ReactNode> = {
+  left: <RiAlignLeft size={15} aria-hidden />,
+  center: <RiAlignCenter size={15} aria-hidden />,
+  right: <RiAlignRight size={15} aria-hidden />
+};
+const ARROW =
+  'flex min-h-0 flex-1 items-center justify-center rounded-control border border-transparent text-textSecondary outline-none transition-colors hover:text-textPrimary focus-visible:border-primaryBlue active:scale-[0.97] disabled:opacity-35 disabled:hover:text-textSecondary';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
-function Stepper({ id, word, value, max, onChange }: { id: string; word: string; value: number; max: number; onChange: (n: number) => void }) {
+function Spin({ id, word, value, max, onChange }: { id: string; word: string; value: number; max: number; onChange: (n: number) => void }) {
+  const set = (n: number) => onChange(Math.min(max, Math.max(1, n)));
+  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
+    const next = { ArrowUp: value + 1, ArrowDown: value - 1, PageUp: max, PageDown: 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    if (next !== value) set(next);
+  };
   return (
-    <div className="flex items-center gap-1">
-      <Tooltip content={`less ${word}`}>
-        <button
-          id={`${id}-less`}
-          type="button"
-          aria-label={`less ${word}`}
-          disabled={value <= 1}
-          onClick={() => onChange(value - 1)}
-          className={cn(ICON_BUTTON, 'active:scale-[0.97]')}
-        >
-          <RiSubtractLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
-      <span id={id} aria-label={word} className="min-w-5 text-center text-sm tabular-nums text-textPrimary">
+    <>
+      <span
+        id={id}
+        role="spinbutton"
+        tabIndex={0}
+        aria-label={word}
+        aria-valuenow={value}
+        aria-valuemin={1}
+        aria-valuemax={max}
+        onKeyDown={onKeyDown}
+        className="flex min-w-4 items-center justify-end text-sm tabular-nums text-textPrimary outline-none focus-visible:text-primaryBlue"
+      >
         {value}
       </span>
-      <Tooltip content={`more ${word}`}>
-        <button
-          id={`${id}-more`}
-          type="button"
-          aria-label={`more ${word}`}
-          disabled={value >= max}
-          onClick={() => onChange(value + 1)}
-          className={cn(ICON_BUTTON, 'active:scale-[0.97]')}
-        >
-          <RiAddLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
+      <div className="ml-0.5 flex w-4 flex-col max-md:w-6">
+        <Tooltip content={`more ${word}`}>
+          <button id={`${id}-more`} type="button" aria-label={`more ${word}`} disabled={value >= max} onClick={() => set(value + 1)} className={ARROW}>
+            <RiArrowUpSFill size={13} aria-hidden />
+          </button>
+        </Tooltip>
+        <Tooltip content={`less ${word}`}>
+          <button id={`${id}-less`} type="button" aria-label={`less ${word}`} disabled={value <= 1} onClick={() => set(value - 1)} className={ARROW}>
+            <RiArrowDownSFill size={13} aria-hidden />
+          </button>
+        </Tooltip>
+      </div>
+    </>
+  );
+}
+
+function SizeBox({ id, b, size, onPatch }: { id: (part: string) => string; b: AboutBlock; size: Size; onPatch: (part: Partial<AboutBlock>) => void }) {
+  return (
+    <div
+      id={id('size')}
+      role="group"
+      aria-label="size"
+      className="flex h-7 shrink-0 items-stretch rounded-control border border-primaryStroke bg-backgroundSecondary pl-2 pr-0.5 max-md:h-10 bubble:pl-3 bubble:pr-2"
+    >
+      <Spin id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
+      <span aria-hidden className="flex items-center px-1 text-xs text-textTertiary">
+        ×
+      </span>
+      <Spin id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
     </div>
+  );
+}
+
+function Swatch({ id, chip, value, none, open, onClick }: { id: string; chip: Chip; value: string; none: boolean; open: boolean; onClick: () => void }) {
+  const word = COLOR_WORD[chip];
+  return (
+    <Tooltip content={`${word} · ${none ? 'none' : value || 'theme'}`}>
+      <button
+        id={id}
+        type="button"
+        aria-expanded={open}
+        aria-label={`${word} color${none ? ', none' : value ? ` ${value}` : ', theme'}`}
+        onClick={onClick}
+        className={cn(
+          'relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-control border bg-background p-1 transition-colors active:scale-[0.97] max-md:size-10 max-md:p-1.5',
+          open ? 'border-primaryBlue' : 'border-primaryStroke hover:border-secondaryStroke',
+          none && 'after:absolute after:-top-1/4 after:left-1/2 after:h-[150%] after:w-[1.5px] after:rotate-45 after:bg-decrease'
+        )}
+      >
+        {chip === 'paint' && (
+          <span
+            aria-hidden
+            className={cn('size-full rounded-control border border-secondaryStroke', !value && 'bg-backgroundSecondary')}
+            style={{ background: value || undefined }}
+          />
+        )}
+        {chip === 'ink' && (
+          <span
+            aria-hidden
+            className={cn('text-[15px] font-extrabold leading-none max-md:text-[19px]', !value && 'text-textPrimary')}
+            style={{ color: value || undefined }}
+          >
+            A
+          </span>
+        )}
+        {chip === 'edge' && (
+          <span aria-hidden className={cn('size-full rounded-control border-[2.5px]', !value && 'border-secondaryStroke')} style={{ borderColor: value || undefined }} />
+        )}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -95,18 +172,30 @@ function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; ch
 function LinkInput({ id, value, onChange, label = 'link' }: { id: string; value: string; onChange: (v: string) => void; label?: string }) {
   const bad = cleanLink(value) === null;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="relative flex min-w-0 flex-1 items-center">
       <input
         id={id}
         aria-label={label}
         aria-invalid={bad || undefined}
+        aria-describedby={bad ? `${id}-error` : undefined}
         value={value}
         maxLength={500}
         placeholder="link"
         onChange={(e) => onChange(e.target.value)}
-        className={cn(SMALL_INPUT, bad && 'border-decrease focus:border-decrease')}
+        className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', bad && 'border-decrease pr-7 focus:border-decrease')}
       />
-      {bad && <span className="text-xs text-decrease">needs to be an http or https address</span>}
+      {bad && (
+        <>
+          <span id={`${id}-error`} className="sr-only">
+            needs http or https
+          </span>
+          <Tooltip content="needs http or https">
+            <span className="absolute right-2 flex text-decrease">
+              <RiErrorWarningLine size={15} aria-hidden />
+            </span>
+          </Tooltip>
+        </>
+      )}
     </div>
   );
 }
@@ -193,7 +282,6 @@ export function BlockSettings({
   if (b.fill === 'card' || !(BARE.has(b.kind) || RETIRED_KINDS.has(b.kind))) shown.push('paint');
   shown.push('ink');
   if (b.fill !== 'none' || b.kind === 'divider') shown.push('edge');
-  if (LINKY.has(b.kind)) shown.push('tint');
   const key = (slot: string) => `${b.id}:${slot}`;
   const send = async (kind: FileKind, file: File, slot: string, done: (fileId: number) => void) => {
     if (kind === 'image') {
@@ -218,13 +306,27 @@ export function BlockSettings({
 
   const style = (
     <>
-      <Row label="colors">
-        <div className="flex flex-wrap gap-1">
-          {shown.map((key) => (
-            <ColorChip key={key} id={id(`color-${key}-chip`)} word={COLOR_WORD[key]} value={b[key] ?? ''} open={color === key} onClick={() => toggle(key)} />
-          ))}
-        </div>
-      </Row>
+      <div id={id('colors')} className="flex items-center gap-2">
+        {shown.map((key) => (
+          <Swatch
+            key={key}
+            id={id(`color-${key}-chip`)}
+            chip={key}
+            value={b[key] ?? ''}
+            none={key === 'paint' && b.fill === 'none'}
+            open={color === key}
+            onClick={() => toggle(key)}
+          />
+        ))}
+        <span className="flex-1" />
+        <Segmented
+          id={id('align')}
+          label="align"
+          value={b.align}
+          options={ALIGNS.map((a) => ({ value: a, label: a, icon: ALIGN_ICON[a] }))}
+          onChange={(align) => onPatch({ align })}
+        />
+      </div>
       {color && shown.includes(color) && (
         <ColorPick
           key={color}
@@ -235,57 +337,30 @@ export function BlockSettings({
           onChange={(hex) => (color === 'paint' ? paintTo(hex) : onPatch({ [color]: hex }))}
         />
       )}
-      <Row label="font">
-        <Select
-          id={id('font')}
-          label="font"
-          value={b.font}
-          options={FONTS.map((f) => ({ value: f, label: FONT_WORD[f], className: FONT_LOOK[f] }))}
-          onChange={(font) => onPatch({ font })}
-          className="w-full text-sm"
-        />
-      </Row>
-      <Row label="align">
-        <Segmented
-          id={id('align')}
-          label="align"
-          value={b.align}
-          options={ALIGNS.map((a) => ({ value: a, label: a }))}
-          onChange={(align) => onPatch({ align })}
-          className="w-full"
-        />
-      </Row>
+      <Select
+        id={id('font')}
+        label="font"
+        value={b.font}
+        options={FONTS.map((f) => ({ value: f, label: FONT_WORD[f], className: FONT_LOOK[f] }))}
+        onChange={(font) => onPatch({ font })}
+        className="w-full text-sm max-md:h-10 max-md:text-base"
+      />
     </>
   );
 
+  const link = wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b);
   const settings = (
     <>
-      {wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b) && (
-        <section aria-label="link" className={SECTION}>
-          <h3 className={HEAD}>link</h3>
-          <Row label="link" htmlFor={id('href')}>
-            <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
-          </Row>
-        </section>
-      )}
-      {size && (
-        <section aria-label="size" className={SECTION}>
-          <h3 className={HEAD}>size</h3>
-          <div id={id('size-row')} className="flex flex-nowrap items-center gap-2 max-md:gap-6 md:justify-between">
-            <div className="flex items-center gap-1.5">
-              <span className={cn(KEY, 'shrink-0')}>width</span>
-              <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className={cn(KEY, 'shrink-0')}>height</span>
-              <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
-            </div>
+      {(link || size) && (
+        <section aria-label={link && size ? 'link and size' : link ? 'link' : 'size'} className={SECTION}>
+          <div id={id('size-row')} className="flex items-center gap-2">
+            {link && <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />}
+            {size && <SizeBox id={id} b={b} size={size} onPatch={onPatch} />}
           </div>
         </section>
       )}
       {!UNSTYLED.has(b.kind) && (
         <section aria-label="style" className={SECTION}>
-          <h3 className={HEAD}>style</h3>
           {style}
         </section>
       )}
