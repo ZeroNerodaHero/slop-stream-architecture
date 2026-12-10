@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiDraggable, RiImageEditLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiDraggable } from '@remixicon/react';
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
 import { type AboutBlock, blockWord, hMax } from '@/infra/about-blocks';
@@ -9,7 +9,7 @@ import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { cellStyle } from './AboutGrid';
-import { BlockTools, TOOL, type Upload } from './BlockTools';
+import { TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { Resize, ResizeCorner, SizePill } from './GridParts';
 
@@ -17,15 +17,11 @@ export type CellHandlers = {
   startMove: (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => void;
   contextMenu: (e: MouseEvent<HTMLDivElement>) => void;
   click: (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => void;
-  doubleClick: (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => void;
-  picture: (id: string) => void;
   keyDown: (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => void;
   gripKey: (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => void;
   gripBlur: (b: AboutBlock) => void;
   patch: (id: string, part: Partial<AboutBlock>) => void;
-  copy: (id: string) => void;
   remove: (id: string) => void;
-  upload: Upload;
   pitch: () => number;
   sizePreview: (id: string, axis: 'w' | 'h', n: number) => void;
   sizeTo: (id: string, w: number, h: number) => void;
@@ -33,14 +29,13 @@ export type CellHandlers = {
   sizeHeld: (id: string, held: boolean) => void;
 };
 
-const NO_UPLOADS: Readonly<Record<string, UploadState>> = {};
+const NO_PATCH = () => undefined;
 
 export const EditorCell = memo(function EditorCell({
   b,
   name,
   meta,
   phone,
-  small,
   gridOn,
   cols,
   on,
@@ -54,7 +49,6 @@ export const EditorCell = memo(function EditorCell({
   born,
   dropOn,
   busy,
-  uploads,
   pill,
   docked,
   h
@@ -63,7 +57,6 @@ export const EditorCell = memo(function EditorCell({
   name: string;
   meta: PageMeta;
   phone: boolean;
-  small: boolean;
   gridOn: boolean;
   cols: number;
   on: boolean;
@@ -77,15 +70,12 @@ export const EditorCell = memo(function EditorCell({
   born: boolean;
   dropOn: boolean;
   busy: UploadState | null;
-  uploads: Readonly<Record<string, UploadState>> | null;
   pill: boolean | null;
   docked: boolean;
   h: CellHandlers;
 }) {
-  const picture = b.kind === 'image';
   const stacked = tools && phone;
   const room = roomW > 0 && roomH > 0;
-  const onPatch = (part: Partial<AboutBlock>) => h.patch(b.id, part);
   const onHeld = (held: boolean) => h.sizeHeld(b.id, held);
   return (
     <div
@@ -105,18 +95,18 @@ export const EditorCell = memo(function EditorCell({
       <div
         role="button"
         tabIndex={0}
-        aria-label={`select ${blockWord(b)}`}
+        aria-label={`edit ${blockWord(b)}`}
+        aria-haspopup="dialog"
         aria-pressed={on}
         aria-keyshortcuts="e"
         onPointerDown={(e) => h.startMove(e, b.id, false)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
-        onDoubleClick={(e) => h.doubleClick(e, b)}
         onKeyDown={(e) => h.keyDown(e, b, on)}
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
           stacked ? 'min-h-0 flex-1' : 'h-full',
-          picture && 'cursor-pointer',
+          'cursor-pointer',
           keyMove
             ? 'outline-dashed outline-1 outline-primaryBlue'
             : on
@@ -126,7 +116,7 @@ export const EditorCell = memo(function EditorCell({
       >
         <div data-fit className={cn('pointer-events-none h-full', gridOn && 'overflow-hidden')}>
           <UploadProgress kind="bucket" state={busy} className="h-full">
-            <BlockView b={b} name={name} meta={meta} phone={phone} edit ink={{ id: `about-ink-${b.id}`, on, editable: !small || on, bar: !small, onPatch }} />
+            <BlockView b={b} name={name} meta={meta} phone={phone} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
           </UploadProgress>
         </div>
       </div>
@@ -162,22 +152,6 @@ export const EditorCell = memo(function EditorCell({
               aria-label="block"
               className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
             >
-              <BlockTools
-                block={b}
-                name={name}
-                onPatch={onPatch}
-                upload={h.upload}
-                uploads={uploads ?? NO_UPLOADS}
-                onDuplicate={() => h.copy(b.id)}
-                size={room ? { w: b.w, h: b.h, maxW: roomW, maxH: roomH } : undefined}
-              />
-              {picture && (
-                <Tooltip content="change image">
-                  <button id="about-change-image" type="button" aria-label="change image" onClick={() => h.picture(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
-                    <RiImageEditLine size={14} aria-hidden />
-                  </button>
-                </Tooltip>
-              )}
               <Tooltip content="delete">
                 <button
                   id="about-delete"

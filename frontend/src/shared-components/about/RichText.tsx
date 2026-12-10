@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { htmlToMarkdown, httpUrl, markdownToHtml, MD_MAX } from '@/infra/about-blocks';
+import { boldHeads, htmlToMarkdown, httpUrl, markdownToHtml, MD_MAX } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
 import { toolState, type ToolState } from './format';
@@ -68,12 +68,12 @@ function lineShortcut(root: HTMLElement): boolean {
   return true;
 }
 
-function inlineShortcut(): boolean {
+function inlineShortcut(boldOnly: boolean): boolean {
   const at = caretText();
   if (!at) return false;
   const [node, offset] = at;
   const before = node.data.slice(0, offset);
-  for (const [re, make] of INLINE_MARKS) {
+  for (const [re, make] of boldOnly ? INLINE_MARKS.slice(0, 1) : INLINE_MARKS) {
     const m = re.exec(before);
     if (!m) continue;
     const el = make(m);
@@ -94,7 +94,19 @@ function inlineShortcut(): boolean {
 
 type Spot = { x: number; y: number; min: number; max: number };
 
-function FormatBar({ spot, state, link, onChange }: { spot: Spot; state: ToolState; link: ReturnType<typeof useLinkEdit>; onChange: () => void }) {
+function FormatBar({
+  spot,
+  state,
+  link,
+  onChange,
+  boldOnly
+}: {
+  spot: Spot;
+  state: ToolState;
+  link: ReturnType<typeof useLinkEdit>;
+  onChange: () => void;
+  boldOnly: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -113,7 +125,7 @@ function FormatBar({ spot, state, link, onChange }: { spot: Spot; state: ToolSta
       aria-label="format"
       className="pointer-events-auto fixed inset-auto m-0 flex items-center rounded-control border border-secondaryStroke bg-background p-[3px] text-textPrimary"
     >
-      <FormatTools state={state} big={false} link={link} onChange={onChange} />
+      <FormatTools state={state} big={false} link={link} onChange={onChange} boldOnly={boldOnly} />
     </div>
   );
 }
@@ -126,7 +138,8 @@ export function RichText({
   editable,
   bar,
   onChange,
-  className
+  className,
+  boldOnly = false
 }: {
   id: string;
   md: string;
@@ -136,6 +149,7 @@ export function RichText({
   bar: boolean;
   onChange: (md: string) => void;
   className?: string;
+  boldOnly?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
@@ -155,8 +169,8 @@ export function RichText({
     const el = ref.current;
     if (!el || last.current === md) return;
     last.current = md;
-    el.innerHTML = markdownToHtml(md);
-  }, [md]);
+    el.innerHTML = markdownToHtml(boldOnly ? boldHeads(md) : md);
+  }, [md, boldOnly]);
 
   useEffect(() => {
     const el = ref.current;
@@ -207,16 +221,28 @@ export function RichText({
         contentEditable={editable || undefined}
         suppressContentEditableWarning
         data-placeholder={placeholder}
-        data-empty={editable && !md.trim() ? '' : undefined}
+        data-empty={(editable || boldOnly) && !md.trim() ? '' : undefined}
         onFocus={() => document.execCommand('defaultParagraphSeparator', false, 'p')}
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
-          if (native.inputType === 'insertText' && native.data === ' ') lineShortcut(e.currentTarget);
-          else if (native.inputType === 'insertText' && native.data && '*_)'.includes(native.data)) inlineShortcut();
+          if (native.inputType === 'insertText' && native.data === ' ' && !boldOnly) lineShortcut(e.currentTarget);
+          else if (native.inputType === 'insertText' && native.data && (boldOnly ? '*' : '*_)').includes(native.data)) inlineShortcut(boldOnly);
           emit();
         }}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+          const k = e.key.toLowerCase();
+          if (mod && k === 'b') {
+            e.preventDefault();
+            document.execCommand('bold');
+            emit();
+            return;
+          }
+          if (boldOnly && mod && (k === 'i' || k === 'u' || k === 'k')) {
+            e.preventDefault();
+            return;
+          }
+          if (mod && k === 'k') {
             e.preventDefault();
             if (bar && spot) link.open();
           }
@@ -227,12 +253,14 @@ export function RichText({
           if (room <= 0) return;
           const html = e.clipboardData.getData('text/html');
           const text = e.clipboardData.getData('text/plain');
-          if (html) document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
+          if (html && !boldOnly) document.execCommand('insertHTML', false, markdownToHtml(htmlToMarkdown(html).slice(0, room)));
           else document.execCommand('insertText', false, text.slice(0, room));
         }}
         className={cn(RICH, EMPTY_HINT, editable && 'pointer-events-auto cursor-text select-text', className)}
       />
-      {editable && bar && (spot || link.linking) && <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} />}
+      {editable && bar && (spot || link.linking) && (
+        <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={emit} boldOnly={boldOnly} />
+      )}
     </>
   );
 }

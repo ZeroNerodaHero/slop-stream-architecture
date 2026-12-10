@@ -659,11 +659,12 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
       id={`${ink.id}-md`}
       md={b.md}
       label="text"
-      placeholder="text"
+      placeholder={b.kind === 'text' ? 'write something' : 'text'}
       editable={ink.editable}
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}
       className={className}
+      boldOnly={b.kind === 'text'}
     />
   );
 }
