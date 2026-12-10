@@ -22,7 +22,6 @@ import {
   BLOCK_KINDS,
   BLOCKS_MAX,
   type BlockKind,
-  GRID_PRESET_NAMES,
   GRID_PRESETS,
   type GridPreset,
   type Rect,
@@ -45,7 +44,6 @@ import {
   type Occupancy,
   occupancy,
   occupant,
-  presetOf,
   readingOrder,
   rectOf,
   rescaled,
@@ -65,11 +63,11 @@ import { ABOUT_PICTURE_MAX, fitPicture } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
-import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
 import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
@@ -84,8 +82,6 @@ type Press = { id: string; x: number; y: number; pointer: number; live: boolean;
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
 type Snap = { blocks: AboutBlock[]; cols: number };
-
-const DENSITY = GRID_PRESET_NAMES.map((p) => ({ value: p, label: p }));
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -1267,27 +1263,7 @@ export function AboutEditor({
   return (
     <div ref={setFrame} id="about-editor" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          id="about-view"
-          label="preview size"
-          value={phone ? 'phone' : 'desktop'}
-          options={[
-            { value: 'desktop', label: 'desktop' },
-            { value: 'phone', label: 'phone' }
-          ]}
-          onChange={pickView}
-          className="[&_[aria-checked=true]]:text-primaryBlue"
-        />
-        {!phone && (
-          <Segmented
-            id="about-density"
-            label="grid size"
-            value={presetOf(cols)}
-            options={DENSITY}
-            onChange={pickDensity}
-            className="[&_[aria-checked=true]]:text-primaryBlue"
-          />
-        )}
+        <AboutSettings cols={cols} phone={phone} onDensity={pickDensity} onView={pickView} />
         <div className="flex gap-1">
           <Tooltip content="undo">
             <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={TOOL}>
