@@ -118,7 +118,6 @@ export function VoiceTab() {
                   <Button id="voice-allow-mic" size="sm" variant="outline" onClick={allow}>
                     allow mic
                   </Button>
-                  <span className="text-sm text-textTertiary">the browser names the devices once the mic is allowed</span>
                 </div>
               )}
               <div className="flex flex-col gap-1">
@@ -283,51 +282,54 @@ function InputMode({ held }: { held: boolean }) {
   return (
     <Block id="voice-mode" title="input mode">
       <div className="flex flex-col gap-3">
-        <div role="radiogroup" aria-label="input mode" className="flex flex-wrap gap-2">
-          {MODES.filter((m) => modeOffered(m.mode, VOICE_NO_KEYS)).map((m) => (
-            <Button
-              key={m.mode}
-              id={`voice-mode-${m.mode}`}
-              size="sm"
-              role="radio"
-              aria-checked={mode === m.mode}
-              onClick={() => setVoiceMode(m.mode)}
-              className={cn(mode === m.mode && 'border-primaryBlue text-primaryBlue')}
-            >
-              {m.label}
-            </Button>
-          ))}
-        </div>
-        {mode === 'activity' ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-textSecondary">input sensitivity</span>
-              <span id="voice-gate-value" className="text-sm tabular-nums text-textTertiary">
-                {gateDb <= FLOOR_DB ? 'always on' : `${gateDb} dB`}
-              </span>
-            </div>
-            <Slider
-              id="voice-gate"
-              tone="thin"
-              ariaLabel="input sensitivity"
-              min={FLOOR_DB}
-              max={0}
-              step={1}
-              value={gateDb}
-              format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
-              onChange={setVoiceGate}
-              className="max-md:h-11"
-            />
-            {held && (
-              <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div role="radiogroup" aria-label="input mode" className="flex shrink-0 flex-wrap gap-2">
+            {MODES.filter((m) => modeOffered(m.mode, VOICE_NO_KEYS)).map((m) => (
+              <Button
+                key={m.mode}
+                id={`voice-mode-${m.mode}`}
+                size="sm"
+                role="radio"
+                aria-checked={mode === m.mode}
+                onClick={() => setVoiceMode(m.mode)}
+                className={cn(mode === m.mode && 'border-primaryBlue text-primaryBlue')}
+              >
+                {m.label}
+              </Button>
+            ))}
+          </div>
+          <div id="voice-mode-slot" className="flex h-10 min-w-[13rem] flex-1 items-center gap-3 max-md:h-11">
+            {mode === 'activity' ? (
+              <>
+                <Slider
+                  id="voice-gate"
+                  tone="thin"
+                  ariaLabel="input sensitivity"
+                  min={FLOOR_DB}
+                  max={0}
+                  step={1}
+                  value={gateDb}
+                  format={(v) => (v <= FLOOR_DB ? 'always on' : `${v} dB`)}
+                  onChange={setVoiceGate}
+                  className="min-w-[120px] flex-1 max-md:h-11"
+                />
+                <Tooltip content="input sensitivity">
+                  <span id="voice-gate-value" className="min-w-[4.5rem] shrink-0 text-right text-sm tabular-nums text-textTertiary">
+                    {gateDb <= FLOOR_DB ? 'always on' : `${gateDb} dB`}
+                  </span>
+                </Tooltip>
+              </>
+            ) : (
+              <Tooltip content="push to talk key">
+                <KeyRecorder code={key} onPick={setVoicePttKey} />
+              </Tooltip>
             )}
           </div>
+        </div>
+        {mode === 'activity' ? (
+          held && <LevelMeter id="voice-gate-level" label="mic" read={readVoiceMicLevel} mark={gateFraction(gateDb)} markId="voice-gate-mark" className="flex-none" />
         ) : (
           <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-              <span className="text-sm font-semibold text-textSecondary">key</span>
-              <KeyRecorder code={key} onPick={setVoicePttKey} />
-            </div>
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-textSecondary">release delay</span>

@@ -1,8 +1,9 @@
-import { RiCloseLine, RiGroupLine } from '@remixicon/react';
+import { RiArrowRightLine, RiCloseLine, RiGroupLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { favoritesFirst } from '@/app/home/arrange';
 import { groupWords, type Group, type Server } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import {
@@ -18,6 +19,7 @@ import {
   setPrimaryGroup
 } from '@/infra/atoms/groups-atoms';
 import { closeUserModal } from '@/infra/atoms/user-modal-atoms';
+import { groupPath } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -55,7 +57,7 @@ export function GroupsTab() {
       </div>
     );
 
-  const mine = groups.filter((g) => g.mine && !g.automatic);
+  const mine = favoritesFirst(groups.filter((g) => g.mine && !g.automatic));
 
   return (
     <div className="divide-y divide-primaryStroke">
@@ -98,6 +100,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
   const [leaving, setLeaving] = useState(false);
   const words = groupWords(group);
   const primary = group.primary === true;
+  const starred = group.favorite === true;
   const pickable = group.primary !== undefined;
   const shown: Server = {
     ...group,
@@ -107,7 +110,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
     channels: []
   };
   return (
-    <li id={`group-${group.name}`} data-title={words.title} data-primary={primary || undefined} className="group/sq relative">
+    <li id={`group-${group.name}`} data-title={words.title} data-primary={primary || undefined} data-starred={starred || undefined} className="group/sq relative">
       <button
         id={`group-primary-${group.name}`}
         type="button"
@@ -119,7 +122,7 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
         className={cn(
           GROUP_SQUARE_BOX,
           'group relative flex w-full flex-col justify-end overflow-hidden text-left transition-[border-color] duration-150 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default',
-          primary && 'border-2 border-primaryBlue'
+          starred ? 'border-amber-400 outline outline-1 outline-offset-0 outline-amber-400' : primary && 'border-2 border-primaryBlue'
         )}
       >
         <GroupSquareFace
@@ -134,6 +137,23 @@ function GroupPick({ group, server, busy, mobile }: { group: Group; server: Serv
           }
         />
       </button>
+      {!mobile && (
+        <Tooltip content="go to">
+          <Link
+            id={`group-goto-${group.name}`}
+            to={groupPath(group.name)}
+            onClick={closeUserModal}
+            aria-label={`go to ${words.title}`}
+            className={buttonClassName(
+              'secondary',
+              'absolute right-10 top-2 h-7 w-7 bg-background/90 p-0 opacity-0 focus-visible:opacity-100 group-hover/sq:opacity-100 group-focus-within/sq:opacity-100',
+              'sm'
+            )}
+          >
+            <RiArrowRightLine aria-hidden size={16} />
+          </Link>
+        </Tooltip>
+      )}
       {!mobile && (
         <Tooltip content="leave group">
           <Button
