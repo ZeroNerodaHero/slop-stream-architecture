@@ -1,4 +1,4 @@
-import { RiExternalLinkLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
+import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type ReactNode, useRef, useState } from 'react';
 
@@ -398,8 +398,8 @@ function Buttons({ b, name, phone, ink }: { b: AboutBlock; name: string; phone: 
   );
 }
 
-function Chips({ name, meta, edit }: { name: string; meta: PageMeta; edit: boolean }) {
-  if (meta.socials.links.length === 0) return edit ? <p className="text-xs text-textTertiary">add links on the socials tab</p> : null;
+function Chips({ name, meta }: { name: string; meta: PageMeta }) {
+  if (meta.socials.links.length === 0) return null;
   return (
     <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
       {meta.socials.links.map((link, i) => {
@@ -426,12 +426,12 @@ function Chips({ name, meta, edit }: { name: string; meta: PageMeta; edit: boole
 }
 
 function SocialsBlock({ b, name, meta, edit, ink }: { b: AboutBlock; name: string; meta: PageMeta; edit: boolean; ink?: Inline }) {
-  if (meta.socials.links.length === 0 && !edit) return null;
+  if (meta.socials.links.length === 0) return edit ? <Missing icon={<RiGroupLine size={16} aria-hidden />} word="socials" /> : null;
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
       <div className={cn('flex', JUSTIFY[b.align])}>
-        <Chips name={name} meta={meta} edit={edit} />
+        <Chips name={name} meta={meta} />
       </div>
     </Shell>
   );
@@ -582,7 +582,41 @@ function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bool
   );
 }
 
-function Stats({ b, name, meta, edit }: { b: AboutBlock; name: string; meta: PageMeta; edit: boolean }) {
+const STAT_COLS = ['grid-cols-1', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3'];
+const STAT_ROOM = 'min-h-0 flex-1 [container-type:size]';
+const STAT_ROOM_TALL = 'flex flex-1 flex-col justify-center [container-type:inline-size]';
+const STAT_GRID = cn(
+  '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-flow-col [@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-cols-none [@container(max-height:63.98px)_and_(max-width:14.99rem)]:auto-cols-auto [@container(max-height:63.98px)_and_(max-width:14.99rem)]:justify-between',
+  '[@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:gap-y-0.5',
+  '[@container(min-height:160px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-y-2'
+);
+const STAT_GRID_TALL = '[@container(max-width:14.99rem)]:grid-cols-1 [@container(max-width:14.99rem)]:gap-y-1';
+const STAT_ITEM = cn(
+  'flex min-w-0 items-baseline gap-1.5',
+  '[@container(min-height:42px)_and_(min-width:15rem)]:flex-col [@container(min-height:42px)_and_(min-width:15rem)]:items-stretch [@container(min-height:42px)_and_(min-width:15rem)]:gap-0.5',
+  '[@container(min-height:160px)_and_(max-width:14.99rem)]:flex-col [@container(min-height:160px)_and_(max-width:14.99rem)]:items-stretch [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-0.5'
+);
+const STAT_ITEM_TALL = cn(
+  'flex min-w-0 flex-col items-stretch gap-0.5',
+  '[@container(max-width:14.99rem)]:flex-row [@container(max-width:14.99rem)]:items-baseline [@container(max-width:14.99rem)]:gap-1.5'
+);
+const STAT_VALUE = cn(
+  'truncate text-base font-extrabold leading-6 tabular-nums text-textPrimary',
+  '[@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:leading-5',
+  '[@container(min-height:42px)_and_(max-height:51.98px)_and_(min-width:15rem)]:text-lg [@container(min-height:42px)_and_(max-height:51.98px)_and_(min-width:15rem)]:leading-6',
+  '[@container(min-height:52px)_and_(min-width:15rem)]:text-2xl [@container(min-height:52px)_and_(min-width:15rem)]:leading-8',
+  '[@container(min-height:160px)_and_(max-width:14.99rem)]:text-2xl [@container(min-height:160px)_and_(max-width:14.99rem)]:leading-8'
+);
+const STAT_VALUE_TALL = cn(
+  'truncate text-2xl font-extrabold leading-8 tabular-nums text-textPrimary',
+  '[@container(max-width:14.99rem)]:text-xl [@container(max-width:14.99rem)]:leading-7'
+);
+const STAT_WORD = cn(
+  'truncate text-[10px] font-semibold uppercase leading-4 tracking-wider text-textTertiary',
+  '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:sr-only'
+);
+
+function Stats({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean }) {
   const figures: [string, string][] = [
     [compactCount(meta.followers), 'followers'],
     [compactCount(meta.streams), 'streams']
@@ -591,17 +625,21 @@ function Stats({ b, name, meta, edit }: { b: AboutBlock; name: string; meta: Pag
   if (joined) figures.push([joined, 'joined']);
   return (
     <Shell b={b} name={name}>
-      <dl className={cn('flex flex-wrap gap-x-6 gap-y-2', JUSTIFY[b.align])}>
-        {figures.map(([value, word]) => (
-          <div key={word} className="flex flex-col">
-            <dt className="order-2 text-[10px] font-semibold uppercase tracking-wider text-textTertiary">{word}</dt>
-            <dd className="order-1 text-base font-extrabold tabular-nums text-textPrimary">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {b.socials && (
-        <div className={cn('mt-auto flex pt-1', JUSTIFY[b.align])}>
-          <Chips name={name} meta={meta} edit={edit} />
+      <div className={phone ? STAT_ROOM_TALL : STAT_ROOM}>
+        <dl className={cn('grid h-full content-center items-center gap-x-3', STAT_COLS[figures.length], phone ? STAT_GRID_TALL : STAT_GRID)}>
+          {figures.map(([value, word]) => (
+            <div key={word} className={cn('flex min-w-0', JUSTIFY[b.align])}>
+              <div className={phone ? STAT_ITEM_TALL : STAT_ITEM}>
+                <dt className={cn('order-2', STAT_WORD)}>{word}</dt>
+                <dd className={cn('order-1', phone ? STAT_VALUE_TALL : STAT_VALUE)}>{value}</dd>
+              </div>
+            </div>
+          ))}
+        </dl>
+      </div>
+      {b.socials && meta.socials.links.length > 0 && (
+        <div className={cn('flex', JUSTIFY[b.align])}>
+          <Chips name={name} meta={meta} />
         </div>
       )}
     </Shell>
@@ -717,7 +755,7 @@ export function BlockView({
     case 'sound':
       return <Sound b={b} name={name} edit={edit} ink={ink} />;
     case 'stats':
-      return <Stats b={b} name={name} meta={meta} edit={edit} />;
+      return <Stats b={b} name={name} meta={meta} phone={phone} />;
     case 'quote':
       return <Quote b={b} name={name} ink={ink} />;
     case 'divider':
