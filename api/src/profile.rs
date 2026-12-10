@@ -1279,7 +1279,7 @@ fn presence_tone(presence: Presence) -> &'static str {
     }
 }
 
-fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &str) -> String {
+fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &str, badge: Option<&crate::groups::Badge>) -> String {
     let mut html = shell.to_owned();
     if let (Some(a), Some(b)) = (html.find("<title>"), html.find("</title>")) {
         if a < b {
@@ -1287,7 +1287,7 @@ fn render(shell: &str, p: &Profile, presence: Presence, card: &Card, origin: &st
         }
     }
     if let Some(at) = html.find("</head>") {
-        html.insert_str(at, &crate::share::watch_head(origin, p, presence, matches!(card, Card::Thumbnail)).html());
+        html.insert_str(at, &crate::share::watch_head(origin, p, presence, matches!(card, Card::Thumbnail), badge).html());
     }
     if let Some(filled) = card_html(shell, p, presence, card) {
         html = html.replacen(EMPTY_ROOT, &format!(r#"<div id="root">{filled}</div>"#), 1);
@@ -1370,7 +1370,8 @@ async fn watch_page(State(s): State<AppState>, headers: HeaderMap, Path(rest): P
         Err(_) if live => Presence::Streaming,
         Err(_) => Presence::Offline,
     };
-    shared_page(render(&shell, &profile, presence, &card, &origin(public_url(), &headers)))
+    let badge = crate::groups::badge_of(&s.db, &name).await.ok().flatten();
+    shared_page(render(&shell, &profile, presence, &card, &origin(public_url(), &headers), badge.as_ref()))
 }
 
 async fn watch_nobody() -> Response {
@@ -1522,12 +1523,12 @@ mod tests {
 
     #[test]
     fn live_with_thumbnail() {
-        let html = render(SHELL, &profile("hi <all>", None, true), Presence::Streaming, &Card::Thumbnail, "https://1.2.3.4");
+        let html = render(SHELL, &profile("hi <all>", None, true), Presence::Streaming, &Card::Thumbnail, "https://1.2.3.4", None);
         assert_eq!(html.matches("<title>").count(), 1);
         assert!(html.contains("<title>bob · live · nodentity</title>"));
         assert!(html.contains(r#"og:image" content="https://1.2.3.4/thumb/bob.jpg""#));
         assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
-        assert!(html.contains(r#"og:description" content="hi &lt;all&gt; · watch on nodentity, no account needed""#));
+        assert!(html.contains(r#"og:description" content="hi &lt;all&gt;""#));
         assert!(html.contains(r#"og:site_name" content="nodentity""#));
         assert!(html.contains(r#"<div id="root"><h1>bob<span class="ml-2 text-increase""#));
         assert!(html.contains(r#"<p class="text-primaryBlue">streaming</p>"#));
@@ -1540,9 +1541,9 @@ mod tests {
 
     #[test]
     fn offline_with_picture() {
-        let html = render(SHELL, &profile("", Some(1700000000), false), Presence::Offline, &Card::Picture, "https://x");
+        let html = render(SHELL, &profile("", Some(1700000000), false), Presence::Offline, &Card::Picture, "https://x", None);
         assert!(html.contains("<title>bob · nodentity</title>"));
-        assert!(html.contains(r#"og:description" content="not live right now · watch on nodentity, no account needed""#));
+        assert!(html.contains(r#"og:description" content="not live right now""#));
         assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
         assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
         assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="" class=""#));
@@ -1556,7 +1557,7 @@ mod tests {
     fn offline_with_an_offline_picture() {
         let mut p = profile("", Some(1700000000), false);
         p.offline = Some(1700000001);
-        let html = render(SHELL, &p, Presence::Offline, &Card::Offline(1700000001), "https://x");
+        let html = render(SHELL, &p, Presence::Offline, &Card::Offline(1700000001), "https://x", None);
         assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
         assert!(html.contains(r#"twitter:card" content="summary_large_image""#));
         assert!(html.contains(r#"<img src="/api/streamers/bob/avatar?v=1700000000" alt="""#));
@@ -1629,7 +1630,7 @@ mod tests {
 
     #[test]
     fn offline_without_anything() {
-        let html = render(SHELL, &profile("", None, false), Presence::Offline, &Card::None, "https://x");
+        let html = render(SHELL, &profile("", None, false), Presence::Offline, &Card::None, "https://x", None);
         assert!(html.contains(r#"og:image" content="https://x/api/og/watch/bob.png?v="#));
         assert_eq!(html.matches("<title>").count(), 1);
         assert!(html.contains(r#"<div id="root"><h1>bob</h1>"#));
@@ -1637,19 +1638,19 @@ mod tests {
 
     #[test]
     fn online_but_not_live() {
-        let html = render(SHELL, &profile("", None, false), Presence::Online, &Card::None, "https://x");
+        let html = render(SHELL, &profile("", None, false), Presence::Online, &Card::None, "https://x", None);
         assert!(html.contains("<title>bob · nodentity</title>"));
-        assert!(html.contains(r#"og:description" content="online, not live · watch on nodentity, no account needed""#));
+        assert!(html.contains(r#"og:description" content="online, not live""#));
         assert!(html.contains(r#"<p class="text-increase">online</p>"#));
-        let dnd = render(SHELL, &profile("", None, false), Presence::Dnd, &Card::None, "https://x");
-        assert!(dnd.contains(r#"og:description" content="do not disturb, not live · watch on nodentity, no account needed""#));
+        let dnd = render(SHELL, &profile("", None, false), Presence::Dnd, &Card::None, "https://x", None);
+        assert!(dnd.contains(r#"og:description" content="do not disturb, not live""#));
         assert!(dnd.contains(r#"<p class="text-decrease">do not disturb</p>"#));
     }
 
     #[test]
     fn no_template_still_gets_a_head() {
         let shell = SHELL.replace(r#"<template id="watch-shell">"#, "<template>");
-        let html = render(&shell, &profile("", None, false), Presence::Streaming, &Card::None, "https://x");
+        let html = render(&shell, &profile("", None, false), Presence::Streaming, &Card::None, "https://x", None);
         assert!(html.contains("<title>bob · live · nodentity</title>"));
         assert!(html.contains(EMPTY_ROOT));
     }
