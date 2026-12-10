@@ -155,10 +155,10 @@ function TitleText({ b, ink, word = 'title' }: { b: AboutBlock; ink?: Inline; wo
   );
 }
 
-function TitleRow({ b, ink }: { b: AboutBlock; ink?: Inline }) {
+function TitleRow({ b, ink, className }: { b: AboutBlock; ink?: Inline; className?: string }) {
   if (!titled(b, ink)) return null;
   return (
-    <Title b={b}>
+    <Title b={b} className={className}>
       <TitleText b={b} ink={ink} />
     </Title>
   );
@@ -513,7 +513,7 @@ export function DayTabs({
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKey} className="grid grid-cols-7 gap-1 p-[3px]">
+    <div role="tablist" aria-label={label} onKeyDown={onKey} className="grid grid-cols-[repeat(auto-fit,minmax(1.75rem,1fr))] gap-1 p-[3px]">
       {WEEKDAYS.map((d, i) => {
         const picked = i === day;
         return (
@@ -557,7 +557,7 @@ function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline 
   const shared = htmlOf(b);
   return (
     <Shell b={b} name={name}>
-      <TitleRow b={b} ink={ink} />
+      <TitleRow b={b} ink={ink} className="[overflow-wrap:anywhere]" />
       <DayTabs id={id} label="days streamed in the last 4 weeks" on={on} day={day} today={today} onDay={ink?.onDay ?? setOwn} />
       <div
         id={`${id}-panel`}
@@ -716,29 +716,15 @@ function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bool
   );
 }
 
-const STAT_COLS = ['grid-cols-1', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3'];
 const STAT_ROOM = 'min-h-0 flex-1 [container-type:size]';
-const STAT_GRID = cn(
-  '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-flow-col [@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-cols-none [@container(max-height:63.98px)_and_(max-width:14.99rem)]:auto-cols-auto [@container(max-height:63.98px)_and_(max-width:14.99rem)]:justify-between',
-  '[@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:gap-y-0.5',
-  '[@container(min-height:160px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-y-2'
-);
-const STAT_ITEM = cn(
-  'flex min-w-0 items-baseline gap-1.5',
-  '[@container(min-height:42px)_and_(min-width:15rem)]:flex-col [@container(min-height:42px)_and_(min-width:15rem)]:items-stretch [@container(min-height:42px)_and_(min-width:15rem)]:gap-0.5',
-  '[@container(min-height:160px)_and_(max-width:14.99rem)]:flex-col [@container(min-height:160px)_and_(max-width:14.99rem)]:items-stretch [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-0.5'
-);
-const STAT_VALUE = cn(
-  'truncate text-base font-extrabold leading-6 tabular-nums text-textPrimary',
-  '[@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:leading-5',
-  '[@container(min-height:42px)_and_(max-height:51.98px)_and_(min-width:15rem)]:text-lg [@container(min-height:42px)_and_(max-height:51.98px)_and_(min-width:15rem)]:leading-6',
-  '[@container(min-height:52px)_and_(min-width:15rem)]:text-2xl [@container(min-height:52px)_and_(min-width:15rem)]:leading-8',
-  '[@container(min-height:160px)_and_(max-width:14.99rem)]:text-2xl [@container(min-height:160px)_and_(max-width:14.99rem)]:leading-8'
-);
-const STAT_WORD = cn(
-  'truncate text-[10px] font-semibold uppercase leading-4 tracking-wider text-textTertiary',
-  '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:sr-only'
-);
+const STAT_FIT: Record<number, string> = {
+  2: '[--f:min(24px,21.3cqh,30.3cqw)] [@container(min-aspect-ratio:151/100)]:grid-cols-2 [@container(min-aspect-ratio:151/100)]:[--f:min(24px,46cqh,14.1cqw)]',
+  3: '[--f:min(24px,13.9cqh,26.3cqw)] [@container(min-aspect-ratio:172/100)]:grid-cols-3 [@container(min-aspect-ratio:172/100)]:[--f:min(24px,46cqh,8.06cqw)]'
+};
+const STAT_GRID = 'grid h-full grid-cols-1 content-center items-center gap-x-[calc(var(--f)/2)] gap-y-[calc(var(--f)/3)]';
+const STAT_ITEM = 'flex min-w-0 flex-col items-stretch gap-[calc(var(--f)/12)]';
+const STAT_VALUE = 'whitespace-nowrap text-[length:var(--f)] font-extrabold leading-[1.334] tabular-nums text-textPrimary';
+const STAT_WORD = 'whitespace-nowrap text-[length:calc(var(--f)*5/12)] font-semibold uppercase leading-[1.6] tracking-wider text-textTertiary';
 
 function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta }) {
   const figures: [string, string][] = [
@@ -750,7 +736,7 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
   return (
     <Shell b={b} name={name}>
       <div className={STAT_ROOM}>
-        <dl className={cn('grid h-full content-center items-center gap-x-3', STAT_COLS[figures.length], STAT_GRID)}>
+        <dl className={cn(STAT_GRID, STAT_FIT[figures.length])}>
           {figures.map(([value, word]) => (
             <div key={word} className={cn('flex min-w-0', JUSTIFY[b.align])}>
               <div className={STAT_ITEM}>
