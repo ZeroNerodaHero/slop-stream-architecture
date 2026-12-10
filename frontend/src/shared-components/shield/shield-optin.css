@@ -1,0 +1,172 @@
+.shield-optin {
+  --background: 7 8 12;
+  --background-secondary: 17 18 26;
+  --background-tertiary: 27 29 40;
+  --text-primary: 236 234 246;
+  --text-secondary: 162 160 184;
+  --text-tertiary: 114 112 134;
+  --primary-color: 146 136 255;
+  --primary-color-hover: 172 164 255;
+  --primary-stroke: 42 42 60;
+  --secondary-stroke: 64 64 88;
+  --increase: 96 222 162;
+  --decrease: 248 81 73;
+  --caution: 240 150 50;
+  color-scheme: dark;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  color: rgb(var(--text-primary));
+  background-color: rgb(var(--background));
+  background-image:
+    radial-gradient(130% 90% at 50% 30%, transparent 45%, rgb(0 0 0 / 0.7) 100%),
+    repeating-radial-gradient(circle at 17% 23%, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 3px),
+    repeating-radial-gradient(circle at 71% 67%, rgb(255 255 255 / 0.014) 0 1px, transparent 1px 4px);
+}
+
+.shield-optin::backdrop {
+  background: rgb(4 5 8);
+}
+
+.shield-optin-glow {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  width: min(150vw, 920px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgb(146 136 255 / 0.3), rgb(88 70 210 / 0.12) 46%, transparent 72%);
+  pointer-events: none;
+}
+
+.shield-optin-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: max(3rem, env(safe-area-inset-top)) 1.5rem calc(1.5rem + env(safe-area-inset-bottom));
+}
+
+.shield-optin-top {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  min-height: 0;
+  text-align: center;
+}
+
+.shield-optin-mark {
+  color: rgb(200 192 255);
+}
+
+.shield-optin-mark-on {
+  color: rgb(var(--increase));
+}
+
+.shield-optin-title {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.shield-optin-peer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  font-size: 0.875rem;
+  color: rgb(var(--text-secondary));
+}
+
+.shield-optin-sub {
+  max-width: 34ch;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: rgb(var(--text-secondary));
+}
+
+.shield-optin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.shield-optin-hint {
+  font-size: 0.875rem;
+  text-align: center;
+  color: rgb(var(--text-secondary));
+}
+
+@media (min-width: 768px) {
+  .shield-optin-body {
+    justify-content: center;
+  }
+
+  .shield-optin-top {
+    flex: none;
+    margin-bottom: 2.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shield-optin[open] {
+    animation: shield-optin-in 480ms ease-out;
+  }
+
+  .shield-optin-glow {
+    animation: shield-optin-breathe 7s ease-in-out infinite;
+  }
+
+  .shield-optin-mark-on {
+    animation: shield-optin-lock 640ms cubic-bezier(0.2, 0.9, 0.3, 1.4);
+  }
+}
+
+@keyframes shield-optin-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shield-optin-breathe {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+@keyframes shield-optin-lock {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}

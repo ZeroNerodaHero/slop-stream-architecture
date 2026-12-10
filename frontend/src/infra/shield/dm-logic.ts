@@ -23,8 +23,30 @@ export const KEYS_CHANGED = 'keys changed. tap send again';
 
 export const isNotice = (x: unknown): x is DmNotice => x === 'shield_on' || x === 'shield_off' || x === 'shield_nudge';
 
-export function noticeWords(notice: DmNotice, from: string, me: string | null | undefined): string {
+export const OPTIN_SUBTEXT = 'by turning this on, you are encrypting this conversation. you need to authenticate on other devices to read this conversation';
+export const OPTIN_ON_WORDS = 'shield on · encrypted from here';
+
+export type OptinMode = 'none' | 'legacy' | 'request' | 'pending-mine' | 'pending-theirs' | 'on';
+
+type OptinShield = { on: boolean; optin?: boolean; pending?: { by: string } | null };
+
+export function optinMode(optin: boolean, shield: OptinShield | undefined, me: string | null | undefined): OptinMode {
+  if (!shield) return 'none';
+  if (!optin || !shield.optin) return 'legacy';
+  if (shield.on) return 'on';
+  if (!shield.pending) return 'request';
+  return shield.pending.by === me ? 'pending-mine' : 'pending-theirs';
+}
+
+export type ShieldReqFrame = { from: string; to: string; by: string | null; at: number | null; state: 'pending' | 'none' | 'on' };
+
+export function pendingFromFrame(frame: ShieldReqFrame): { by: string; at: number } | null {
+  return frame.state === 'pending' && frame.by ? { by: frame.by, at: frame.at ?? Date.now() } : null;
+}
+
+export function noticeWords(notice: DmNotice, from: string, me: string | null | undefined, optin = false): string {
   const who = from === me ? 'you' : from;
+  if (notice === 'shield_on' && optin) return OPTIN_ON_WORDS;
   if (notice === 'shield_on') return `${who} turned on private messages`;
   if (notice === 'shield_off') return `${who} turned off private messages`;
   return from === me ? 'you asked to chat privately' : `${from} wants to chat privately`;

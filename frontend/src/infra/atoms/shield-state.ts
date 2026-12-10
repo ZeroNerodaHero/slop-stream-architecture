@@ -18,6 +18,8 @@ export const shieldDmsAtom = atom((get) => {
   return !!config?.enabled.dms && config.allowed && state !== 'hidden';
 });
 
+export const shieldOptinAtom = atom((get) => get(shieldDmsAtom) && !!get(shieldConfigAtom)?.enabled.optin);
+
 export const shieldPasskeysOnAtom = atom((get) => {
   const config = get(shieldConfigAtom);
   return !!config?.enabled.keys && !!config.enabled.passkeys && !!config.allowed;

@@ -56,6 +56,7 @@ import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atom
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
+import { shieldOptinAtom } from '@/infra/atoms/shield-state';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
@@ -295,6 +296,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
   const following = useAtomValue(followingAtom);
   const threads = useAtomValue(dmThreadsAtom);
   const me = useAtomValue(meAtom);
+  const optin = useAtomValue(shieldOptinAtom);
   const friends = following?.filter((f) => f.mutual) ?? [];
   const open = new Set(dms.map((d) => d.name));
   if (list) {
@@ -325,7 +327,7 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
               const said =
                 last &&
                 (last.notice
-                  ? noticeWords(last.notice, last.from, me)
+                  ? noticeWords(last.notice, last.from, me, optin)
                   : last.sealed && last.lock !== 'ok'
                     ? PRIVATE_PREVIEW
                     : waved
@@ -683,12 +685,13 @@ function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: s
 }
 
 function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined }) {
+  const optin = useAtomValue(shieldOptinAtom);
   if (!line.notice) return null;
   const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
   return (
     <p data-id={line.id} data-notice={line.notice} data-sealed={line.sealed ? '1' : undefined} className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary">
       <RiLockLine aria-hidden size={12} className="shrink-0" />
-      <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me)}</span>
+      <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
         <time dateTime={new Date(line.at).toISOString()} className="shrink-0 tabular-nums">
           {clock(line.at)}

@@ -242,6 +242,8 @@ enum Out {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    #[serde(rename = "dm_shield_req")]
+    DmShieldReq { from: String, to: String, by: Option<String>, at: Option<i64>, state: String },
     #[serde(rename = "dm_react")]
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
     #[serde(rename = "dm_delete")]
@@ -885,6 +887,15 @@ impl Gateway {
                 let reason: Option<String> = entry.get("reason").filter(|r: &String| !r.is_empty());
                 self.tell(&[&name], Out::ShieldLink { link_id, state, epk, peer, via, reason }).await;
             }
+            "dm_shield_req" => {
+                let (Some(from), Some(state)): (Option<String>, Option<String>) = (entry.get("from"), entry.get("state")) else { return };
+                if !crate::shield_optin::FRAME_STATES.contains(&state.as_str()) {
+                    return;
+                }
+                let by: Option<String> = entry.get("by").filter(|b: &String| !b.is_empty());
+                let at: Option<i64> = entry.get::<String>("at").and_then(|a| a.parse().ok());
+                self.tell(&[&from, &name], Out::DmShieldReq { from: from.clone(), to: name.clone(), by, at, state }).await;
+            }
             "dm_react" => {
                 let (Some(from), Some(id), Some(emoji)): (Option<String>, Option<i64>, Option<String>) = (entry.get("from"), entry.get("id"), entry.get("emoji")) else { return };
                 let on = entry.get::<String>("on").as_deref() == Some("1");
@@ -1472,6 +1483,15 @@ mod tests {
         let text = serde_json::to_string(&Out::DmDelete { id: 12, from: "alice".into(), to: "billy".into() }).unwrap();
         let back: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(back, serde_json::json!({ "type": "dm_delete", "id": 12, "from": "alice", "to": "billy" }));
+    }
+
+    #[test]
+    fn a_shield_request_frame_names_both_sides_and_the_state() {
+        let text = serde_json::to_string(&Out::DmShieldReq { from: "alice".into(), to: "billy".into(), by: Some("alice".into()), at: Some(5), state: "pending".into() }).unwrap();
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "dm_shield_req", "from": "alice", "to": "billy", "by": "alice", "at": 5, "state": "pending" }));
+        let gone = serde_json::to_string(&Out::DmShieldReq { from: "billy".into(), to: "alice".into(), by: None, at: None, state: "none".into() }).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&gone).unwrap(), serde_json::json!({ "type": "dm_shield_req", "from": "billy", "to": "alice", "by": null, "at": null, "state": "none" }));
     }
 
     #[test]

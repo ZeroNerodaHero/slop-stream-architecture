@@ -1,8 +1,8 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type DmKeys, type DmLine, type DmShield, messageOf, type ShieldKey } from '@/infra/api';
+import { api, ApiError, type DmKeys, type DmLine, type DmShield, type DmShieldPending, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { shieldConfigAtom, shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { shieldConfigAtom, shieldDmsAtom, shieldStateAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { keepDmWindow, keptDmWindow } from '@/infra/atoms/chat-layout-atoms';
 import { followingAtom } from '@/infra/atoms/follow-atoms';
 import type { Presence } from '@/infra/atoms/presence-atoms';
@@ -12,7 +12,7 @@ import { trimBlankLines } from '@/infra/code-text';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
-import { isMyPlaintext, isNotice, NO_MEDIA, type SealedState, sendRoute, withoutLines } from '@/infra/shield/dm-logic';
+import { isMyPlaintext, isNotice, NO_MEDIA, pendingFromFrame, type SealedState, sendRoute, type ShieldReqFrame, withoutLines } from '@/infra/shield/dm-logic';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import { type Mascot, MASCOT_WORDS, mascotOf } from '@/infra/mascot';
 import { onEvents } from '@/infra/events';
@@ -224,6 +224,13 @@ export function patchThread(name: string, patch: Partial<Thread>) {
   if (thread) store.set(dmThreadsAtom, { ...threads, [name]: { ...thread, ...patch } });
 }
 
+export function patchShield(name: string, patch: Partial<DmShield>) {
+  const now = store.get(dmThreadsAtom)[name]?.shield;
+  const next: DmShield = { ...(now ?? { on: false, by: null, at: null }), ...patch };
+  if (next.on && next.pending) next.pending = null;
+  patchThread(name, { shield: next });
+}
+
 type RawLine = Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
   images?: unknown;
   call?: unknown;
@@ -407,6 +414,78 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
     refused(messageOf(err));
     return 'failed';
   }
+}
+
+export const shieldScreenAtom = atom<string | null>(null);
+let screenAfterUnlock: string | null = null;
+
+export function openShieldScreen(name: string) {
+  store.set(shieldScreenAtom, name);
+}
+
+export function closeShieldScreen() {
+  store.set(shieldScreenAtom, null);
+}
+
+export function openShieldScreenAfterUnlock(name: string) {
+  screenAfterUnlock = name;
+}
+
+store.sub(unlockSheetAtom, () => {
+  if (!store.get(unlockSheetAtom) && store.get(shieldStateAtom) !== 'ready') screenAfterUnlock = null;
+});
+
+store.sub(shieldStateAtom, () => {
+  if (store.get(shieldStateAtom) !== 'ready' || !screenAfterUnlock) return;
+  openShieldScreen(screenAfterUnlock);
+  screenAfterUnlock = null;
+});
+
+function shieldAnswer(name: string, err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  const data = err.data as { pending?: DmShieldPending | null; shield?: DmShield } | null;
+  if (data?.pending) patchShield(name, { pending: data.pending });
+  else if (data?.shield) patchShield(name, { on: data.shield.on, by: data.shield.by, at: data.shield.at });
+  else return false;
+  return true;
+}
+
+export async function askShield(name: string): Promise<boolean> {
+  try {
+    const answer = await api.askDmShield(name);
+    patchShield(name, { pending: answer.pending });
+    return true;
+  } catch (err) {
+    if (!shieldAnswer(name, err)) refused(messageOf(err));
+    return false;
+  }
+}
+
+export async function dropShieldAsk(name: string, how: 'cancel' | 'decline'): Promise<boolean> {
+  try {
+    await (how === 'cancel' ? api.cancelDmShield(name) : api.declineDmShield(name));
+    patchShield(name, { pending: null });
+    return true;
+  } catch (err) {
+    refused(messageOf(err));
+    if (err instanceof ApiError && err.status === 404) patchShield(name, { pending: null });
+    return false;
+  }
+}
+
+export async function acceptShield(name: string): Promise<boolean> {
+  const done = await toggleShield(name, true);
+  if (done !== 'ok') void fetchThread(name);
+  return done === 'ok';
+}
+
+function shieldAskOn(frame: ShieldReqFrame) {
+  const me = store.get(meAtom);
+  if (!me || (frame.from !== me && frame.to !== me)) return;
+  const peer = frame.from === me ? frame.to : frame.from;
+  if (!store.get(dmThreadsAtom)[peer]?.shield?.optin) return;
+  patchShield(peer, { pending: pendingFromFrame(frame) });
+  if (frame.state === 'on') void fetchThread(peer);
 }
 
 export async function nudgeShield(name: string): Promise<boolean> {
@@ -746,7 +825,7 @@ function arrived(frame: {
   }
   const line = lineOf(frame);
   append(peer, line);
-  if (line.notice === 'shield_on' || line.notice === 'shield_off') patchThread(peer, { shield: { on: line.notice === 'shield_on', by: line.from, at: line.at } });
+  if (line.notice === 'shield_on' || line.notice === 'shield_off') patchShield(peer, { on: line.notice === 'shield_on', by: line.from, at: line.at });
   if (line.sealed) openThread(peer);
   if (frame.from === me) return;
   if (viewing(peer)) markRead(peer);
@@ -797,6 +876,7 @@ let linkWasOpen = false;
 onEvents((event) => {
   if (event.type === 'dm') arrived(event);
   else if (event.type === 'shield_keys') keysMoved(event);
+  else if (event.type === 'dm_shield_req') shieldAskOn(event);
   else if (event.type === 'dm_react') reactedOn(event);
   else if (event.type === 'dm_embed') embeddedOn(event);
   else if (event.type === 'dm_delete') unsaidOn(event);

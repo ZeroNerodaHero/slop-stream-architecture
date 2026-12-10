@@ -90,6 +90,13 @@ export interface DmShield {
   on: boolean;
   by: string | null;
   at: number | null;
+  pending?: DmShieldPending | null;
+  optin?: boolean;
+}
+
+export interface DmShieldPending {
+  by: string;
+  at: number;
 }
 
 export interface DmKeys {
@@ -773,7 +780,7 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
-export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; link?: boolean };
+export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; link?: boolean; optin?: boolean };
 export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; rp_id?: string; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
 export type ShieldPasskey = {
   cred_hash: string;
@@ -1031,6 +1038,9 @@ export const api = {
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false }),
   setDmShield: (name: string, on: boolean, sealed: DmWire) =>
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
+  askDmShield: (name: string) => request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
+  cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
+  declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),
   nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
   sendDm: (name: string, text: string, images: string[] = [], reply: number | null = null, video: string | null = null, audio: string | null = null) =>
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, {

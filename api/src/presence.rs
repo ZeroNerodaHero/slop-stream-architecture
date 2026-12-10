@@ -248,6 +248,21 @@ pub(crate) async fn publish_shield_keys<C: AsyncCommands>(r: &mut C, name: &str,
     .await;
 }
 
+pub(crate) async fn publish_dm_shield_req<C: AsyncCommands>(r: &mut C, from: &str, to: &str, by: Option<&str>, at: Option<i64>, state: &str) {
+    publish(
+        r,
+        &[
+            ("type", "dm_shield_req".into()),
+            ("name", to.into()),
+            ("from", from.into()),
+            ("by", by.unwrap_or_default().into()),
+            ("at", at.map(|a| a.to_string()).unwrap_or_default()),
+            ("state", state.into()),
+        ],
+    )
+    .await;
+}
+
 pub(crate) async fn publish_shield_unlock<C: AsyncCommands>(r: &mut C, name: &str, what: &str) {
     publish(r, &[("type", "shield_unlock".into()), ("name", name.into()), ("what", what.into())]).await;
 }
