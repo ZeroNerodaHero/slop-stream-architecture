@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64U;
 use base64::Engine;
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -23,6 +23,40 @@ const DAY_SECS: i64 = 24 * 60 * 60;
 const CLOCK_SLACK_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_GROUP_MAX: i64 = 500;
 
+#[derive(Clone)]
+pub(crate) struct Signer(pub(crate) SigningKey);
+
+impl std::fmt::Debug for Signer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Signer(..)")
+    }
+}
+
+impl PartialEq for Signer {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.verifying_key() == other.0.verifying_key()
+    }
+}
+
+impl Eq for Signer {}
+
+impl Signer {
+    pub(crate) fn pk(&self) -> [u8; 32] {
+        self.0.verifying_key().to_bytes()
+    }
+
+    pub(crate) fn mkid(&self) -> [u8; 8] {
+        mkid_of(&self.pk())
+    }
+}
+
+pub(crate) fn mkid_of(pk: &[u8; 32]) -> [u8; 8] {
+    let d = Sha256::digest(pk);
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&d[..8]);
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) keys: bool,
@@ -33,6 +67,7 @@ pub(crate) struct Config {
     pub(crate) allow: Vec<String>,
     pub(crate) group_max: i64,
     pub(crate) token_key: bool,
+    pub(crate) signer: Option<Signer>,
 }
 
 fn on(v: Option<String>) -> bool {
@@ -61,9 +96,11 @@ impl Config {
             .map(|n| n.trim().to_lowercase())
             .filter(|n| !n.is_empty())
             .collect();
-        let token_key = var("SHIELD_TOKEN_KEY")
+        let signer = var("SHIELD_TOKEN_KEY")
             .and_then(|k| B64U.decode(k.trim()).ok())
-            .is_some_and(|k| k.len() == 32);
+            .and_then(|k| <[u8; 32]>::try_from(k).ok())
+            .map(|seed| Signer(SigningKey::from_bytes(&seed)));
+        let token_key = signer.is_some();
         Self {
             keys: on(var("SHIELD_KEYS")),
             dms: on(var("SHIELD_DMS")),
@@ -76,6 +113,7 @@ impl Config {
                 .filter(|n: &i64| (2..=5000).contains(n))
                 .unwrap_or(DEFAULT_GROUP_MAX),
             token_key,
+            signer,
         }
     }
 
@@ -93,11 +131,15 @@ fn not_logged_in() -> ApiError {
 }
 
 pub(crate) fn gate(s: &AppState, me: Option<Account>, flag: bool) -> Result<Account, ApiError> {
+    gate_with(&s.shield, me, flag)
+}
+
+pub(crate) fn gate_with(c: &Config, me: Option<Account>, flag: bool) -> Result<Account, ApiError> {
     if !flag {
         return Err(not_found());
     }
     let me = me.ok_or_else(not_logged_in)?;
-    if !s.shield.allows(&me.name) {
+    if !c.allows(&me.name) {
         return Err(not_found());
     }
     Ok(me)
@@ -414,10 +456,17 @@ pub(crate) async fn may_see(db: &PgPool, me: Uuid, them: Uuid) -> Result<bool, s
 async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
     let c = &s.shield;
     let allowed = me.as_ref().is_some_and(|m| c.allows(&m.name));
-    let mut r = Json(json!({
+    let mut r = Json(config_body(c, allowed)).into_response();
+    let cache = if c.allow.is_empty() { "public, max-age=60" } else { "private, max-age=60" };
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    r
+}
+
+fn config_body(c: &Config, allowed: bool) -> Value {
+    json!({
         "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl },
         "allowed": allowed,
-        "moderation_keys": [],
+        "moderation_keys": c.signer.iter().map(|k| json!({ "mkid": B64U.encode(k.mkid()), "ed25519": B64U.encode(k.pk()) })).collect::<Vec<_>>(),
         "limits": {
             "text_chars": crate::chat::MAX_TEXT_CHARS,
             "images": 10,
@@ -428,11 +477,7 @@ async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
             "env_bytes": 16_384,
             "group_members": c.group_max,
         },
-    }))
-    .into_response();
-    let cache = if c.allow.is_empty() { "public, max-age=60" } else { "private, max-age=60" };
-    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    r
+    })
 }
 
 async fn me(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
@@ -631,6 +676,45 @@ mod tests {
         let key = B64U.encode([7u8; 32]);
         let c = Config::from_vars(vars(&[("SHIELD_MEDIA", "1"), ("SHIELD_TOKEN_KEY", &key), ("SHIELD_KEYS", "true")]));
         assert!(c.media && c.keys);
+        let signer = c.signer.as_ref().unwrap();
+        assert_eq!(signer.pk(), SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes());
+        assert_eq!(signer.mkid(), mkid_of(&signer.pk()));
+        assert!(!format!("{c:?}").contains(&key));
+        let c = Config::from_vars(vars(&[("SHIELD_MEDIA", "1"), ("SHIELD_TOKEN_KEY", "short")]));
+        assert!(!c.media && c.signer.is_none());
+    }
+
+    #[test]
+    fn with_every_flag_off_the_config_is_what_main_sends_and_every_gate_is_a_404() {
+        let c = Config::from_vars(vars(&[]));
+        assert!(c.signer.is_none() && !c.token_key);
+        let main = json!({
+            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false },
+            "allowed": true,
+            "moderation_keys": [],
+            "limits": {
+                "text_chars": crate::chat::MAX_TEXT_CHARS,
+                "images": 10,
+                "image_bytes": 1_048_576,
+                "video_bytes": 10_485_760,
+                "audio_bytes": 2_097_152,
+                "preview_bytes": 262_144,
+                "env_bytes": 16_384,
+                "group_members": DEFAULT_GROUP_MAX,
+            },
+        });
+        assert_eq!(config_body(&c, true).to_string(), main.to_string());
+        let me = Account { id: Uuid::nil(), name: "billy".into() };
+        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl] {
+            assert_eq!(gate_with(&c, Some(me.clone()), flag).unwrap_err().status(), StatusCode::NOT_FOUND);
+            assert_eq!(gate_with(&c, None, flag).unwrap_err().status(), StatusCode::NOT_FOUND);
+        }
+        let key = B64U.encode([7u8; 32]);
+        let on = Config::from_vars(vars(&[("SHIELD_TOKEN_KEY", &key)]));
+        assert!(!on.media && !on.unfurl);
+        let published = config_body(&on, false)["moderation_keys"].clone();
+        let signer = on.signer.as_ref().unwrap();
+        assert_eq!(published, json!([{ "mkid": B64U.encode(signer.mkid()), "ed25519": B64U.encode(signer.pk()) }]));
     }
 
     fn vector_key() -> (Uuid, KeyBody) {

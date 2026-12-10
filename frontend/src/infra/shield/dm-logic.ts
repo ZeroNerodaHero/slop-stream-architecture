@@ -9,6 +9,10 @@ export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
   nokey: '🔒 sent for an older key'
 };
 
+export const MEDIA_BAD = "🔒 media couldn't be verified";
+export const MEDIA_REMOVED = 'media removed';
+export const MAX_BLOBS = 14;
+
 export const PRIVATE_PREVIEW = 'private message';
 export const NO_MEDIA = 'no media in private chats yet';
 export const KEYS_CHANGED = 'keys changed. tap send again';
@@ -22,9 +26,17 @@ export function noticeWords(notice: DmNotice, from: string, me: string | null | 
   return from === me ? 'you asked to chat privately' : `${from} wants to chat privately`;
 }
 
-export function sendRoute(shieldOn: boolean, media: boolean): 'sealed' | 'plain' | 'refuse' {
+export function sendRoute(shieldOn: boolean, media: boolean, mediaOn = false): 'sealed' | 'plain' | 'refuse' {
   if (!shieldOn) return 'plain';
-  return media ? 'refuse' : 'sealed';
+  return media && !mediaOn ? 'refuse' : 'sealed';
+}
+
+export type BlobCount = { images: number; video: boolean; poster: boolean; audio: boolean; preview: boolean };
+
+export function fitBlobs(c: BlobCount, max = MAX_BLOBS): { preview: boolean } | null {
+  const fixed = c.images + (c.video ? 1 : 0) + (c.poster ? 1 : 0) + (c.audio ? 1 : 0);
+  if (fixed > max) return null;
+  return { preview: c.preview && fixed + 1 <= max };
 }
 
 export type SeenBook = { byMid: Map<string, number>; byRow: Map<number, string>; order: string[] };

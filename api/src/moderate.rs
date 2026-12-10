@@ -42,6 +42,9 @@ pub(crate) enum UploadKind {
     ModelThumb,
     ChatImage,
     VideoPoster,
+    ShieldImage,
+    ShieldPoster,
+    ShieldPreview,
 }
 
 impl UploadKind {
@@ -58,7 +61,14 @@ impl UploadKind {
             UploadKind::ModelThumb => "model_thumb",
             UploadKind::ChatImage => "chat_image",
             UploadKind::VideoPoster => "video_poster",
+            UploadKind::ShieldImage => "shield_image",
+            UploadKind::ShieldPoster => "shield_video",
+            UploadKind::ShieldPreview => "shield_preview",
         }
+    }
+
+    pub(crate) const fn sealed(self) -> bool {
+        matches!(self, UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview)
     }
 }
 
@@ -82,7 +92,7 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::GroupBanner
         | UploadKind::Emote
         | UploadKind::ModelThumb => PUBLIC,
-        UploadKind::ChatImage | UploadKind::VideoPoster => CHAT,
+        UploadKind::ChatImage | UploadKind::VideoPoster | UploadKind::ShieldImage | UploadKind::ShieldPoster | UploadKind::ShieldPreview => CHAT,
     }
 }
 
@@ -108,6 +118,27 @@ pub(crate) fn refusal_at(place: PlaceKind, nsfw: bool, graphic: bool, unchecked:
     }
     let refused = (nsfw && policy.block_sexual) || (graphic && policy.block_graphic);
     refused.then_some(REJECTED)
+}
+
+pub(crate) fn sealed_refusal(minors: bool, known_bad: bool) -> Option<&'static str> {
+    (minors || known_bad).then_some(REJECTED)
+}
+
+pub(crate) fn sealed_decide(answer: &Result<Flags, Down>) -> Decision {
+    let Ok(f) = answer else { return Decision::Unavailable };
+    if sealed_refusal(f.minors, false).is_some() {
+        return Decision::Reject { because: vec!["sexual/minors"] };
+    }
+    decide(CHAT, answer)
+}
+
+pub(crate) async fn known_bad(db: &PgPool, sha: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM uploads WHERE sha256 = $1 AND status = 'rejected' AND (kind LIKE 'shield\\_%' OR (categories->>'sexual/minors')::boolean IS TRUE))",
+    )
+    .bind(sha)
+    .fetch_one(db)
+    .await
 }
 
 pub(crate) fn hidden(nsfw: bool, posted_in_group: bool, group_adult_now: bool, exempt: bool) -> bool {
@@ -141,6 +172,7 @@ pub(crate) fn adult_change(want: bool, owner: bool, site_admin: bool, locked: bo
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Flags {
     pub(crate) sexual: bool,
+    pub(crate) minors: bool,
     pub(crate) graphic: bool,
     pub(crate) violence: bool,
     pub(crate) self_harm: bool,
@@ -179,6 +211,7 @@ pub(crate) fn read_answer(status: u16, body: &str) -> Result<Flags, Down> {
     let self_harm = categories.as_object().is_some_and(|m| m.iter().any(|(k, v)| k.starts_with("self-harm") && v.as_bool() == Some(true)));
     Ok(Flags {
         sexual,
+        minors: on("sexual/minors"),
         graphic: on("violence/graphic"),
         violence: on("violence"),
         self_harm,
@@ -382,29 +415,29 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
         Some(frames) => ask_frames(frames).await,
         None => ask(up.mime, bytes).await,
     };
-    let decision = decide(policy(up.kind), &answer);
-    let ip = up.ip.unwrap_or("?");
+    let decision = if up.kind.sealed() { sealed_decide(&answer) } else { decide(policy(up.kind), &answer) };
     let kind = match &frames {
         Some(frames) => format!("{} ({} frames)", up.kind.word(), frames.len()),
         None => up.kind.word().to_owned(),
     };
+    let from = if up.kind.sealed() { format!("({} bytes)", bytes.len()) } else { format!("{sha} from {}", up.ip.unwrap_or("?")) };
     let flags = match &answer {
         Ok(f) => f,
         Err(why) => {
-            log::warn!("moderation down for {kind} {sha} from {ip}: {}", down_words(why));
+            log::warn!("moderation down for {kind} {from}: {}", down_words(why));
             return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN));
         }
     };
     match decision {
         Decision::Unavailable => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, IMAGE_CHECKS_DOWN)),
         Decision::Reject { because } => {
-            log::warn!("moderation rejected {kind} {sha} from {ip} ({}): {}", because.join(", "), flags.categories);
+            log::warn!("moderation rejected {kind} {from} ({}): {}", because.join(", "), flags.categories);
             record(&s.db, &up, &sha, bytes.len(), flags, "rejected").await;
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, REJECTED))
         }
         Decision::Accept { nsfw, graphic, logged } => {
             if !logged.is_empty() {
-                log::warn!("moderation kept {kind} {sha} from {ip}, flagged {}: {}", logged.join(", "), flags.categories);
+                log::warn!("moderation kept {kind} {from}, flagged {}: {}", logged.join(", "), flags.categories);
             }
             let row = record(&s.db, &up, &sha, bytes.len(), flags, "accepted").await;
             Ok(Passed { nsfw, graphic, checked: true, row })
@@ -691,6 +724,37 @@ mod tests {
         for kind in [UploadKind::ChatImage, UploadKind::VideoPoster] {
             assert_eq!(decided(kind, with("sexual")), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] }, "{kind:?}");
         }
+    }
+
+    fn sealed_decided(categories: Value) -> Decision {
+        sealed_decide(&read_answer(200, &answer(categories)))
+    }
+
+    #[test]
+    fn sealed_media_refuses_only_sexual_minors() {
+        let mut minors = clean();
+        minors["sexual"] = json!(true);
+        minors["sexual/minors"] = json!(true);
+        assert_eq!(sealed_decided(minors), Decision::Reject { because: vec!["sexual/minors"] });
+        assert_eq!(sealed_decided(with("sexual")), Decision::Accept { nsfw: true, graphic: false, logged: vec!["sexual"] });
+        let mut gore = with("violence/graphic");
+        gore["violence"] = json!(true);
+        assert_eq!(sealed_decided(gore), Decision::Accept { nsfw: false, graphic: true, logged: vec!["violence", "violence/graphic"] });
+        assert_eq!(sealed_decided(clean()), Decision::Accept { nsfw: false, graphic: false, logged: vec![] });
+        assert_eq!(sealed_decide(&Err(Down::Busy)), Decision::Unavailable);
+    }
+
+    #[test]
+    fn sealed_policy_refuses_minors_and_known_bad_hashes_only() {
+        assert_eq!(sealed_refusal(true, false), Some(REJECTED));
+        assert_eq!(sealed_refusal(false, true), Some(REJECTED));
+        assert_eq!(sealed_refusal(false, false), None);
+        for kind in [UploadKind::ShieldImage, UploadKind::ShieldPoster, UploadKind::ShieldPreview] {
+            assert!(kind.sealed());
+            assert!(kind.word().starts_with("shield_"));
+        }
+        assert_eq!(UploadKind::ShieldPoster.word(), "shield_video");
+        assert!(!UploadKind::ChatImage.sealed());
     }
 
     fn decided_at(place: PlaceKind, categories: Value) -> Decision {

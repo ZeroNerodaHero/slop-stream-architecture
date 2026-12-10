@@ -28,8 +28,8 @@ const POP_SECS: f64 = 5.0;
 const PAGE_TTL_SECS: u64 = 24 * 3600;
 const MISS_TTL_SECS: u64 = 3600;
 const PAGE_CAP: usize = 512 * 1024;
-const IMAGE_CAP: usize = 4 * 1024 * 1024;
-const STORED_CAP: usize = 256 * 1024;
+pub(crate) const IMAGE_CAP: usize = 4 * 1024 * 1024;
+pub(crate) const STORED_CAP: usize = 256 * 1024;
 const RATE_PER_WINDOW: i64 = 20;
 const RATE_WINDOW_SECS: i64 = 60;
 const MAX_SIDE: u32 = 864;
@@ -221,7 +221,7 @@ async fn remember<T: Serialize>(r: &mut Redis, key: &str, value: Option<&T>) {
     }
 }
 
-async fn page_for(s: &AppState, user: Uuid, url: &Url) -> Option<Page> {
+pub(crate) async fn page_for(s: &AppState, user: Uuid, url: &Url) -> Option<Page> {
     let mut r = s.redis.clone();
     let key = page_key(url);
     if let Some(hit) = cached::<Page>(&mut r, &key).await {
@@ -287,17 +287,33 @@ async fn picture_for(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Opti
     picture
 }
 
-async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<EmbedImage> {
+pub(crate) async fn fetch_shrunk(raw: &str) -> Option<Shrunk> {
     let url = ssrf::check_url(raw).ok()?;
+    let host = url.host_str().unwrap_or("?").to_owned();
     let want = Want { types: &IMAGE_TYPES, accept: "image/webp,image/png,image/jpeg,image/gif;q=0.8", cap: IMAGE_CAP, overflow: Overflow::Refuse };
     let got = match ssrf::fetch(url, &want).await {
         Ok(got) => got,
         Err(why) => {
-            log::info!("unfurl: picture {why:?}");
+            log::info!("unfurl: picture {host} {}", refused_word(&why));
             return None;
         }
     };
-    let shrunk = tokio::task::spawn_blocking(move || shrink(&got.body)).await.ok()??;
+    tokio::task::spawn_blocking(move || shrink(&got.body)).await.ok()?
+}
+
+fn refused_word(why: &ssrf::Refused) -> String {
+    match why {
+        ssrf::Refused::Fetch(_) => "Fetch".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+pub(crate) async fn shrink_upload(body: Vec<u8>) -> Option<Shrunk> {
+    tokio::task::spawn_blocking(move || shrink(&body)).await.ok()?
+}
+
+async fn fetch_picture(s: &AppState, user: Uuid, raw: &str, place: &Place) -> Option<EmbedImage> {
+    let shrunk = fetch_shrunk(raw).await?;
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM streamers WHERE id = $1").bind(user).fetch_optional(&s.db).await.ok()?;
     let account = crate::auth::Account { id: user, name: name? };
     let id = match crate::chat_images::store(s, &account, UploadKind::ChatImage, shrunk.mime, &shrunk.bytes, None).await {

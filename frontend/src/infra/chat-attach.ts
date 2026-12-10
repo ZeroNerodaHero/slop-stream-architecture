@@ -31,6 +31,7 @@ export interface PendingPicture {
   error?: string;
   sent?: number;
   fullAt?: number;
+  sealed?: unknown;
 }
 
 export interface PendingClip {
@@ -39,6 +40,7 @@ export interface PendingClip {
   previewUrl: string;
   status: AttachStatus;
   video?: ChatVideo;
+  sealed?: unknown;
   error?: string;
   progress: number;
 }
@@ -51,6 +53,7 @@ export interface PendingVoice {
   previewUrl: string;
   status: AttachStatus;
   audio?: ChatAudio;
+  sealed?: unknown;
   error?: string;
   progress: number;
 }
@@ -59,6 +62,12 @@ export interface Attached {
   pictures: PendingPicture[];
   video: PendingClip | null;
   voice?: PendingVoice | null;
+}
+
+export interface Sealing {
+  picture: (file: Blob, onProgress: (sent: number) => void) => Promise<unknown>;
+  video: (file: File, onProgress: (sent: number) => void) => Promise<unknown>;
+  voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => Promise<unknown>;
 }
 
 export async function uploadVideo(file: File, onProgress: (sent: number) => void): Promise<ChatVideo> {
@@ -91,9 +100,11 @@ export class Attachments {
 
   private uploads = new Map<string, Promise<void>>();
   private notice: (text: string) => void;
+  private sealing: () => Sealing | null;
 
-  constructor(notice: (text: string) => void) {
+  constructor(notice: (text: string) => void, sealing: () => Sealing | null = () => null) {
     this.notice = notice;
+    this.sealing = sealing;
     const pictures = this.picturesAtom;
     const video = this.videoAtom;
     const voice = this.voiceAtom;
@@ -241,6 +252,17 @@ export class Attachments {
   private startUpload(key: string) {
     const picture = this.pictures().find((p) => p.key === key);
     if (!picture) return;
+    const sealing = this.sealing();
+    if (sealing) {
+      this.track(
+        key,
+        sealing.picture(picture.file, (sent) => this.sentPicture(key, sent)).then(
+          (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
+          (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
+        )
+      );
+      return;
+    }
     const run: Promise<void> = compressChatImage(picture.file)
       .then(async (blob) => {
         if (await isHeic(picture.file)) this.showPicture(key, blob);
@@ -259,6 +281,17 @@ export class Attachments {
   private startVideo(key: string) {
     const clip = this.video();
     if (!clip || clip.key !== key) return;
+    const sealing = this.sealing();
+    if (sealing) {
+      this.track(
+        key,
+        sealing.video(clip.file, (progress) => this.patchVideo(key, { progress })).then(
+          (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+          (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
+        )
+      );
+      return;
+    }
     const run: Promise<void> = uploadVideo(clip.file, (progress) => this.patchVideo(key, { progress }))
       .then(
         (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
@@ -273,6 +306,17 @@ export class Attachments {
   private startVoice(key: string) {
     const voice = this.voice();
     if (!voice || voice.key !== key) return;
+    const sealing = this.sealing();
+    if (sealing) {
+      this.track(
+        key,
+        sealing.voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress })).then(
+          (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
+          (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
+        )
+      );
+      return;
+    }
     const run: Promise<void> = uploadVoice(voice.blob, voice.peaks, (progress) => this.patchVoice(key, { progress }))
       .then(
         (audio) => this.patchVoice(key, { status: 'ready', audio, progress: 1, error: undefined }),
@@ -281,6 +325,13 @@ export class Attachments {
       .finally(() => {
         if (this.uploads.get(key) === run) this.uploads.delete(key);
       });
+    this.uploads.set(key, run);
+  }
+
+  private track(key: string, work: Promise<void>) {
+    const run = work.finally(() => {
+      if (this.uploads.get(key) === run) this.uploads.delete(key);
+    });
     this.uploads.set(key, run);
   }
 

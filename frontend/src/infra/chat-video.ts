@@ -1,5 +1,6 @@
 import { isVideoFile } from './file-drop.ts';
 import { HERE } from './here.ts';
+import { isBlobUrl, sealedUrl } from './sealed-urls.ts';
 
 export { isVideoFile };
 
@@ -18,15 +19,15 @@ const SLACK_SECONDS = 0.5;
 const READ_MS = 15_000;
 
 export function videoSrc(id: string): string {
-  return `/api/chat-videos/${encodeURIComponent(id)}`;
+  return sealedUrl(id) ?? `/api/chat-videos/${encodeURIComponent(id)}`;
 }
 
 export function pictureSrc(id: string): string {
-  return `/api/chat-images/${encodeURIComponent(id)}`;
+  return sealedUrl(id) ?? `/api/chat-images/${encodeURIComponent(id)}`;
 }
 
 export function posterSrc(id: string): string {
-  return `/api/chat-images/${encodeURIComponent(id)}`;
+  return sealedUrl(id) ?? `/api/chat-images/${encodeURIComponent(id)}`;
 }
 
 export type MediaGone = 'removed' | 'members only' | 'hidden';
@@ -34,10 +35,11 @@ export type MediaGone = 'removed' | 'members only' | 'hidden';
 export type MediaSensitive = 'sensitive';
 
 export function shownSrc(src: string): string {
-  return `${src}?show=1`;
+  return isBlobUrl(src) ? src : `${src}?show=1`;
 }
 
 export async function whyGone(src: string): Promise<MediaGone | MediaSensitive | null> {
+  if (isBlobUrl(src)) return null;
   try {
     const res = await fetch(src, { method: 'HEAD', credentials: 'same-origin' });
     if (res.status === 409) return 'sensitive';

@@ -61,36 +61,7 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return Err(too_big()),
         Err(_) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad body")),
     };
-    if body.is_empty() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty video"));
-    }
-    if body.len() > MAX_BYTES {
-        return Err(too_big());
-    }
-    let probe = probe(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
-    if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
-    }
-    crate::auth::limit(&s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
-    let ready = {
-        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
-        let mime = probe.mime;
-        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
-            Ok(ready) => ready,
-            Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
-        }
-    };
-    let ready = match ready {
-        Ok(ready) => ready,
-        Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
-        Err(Failed::Broken(why)) => {
-            log::warn!("{}: chat video: {why}", me.name);
-            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read that video"));
-        }
-    };
-    if ready.video.len() > MAX_BYTES {
-        return Err(too_big());
-    }
+    let ready = processed(&s, &me, body).await?;
     let ip = crate::ratelimit::forwarded_ip(&headers);
     let sha = media::sha256_hex(&ready.poster);
     let up = crate::moderate::Upload { kind: crate::moderate::UploadKind::VideoPoster, who: Some(me.id), ip: ip.as_deref(), mime: WEBP, key: None, sha: Some(&sha) };
@@ -142,6 +113,40 @@ async fn upload(State(s): State<AppState>, Me(me): Me, headers: HeaderMap, body:
         "height": ready.size.map(|(_, h)| h),
         "bytes": ready.video.len()
     })))
+}
+
+pub(crate) async fn processed(s: &AppState, me: &crate::auth::Account, body: Bytes) -> Result<Ready, ApiError> {
+    if body.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "empty video"));
+    }
+    if body.len() > MAX_BYTES {
+        return Err(too_big());
+    }
+    let probe = probe(&body).map_err(|why| ApiError::new(StatusCode::BAD_REQUEST, why))?;
+    if probe.duration_ms.is_some_and(|ms| ms > MAX_MS + SLACK_MS) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, TOO_LONG));
+    }
+    crate::auth::limit(s, &format!("rl:chatvid:{}", me.id), RATE_WINDOW_SECS, RATE_PER_WINDOW, "slow down").await?;
+    let ready = {
+        let _job = JOBS.acquire().await.map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "try again"))?;
+        let mime = probe.mime;
+        match tokio::task::spawn_blocking(move || prepare(&body, mime)).await {
+            Ok(ready) => ready,
+            Err(e) => Err(Failed::Broken(format!("the ffmpeg thread: {e}"))),
+        }
+    };
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(Failed::Refused(why)) => return Err(ApiError::new(StatusCode::BAD_REQUEST, why)),
+        Err(Failed::Broken(why)) => {
+            log::warn!("{}: chat video: {why}", me.name);
+            return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not read that video"));
+        }
+    };
+    if ready.video.len() > MAX_BYTES {
+        return Err(too_big());
+    }
+    Ok(ready)
 }
 
 fn too_big() -> ApiError {
@@ -304,15 +309,15 @@ fn key_of(id: Uuid, mime: &str) -> String {
 }
 
 #[derive(Debug)]
-struct Ready {
-    mime: &'static str,
-    video: Vec<u8>,
-    poster: Vec<u8>,
-    frames: Vec<Vec<u8>>,
-    duration_ms: u64,
-    size: Option<(u32, u32)>,
-    bytes_in: usize,
-    encoded: bool,
+pub(crate) struct Ready {
+    pub(crate) mime: &'static str,
+    pub(crate) video: Vec<u8>,
+    pub(crate) poster: Vec<u8>,
+    pub(crate) frames: Vec<Vec<u8>>,
+    pub(crate) duration_ms: u64,
+    pub(crate) size: Option<(u32, u32)>,
+    pub(crate) bytes_in: usize,
+    pub(crate) encoded: bool,
 }
 
 #[derive(Debug, PartialEq)]

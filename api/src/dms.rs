@@ -123,6 +123,7 @@ struct LineRow {
     mascot: Option<String>,
     sealed: Option<Value>,
     notice: Option<String>,
+    embed_hidden: bool,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
@@ -150,6 +151,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for LineRow {
             mascot: row.try_get(18)?,
             sealed: row.try_get(19)?,
             notice: row.try_get(20)?,
+            embed_hidden: row.try_get(21)?,
         })
     }
 }
@@ -158,14 +160,14 @@ const LINE_SELECT: &str = concat!(
     "SELECT d.id, f.name, d.text, (EXTRACT(EPOCH FROM d.sent_at) * 1000)::bigint, d.image,
                 d.reply_to, qf.name, left(q.text, 120), (EXTRACT(EPOCH FROM qf.avatar_at))::bigint, q.image, ",
     reactions::dm_reactions_sql!(),
-    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot, d.sealed, d.notice
+    ", d.video, q.video, d.mentions, d.audio, q.audio, d.call, CASE WHEN d.embed_hidden THEN NULL ELSE d.embed END, d.mascot, d.sealed, d.notice, d.embed_hidden
          FROM dms d JOIN streamers f ON f.id = d.from_id
          LEFT JOIN dms q ON q.id = d.reply_to
              AND LEAST(q.from_id, q.to_id) = LEAST(d.from_id, d.to_id) AND GREATEST(q.from_id, q.to_id) = GREATEST(d.from_id, d.to_id)
          LEFT JOIN streamers qf ON qf.id = q.from_id"
 );
 
-fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot, sealed, notice }: &LineRow) -> Value {
+fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_text, quote_avatar, quote_image, reactions, video, quote_video, mentions, audio, quote_audio, call, embed, mascot, sealed, notice, embed_hidden }: &LineRow) -> Value {
     let reply = reply_to.map(|reply_to| match quote_from {
         Some(quote_from) => quote_json(&(reply_to, quote_from.clone(), quote_text.clone().unwrap_or_default(), *quote_avatar, quote_image.clone(), quote_video.clone(), quote_audio.clone())),
         None => json!({ "id": reply_to, "gone": true }),
@@ -189,6 +191,9 @@ fn line_json(LineRow { id, from, text, at, image, reply_to, quote_from, quote_te
     mascot_onto(&mut line, mascot.as_deref());
     if let Some(sealed) = sealed {
         line["sealed"] = sealed.clone();
+        if *embed_hidden {
+            line["embed_hidden"] = json!(true);
+        }
     }
     if let Some(notice) = notice {
         line["notice"] = json!(notice);
@@ -685,16 +690,21 @@ pub(crate) const NOT_YOUR_LINE: &str = "only who sent it deletes it";
 struct Unsaid {
     pictures: Vec<String>,
     audio: Option<String>,
+    blobs: Vec<Uuid>,
 }
 
 async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, other: &Account, id: i64) -> Result<Unsaid, ApiError> {
-    let gone: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as("DELETE FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 RETURNING image, video, audio")
+    let gone: Option<(Option<String>, Option<String>, Option<String>, Vec<Uuid>)> = sqlx::query_as(
+        "WITH gone AS (DELETE FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3 RETURNING id, image, video, audio),
+              blobs AS (DELETE FROM shield_blobs WHERE dm_id IN (SELECT id FROM gone) RETURNING id)
+         SELECT image, video, audio, ARRAY(SELECT id FROM blobs) FROM gone",
+    )
         .bind(id)
         .bind(me.id)
         .bind(other.id)
         .fetch_optional(db)
         .await?;
-    let Some((image, video, audio)) = gone else {
+    let Some((image, video, audio, blobs)) = gone else {
         let theirs: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM dms WHERE id = $1 AND from_id = $2 AND to_id = $3)")
             .bind(id)
             .bind(other.id)
@@ -711,7 +721,7 @@ async fn unsay<C: redis::AsyncCommands>(db: &PgPool, r: &mut C, me: &Account, ot
     if let Some(video) = Video::parse(video.as_deref()) {
         pictures.push(video.poster);
     }
-    Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id) })
+    Ok(Unsaid { pictures, audio: Audio::parse(audio.as_deref()).map(|a| a.id), blobs })
 }
 
 async fn still_said(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
@@ -724,6 +734,7 @@ async fn still_said(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
 }
 
 async fn let_go(s: &AppState, me: &Account, unsaid: Unsaid) {
+    crate::shield_media::forget(s, &unsaid.blobs).await;
     for raw in unsaid.pictures {
         let Ok(id) = Uuid::parse_str(&raw) else { continue };
         let mime: Result<Option<String>, sqlx::Error> = async {
@@ -935,9 +946,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody) ->
     let me = shield::gate(s, Some(me), s.shield.dms)?;
     let other = friend_of(s, &me, name).await?;
     crate::auth::limit(s, &format!("rl:dm:name:{}", me.name), RATE_WINDOW_SECS, RATE_PER_MINUTE, "slow down").await?;
-    if body.blobs.as_ref().is_some_and(|b| !b.is_empty()) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "no media yet"));
-    }
+    let blobs = crate::shield_media::blob_ids(body.blobs.as_deref().unwrap_or_default())?;
     let env = body.sealed.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad envelope"))?;
     let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
         return Err(ApiError::new(StatusCode::CONFLICT, SHIELD_FIRST));
@@ -948,13 +957,16 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody) ->
     let Some(mid) = checked_env(&env, me.id, other.id, &mine, &theirs)? else {
         return shield::keys_changed(&s.db, me.id, other.id).await;
     };
-    let (id, at) = insert_sealed(&s.db, me.id, other.id, &env, &mid, None).await?;
+    let mut tx = s.db.begin().await?;
+    let (id, at) = insert_sealed(&mut *tx, me.id, other.id, &env, &mid, None).await?;
+    crate::shield_media::attach_dm(&mut tx, &blobs, me.id, other.id, id).await?;
+    tx.commit().await?;
     mark_read(&s.db, me.id, other.id, id).await?;
     notify::messaged_sealed(s, &other, &me).await;
     let mut r = s.redis.clone();
     presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&env), None).await;
     let bytes = serde_json::to_vec(&env).map(|b| b.len()).unwrap_or(0);
-    log::info!("{}: sealed dm to {} ({} bytes, 0 blobs)", me.name, other.name, bytes);
+    log::info!("{}: sealed dm to {} ({} bytes, {} blobs)", me.name, other.name, bytes, blobs.len());
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
 }
 
@@ -1163,6 +1175,99 @@ mod tests {
         assert_eq!(again.status(), StatusCode::NOT_FOUND);
 
         sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id, stranger.id]).execute(&pool).await.unwrap();
+    }
+
+    async fn blob(pool: &PgPool, by: Uuid, lo: Uuid, hi: Uuid) -> Uuid {
+        let id = Uuid::from_u128(rand::random());
+        sqlx::query("INSERT INTO shield_blobs (id, kind, bytes, created_by, token_id, place_kind, place_dm_a, place_dm_b) VALUES ($1, 'image', 32, $2, 't', 'dm', $3, $4)")
+            .bind(id)
+            .bind(by)
+            .bind(lo)
+            .bind(hi)
+            .execute(pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_sealed_line_takes_its_blobs_once_and_they_go_with_it() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+        let mut r = crate::connect_redis(&url).await;
+        let p = format!("sb{}-", std::process::id());
+        let author = Account { id: row(&pool, &format!("{p}a"), Some("h")).await, name: format!("{p}a") };
+        let friend = Account { id: row(&pool, &format!("{p}f"), Some("h")).await, name: format!("{p}f") };
+        let (lo, hi) = (author.id.min(friend.id), author.id.max(friend.id));
+        let mine = blob(&pool, author.id, lo, hi).await;
+        let theirs = blob(&pool, friend.id, lo, hi).await;
+        let (said, _) = insert(&pool, author.id, friend.id, "", None, None, (None, None), &[]).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(crate::shield_media::attach_dm(&mut tx, &[mine, theirs], author.id, friend.id, said).await.is_err(), "only my own blobs");
+        drop(tx);
+        let mut tx = pool.begin().await.unwrap();
+        crate::shield_media::attach_dm(&mut tx, &[mine], author.id, friend.id, said).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        assert!(crate::shield_media::attach_dm(&mut tx, &[mine], author.id, friend.id, said).await.is_err(), "a posted blob is not posted again");
+        drop(tx);
+
+        let unsaid = unsay(&pool, &mut r, &author, &friend, said).await.unwrap();
+        assert_eq!(unsaid.blobs, vec![mine]);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs WHERE id = $1").bind(mine).fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0);
+        let queued: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shield_blobs_gone WHERE id = $1)").bind(mine).fetch_one(&pool).await.unwrap();
+        assert!(queued, "the object is queued for the sweeper");
+
+        sqlx::query("UPDATE shield_blobs SET created_at = now() - interval '25 hours' WHERE id = $1").bind(theirs).execute(&pool).await.unwrap();
+        assert!(crate::shield_media::drop_unposted(&pool, 24 * 3600).await.unwrap() >= 1);
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM shield_blobs WHERE id = $1").bind(theirs).fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 0, "an unposted blob older than a day is swept");
+
+        let fresh = blob(&pool, author.id, lo, hi).await;
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author.id, friend.id]).execute(&pool).await.unwrap();
+        let queued: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shield_blobs_gone WHERE id = $1)").bind(fresh).fetch_one(&pool).await.unwrap();
+        assert!(queued, "an account delete cascades and queues the object");
+        sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![mine, theirs, fresh]).execute(&pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_sweeper_keeps_posted_blobs_and_two_instances_never_claim_the_same_object() {
+        use crate::auth::tests::{row, test_db};
+
+        let pool = test_db().await;
+        let p = format!("sw{}-", std::process::id());
+        let author = row(&pool, &format!("{p}a"), Some("h")).await;
+        let friend = row(&pool, &format!("{p}f"), Some("h")).await;
+        let (lo, hi) = (author.min(friend), author.max(friend));
+        let posted = blob(&pool, author, lo, hi).await;
+        let stale = blob(&pool, author, lo, hi).await;
+        let (said, _) = insert(&pool, author, friend, "", None, None, (None, None), &[]).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        crate::shield_media::attach_dm(&mut tx, &[posted], author, friend, said).await.unwrap();
+        tx.commit().await.unwrap();
+        sqlx::query("UPDATE shield_blobs SET created_at = now() - interval '25 hours' WHERE id = ANY($1)").bind(vec![posted, stale]).execute(&pool).await.unwrap();
+        crate::shield_media::drop_unposted(&pool, 24 * 3600).await.unwrap();
+        let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM shield_blobs WHERE id = ANY($1)").bind(vec![posted, stale]).fetch_all(&pool).await.unwrap();
+        assert_eq!(left, vec![posted], "an old posted blob stays, an old unposted one goes");
+
+        sqlx::query("INSERT INTO shield_blobs_gone (id) VALUES ($1) ON CONFLICT DO NOTHING").bind(posted).execute(&pool).await.unwrap();
+        let mut one = pool.begin().await.unwrap();
+        let mut two = pool.begin().await.unwrap();
+        let first = crate::shield_media::claim_gone(&mut one, 10_000).await.unwrap();
+        let second = crate::shield_media::claim_gone(&mut two, 10_000).await.unwrap();
+        assert!(first.contains(&stale), "the swept blob's object is queued");
+        assert!(!first.contains(&posted) && !second.contains(&posted), "a live blob's object is never claimed");
+        assert!(first.iter().all(|id| !second.contains(id)), "a claimed object is skipped by the other instance");
+        drop(two);
+        drop(one);
+
+        sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![author, friend]).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM shield_blobs_gone WHERE id = ANY($1)").bind(vec![posted, stale]).execute(&pool).await.unwrap();
     }
 
     fn body(v: Value) -> TextBody {

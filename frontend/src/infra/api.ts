@@ -13,6 +13,7 @@ import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames'
 import { report } from '@/infra/report';
 import type { DmNotice, SealedState } from '@/infra/shield/dm-logic';
 import type { DmWire } from '@/infra/shield/envelope';
+import type { SealedMedia } from '@/infra/shield/inner';
 import type { Socials } from '@/infra/socials';
 import type { Reaction } from '@/shared-components/reaction-list';
 
@@ -81,6 +82,8 @@ export interface DmLine {
   notice?: DmNotice | null;
   lock?: SealedState;
   skew?: boolean;
+  sealedMedia?: SealedMedia;
+  embedHidden?: boolean;
 }
 
 export interface DmShield {
@@ -967,8 +970,8 @@ export const api = {
       'GET',
       `/api/dm/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`
     ),
-  sendSealedDm: (name: string, sealed: DmWire) =>
-    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs: [] }, { report: false }),
+  sendSealedDm: (name: string, sealed: DmWire, blobs: string[] = []) =>
+    request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false }),
   setDmShield: (name: string, on: boolean, sealed: DmWire) =>
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
   nudgeDmShield: (name: string) => request<(DmLine & { to: string }) | null>('POST', `/api/dm/${encodeURIComponent(name)}/shield/nudge`, undefined, { report: false }),
