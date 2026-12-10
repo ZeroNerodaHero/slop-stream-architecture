@@ -50,7 +50,7 @@ export const KIND_ICON: Record<BlockKind, ReactNode> = {
   divider: <RiSeparator size={14} aria-hidden />
 };
 
-const PICK_COLS = 6;
+const PICK_COLS = 5;
 const MARGIN = 8;
 
 export function area(r: Rect): CSSProperties {
