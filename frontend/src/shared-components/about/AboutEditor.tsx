@@ -74,6 +74,7 @@ import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { useAboutBar } from './AboutBar';
+import { AboutPreview } from './AboutPreview';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
 import { BlockDock } from './BlockDock';
@@ -83,7 +84,6 @@ import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { tapOpens } from './gesture';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
-import { PageView } from './PageView';
 
 type View = 'desktop' | 'phone';
 type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
@@ -560,7 +560,7 @@ export function AboutEditor({
 
   const small = width > 0 && width < PHONE_AT;
   const phone = view === 'phone';
-  const gridOn = !phone && !preview;
+  const gridOn = !phone;
   const scaled = small && gridOn;
   const scale = !scaled ? 1 : zoom ? Math.max(1, TOUCH_CELL / cellPx(DESIGN_WIDTH, cols)) : width > 0 ? Math.min(1, width / DESIGN_WIDTH) : 1;
   useLayoutEffect(() => {
@@ -1445,8 +1445,8 @@ export function AboutEditor({
     </span>
   );
   const previewButton = (
-    <Button id="about-preview" size="sm" className={act} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
-      {preview ? 'edit' : 'preview'}
+    <Button id="about-preview" size="sm" className={act} aria-haspopup="dialog" aria-expanded={preview} onClick={() => setPreview(true)}>
+      preview
     </Button>
   );
   const discardButton = changed && (
@@ -1469,7 +1469,7 @@ export function AboutEditor({
   );
   const moreItems: MenuItem[] = [
     ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
-    { key: 'preview', id: 'about-preview', label: preview ? 'edit' : 'preview', onPick: () => setPreview((p) => !p) },
+    { key: 'preview', id: 'about-preview', label: 'preview', onPick: () => setPreview(true) },
     ...(changed && !publishing ? [{ key: 'discard', id: 'about-discard', label: 'discard', danger: true, divider: true, onPick: () => setAsking(true) }] : [])
   ];
   const barStart = bar?.compact ? (
@@ -1490,7 +1490,7 @@ export function AboutEditor({
   const barEnd = bar?.compact ? (
     <>
       {retryButton}
-      <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} className={cn(tool, preview && 'border-primaryBlue text-primaryBlue')}>
+      <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} className={tool}>
         <RiMore2Fill size={16} aria-hidden />
       </MenuButton>
       {doneButton}
@@ -1520,15 +1520,22 @@ export function AboutEditor({
           {doneButton}
         </div>
       )}
-      {preview ? (
-        <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
-          <PageView blocks={blocks} cols={cols} meta={meta} name={name} phone={phone} />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {addButton}
-          {canvas}
-        </div>
+      <div className="flex flex-col gap-3">
+        {addButton}
+        {canvas}
+      </div>
+      {preview && (
+        <AboutPreview
+          name={name}
+          blocks={blocks}
+          cols={cols}
+          meta={meta}
+          changed={changed}
+          busy={publishing || unsaved}
+          publishWord={publishWord}
+          onPublish={() => void done()}
+          onClose={() => setPreview(false)}
+        />
       )}
       {lifted && (
         <div
@@ -1548,7 +1555,7 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {dock}
+      {!preview && dock}
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
