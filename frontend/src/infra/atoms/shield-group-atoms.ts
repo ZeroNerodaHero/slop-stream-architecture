@@ -5,6 +5,7 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
 import { groupApi, type SealedLine } from '@/infra/shield/group-api';
@@ -43,7 +44,11 @@ let unsubs: (() => void)[] = [];
 let stuckTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const isSealedLine = (x: unknown): x is SealedLine =>
-  !!x && typeof x === 'object' && typeof (x as SealedLine).id === 'string' && /^s\d+$/.test((x as SealedLine).id) && ((x as SealedLine).from_id === null || typeof (x as SealedLine).from_id === 'string');
+  !!x &&
+  typeof x === 'object' &&
+  typeof (x as SealedLine).id === 'string' &&
+  /^s\d+$/.test((x as SealedLine).id) &&
+  ((x as SealedLine).from_id === null || typeof (x as SealedLine).from_id === 'string');
 
 export function lineOf(s: SealedLine): ChatLine {
   return {
@@ -74,22 +79,24 @@ export function setGroupKeys(group: string, state: GroupKeysState) {
 
 const chatOf = (): ChatRoom | null => (current ? serverChat(current) : null);
 
-function holdWords(): string {
+function holdOf(): GroupHold | null {
   const keys = store.get(groupKeysAtom);
   const shield = store.get(roomAtom)?.shield;
-  if (!keys || !shield) return '';
+  if (!keys || !shield) return null;
   const state = store.get(shieldStateAtom);
-  if (state !== 'ready') return state === 'off' ? 'set up private messages to chat' : state === 'locked' ? 'enter your 12 words to chat' : 'private chat not available here';
-  if (keys.state === 'loading') return 'loading keys…';
-  if (keys.state === 'bad') return 'group keys look wrong';
-  if (keys.state === 'awaiting' || keys.state === 'locked') return 'awaiting keys';
-  if (shield.rotate_since != null) return keys.stuck ? 'waiting for a member to come online' : 'updating keys…';
-  return '';
+  if (state !== 'ready') return state === 'off' ? 'setup' : state === 'locked' ? 'unlock' : 'unsupported';
+  if (keys.state === 'loading') return 'loading';
+  if (keys.state === 'bad') return 'bad';
+  if (keys.state === 'awaiting' || keys.state === 'locked') return 'awaiting';
+  if (shield.rotate_since != null) return keys.stuck ? 'stuck' : 'rotating';
+  return null;
 }
 
 function showHold() {
   const chat = chatOf();
-  if (chat) store.set(chat.sealHoldAtom, holdWords());
+  if (!chat) return;
+  const kind = holdOf();
+  if (store.get(chat.sealHoldAtom)?.kind !== (kind ?? undefined)) store.set(chat.sealHoldAtom, sealHoldOf(kind));
 }
 
 function watchStuck(shield: GroupShield | null | undefined) {
@@ -207,7 +214,7 @@ function leave() {
   const chat = serverChat(group);
   chat.seal = null;
   store.set(chat.sealedAtom, false);
-  store.set(chat.sealHoldAtom, '');
+  store.set(chat.sealHoldAtom, null);
   current = null;
   store.set(groupKeysAtom, null);
   void cryptoLoad?.then((m) => m.close());

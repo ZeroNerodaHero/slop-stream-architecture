@@ -212,9 +212,9 @@ const body = async (res) => {
     await p.waitForSelector('#chat-nick', { timeout: 10000 });
     await p.fill('#chat-nick', NAME);
     await p.click('#chat-join');
-    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-notice')?.textContent || ''), null, { timeout: 10000 });
+    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-status')?.textContent || ''), null, { timeout: 10000 });
     await p.waitForSelector('#chat-nick', { timeout: 5000 });
-    const notice = await p.textContent('#chat-notice');
+    const notice = await p.textContent('#chat-status');
     await p.fill('#chat-nick', 'someone' + RUN);
     await p.click('#chat-join');
     await p.waitForSelector('#chat-text', { timeout: 10000 });
@@ -228,7 +228,7 @@ const body = async (res) => {
     await p.waitForSelector('#chat-nick', { timeout: 10000 });
     await p.fill('#chat-nick', NAME.toUpperCase());
     await p.click('#chat-join');
-    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-notice')?.textContent || ''), null, { timeout: 10000 });
+    await p.waitForFunction(() => /account/.test(document.querySelector('#chat-status')?.textContent || ''), null, { timeout: 10000 });
     await p.waitForSelector('#chat-nick', { timeout: 5000 });
     await p.close();
     return `${NAME.toUpperCase()} refused`;

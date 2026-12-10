@@ -9,8 +9,8 @@ const count = (text: string, part: string) => text.split(part).length - 1;
 test('the call view draws the group chat notice', () => {
   const room = src('app/explore/VoiceRoom.tsx');
   assert.match(room, /import \{ ChatNotice \} from '@\/shared-components\/ChatNotice';/);
-  assert.match(room, /const chat = serverChat\(server\);\s+const notice = useAtomValue\(chat\.noticeAtom\);/);
-  assert.match(room, /<ChatNotice id="voice-notice" notice=\{notice\} onDismiss=\{\(\) => chat\.showNotice\(''\)\} \/>/);
+  assert.match(room, /const chat = serverChat\(server\);\s+const flash = useAtomValue\(chat\.noticeAtom\);\s+const notice = flash\?\.kind === 'error' \? flash\.words : '';/);
+  assert.match(room, /<ChatNotice id="voice-notice" notice=\{notice\} onDismiss=\{\(\) => chat\.clearNotice\(\)\} \/>/);
   assert.equal(count(room, '<VoiceNotice server={room.name}'), 2);
 });
 
@@ -28,15 +28,14 @@ test('the call view anchors its notice in a positioned box above the bar', () =>
   assert.match(card, /<VoiceNotice server=\{room\.name\} className="absolute inset-x-0 bottom-0" \/>/);
 });
 
-test('the chat and the call share one notice', () => {
+test('the chat draws its notice inside the composer, never as a toast', () => {
   const panel = src('shared-components/ChatPanel.tsx');
   const shared = src('shared-components/ChatNotice.tsx');
-  assert.doesNotMatch(panel, /const TOAST/);
-  assert.doesNotMatch(panel, /function ChatNotice/);
-  assert.equal(count(panel, '<ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice(\'\')} />'), 3);
-  assert.equal(count(panel, '<ChatNotice '), 3);
+  assert.doesNotMatch(panel, /ChatNotice|chat-notice|chat-seal-hold|chat-blocked|StandingBar/);
+  assert.equal(count(panel, '<ComposerSlot'), 2);
+  assert.equal(count(panel, 'flash={notice}'), 2);
+  assert.equal(count(panel, 'onFlashClear={() => room.clearNotice()}'), 2);
   assert.match(shared, /export function ChatNotice\(\{ id, notice, onDismiss \}/);
-  assert.match(shared, /<span id=\{id\} role="status" aria-live="polite" className=\{cn\(TOAST, !notice && 'sr-only'\)\}>/);
   assert.doesNotMatch(shared, /chat-notice|shadow|ring-|title=/);
   assert.equal(count(shared, ' z-'), 1);
 });

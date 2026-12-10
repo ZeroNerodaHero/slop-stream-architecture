@@ -26,15 +26,15 @@ export function ChatModActions({ name, line, me }: { name: string; line: ChatLin
         room.removeLine(line.id);
       } else if (what === 'timeout') {
         await api.timeoutInChat(name, line.from, LINE_TIMEOUT_SECS, guest);
-        room.showNotice(`${line.from} is timed out for 10 minutes`);
+        room.confirm(`${line.from} timed out 10m`);
       } else {
         await api.banFromChat(name, line.from, '', guest);
-        room.showNotice(`${line.from} is banned from this chat`);
+        room.confirm(`${line.from} banned`);
       }
       void queryClient.invalidateQueries({ queryKey: ['chat-bans', name] });
       void queryClient.invalidateQueries({ queryKey: ['mod-log', name] });
     } catch (err) {
-      room.showNotice(messageOf(err), 5000);
+      room.showNotice(messageOf(err));
     }
   };
   const words: Record<Ask, { title: string; message: string; yes: string }> = {

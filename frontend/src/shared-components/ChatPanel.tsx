@@ -19,14 +19,31 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { type GroupBadge, type Owner } from '@/infra/api';
 import { meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
-import { BOT_GROUP, type ChatLine, type ChatRoom, chatRoomFor, chatSpeakerAtom, isBotLine, MAX_CHAT_IMAGES, nickAtom, nickIsValidAtom, setNick } from '@/infra/atoms/chat-atoms';
-import { followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
+import {
+  BOT_GROUP,
+  type ChatLine,
+  type ChatRoom,
+  chars,
+  chatRoomFor,
+  chatSpeakerAtom,
+  isBotLine,
+  MAX_CHAT_CHARS,
+  MAX_CHAT_IMAGES,
+  nickAtom,
+  nickIsValidAtom,
+  setNick
+} from '@/infra/atoms/chat-atoms';
+import { follow, followingAtom, followingNamesAtom } from '@/infra/atoms/follow-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { type ChatStyle, chatStyleAtom, hideBotsAtom, profilePopupEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { openShieldSetup, openUnlockSheet, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { EQUES, showWelcomesAtom, type Welcome } from '@/infra/atoms/welcome-atoms';
-import { ACCOUNTS_ONLY, blockedWords, type ChatStanding, FOLLOW_AGE_MS, standingLeft, standingWords } from '@/infra/chat-standing';
+import { chatBlockOf, FOLLOW_AGE_MS } from '@/infra/chat-standing';
+import { trimBlankLines } from '@/infra/code-text';
+import { chatBlockState, type ComposerState, fieldDisabled, groupHoldState, READY, standingState } from '@/infra/composer-state';
 import { type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { sealedSensitive } from '@/infra/sealed-urls';
 import { pictureKey } from '@/infra/media-gallery';
@@ -34,7 +51,6 @@ import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { ATTACH_ACCEPT, pasteFiles, PendingThumb, PendingVideo, PICTURE_ACCEPT, splitFiles, STREAM_CHAT_VIDEO, STREAM_VIDEO_OFF } from '@/shared-components/ChatAttach';
 import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
-import { ChatNotice } from '@/shared-components/ChatNotice';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { MediaView } from '@/shared-components/MediaView';
 import { ChatLineShape, type ChatLineShapeProps, LineActions, type LineMenuItem, placeOf, quoteWords, ReplyQuote } from '@/shared-components/ChatLine';
@@ -55,7 +71,8 @@ import { PendingVoiceChip, VoiceBar } from '@/shared-components/ChatVoice';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
-import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { COMPOSER_SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { LinkedText } from '@/shared-components/LinkedText';
 import { SealedMark } from '@/shared-components/shield/SealedMark';
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
@@ -96,30 +113,8 @@ interface ChatPanelProps {
   className?: string;
 }
 
-function StandingBar({ room, standing }: { room: ChatRoom; standing: ChatStanding }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (standing.banned) return;
-    const id = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [standing]);
-  const left = standingLeft(standing, now);
-  useEffect(() => {
-    if (!standing.banned && left <= 0) room.endStanding(standing);
-  }, [room, standing, left]);
-  return (
-    <div
-      id="chat-standing"
-      role="status"
-      data-standing={standing.banned ? 'banned' : 'timeout'}
-      data-left={standing.banned ? undefined : left}
-      className={cn('relative flex min-h-[1.875rem] flex-col justify-center gap-0.5 px-2.5 py-1 text-sm text-textSecondary max-md:min-h-11', PILL)}
-    >
-      <span className="tabular-nums">{standingWords(standing, now)}</span>
-      {standing.reason && <span className="text-xs text-textTertiary">{standing.reason}</span>}
-    </div>
-  );
-}
+const SEND_SQUARE = cn('h-8 w-8 shrink-0 px-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]', FIELD_BUTTON, FIELD_BUTTON_SQUARE);
+const NICK_BUTTON = cn(INPUT_BUTTON, 'h-[1.875rem] text-sm', FIELD_BUTTON);
 
 function waitWords(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -325,7 +320,13 @@ export function ChatImages({ ids, small = false }: { ids: string[]; small?: bool
             );
           }
           return (
-            <button key={id} type="button" aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'} className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')} onClick={(e) => open(i, e.currentTarget)}>
+            <button
+              key={id}
+              type="button"
+              aria-label={many ? `open image ${i + 1} of ${ids.length}` : 'open image'}
+              className={cn(THUMB_HOVER, cell, 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue')}
+              onClick={(e) => open(i, e.currentTarget)}
+            >
               <img
                 src={srcOf(id)}
                 alt=""
@@ -623,14 +624,21 @@ const ChatRow = memo(function ChatRow({
           reactions={line.reactions ?? []}
           me={me}
           onReact={reacts && me ? (emoji) => room.react(line, emoji) : undefined}
-          onBlocked={reacts ? () => room.showNotice('log in to react') : undefined}
+          onBlocked={reacts ? () => openAuthDialog('login') : undefined}
         />
       }
       quote={
         line.reply && (
           <ReplyQuote
             shape={shape}
-            quote={{ from: line.reply.from, text: line.reply.text, avatar: line.reply.avatar ?? null, images: line.reply.images ?? 0, video: line.reply.video, audio: line.reply.audio }}
+            quote={{
+              from: line.reply.from,
+              text: line.reply.text,
+              avatar: line.reply.avatar ?? null,
+              images: line.reply.images ?? 0,
+              video: line.reply.video,
+              audio: line.reply.audio
+            }}
             color={replyColor}
             onJump={jumps ? () => void room.jumpToReply(line.reply!.id) : undefined}
           />
@@ -735,7 +743,11 @@ function rowTopPad(lines: readonly ChatLine[], i: number, shape: ChatStyle, hasH
   return place.bucket ? 'var(--chat-minute-pad)' : 'var(--chat-run-pad)';
 }
 
-function useRowCtx(name: string, room: ChatRoom, extra: Pick<RowCtx, 'replies' | 'reacts' | 'jumps' | 'lineMark' | 'lineActions' | 'lineMenu' | 'lineSide' | 'embedMod' | 'bare' | 'hasHeader'>): RowCtx {
+function useRowCtx(
+  name: string,
+  room: ChatRoom,
+  extra: Pick<RowCtx, 'replies' | 'reacts' | 'jumps' | 'lineMark' | 'lineActions' | 'lineMenu' | 'lineSide' | 'embedMod' | 'bare' | 'hasHeader'>
+): RowCtx {
   const shape = useAtomValue(chatStyleAtom);
   const flash = useAtomValue(room.flashAtom);
   const asStreamer = useAtomValue(room.asStreamerAtom);
@@ -1105,6 +1117,8 @@ export function ChatPanel({
   const replyColor = useRoleColors(room)(replyTo?.verified ? replyTo.from : '');
   const notice = useAtomValue(room.noticeAtom);
   const sealHold = useAtomValue(room.sealHoldAtom);
+  const unlockOn = useAtomValue(shieldUnlockOnAtom);
+  const [followBusy, setFollowBusy] = useState(false);
   const nick = useAtomValue(nickAtom);
   const nickOk = useAtomValue(nickIsValidAtom);
   const canSend = useAtomValue(room.canSendAtom);
@@ -1154,7 +1168,7 @@ export function ChatPanel({
 
   const open = () => room.open();
   const resume = () => room.resume(touch ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
-  const showNotice = useCallback((words: string) => room.showNotice(words, 5000), [room]);
+  const showNotice = useCallback((words: string) => room.showNotice(words), [room]);
   const recorder = useVoiceRecorder(showNotice);
   const recording = recorder.phase !== 'idle';
 
@@ -1164,7 +1178,7 @@ export function ChatPanel({
   }
 
   function pickVoice() {
-    if (!me) room.showNotice('log in to send a voice message');
+    if (!me) openAuthDialog('login');
     else recorder.start();
   }
 
@@ -1176,23 +1190,52 @@ export function ChatPanel({
     const { pictures, videos } = splitFiles(list ? [...list] : []);
     if (fileRef.current) fileRef.current.value = '';
     const [first] = videos;
-    if (first && !takesVideos) room.showNotice(STREAM_VIDEO_OFF, 5000);
+    if (first && !takesVideos) room.showNotice(STREAM_VIDEO_OFF);
     else if (first) room.addVideo(first, videos.length > 1);
     room.addPictures(pictures);
   }
 
   const needsNick = !owner && !me && (me === null || server) && (phase === 'off' || reader);
-  const blocked = server || owner || moderates || asStreamer || me === undefined || me === name ? null : blockedWords(mode, typeof me === 'string', followedAt, ageLeft > 0 ? ageUntil - ageLeft * 60_000 : ageUntil);
+  const chatBlock =
+    server || owner || moderates || asStreamer || me === undefined || me === name
+      ? null
+      : chatBlockOf(mode, typeof me === 'string', followedAt, ageLeft > 0 ? ageUntil - ageLeft * 60_000 : ageUntil);
   const held = server || owner || asStreamer ? null : standing;
+  const composerState: ComposerState = held
+    ? standingState(held)
+    : chatBlock
+      ? chatBlockState(chatBlock, {
+          login: () => openAuthDialog('login'),
+          follow: {
+            label: 'follow',
+            busy: followBusy,
+            run: () => {
+              setFollowBusy(true);
+              void follow(name).then((ok) => {
+                setFollowBusy(false);
+                if (!ok) room.showNotice('not followed');
+              });
+            }
+          }
+        })
+      : sealHold
+        ? groupHoldState(sealHold, { setup: () => openShieldSetup(), unlock: () => (unlockOn ? openUnlockSheet() : openUserModal('security')) })
+        : READY;
+  const stopped = fieldDisabled(composerState);
+  const left = MAX_CHAT_CHARS - chars(trimBlankLines(draft));
   const waiting = !loaded && total === 0;
   const emptyWords = elsewhere ? `nothing from ${elsewhere} yet.` : hiddenBots ? `only bots so far, ${hiddenBots} lines hidden.` : 'nothing yet. say something.';
-  const canUpload = !needsNick && !held && !blocked && !recording;
+  const canUpload = !needsNick && !stopped && !recording;
   const takeDropped = (files: File[]) => {
     textRef.current?.focus();
     pickFiles(files);
   };
   const deferred = useOfferDrop(takeDropped, canUpload);
   const drop = useFileDrop(canUpload && !deferred ? takeDropped : null);
+  const heldLeft = useCountdown(held && !held.banned ? held.until : 0);
+  useEffect(() => {
+    if (held && !held.banned && heldLeft <= 0) room.endStanding(held);
+  }, [room, held, heldLeft]);
 
   if (aside) {
     return (
@@ -1206,7 +1249,10 @@ export function ChatPanel({
           <header
             onPointerDown={bar.grip}
             title="drag to move"
-            className={cn('flex cursor-move items-center justify-between gap-3 border-b border-primaryStroke bubble:border-transparent py-1.5 pl-3 pr-1 text-sm', CHAT_GRIP)}
+            className={cn(
+              'flex cursor-move items-center justify-between gap-3 border-b border-primaryStroke bubble:border-transparent py-1.5 pl-3 pr-1 text-sm',
+              CHAT_GRIP
+            )}
           >
             <span className="truncate font-semibold">chat</span>
             <span className="flex items-center gap-1">
@@ -1280,7 +1326,11 @@ export function ChatPanel({
               e.preventDefault();
               resume();
             }}
-            className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm', shape === 'bubbles' ? 'leading-tight' : 'leading-snug', !waiting && lines.length === 0 && 'flex flex-col')}
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm',
+              shape === 'bubbles' ? 'leading-tight' : 'leading-snug',
+              !waiting && lines.length === 0 && 'flex flex-col'
+            )}
           >
             {waiting && <ChatSkeleton shape={shape} />}
             {!waiting && lines.length === 0 && (
@@ -1343,56 +1393,59 @@ export function ChatPanel({
       </div>
 
       <footer data-dock className="border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]">
-        {sealHold && (
-          <p id="chat-seal-hold" className="mb-1.5 text-xs text-textTertiary">
-            {sealHold}
-          </p>
-        )}
-        {blocked && !held && (
-          <p id="chat-blocked" data-mode={mode} className="mb-1.5 text-xs text-textTertiary">
-            {blocked === ACCOUNTS_ONLY ? (
-              <>
-                {ACCOUNTS_ONLY.replace(/log in$/, '')}
-                <button id="chat-blocked-login" type="button" onClick={() => openAuthDialog('login')} className="text-primaryBlue underline-offset-2 hover:underline">
-                  log in
-                </button>
-              </>
-            ) : (
-              blocked
+        {needsNick && composerState.kind === 'ready' ? (
+          <ComposerSlot
+            id="chat"
+            state={READY}
+            flash={notice}
+            onFlashClear={() => room.clearNotice()}
+            empty={!nick}
+            placeholder="nickname"
+            className={cn('flex flex-wrap gap-2', PILL)}
+            slotClassName={COMPOSER_SLOT}
+            sendClassName={NICK_BUTTON}
+            actionClassName={NICK_BUTTON}
+            lead={
+              <label htmlFor="chat-nick" className="sr-only">
+                your nick
+              </label>
+            }
+            field={(slot) => (
+              <input
+                id="chat-nick"
+                value={nick}
+                onChange={(e) => {
+                  setNick(e.target.value);
+                  room.clearNotice();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && nickOk) open();
+                }}
+                placeholder={slot.placeholder}
+                aria-describedby={slot['aria-describedby']}
+                data-shake={slot['data-shake']}
+                maxLength={24}
+                autoComplete="off"
+                className={cn(INPUT, 'h-[1.875rem] min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
+              />
             )}
-          </p>
-        )}
-        {held ? (
-          <StandingBar room={room} standing={held} />
-        ) : needsNick ? (
-          <div className={cn('relative flex flex-wrap gap-2', PILL)}>
-            <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
-            <label htmlFor="chat-nick" className="sr-only">
-              your nick
-            </label>
-            <input
-              id="chat-nick"
-              value={nick}
-              onChange={(e) => setNick(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && nickOk) open();
-              }}
-              placeholder="nickname"
-              maxLength={24}
-              autoComplete="off"
-              className={cn(INPUT, 'h-[1.875rem] min-w-0 flex-1 text-sm', IN_PILL)}
-            />
-            <Button id="chat-join" variant="primary" className={cn(INPUT_BUTTON, 'h-[1.875rem] text-sm', FIELD_BUTTON)} disabled={!nickOk} onClick={open}>
-              join
-            </Button>
-          </div>
+            send={
+              <Button id="chat-join" variant="primary" className={NICK_BUTTON} disabled={!nickOk} onClick={open}>
+                join
+              </Button>
+            }
+          />
         ) : (
           <>
             <label htmlFor="chat-text" className="sr-only">
               your message
             </label>
             {replyTo && (
-              <div id="chat-replying" data-reply-to={replyTo.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
+              <div
+                id="chat-replying"
+                data-reply-to={replyTo.id}
+                className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+              >
                 <span className="min-w-0 flex-1 truncate text-textSecondary">
                   replying to{' '}
                   <span className={cn('font-semibold', !replyColor && 'text-textPrimary')} style={replyColor ? { color: replyColor } : undefined}>
@@ -1429,111 +1482,138 @@ export function ChatPanel({
                 ))}
               </div>
             )}
-            <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}>
-              {emotes.list}
-              {mentions.list}
-              {!recording && (
-                <AttachMenu
-                  id="chat-picture"
-                  className={cn(
-                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue',
-                    IN_PILL,
-                    FIELD_BUTTON,
-                    FIELD_BUTTON_SQUARE
-                  )}
-                  onImage={pickImage}
-                  onVoice={pickVoice}
-                  composer={textRef}
-                  group={server ? name : null}
+            <ComposerSlot
+              id="chat"
+              state={composerState}
+              flash={notice}
+              onFlashClear={() => room.clearNotice()}
+              empty={!draft}
+              count={left}
+              countId="chat-left"
+              placeholder="comment"
+              className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
+              slotClassName={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+              sendClassName={SEND_SQUARE}
+              actionClassName={cn(INPUT_BUTTON, 'h-8 shrink-0 py-0 text-sm', FIELD_BUTTON)}
+              fieldClassName={FIELD_TAP}
+              attrs={held ? { id: 'chat-standing', 'data-standing': held.banned ? 'banned' : 'timeout', 'data-left': held.banned ? undefined : heldLeft } : undefined}
+              lead={
+                <input
+                  ref={fileRef}
+                  id="chat-picture-file"
+                  type="file"
+                  accept={takesVideos ? ATTACH_ACCEPT : PICTURE_ACCEPT}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => pickFiles(e.target.files)}
+                />
+              }
+              lists={
+                <>
+                  {emotes.list}
+                  {mentions.list}
+                </>
+              }
+              attach={
+                !recording && (
+                  <AttachMenu
+                    id="chat-picture"
+                    className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                    onImage={pickImage}
+                    onVoice={pickVoice}
+                    composer={textRef}
+                    group={server ? name : null}
+                  />
+                )
+              }
+              replace={
+                recording
+                  ? (error) => (
+                      <VoiceBar
+                        recorder={recorder}
+                        idPrefix="chat"
+                        sendClassName={SEND_SQUARE}
+                        sendSlot={error}
+                        onSend={(clip) => {
+                          room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
+                          void room.send();
+                        }}
+                      />
+                    )
+                  : undefined
+              }
+              field={(slot) => (
+                <ChatTextBox
+                  ref={textRef}
+                  id="chat-text"
+                  value={draft}
+                  {...mentions.box}
+                  onChange={(e) => {
+                    room.setDraft(e.target.value);
+                    mentions.box.onSelect(e);
+                    room.clearNotice();
+                  }}
+                  onKeyDown={(e) => {
+                    if (mentions.box.onKeyDown(e)) return;
+                    if (e.key === 'Escape' && replyTo) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      room.setReply(null);
+                      return;
+                    }
+                    if (!isSendKey(e)) return;
+                    e.preventDefault();
+                    if (!stopped) void room.send();
+                  }}
+                  disabled={slot.disabled}
+                  aria-describedby={slot['aria-describedby']}
+                  data-shake={slot['data-shake']}
+                  placeholder={slot.placeholder}
+                  aria-label={`comment as ${asStreamer ? name : speaker}`}
+                  autoComplete="off"
+                  className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL, slot.className)}
                 />
               )}
-              <input ref={fileRef} id="chat-picture-file" type="file" accept={takesVideos ? ATTACH_ACCEPT : PICTURE_ACCEPT} multiple className="hidden" onChange={(e) => pickFiles(e.target.files)} />
-              {recording ? (
-                <div className="relative flex min-w-0 flex-1">
-                  <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
-                  <VoiceBar
-                    recorder={recorder}
-                    idPrefix="chat"
-                    sendClassName={cn('h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                    onSend={(clip) => {
-                      room.attach.addVoice(clip.blob, clip.durationMs, clip.peaks);
-                      void room.send();
+              send={
+                <Tooltip content={wait > 0 ? `${tier.words}. the next in ${waitWords(wait)}` : 'send'}>
+                  <Button
+                    id="chat-send"
+                    variant={wait > 0 ? 'danger' : 'primary'}
+                    className={cn(
+                      'h-8 shrink-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]',
+                      FIELD_BUTTON,
+                      wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
+                    )}
+                    aria-label={wait > 0 ? undefined : 'send'}
+                    disabled={!canSend || stopped || left < 0}
+                    aria-busy={sending || undefined}
+                    data-wait={wait > 0 ? wait : undefined}
+                    onPointerDown={(e) => {
+                      sendKeepsFocus.current = e.pointerType !== 'mouse' && document.activeElement === textRef.current;
+                      keepFocus(e);
                     }}
-                  />
-                </div>
-              ) : (
-                <>
-                  <label className={cn('relative flex min-w-0 flex-1', FIELD_TAP)}>
-                    <ChatNotice id="chat-notice" notice={notice} onDismiss={() => room.showNotice('')} />
-                    <ChatTextBox
-                      ref={textRef}
-                      id="chat-text"
-                      value={draft}
-                      {...mentions.box}
-                      onChange={(e) => {
-                        room.setDraft(e.target.value);
-                        mentions.box.onSelect(e);
-                      }}
-                      onKeyDown={(e) => {
-                        if (mentions.box.onKeyDown(e)) return;
-                        if (e.key === 'Escape' && replyTo) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          room.setReply(null);
-                          return;
-                        }
-                        if (!isSendKey(e)) return;
-                        e.preventDefault();
-                        if (!blocked) void room.send();
-                      }}
-                      disabled={!!blocked}
-                      aria-describedby={blocked ? 'chat-blocked' : undefined}
-                      placeholder="comment"
-                      aria-label={`comment as ${asStreamer ? name : speaker}`}
-                      autoComplete="off"
-                      className={cn(INPUT, 'min-h-8 min-w-0 flex-1 text-sm', IN_PILL)}
-                    />
-                  </label>
-                  <Tooltip content={wait > 0 ? `${tier.words}. the next in ${waitWords(wait)}` : 'send'}>
-                    <Button
-                      id="chat-send"
-                      variant={wait > 0 ? 'danger' : 'primary'}
-                      className={cn(
-                        'h-8 shrink-0 py-0 text-sm tabular-nums max-md:text-[length:max(1rem,16px)]',
-                        FIELD_BUTTON,
-                        wait > 0 ? 'px-4 max-md:min-w-10 bubble:max-md:min-w-8' : cn('w-8 px-0', FIELD_BUTTON_SQUARE)
-                      )}
-                      aria-label={wait > 0 ? undefined : 'send'}
-                      disabled={!canSend || !!blocked}
-                      aria-busy={sending || undefined}
-                      data-wait={wait > 0 ? wait : undefined}
-                      onPointerDown={(e) => {
-                        sendKeepsFocus.current = e.pointerType !== 'mouse' && document.activeElement === textRef.current;
-                        keepFocus(e);
-                      }}
-                      onClick={() => {
-                        void room.send();
-                        if (sendKeepsFocus.current) textRef.current?.focus();
-                        sendKeepsFocus.current = false;
-                      }}
-                    >
-                      {wait > 0 ? (
-                        <span key={shake} className="inline-block motion-safe:animate-shake">
-                          {waitWords(wait)}
-                        </span>
-                      ) : sending ? (
-                        <span className="relative flex items-center">
-                          <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
-                          <span className="sr-only">sending</span>
-                        </span>
-                      ) : (
-                        <RiArrowUpLine aria-hidden size={18} />
-                      )}
-                    </Button>
-                  </Tooltip>
-                </>
-              )}
-            </div>
+                    onClick={() => {
+                      void room.send();
+                      if (sendKeepsFocus.current) textRef.current?.focus();
+                      sendKeepsFocus.current = false;
+                    }}
+                  >
+                    {wait > 0 ? (
+                      <span key={shake} className="inline-block motion-safe:animate-shake">
+                        {waitWords(wait)}
+                      </span>
+                    ) : sending ? (
+                      <span className="relative flex items-center">
+                        <RiLoader4Line aria-hidden size={16} className="motion-safe:animate-spin" />
+                        <span className="sr-only">sending</span>
+                      </span>
+                    ) : (
+                      <RiArrowUpLine aria-hidden size={18} />
+                    )}
+                  </Button>
+                </Tooltip>
+              }
+            />
           </>
         )}
       </footer>

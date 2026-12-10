@@ -9,6 +9,7 @@ import type { Presence } from '@/infra/atoms/presence-atoms';
 import { Attachments, type Sealing, wordsOf } from '@/infra/chat-attach';
 import { audioOf, type ChatAudio } from '@/infra/chat-audio';
 import { trimBlankLines } from '@/infra/code-text';
+import { clampWords, type DmPrompt, FLASH_MS } from '@/infra/composer-state';
 import { type ChatVideo, videoOf } from '@/infra/chat-video';
 import { callMarkOf } from '@/infra/dm-call';
 import { encodeEmotes } from '@/infra/emotes';
@@ -44,7 +45,8 @@ export interface Thread {
 }
 
 const PAGE = 50;
-const NOTICE_MS = 4000;
+const NOTICE_MS = FLASH_MS;
+const PROMPT_MS = 8000;
 
 let sealing: Promise<typeof import('@/infra/shield/dm-crypto')> | null = null;
 const sealer = () => (sealing ??= import('@/infra/shield/dm-crypto').catch((err: unknown) => {
@@ -68,7 +70,14 @@ export const dmsAtom = atom<Dm[]>([]);
 export const dmActiveAtom = atom<string | null>(null);
 export const dmOpenAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
-export const dmNoticeAtom = atom('');
+export interface DmNotice {
+  words: string;
+  at: number;
+  retry?: () => void;
+}
+
+export const dmNoticeAtom = atom<DmNotice | null>(null);
+export const dmPromptAtom = atom<Record<string, DmPrompt>>({});
 
 export const dmResultsAtom = atom<{ name: string; query: string; lines: DmLine[] } | null>(null);
 export const dmJumpAtom = atom<{ name: string; id: number; n: number } | null>(null);
@@ -166,7 +175,8 @@ export function closeAllDms() {
   store.set(dmThreadsAtom, {});
   for (const attach of dmAttachments.values()) attach.clear();
   dmAttachments.clear();
-  store.set(dmNoticeAtom, '');
+  clearDmNotice();
+  store.set(dmPromptAtom, {});
   store.set(dmResultsAtom, null);
   store.set(dmJumpAtom, null);
   loading.clear();
@@ -765,11 +775,55 @@ function unsaidOn(frame: { id: number; from: string; to: string }) {
   dropDmLine(peer, frame.id);
 }
 
-export function showDmNotice(text: string) {
-  store.set(dmNoticeAtom, wordsOf(text));
+export function showDmNotice(text: string, retry?: () => void) {
+  const words = clampWords(wordsOf(text));
+  if (!words) return;
+  store.set(dmNoticeAtom, { words, at: Date.now(), ...(retry ? { retry } : {}) });
   if (noticeTimer) clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => store.set(dmNoticeAtom, ''), NOTICE_MS);
+  noticeTimer = setTimeout(() => store.set(dmNoticeAtom, null), NOTICE_MS);
 }
+
+export function retryDmNotice(retry: () => void, since: number) {
+  const notice = store.get(dmNoticeAtom);
+  if (notice && notice.at >= since) store.set(dmNoticeAtom, { ...notice, retry });
+}
+
+export function clearDmNotice() {
+  if (noticeTimer) clearTimeout(noticeTimer);
+  noticeTimer = null;
+  if (store.get(dmNoticeAtom)) store.set(dmNoticeAtom, null);
+}
+
+const promptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function setDmPrompt(name: string, kind: DmPrompt) {
+  store.set(dmPromptAtom, { ...store.get(dmPromptAtom), [name]: kind });
+  const was = promptTimers.get(name);
+  if (was) clearTimeout(was);
+  promptTimers.set(
+    name,
+    setTimeout(() => clearDmPrompt(name), PROMPT_MS)
+  );
+}
+
+export function clearDmPrompt(name?: string) {
+  const prompts = store.get(dmPromptAtom);
+  const names = name === undefined ? Object.keys(prompts) : [name];
+  for (const n of names) {
+    const was = promptTimers.get(n);
+    if (was) clearTimeout(was);
+    promptTimers.delete(n);
+  }
+  if (!names.some((n) => n in prompts)) return;
+  const next = { ...prompts };
+  for (const n of names) delete next[n];
+  store.set(dmPromptAtom, next);
+}
+
+store.sub(dmActiveAtom, () => {
+  clearDmPrompt();
+  clearDmNotice();
+});
 
 function retarget(fromId: string, peer: string) {
   const dms = store.get(dmsAtom);

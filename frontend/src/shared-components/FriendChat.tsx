@@ -25,6 +25,8 @@ import { idsOf, isPictureRefusal, MAX_CHAT_IMAGES } from '@/infra/chat-attach';
 import { trimBlankLines } from '@/infra/code-text';
 import { type ChatBox as Box, keepDmBox, keptDmBox } from '@/infra/atoms/chat-layout-atoms';
 import {
+  clearDmNotice,
+  clearDmPrompt,
   clearDmResults,
   type Dm,
   deleteDm,
@@ -33,6 +35,7 @@ import {
   dmJumpAtom,
   dmNoticeAtom,
   dmOpenAtom,
+  dmPromptAtom,
   dmResultsAtom,
   dmThreadsAtom,
   dmsAtom,
@@ -40,11 +43,13 @@ import {
   hideDms,
   loadOlderDm,
   markRead,
+  nudgeShield,
   openDm,
   openDmLine,
   pickDm,
   reactDm,
   removeDm,
+  retryDmNotice,
   searchDm,
   selectDm,
   sendDm,
@@ -52,11 +57,13 @@ import {
   shieldMediaAtom,
   showDmNotice
 } from '@/infra/atoms/dm-atoms';
+import { type ComposerAction, type ComposerFlash, type ComposerState, DM_PROMPT_WORDS, type DmPrompt, dmShieldPrompt, READY } from '@/infra/composer-state';
+import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { dmCallAtom, dmCallBusyAtom, endDmCall, startDmCall } from '@/infra/atoms/dm-call-atoms';
 import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { shieldOptinAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
@@ -95,8 +102,9 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
-import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
+import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useVoiceRecorder } from '@/shared-components/useVoiceRecorder';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -357,7 +365,10 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
                       )}
                     </span>
                     {tab && tab.unread > 0 && (
-                      <span aria-hidden className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none text-background">
+                      <span
+                        aria-hidden
+                        className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none text-background"
+                      >
                         {tab.unread > 99 ? '99+' : tab.unread}
                       </span>
                     )}
@@ -548,7 +559,23 @@ interface DmRowProps {
   onJump: (id: number) => void;
 }
 
-const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, unencrypted, onReply, onJump }: DmRowProps) {
+const DmRow = memo(function DmRow({
+  line,
+  peer,
+  me,
+  shape,
+  myAvatar,
+  dmVerified,
+  dmAvatar,
+  mine,
+  first,
+  bucket,
+  last,
+  flashed,
+  unencrypted,
+  onReply,
+  onJump
+}: DmRowProps) {
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
   const mascot = line.kind === 'mascot' && isMascot(line.mascot) ? line.mascot : null;
   const locked = line.sealed && line.lock && line.lock !== 'ok' ? line.lock : null;
@@ -585,9 +612,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
           </span>
         ) : null
       }
-      mark={
-        line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined
-      }
+      mark={line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined}
       media={
         line.images.length > 0 || line.video ? (
           <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
@@ -646,7 +671,13 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         )
       }
       flash={flashed}
-      attrs={{ 'data-id': line.id, 'data-mine': mine || undefined, 'data-reply-to': line.reply?.id, 'data-sealed': line.sealed ? '1' : undefined, 'data-unencrypted': unencrypted || undefined }}
+      attrs={{
+        'data-id': line.id,
+        'data-mine': mine || undefined,
+        'data-reply-to': line.reply?.id,
+        'data-sealed': line.sealed ? '1' : undefined,
+        'data-unencrypted': unencrypted || undefined
+      }}
       first={first}
       bucket={bucket}
       last={last}
@@ -681,7 +712,12 @@ function WaveHello({ name }: { name: string }) {
 function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: string | null | undefined }) {
   const color = useMascotColor(line.from);
   return (
-    <span role="img" aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`} data-mascot={kind} className="inline-block align-top">
+    <span
+      role="img"
+      aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`}
+      data-mascot={kind}
+      className="inline-block align-top"
+    >
       <Mascot kind={kind} color={color} size="3.5em" />
     </span>
   );
@@ -692,7 +728,12 @@ function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined 
   if (!line.notice) return null;
   const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
   return (
-    <p data-id={line.id} data-notice={line.notice} data-sealed={line.sealed ? '1' : undefined} className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary">
+    <p
+      data-id={line.id}
+      data-notice={line.notice}
+      data-sealed={line.sealed ? '1' : undefined}
+      className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary"
+    >
       <RiLockLine aria-hidden size={12} className="shrink-0" />
       <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
@@ -785,6 +826,12 @@ export function FriendChat() {
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
   const shieldState = useAtomValue(shieldStateAtom);
+  const shieldGate = useAtomValue(shieldDmsAtom);
+  const unlockOn = useAtomValue(shieldUnlockOnAtom);
+  const prompts = useAtomValue(dmPromptAtom);
+  const [nudging, setNudging] = useState<string | null>(null);
+  const [nudged, setNudged] = useState<Record<string, boolean>>({});
+  const form = useRef<HTMLFormElement | null>(null);
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
   const sending = sendingFor !== null && sendingFor === name;
   const replyTo = (name && replies[name]) || null;
@@ -1009,6 +1056,8 @@ export function FriendChat() {
       showDmNotice('too long');
       return;
     }
+    if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
+    const asked = Date.now();
     setSendingFor(forThread);
     await into.settle();
     const error = into.errorOf();
@@ -1028,6 +1077,7 @@ export function FriendChat() {
     if (failed) {
       sentJump.current = null;
       if (isPictureRefusal(failed)) into.markPictures(failed);
+      retryDmNotice(() => form.current?.requestSubmit(), asked);
     } else {
       setDrafts((prev) => (prev[forThread] === text ? { ...prev, [forThread]: '' } : prev));
       into.drop(taken);
@@ -1106,6 +1156,59 @@ export function FriendChat() {
   const headerIcon = mobile ? 20 : 16;
   const inCall = !!name && dmCall?.peer === name && !briefPhase(dmCall.phase);
   const tabbed = Boolean(name) && !mobile;
+  const shieldPrompt = dmShieldPrompt({
+    shown: shieldGate && shieldState !== 'unsupported' && !!thread?.shield,
+    on: !!shieldOn,
+    state: shieldState,
+    peerKey: !!thread?.keys?.them,
+    oneShot: name ? prompts[name] : null
+  });
+
+  function promptAction(kind: DmPrompt, peer: string): ComposerAction {
+    if (kind === 'setup')
+      return {
+        label: DM_PROMPT_WORDS.setup.action,
+        run: () => {
+          clearDmPrompt(peer);
+          openShieldSetup();
+        }
+      };
+    if (kind === 'unlock')
+      return {
+        label: DM_PROMPT_WORDS.unlock.action,
+        run: () => {
+          clearDmPrompt(peer);
+          if (unlockOn) openUnlockSheet();
+          else openUserModal('security');
+        }
+      };
+    return {
+      label: DM_PROMPT_WORDS.nudge.action,
+      busy: nudging === peer,
+      disabled: !!nudged[peer],
+      run: () => {
+        setNudging(peer);
+        void nudgeShield(peer).then((ok) => {
+          setNudging(null);
+          if (!ok) return;
+          setNudged((prev) => ({ ...prev, [peer]: true }));
+          clearDmPrompt(peer);
+        });
+      }
+    };
+  }
+
+  const composerState: ComposerState =
+    shieldPrompt && name
+      ? {
+          kind: shieldPrompt.blocked ? 'blocked' : 'prompt',
+          icon: DM_PROMPT_WORDS[shieldPrompt.kind].icon,
+          words: DM_PROMPT_WORDS[shieldPrompt.kind].words(name),
+          action: promptAction(shieldPrompt.kind, name)
+        }
+      : READY;
+  const composerFlash: ComposerFlash | null = notice ? { kind: 'error', words: notice.words, at: notice.at, retry: notice.retry } : null;
+  const sendSquare = cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE);
 
   const content = (
     <>
@@ -1119,7 +1222,12 @@ export function FriendChat() {
       >
         <header
           {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), title: 'drag to move' })}
-          className={cn('flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent', GRIP, mobile && 'shrink-0 cursor-auto gap-1 py-0.5 pr-1', mobile && name && 'pl-1')}
+          className={cn(
+            'flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent',
+            GRIP,
+            mobile && 'shrink-0 cursor-auto gap-1 py-0.5 pr-1',
+            mobile && name && 'pl-1'
+          )}
         >
           {name && dm ? (
             <>
@@ -1141,7 +1249,10 @@ export function FriendChat() {
                   id="friend-chat-profile"
                   person={dm}
                   live={dm.presence === 'streaming'}
-                  className={cn('min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue', mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5')}
+                  className={cn(
+                    'min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
+                    mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5'
+                  )}
                 >
                   {mobile && (
                     <span id="friend-chat-face" className="relative block shrink-0">
@@ -1318,16 +1429,23 @@ export function FriendChat() {
               )}
             </div>
             <form
+              ref={form}
               onSubmit={(e) => void send(e)}
               onPaste={(e) => pasteFiles(e, pickFiles)}
               className={cn('border-t border-primaryStroke p-2 bubble:border-transparent bubble:md:p-[7px]', mobile && cn('shrink-0', COMPOSER_BOTTOM))}
               data-dock={mobile || undefined}
             >
               {replyTo && (
-                <div id="friend-chat-replying" data-reply-to={replyTo.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
+                <div
+                  id="friend-chat-replying"
+                  data-reply-to={replyTo.id}
+                  className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+                >
                   <span className="min-w-0 flex-1 truncate text-textSecondary">
                     replying to <span className="font-semibold text-textPrimary">{replyTo.from === me ? 'yourself' : replyTo.from}</span>
-                    <span className="sr-only">: {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}</span>
+                    <span className="sr-only">
+                      : {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}
+                    </span>
                   </span>
                   <Tooltip content="cancel reply">
                     <button
@@ -1358,79 +1476,109 @@ export function FriendChat() {
                   ))}
                 </div>
               )}
-              <div className={cn('relative flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}>
-                <label htmlFor="friend-chat-text" className="sr-only">
-                  message {name}
-                </label>
-                {!recording && (
-                  <AttachMenu
-                    id="friend-chat-picture"
-                    iconSize={18}
-                    className={cn(
-                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue',
-                      IN_PILL,
-                      FIELD_BUTTON,
-                      FIELD_BUTTON_SQUARE
-                    )}
-                    onImage={noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
-                    onVoice={noMedia ? undefined : recorder.start}
-                    composer={input}
-                    mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
+              <ComposerSlot
+                id="friend-chat"
+                state={composerState}
+                flash={composerFlash}
+                onFlashClear={clearDmNotice}
+                empty={!draft}
+                count={left}
+                countId="friend-chat-left"
+                placeholder="message"
+                className={cn('flex items-end gap-2', PILL, 'bubble:has-[[data-composer][data-multi]]:rounded-card')}
+                slotClassName={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                sendClassName={sendSquare}
+                actionClassName={cn(INPUT_BUTTON, 'h-8 shrink-0 py-0 text-sm', FIELD_BUTTON)}
+                fieldClassName={FIELD_TAP}
+                lead={
+                  <>
+                    <label htmlFor="friend-chat-text" className="sr-only">
+                      message {name}
+                    </label>
+                    <input
+                      ref={fileRef}
+                      id="friend-chat-picture-file"
+                      type="file"
+                      accept={ATTACH_ACCEPT}
+                      multiple
+                      className="hidden"
+                      onChange={(e) => pickFiles(e.target.files)}
+                    />
+                  </>
+                }
+                attach={
+                  !recording && (
+                    <AttachMenu
+                      id="friend-chat-picture"
+                      iconSize={18}
+                      className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                      onImage={
+                        noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())
+                      }
+                      onVoice={noMedia ? undefined : recorder.start}
+                      composer={input}
+                      mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
+                    />
+                  )
+                }
+                replace={
+                  recording
+                    ? (error) => (
+                        <VoiceBar
+                          recorder={recorder}
+                          idPrefix="friend-chat"
+                          sendClassName={sendSquare}
+                          sendSlot={error}
+                          onSend={(clip) => {
+                            if (!name) return;
+                            dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
+                            void send();
+                          }}
+                        />
+                      )
+                    : undefined
+                }
+                lists={
+                  <>
+                    {emotes.list}
+                    {mentions.list}
+                  </>
+                }
+                field={(slot) => (
+                  <ChatTextBox
+                    ref={input}
+                    id="friend-chat-text"
+                    value={draft}
+                    {...mentions.box}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      mentions.box.onSelect(e);
+                      clearDmNotice();
+                      clearDmPrompt(name);
+                    }}
+                    onKeyDown={(e) => {
+                      if (mentions.box.onKeyDown(e)) return;
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        if (replyTo) setReply(null);
+                        else hideDms();
+                        return;
+                      }
+                      if (!isSendKey(e)) return;
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }}
+                    placeholder={slot.placeholder}
+                    disabled={slot.disabled}
+                    aria-describedby={slot['aria-describedby']}
+                    data-shake={slot['data-shake']}
+                    aria-label={`message ${name}`}
+                    maxLength={MAX_CHARS + 50}
+                    autoComplete="off"
+                    className={cn(INPUT, IN_PILL, mobile ? 'min-w-0 flex-1 py-0' : 'min-h-8 text-sm', slot.className)}
                   />
                 )}
-                <input
-                  ref={fileRef}
-                  id="friend-chat-picture-file"
-                  type="file"
-                  accept={ATTACH_ACCEPT}
-                  multiple
-                  className="hidden"
-                  onChange={(e) => pickFiles(e.target.files)}
-                />
-                {recording ? (
-                  <VoiceBar
-                    recorder={recorder}
-                    idPrefix="friend-chat"
-                    sendClassName={cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                    onSend={(clip) => {
-                      if (!name) return;
-                      dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
-                      void send();
-                    }}
-                  />
-                ) : (
-                  <>
-                  {emotes.list}
-                  {mentions.list}
-                  <label className={cn('flex min-w-0 flex-1 md:contents', FIELD_TAP)}>
-                    <ChatTextBox
-                      ref={input}
-                      id="friend-chat-text"
-                      value={draft}
-                      {...mentions.box}
-                      onChange={(e) => {
-                        setDraft(e.target.value);
-                        mentions.box.onSelect(e);
-                      }}
-                      onKeyDown={(e) => {
-                        if (mentions.box.onKeyDown(e)) return;
-                        if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          if (replyTo) setReply(null);
-                          else hideDms();
-                          return;
-                        }
-                        if (!isSendKey(e)) return;
-                        e.preventDefault();
-                        e.currentTarget.form?.requestSubmit();
-                      }}
-                      placeholder="message"
-                      aria-label={`message ${name}`}
-                      maxLength={MAX_CHARS + 50}
-                      autoComplete="off"
-                      className={cn(INPUT, IN_PILL, mobile ? 'min-w-0 flex-1 py-0' : 'min-h-8 text-sm')}
-                    />
-                  </label>
+                send={
                   <Tooltip content="send">
                     <Button
                       id="friend-chat-send"
@@ -1438,7 +1586,7 @@ export function FriendChat() {
                       aria-label="send"
                       onPointerDown={keepFocus}
                       variant="primary"
-                      className={cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
+                      className={sendSquare}
                       disabled={(!draft.trim() && pictures.length === 0 && !video && !voice) || left < 0 || sending}
                       aria-busy={sending || undefined}
                     >
@@ -1452,19 +1600,8 @@ export function FriendChat() {
                       )}
                     </Button>
                   </Tooltip>
-                  </>
-                )}
-              </div>
-              <div className={cn('flex items-center justify-between gap-2 text-xs', (notice || left < 50) && 'mt-1')}>
-                <span id="friend-chat-notice" className={cn('text-decrease', notice && 'min-h-[1em]')} aria-live="polite">
-                  {notice}
-                </span>
-                {left < 50 && (
-                  <span id="friend-chat-left" className={cn('shrink-0 tabular-nums text-textTertiary', left < 0 && 'font-semibold text-decrease')}>
-                    {left}
-                  </span>
-                )}
-              </div>
+                }
+              />
             </form>
           </>
         ) : (
@@ -1493,10 +1630,7 @@ export function FriendChat() {
       data-with={name}
       style={style}
       className={panelClassName(
-        cn(
-          'group fixed flex text-base',
-          !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]')
-        )
+        cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
       )}
     >
       {content}

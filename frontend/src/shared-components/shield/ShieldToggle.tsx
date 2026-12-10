@@ -1,17 +1,17 @@
 import { RiDeleteBinLine, RiLockLine, RiLockUnlockLine } from '@remixicon/react';
-import { atom, useAtom, useAtomValue } from 'jotai';
+import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import {
+  clearDmPrompt,
   deleteMyPlaintext,
   dmThreadsAtom,
   dropShieldAsk,
-  nudgeShield,
   openShieldScreen,
   openShieldScreenAfterUnlock,
+  setDmPrompt,
   shieldScreenAtom,
-  showDmNotice,
   toggleShield,
   verifyPeer
 } from '@/infra/atoms/dm-atoms';
@@ -26,7 +26,6 @@ import { cn } from '@/utils/cn';
 const SafetyCodeDialog = lazy(() => import('@/shared-components/shield/SafetyCodeDialog').then((m) => ({ default: m.SafetyCodeDialog })));
 const ShieldOptinScreen = lazy(() => import('@/shared-components/shield/ShieldOptinScreen').then((m) => ({ default: m.ShieldOptinScreen })));
 
-const nudgeForAtom = atom<string | null>(null);
 const PURGE_LABEL = 'delete my old unencrypted messages';
 
 export function useShieldShown(name: string): boolean {
@@ -54,7 +53,7 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
     }
     if (mode === 'request' && state === 'locked') {
       if (!store.get(shieldUnlockOnAtom)) {
-        showDmNotice('unlock private messages first');
+        setDmPrompt(name, 'unlock');
         return;
       }
       openShieldScreenAfterUnlock(name);
@@ -116,7 +115,6 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
   const shown = useShieldShown(name);
   const state = useAtomValue(shieldStateAtom);
   const thread = useAtomValue(dmThreadsAtom)[name];
-  const [, setNudgeFor] = useAtom(nudgeForAtom);
   const [busy, setBusy] = useState(false);
   if (!shown || !thread?.shield) return null;
   const on = thread.shield.on;
@@ -132,17 +130,18 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
         openUnlockSheet();
         return;
       }
-      showDmNotice('unlock private messages first');
+      setDmPrompt(name, 'unlock');
       return;
     }
     if (!on && !thread?.keys?.them) {
-      setNudgeFor(name);
+      setDmPrompt(name, 'nudge');
       return;
     }
     setBusy(true);
     const done = await toggleShield(name, !on);
     setBusy(false);
-    setNudgeFor(done === 'nudge' ? name : null);
+    if (done === 'nudge') setDmPrompt(name, 'nudge');
+    else clearDmPrompt(name);
   }
 
   return (
@@ -206,40 +205,12 @@ export function ShieldBar({ name }: { name: string }) {
 function PrivateBar({ name, label }: { name: string; label: string }) {
   const shown = useShieldShown(name);
   const thread = useAtomValue(dmThreadsAtom)[name];
-  const [nudgeFor, setNudgeFor] = useAtom(nudgeForAtom);
   const [codeOpen, setCodeOpen] = useState(false);
   const [purging, setPurging] = useState<'ask' | 'busy' | null>(null);
-  const [busy, setBusy] = useState(false);
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   if (!shown || !thread?.shield) return null;
   const them = thread.keys?.them ?? null;
-
-  if (nudgeFor === name && !thread.shield.on) {
-    return (
-      <div id="friend-chat-shield-nudge" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-primaryStroke px-3 py-1.5 text-xs text-textSecondary">
-        <span className="min-w-0 flex-1">{name} hasn&apos;t set up private messages</span>
-        <Button
-          id="friend-chat-nudge"
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void nudgeShield(name).then((ok) => {
-              setBusy(false);
-              if (ok) setNudgeFor(null);
-            });
-          }}
-        >
-          nudge
-        </Button>
-        <Button id="friend-chat-nudge-cancel" size="sm" onClick={() => setNudgeFor(null)}>
-          not now
-        </Button>
-      </div>
-    );
-  }
 
   if (!thread.shield.on) return null;
   return (

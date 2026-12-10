@@ -45,6 +45,18 @@ export function followAgeLeft(followedAt: number | null, now: number): number | 
   return Math.max(0, followedAt + FOLLOW_AGE_MS - now);
 }
 
+export type ChatBlock = { kind: 'accounts' } | { kind: 'followers' } | { kind: 'age'; until: number | null };
+
+export function chatBlockOf(mode: ChatMode, account: boolean, followedAt: number | null, now = Date.now()): ChatBlock | null {
+  if (mode === 'everyone') return null;
+  if (!account) return { kind: 'accounts' };
+  if (mode === 'followers') return followedAt === null ? { kind: 'followers' } : null;
+  if (mode !== 'followers_1h') return null;
+  const left = followAgeLeft(followedAt, now);
+  if (left === null) return { kind: 'age', until: null };
+  return left > 0 ? { kind: 'age', until: now + left } : null;
+}
+
 export function blockedWords(mode: ChatMode, account: boolean, followedAt: number | null, now = Date.now()): string | null {
   if (mode === 'everyone') return null;
   if (!account) return ACCOUNTS_ONLY;
