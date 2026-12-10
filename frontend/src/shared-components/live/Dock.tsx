@@ -2,6 +2,7 @@ import { RiCloseLine, RiDraggable, RiRefreshLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react';
 
+import { reloadOnChunkError } from '@/infra/chunk-reload';
 import { DOCK_WORDS, liveEditingAtom, type ModuleId, type Place, setHidden } from '@/infra/live-dock';
 import { Button } from '@/shared-components/Button';
 import { panelClassName } from '@/shared-components/Panel';
@@ -121,6 +122,7 @@ export class ModuleBoundary extends Component<BoundaryProps, BoundaryState> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error(`the ${this.props.name} panel stopped`, error, info.componentStack);
+    void reloadOnChunkError(error);
   }
 
   reload = () => this.setState((s) => ({ error: null, round: s.round + 1 }));
@@ -131,7 +133,14 @@ export class ModuleBoundary extends Component<BoundaryProps, BoundaryState> {
     if (small)
       return (
         <Tooltip content={`the ${name} stopped. reload it`}>
-          <button id={`live-reload-${id}`} data-crashed={id} type="button" aria-label={`reload the ${name}`} onClick={this.reload} className={cn(FOLD_BUTTON, 'border-decrease text-decrease')}>
+          <button
+            id={`live-reload-${id}`}
+            data-crashed={id}
+            type="button"
+            aria-label={`reload the ${name}`}
+            onClick={this.reload}
+            className={cn(FOLD_BUTTON, 'border-decrease text-decrease')}
+          >
             <RiRefreshLine aria-hidden size={16} />
           </button>
         </Tooltip>

@@ -12,7 +12,7 @@ import { inspectorOpenAtom, qualityOpenAtom, timingsOpenAtom } from '@/infra/ato
 import { notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
 import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
-import { logoutToastAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
+import { logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { connectLanding } from '@/infra/destination-connect';
@@ -39,6 +39,7 @@ const ProfilePopup = lazy(() => import('@/shared-components/ProfilePopup').then(
 const VoicePip = lazy(() => import('@/app/explore/VoicePip').then((m) => ({ default: m.VoicePip })));
 const CallRing = lazy(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })));
 const ShieldUnlockSheet = lazy(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })));
+const ShieldSetupModal = lazy(() => import('@/shared-components/shield/ShieldSetupModal').then((m) => ({ default: m.ShieldSetupModal })));
 const ShieldToast = lazy(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })));
 const CropDialog = lazy(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })));
 
@@ -136,10 +137,14 @@ function VoicePipWhenUsed() {
 function ShieldUnlockWhenUsed() {
   const open = useAtomValue(unlockSheetAtom);
   const toast = useAtomValue(logoutToastAtom);
+  const setup = useAtomValue(shieldSetupAtom);
   return (
     <>
       <WhenUsed on={open}>
         <ShieldUnlockSheet />
+      </WhenUsed>
+      <WhenUsed on={setup !== null}>
+        <ShieldSetupModal />
       </WhenUsed>
       <WhenUsed on={!!toast}>
         <ShieldToast />

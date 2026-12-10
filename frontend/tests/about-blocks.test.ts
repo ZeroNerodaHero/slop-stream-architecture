@@ -170,11 +170,13 @@ test('blank blocks stay off the viewer page', () => {
   assert.equal(blockWord(blankBlock('text', { md: '### hi there' })), 'text · hi there');
   assert.equal(kindWord('buttons'), 'links');
   assert.equal(kindWord('gallery'), 'gallery');
+  assert.equal(kindWord('image'), 'media');
+  assert.equal(blankBlock('image').kind, 'image');
   assert.equal(blockWord(blankBlock('buttons', { items: [{ file: 0, label: 'discord', href: '' }] })), 'links · discord');
 });
 
 test('an image block has no caption, even an old saved one', () => {
-  assert.equal(blockWord(blankBlock('image', { file: 3, title: 'my desk' })), 'image');
+  assert.equal(blockWord(blankBlock('image', { file: 3, title: 'my desk' })), 'media');
   assert.equal(blockWord(blankBlock('panel', { title: 'setup' })), 'panel · setup');
 });
 
