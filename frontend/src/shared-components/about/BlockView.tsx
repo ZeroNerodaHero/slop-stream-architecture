@@ -87,6 +87,7 @@ const ALIGN: Record<AboutBlock['align'], string> = { left: 'text-left', center: 
 const JUSTIFY: Record<AboutBlock['align'], string> = { left: 'justify-start', center: 'justify-center', right: 'justify-end' };
 const CARD = 'rounded-card border border-primaryStroke bg-backgroundSecondary';
 const TITLE = 'text-sm font-bold text-textPrimary';
+const CENTER = "gap-0 before:min-h-2 before:flex-[1_1_theme(spacing.3)] before:content-[''] after:min-h-2 after:flex-[1_1_theme(spacing.3)] after:content-['']";
 
 function shortLink(href: string): string {
   try {
@@ -175,7 +176,7 @@ function MoreLink({ href, align }: { href: string; align: AboutBlock['align'] })
   );
 }
 
-function Shell({ b, name, children, pad = true }: { b: AboutBlock; name: string; children: ReactNode; pad?: boolean }) {
+function Shell({ b, name, children, pad = true, center = false }: { b: AboutBlock; name: string; children: ReactNode; pad?: boolean; center?: boolean }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
   const style: CSSProperties =
     b.fill === 'accent'
@@ -193,7 +194,8 @@ function Shell({ b, name, children, pad = true }: { b: AboutBlock; name: string;
         b.fill === 'card' && CARD,
         (b.fill === 'accent' || b.fill === 'image') && 'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit',
         b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
-        pad && b.fill !== 'none' && 'p-3',
+        pad && b.fill !== 'none' && (center ? 'px-3' : 'p-3'),
+        center && CENTER,
         paint.className
       )}
     >
@@ -281,6 +283,7 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
       ? { backgroundImage: `linear-gradient(transparent 40%, rgb(0 0 0 / 0.6)), url("${fileSrc(name, b.file)}")` }
       : { backgroundImage: b.fill === 'image' && b.bg > 0 ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
+  const centered = !header && !titled(b, ink);
   return (
     <div style={paint.style} className={cn('flex h-full min-w-0 flex-col overflow-hidden', FONT[b.font], ALIGN[b.align], b.fill !== 'none' && CARD, paint.className)}>
       {header ? (
@@ -288,29 +291,43 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
           <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{title}</h3>
         </div>
       ) : (
-        (b.title || ink) && (
+        titled(b, ink) && (
           <Title b={b} className={cn(b.fill !== 'none' ? 'px-3 pt-3' : '')}>
             {title}
           </Title>
         )
       )}
-      <div className={cn('flex flex-1 flex-col gap-2', b.fill !== 'none' ? 'p-3' : 'pt-2', !header && (b.title || ink) && b.fill !== 'none' && 'pt-1.5')}>
-        {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
-        <MoreLink href={b.href} align={b.align} />
-        {b.label && (
-          <div className={cn('flex', JUSTIFY[b.align])}>
-            {b.link ? (
-              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs', 'sm')}>
-                <RiExternalLinkLine size={12} aria-hidden />
-                {b.label}
-              </ExternalLink>
-            ) : (
-              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs opacity-60', 'sm')}>
-                {b.label}
-              </span>
-            )}
-          </div>
+      <div
+        className={cn(
+          'flex flex-1 flex-col',
+          b.fill === 'none' ? 'pt-2' : centered ? cn('px-3', CENTER) : 'p-3',
+          !header && titled(b, ink) && b.fill !== 'none' && 'pt-1.5'
         )}
+      >
+        <div className="flex flex-col gap-2">
+          {ink ? <Rich b={b} ink={ink} /> : <HtmlView html={htmlOf(b)} />}
+          <MoreLink href={b.href} align={b.align} />
+          {b.label && (
+            <div className={cn('flex', JUSTIFY[b.align])}>
+              {b.link ? (
+                <ExternalLink
+                  data-link
+                  href={b.link}
+                  from={FROM}
+                  style={tintedButton(b, false)}
+                  className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs', 'sm')}
+                >
+                  <RiExternalLinkLine size={12} aria-hidden />
+                  {b.label}
+                </ExternalLink>
+              ) : (
+                <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs opacity-60', 'sm')}>
+                  {b.label}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -809,7 +826,7 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   if (!html && !edit) return null;
   const linked = Boolean(b.href) && !ink && !edit;
   const shell = (
-    <Shell b={b} name={name}>
+    <Shell b={b} name={name} center={b.fill !== 'none'}>
       {ink ? (
         <Rich b={b} ink={ink} />
       ) : html ? (

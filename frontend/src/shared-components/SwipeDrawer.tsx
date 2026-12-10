@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export type DrawerSide = 'left' | 'right';
@@ -28,19 +27,17 @@ interface SwipeDrawerProps {
 
 export function DrawerClose({ onClose, className }: { onClose: () => void; className?: string }) {
   return (
-    <Tooltip content="close">
-      <button
-        type="button"
-        aria-label="close"
-        onClick={onClose}
-        className={cn(
-          'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
-          className
-        )}
-      >
-        <RiCloseLine aria-hidden size={22} />
-      </button>
-    </Tooltip>
+    <button
+      type="button"
+      aria-label="close"
+      onClick={onClose}
+      className={cn(
+        'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none',
+        className
+      )}
+    >
+      <RiCloseLine aria-hidden size={22} />
+    </button>
   );
 }
 

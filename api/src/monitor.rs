@@ -33,8 +33,9 @@ const POLL_PATH: &str = "/api/health";
 const AGENT_PATH: &str = "/health";
 const KEEP_ERRORS: usize = 100;
 const ERRORS_PULL: usize = 50;
-const DEPLOYS_PULL: usize = 60;
+const DEPLOYS_KEEP: usize = 1000;
 const DEPLOYS_FRESH: Duration = Duration::from_secs(30);
+const DEPLOYS_FULL_EVERY: Duration = Duration::from_secs(600);
 pub(crate) const MAX_FLEET_TARGETS: usize = 20;
 const METRICS_FILE: &str = "metrics.json";
 const METRICS_SAVE_EVERY: Duration = Duration::from_secs(300);
@@ -128,7 +129,7 @@ struct App {
     reach: reqwest::Client,
     hooks: reqwest::Client,
     gate: Arc<Gate>,
-    deploy_log: Arc<Mutex<Option<(Instant, Value)>>>,
+    deploy_log: Arc<Mutex<DeployCache>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1697,9 +1698,15 @@ async fn machines(State(app): State<App>) -> Json<Value> {
     Json(json!({ "now": Utc::now(), "machines": out }))
 }
 
-async fn pull_deploys(client: &reqwest::Client, t: &Target) -> Result<Value, String> {
+async fn pull_deploys(client: &reqwest::Client, t: &Target, after: i64) -> Result<Value, String> {
     let Some(token) = &t.token else { return Err("no OPS_TOKEN for this box".into()) };
-    let res = client.get(format!("{}/api/deploys?limit={DEPLOYS_PULL}", t.url)).bearer_auth(token).send().await.map_err(|e| error_text(&e))?;
+    let res = client
+        .get(format!("{}/api/deploys", t.url))
+        .query(&[("limit", DEPLOYS_KEEP as i64), ("after", after)])
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| error_text(&e))?;
     match res.status().as_u16() {
         200 => res.json::<Value>().await.map_err(|e| format!("bad json: {e}")).and_then(|v| if v.get("deploys").is_some_and(Value::is_array) { Ok(v) } else { Err("no deploys in the answer".into()) }),
         401 => Err("401: token refused. OPS_TOKENS here and OPS_TOKEN in that box's .env must match".into()),
@@ -1708,33 +1715,94 @@ async fn pull_deploys(client: &reqwest::Client, t: &Target) -> Result<Value, Str
     }
 }
 
-async fn deploy_log(app: &App) -> Value {
-    let mut cached = app.deploy_log.lock().await;
-    if let Some((at, v)) = cached.as_ref() {
-        if at.elapsed() < DEPLOYS_FRESH {
-            return v.clone();
-        }
+#[derive(Default)]
+struct DeployCache {
+    checked: Option<Instant>,
+    full_at: Option<Instant>,
+    from: Option<String>,
+    deploys: Vec<Value>,
+    events: Value,
+    event_days: Value,
+    tried: Vec<Value>,
+    version: u64,
+    any: bool,
+}
+
+fn deploy_id(v: &Value) -> i64 {
+    v.get("id").and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn merge_deploys(old: &[Value], got: Vec<Value>, full: bool) -> Vec<Value> {
+    let mut out: Vec<Value> = got.into_iter().filter(|v| deploy_id(v) > 0).collect();
+    if !full {
+        let seen: HashSet<i64> = out.iter().map(deploy_id).collect();
+        out.extend(old.iter().filter(|v| !seen.contains(&deploy_id(v))).cloned());
     }
+    out.sort_by_key(|v| std::cmp::Reverse(deploy_id(v)));
+    out.dedup_by_key(|v| deploy_id(v));
+    out.truncate(DEPLOYS_KEEP);
+    out
+}
+
+async fn refresh_deploys(app: &App, c: &mut DeployCache) {
+    if c.checked.is_some_and(|at| at.elapsed() < DEPLOYS_FRESH) {
+        return;
+    }
+    let full = !c.any || c.full_at.map_or(true, |at| at.elapsed() >= DEPLOYS_FULL_EVERY);
+    let after = if full { 0 } else { c.deploys.first().map(deploy_id).unwrap_or(0) };
     let mut targets: Vec<Target> = app.targets().iter().filter(|t| t.token.is_some() && !t.off).cloned().collect();
     targets.sort_by_key(|t| t.fleet);
     let mut tried = vec![];
-    let mut out = json!({ "from": null, "log": null });
     for t in targets {
-        match pull_deploys(&app.client(&t), &t).await {
-            Ok(v) => {
-                out = json!({ "from": t.name, "log": v });
+        match pull_deploys(&app.client(&t), &t, after).await {
+            Ok(mut v) => {
+                let got = v.get_mut("deploys").map(Value::take).and_then(|d| serde_json::from_value::<Vec<Value>>(d).ok()).unwrap_or_default();
+                let next = merge_deploys(&c.deploys, got, full);
+                if next != c.deploys || !c.any {
+                    c.version += 1;
+                    c.deploys = next;
+                }
+                c.events = v.get_mut("events").map(Value::take).unwrap_or(Value::Null);
+                c.event_days = v.get_mut("event_days").map(Value::take).unwrap_or(Value::Null);
+                c.from = Some(t.name.clone());
+                c.any = true;
+                if full {
+                    c.full_at = Some(Instant::now());
+                }
                 break;
             }
             Err(e) => tried.push(json!({ "target": t.name, "error": e })),
         }
     }
-    out["tried"] = json!(tried);
-    *cached = Some((Instant::now(), out.clone()));
-    out
+    c.tried = tried;
+    c.checked = Some(Instant::now());
 }
 
-async fn deploys(State(app): State<App>) -> Json<Value> {
-    let mut out = deploy_log(&app).await;
+#[derive(Deserialize, Default)]
+struct DeploysQuery {
+    have: Option<u64>,
+}
+
+fn deploy_answer(c: &DeployCache, have: Option<u64>) -> Value {
+    if !c.any {
+        return json!({ "from": null, "log": null, "tried": c.tried });
+    }
+    let mut log = json!({ "events": c.events, "event_days": c.event_days, "version": c.version, "count": c.deploys.len(), "keep": DEPLOYS_KEEP });
+    if have == Some(c.version) {
+        log["same"] = json!(true);
+    } else {
+        log["deploys"] = json!(c.deploys);
+    }
+    json!({ "from": c.from, "log": log, "tried": c.tried })
+}
+
+async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::extract::rejection::QueryRejection>) -> Json<Value> {
+    let have = q.ok().and_then(|Query(q)| q.have);
+    let mut out = {
+        let mut c = app.deploy_log.lock().await;
+        refresh_deploys(&app, &mut c).await;
+        deploy_answer(&c, have)
+    };
     let hub = app.cfg.targets.first().map(|t| t.name.clone());
     let m = app.metrics.lock().await;
     let machines: Vec<Value> = app
@@ -2720,6 +2788,38 @@ mod tests {
         merge_errors(&mut t, vec![json!({ "id": 3 }), json!({ "id": 2 })]);
         let ids: Vec<i64> = t.errors.iter().map(|r| r["id"].as_i64().unwrap()).collect();
         assert_eq!(ids, vec![3, 2, 1]);
+    }
+
+    fn dep(id: i64, release: &str) -> Value {
+        json!({ "id": id, "release": release })
+    }
+
+    #[test]
+    fn the_deploy_log_grows_by_id_and_keeps_the_newest_thousand() {
+        let old: Vec<Value> = (1..=1000).rev().map(|i| dep(i, &format!("v{i}"))).collect();
+        let next = merge_deploys(&old, vec![dep(1002, "v1002"), dep(1001, "v1001"), dep(1000, "v1000-again"), json!({ "release": "no id" })], false);
+        assert_eq!(next.len(), DEPLOYS_KEEP);
+        assert_eq!(next.iter().take(3).map(deploy_id).collect::<Vec<_>>(), vec![1002, 1001, 1000]);
+        assert_eq!(next[2]["release"], "v1000-again");
+        assert_eq!(deploy_id(next.last().unwrap()), 3);
+        let full = merge_deploys(&next, vec![dep(5, "v5"), dep(7, "v7")], true);
+        assert_eq!(full.iter().map(deploy_id).collect::<Vec<_>>(), vec![7, 5]);
+        assert_eq!(merge_deploys(&full, vec![], false), full);
+    }
+
+    #[test]
+    fn the_page_gets_the_rows_only_when_its_copy_is_old() {
+        let mut c = DeployCache::default();
+        assert_eq!(deploy_answer(&c, None)["log"], Value::Null);
+        c.any = true;
+        c.version = 4;
+        c.deploys = vec![dep(2, "v2"), dep(1, "v1")];
+        c.events = json!([]);
+        let fresh = deploy_answer(&c, Some(3));
+        assert_eq!((fresh["log"]["deploys"].as_array().map(Vec::len), fresh["log"]["version"].as_u64(), fresh["log"]["count"].as_u64()), (Some(2), Some(4), Some(2)));
+        let same = deploy_answer(&c, Some(4));
+        assert!(same["log"].get("deploys").is_none());
+        assert_eq!((same["log"]["same"].as_bool(), same["log"]["count"].as_u64()), (Some(true), Some(2)));
     }
 
     fn gated(gate: Gate) -> App {

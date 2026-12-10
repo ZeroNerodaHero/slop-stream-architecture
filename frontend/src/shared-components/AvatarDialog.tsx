@@ -9,7 +9,6 @@ import { Avatar } from '@/shared-components/Avatar';
 import { Button } from '@/shared-components/Button';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
@@ -139,19 +138,17 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
         <h2 id="avatar-dialog-title" className="border-l-4 border-primaryBlue pl-2.5 text-lg font-semibold leading-tight">
           picture
         </h2>
-        <Tooltip content="close" at="left">
-          <button
-            id="avatar-dialog-close"
-            type="button"
-            aria-label="close"
-            aria-keyshortcuts="Escape"
-            disabled={busy}
-            onClick={close}
-            className="flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:hidden"
-          >
-            <RiCloseLine aria-hidden size={18} />
-          </button>
-        </Tooltip>
+        <button
+          id="avatar-dialog-close"
+          type="button"
+          aria-label="close"
+          aria-keyshortcuts="Escape"
+          disabled={busy}
+          onClick={close}
+          className="flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100 max-md:hidden"
+        >
+          <RiCloseLine aria-hidden size={18} />
+        </button>
       </div>
       <div id="avatar-dialog-preview" data-choice={choice} className="flex justify-center">
         <UploadProgress kind="ring" state={choice === 'yours' ? up.state : null} onRetry={() => fileRef.current?.click()} className="flex">
