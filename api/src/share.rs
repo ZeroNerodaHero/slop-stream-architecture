@@ -16,6 +16,7 @@ use resvg::{tiny_skia, usvg};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
+use crate::groups::Badge;
 use crate::presence::Presence;
 use crate::profile::{self, Profile};
 use crate::{is_live, valid_name, AppState};
@@ -24,6 +25,7 @@ const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("share/Geist-SemiBold.ttf");
 const GEIST_MEDIUM: &[u8] = include_bytes!("share/Geist-Medium.ttf");
 const FACE_MAP: &str = include_str!("share/face-map.txt");
+const LOGO: &[u8] = include_bytes!("share/logo.png");
 const FACE_SIDE: u32 = 128;
 const SKIN: [&str; 16] = ["#ffdbba", "#f6c3a0", "#e8aa81", "#cb8e69", "#ad7155", "#966650", "#ffaaaa", "#ff96be", "#d6a0ff", "#aaaaff", "#96cdff", "#96ebd2", "#afe696", "#f0e68c", "#ffbe78", "#d2beb9"];
 const HAIR: [&str; 16] = ["#de6148", "#de9a48", "#ded248", "#b3de48", "#7ade48", "#48de4f", "#48de87", "#48debf", "#48c5de", "#488dde", "#4855de", "#7448de", "#ac48de", "#de48d8", "#de48a0", "#de4868"];
@@ -36,7 +38,6 @@ const BOW: &str = "#c8143a";
 pub(crate) const SITE: &str = "nodentity";
 const DOMAIN: &str = "nodentity.xyz";
 const SITE_DESCRIPTION: &str = "A less-than-anonymous modern day Mongolian basket weaving forum.";
-const WATCH_CTA: &str = "watch on nodentity, no account needed";
 const ABOUT_CTA: &str = "links and more on nodentity";
 const SITE_MARK: &str = "join, no account needed";
 const GROUP_RENDER: &str = "6";
@@ -60,7 +61,15 @@ const CARD_ABOUT_SIZE: f32 = 42.0;
 const CARD_ABOUT_LINE: f32 = 1.3;
 const CARD_META_OPACITY: f32 = 0.75;
 const PERSON_PATH: &str = "M4 22C4 17.5817 7.58172 14 12 14C16.4183 14 20 17.5817 20 22H18C18 18.6863 15.3137 16 12 16C8.68629 16 6 18.6863 6 22H4ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM12 11C14.21 11 16 9.21 16 7C16 4.79 14.21 3 12 3C9.79 3 8 4.79 8 7C8 9.21 9.79 11 12 11Z";
-const WATCH_MARK: &str = "watch, no account needed";
+const WATCH_RENDER: &str = "2";
+const LOGO_SIDE: f32 = 72.0;
+const LOGO_TOP: f32 = 44.0;
+const BADGE_SIDE: f32 = 44.0;
+const BADGE_TEXT: f32 = 32.0;
+const BADGE_MARK_TEXT: f32 = 28.0;
+const BADGE_PAD: f32 = 11.0;
+const BADGE_RADIUS: f32 = 8.0;
+const BADGE_GAP: f32 = 32.0;
 const DESCRIPTION_MAX: usize = 160;
 const ABOUT_MAX: usize = 150;
 const CARD_VERSION: &str = "1";
@@ -360,23 +369,27 @@ fn watch_lead(p: &Profile, presence: Presence) -> String {
     }
 }
 
-fn watch_version(p: &Profile, live: bool) -> String {
-    fingerprint(&["watch", &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline), if live { "live" } else { "off" }])
+fn badge_version(badge: Option<&Badge>) -> String {
+    badge.map_or_else(|| "none".to_owned(), |b| format!("{}|{}|{}|{:?}|{:?}", b.name, b.badge, b.color, b.text_color, b.icon))
 }
 
-pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thumb: bool) -> Head {
+fn watch_version(p: &Profile, live: bool, badge: Option<&Badge>) -> String {
+    fingerprint(&["watch", WATCH_RENDER, &p.name, &format!("{:?}", p.avatar), &format!("{:?}", p.offline), if live { "live" } else { "off" }, &badge_version(badge)])
+}
+
+pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thumb: bool, badge: Option<&Badge>) -> Head {
     let live = presence == Presence::Streaming;
     let og_title = if live { format!("{} · live", p.name) } else { p.name.clone() };
     let thumb = live && live_thumb;
     let image = if thumb {
         format!("{origin}/thumb/{}.jpg", p.name)
     } else {
-        format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, live))
+        format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, live, badge))
     };
     Head {
         title: format!("{og_title} · {SITE}"),
         og_title,
-        description: invite(&watch_lead(p, presence), WATCH_CTA),
+        description: clip(&watch_lead(p, presence), ABOUT_MAX),
         url: format!("{origin}/watch/{}", p.name),
         image,
         sized: !thumb,
@@ -384,13 +397,13 @@ pub(crate) fn watch_head(origin: &str, p: &Profile, presence: Presence, live_thu
     }
 }
 
-pub(crate) fn about_head(origin: &str, p: &Profile) -> Head {
+pub(crate) fn about_head(origin: &str, p: &Profile, badge: Option<&Badge>) -> Head {
     let og_title = format!("{} · about", p.name);
     Head {
         title: format!("{og_title} · {SITE}"),
         description: invite(&p.bio, ABOUT_CTA),
         url: format!("{origin}/about-me/{}", p.name),
-        image: format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, false)),
+        image: format!("{origin}/api/og/watch/{}.png?v={}", p.name, watch_version(p, false, badge)),
         og_title,
         sized: true,
         theme: None,
@@ -433,7 +446,10 @@ async fn about_card(s: &AppState, origin: &str, name: &str) -> Response {
         return head_out(&site_head(origin), HEAD_CACHE);
     }
     match profile::load_profile(&s.db, name).await {
-        Ok(p) if p.verified => head_out(&about_head(origin, &p), HEAD_CACHE),
+        Ok(p) if p.verified => {
+            let badge = crate::groups::badge_of(&s.db, name).await.ok().flatten();
+            head_out(&about_head(origin, &p, badge.as_ref()), HEAD_CACHE)
+        }
         Ok(_) => head_out(&site_head(origin), HEAD_CACHE),
         Err(e) => {
             log::warn!("postgres: about card for {name}: {e}");
@@ -531,7 +547,74 @@ pub(crate) struct Art {
     pub(crate) tag: Option<String>,
     pub(crate) live: bool,
     pub(crate) line: Option<String>,
-    pub(crate) mark: &'static str,
+    pub(crate) logo: bool,
+    pub(crate) mark: Mark,
+}
+
+pub(crate) enum Mark {
+    Words(&'static str),
+    Badge(BadgeArt),
+    Blank,
+}
+
+pub(crate) struct BadgeArt {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) color: [u8; 3],
+    pub(crate) ink: Option<[u8; 3]>,
+    pub(crate) icon: Option<Vec<u8>>,
+}
+
+impl BadgeArt {
+    pub(crate) fn of(badge: &Badge, icon: Option<Vec<u8>>) -> Self {
+        BadgeArt { name: badge.name.clone(), label: flat(&badge.badge), color: accent_of(&badge.color), ink: badge.text_color.as_deref().and_then(hex_color).map(|c| rgb_of(&c)), icon }
+    }
+
+    fn width(&self) -> f32 {
+        BADGE_SIDE + self.label_width() + BADGE_PAD * 2.0
+    }
+
+    fn label_width(&self) -> f32 {
+        let label = self.label.to_uppercase();
+        width_in(semibold(), &label, BADGE_TEXT) + BADGE_TEXT * 0.05 * label.chars().count() as f32
+    }
+
+    fn svg(&self, right: f32, bottom: f32) -> String {
+        let width = self.width();
+        let (x, y) = (right - width, bottom - BADGE_SIDE);
+        let fill = css(self.color);
+        let mark = match self.icon.as_deref().and_then(decode).and_then(|img| data_uri(&img.resize_to_fill(BADGE_SIDE as u32, BADGE_SIDE as u32, FilterType::Lanczos3), ImageFormat::Png)) {
+            Some(uri) => format!("<image x=\"{x}\" y=\"{y}\" width=\"{BADGE_SIDE}\" height=\"{BADGE_SIDE}\" preserveAspectRatio=\"xMidYMid slice\" xlink:href=\"{uri}\"/>"),
+            None => format!(
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{BADGE_SIDE}\" height=\"{BADGE_SIDE}\" fill=\"{fill}\"/>\
+                 <text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-family=\"Geist\" font-weight=\"600\" font-size=\"{BADGE_MARK_TEXT}\" fill=\"{letter}\">{initial}</text>",
+                mx = x + BADGE_SIDE / 2.0,
+                my = baseline(semibold(), y + BADGE_SIDE / 2.0, BADGE_MARK_TEXT),
+                letter = css(self.ink.unwrap_or([0xff; 3])),
+                initial = attr(&self.name.chars().take(1).collect::<String>().to_uppercase()),
+            ),
+        };
+        format!(
+            "<defs><clipPath id=\"badge\"><rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{BADGE_SIDE}\" rx=\"{BADGE_RADIUS}\"/></clipPath></defs>\
+             <g clip-path=\"url(#badge)\">\
+             <rect x=\"{px}\" y=\"{y}\" width=\"{pw}\" height=\"{BADGE_SIDE}\" fill=\"{fill}\"/>\
+             {mark}\
+             <text x=\"{tx}\" y=\"{ty}\" font-family=\"Geist\" font-weight=\"600\" font-size=\"{BADGE_TEXT}\" letter-spacing=\"{spacing}\" fill=\"{ink}\">{label}</text>\
+             </g>",
+            px = x + BADGE_SIDE,
+            pw = width - BADGE_SIDE,
+            tx = x + BADGE_SIDE + BADGE_PAD,
+            ty = baseline(semibold(), y + BADGE_SIDE / 2.0, BADGE_TEXT),
+            spacing = BADGE_TEXT * 0.05,
+            ink = css(self.ink.unwrap_or_else(|| ink_on(self.color))),
+            label = attr(&self.label.to_uppercase()),
+        )
+    }
+}
+
+fn logo_uri() -> &'static str {
+    static URI: OnceLock<String> = OnceLock::new();
+    URI.get_or_init(|| format!("data:image/png;base64,{}", STANDARD.encode(LOGO)))
 }
 
 fn font() -> &'static ttf_parser::Face<'static> {
@@ -731,7 +814,8 @@ pub(crate) fn svg_of(art: &Art) -> String {
         .map(|uri| format!("<image x=\"{ix}\" y=\"{iy}\" width=\"{ICON}\" height=\"{ICON}\" clip-path=\"url(#round)\"{rendering} xlink:href=\"{uri}\"/>"))
         .unwrap_or_default();
     let tx = ix + ICON as f32 + 36.0;
-    let (name, size) = fit(&art.name, w - PAD - tx, 88.0, 48.0);
+    let reserve = if let Mark::Badge(b) = &art.mark { b.width() + BADGE_GAP } else { 0.0 };
+    let (name, size) = fit(&art.name, w - PAD - tx - reserve, 88.0, 48.0);
     let mut row = String::new();
     let mut x = tx;
     if let Some(tag) = &art.tag {
@@ -748,6 +832,17 @@ pub(crate) fn svg_of(art: &Art) -> String {
         row.push_str(&format!("<text x=\"{}\" y=\"536\" font-family=\"Geist\" font-weight=\"700\" font-size=\"28\" fill=\"#ffffff\" fill-opacity=\"0.78\">{}</text>", x + 4.0, attr(line)));
     }
     let name_y = if row.is_empty() { cy + size * 0.36 } else { 472.0 };
+    let right = w - PAD;
+    let corner = if art.logo {
+        format!("<image x=\"{}\" y=\"{LOGO_TOP}\" width=\"{LOGO_SIDE}\" height=\"{LOGO_SIDE}\" xlink:href=\"{}\"/>", right - LOGO_SIDE, logo_uri())
+    } else {
+        format!("<text x=\"{right}\" y=\"92\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"30\" fill=\"#ffffff\" fill-opacity=\"0.92\">{DOMAIN}</text>")
+    };
+    let mark = match &art.mark {
+        Mark::Words(words) => format!("<text x=\"{right}\" y=\"{}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{}</text>", h - PAD, attr(words)),
+        Mark::Badge(b) => b.svg(right, h - PAD),
+        Mark::Blank => String::new(),
+    };
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
          <defs>\
@@ -763,15 +858,12 @@ pub(crate) fn svg_of(art: &Art) -> String {
          <circle cx=\"{cx}\" cy=\"{cy}\" r=\"{rr}\" fill=\"none\" stroke=\"#ffffff\" stroke-opacity=\"0.9\" stroke-width=\"4\"/>\
          <text x=\"{tx}\" y=\"{name_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{size}\" fill=\"#ffffff\">{name}</text>\
          {row}\
-         <text x=\"{right}\" y=\"92\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"30\" fill=\"#ffffff\" fill-opacity=\"0.92\">{DOMAIN}</text>\
-         <text x=\"{right}\" y=\"{mark_y}\" text-anchor=\"end\" font-family=\"Geist\" font-weight=\"700\" font-size=\"24\" fill=\"#ffffff\" fill-opacity=\"0.68\">{mark}</text>\
+         {corner}\
+         {mark}\
          </svg>",
         fill = css(art.fill),
         rr = r - 2.0,
         name = attr(&name),
-        right = w - PAD,
-        mark_y = h - PAD,
-        mark = attr(art.mark),
     )
 }
 
@@ -865,7 +957,7 @@ where
 }
 
 pub(crate) fn site_art() -> Art {
-    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, live: false, line: None, mark: SITE_MARK }
+    Art { background: None, fill: SITE_FILL, icon: None, face: SITE.to_owned(), name: SITE.to_owned(), tag: None, live: false, line: None, logo: false, mark: Mark::Words(SITE_MARK) }
 }
 
 async fn site_image() -> Response {
@@ -913,13 +1005,21 @@ async fn watch_image(State(s): State<AppState>, Path(file): Path<String>) -> Res
     if !p.verified && !live {
         return site_image().await;
     }
-    let key = format!("watch:{name}:{}", watch_version(&p, live));
+    let badge = crate::groups::badge_of(&s.db, &name).await.ok().flatten();
+    let key = format!("watch:{name}:{}", watch_version(&p, live, badge.as_ref()));
     if let Some(png) = recall(&key) {
         return png_out(&png);
     }
     let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
     let background = if p.offline.is_some() { profile::offline_bytes(&s, &name).await } else { None };
-    let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live, line: None, mark: WATCH_MARK };
+    let mark = match &badge {
+        Some(b) => {
+            let picture = if b.icon.is_some() { crate::group_mod::picture_bytes(&s, &b.name, false).await } else { None };
+            Mark::Badge(BadgeArt::of(b, picture))
+        }
+        None => Mark::Blank,
+    };
+    let art = Art { background, fill: name_color(&name), icon, face: name.clone(), name: name.clone(), tag: None, live, line: None, logo: true, mark };
     draw(key, move || render(&art)).await
 }
 
@@ -1113,35 +1213,35 @@ mod tests {
 
     #[test]
     fn a_watch_card_says_live_or_the_note() {
-        let live = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Streaming, true);
+        let live = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Streaming, true, None);
         assert_eq!(live.og_title, "bob · live");
         assert_eq!(live.title, "bob · live · nodentity");
-        assert_eq!(live.description, "making beats · watch on nodentity, no account needed");
+        assert_eq!(live.description, "making beats");
         assert_eq!(live.image, "https://x/thumb/bob.jpg");
         assert!(!live.sized);
-        let off = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Offline, false);
+        let off = watch_head("https://x", &profile("making beats", "back at 9"), Presence::Offline, false, None);
         assert_eq!(off.og_title, "bob");
-        assert_eq!(off.description, "back at 9 · watch on nodentity, no account needed");
+        assert_eq!(off.description, "back at 9");
         assert!(off.image.starts_with("https://x/api/og/watch/bob.png?v="));
         assert!(off.sized);
-        let bare = watch_head("https://x", &profile("", ""), Presence::Offline, false);
-        assert_eq!(bare.description, "not live right now · watch on nodentity, no account needed");
-        let no_thumb = watch_head("https://x", &profile("", ""), Presence::Streaming, false);
-        assert_eq!(no_thumb.description, "live now · watch on nodentity, no account needed");
+        let bare = watch_head("https://x", &profile("", ""), Presence::Offline, false, None);
+        assert_eq!(bare.description, "not live right now");
+        let no_thumb = watch_head("https://x", &profile("", ""), Presence::Streaming, false, None);
+        assert_eq!(no_thumb.description, "live now");
         assert!(no_thumb.image.contains("/api/og/watch/bob.png"));
         assert_ne!(no_thumb.image, bare.image);
     }
 
     #[test]
     fn an_about_card_names_the_page_and_the_face() {
-        let h = about_head("https://x", &profile("making beats", "back at 9"));
+        let h = about_head("https://x", &profile("making beats", "back at 9"), None);
         assert_eq!(h.og_title, "bob · about");
         assert_eq!(h.title, "bob · about · nodentity");
         assert_eq!(h.description, "making beats · links and more on nodentity");
         assert_eq!(h.url, "https://x/about-me/bob");
         assert!(h.image.starts_with("https://x/api/og/watch/bob.png?v="));
         assert!(h.sized);
-        assert_eq!(about_head("https://x", &profile("", "")).description, "links and more on nodentity");
+        assert_eq!(about_head("https://x", &profile("", ""), None).description, "links and more on nodentity");
     }
 
     #[test]
@@ -1358,6 +1458,48 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    fn badge(icon: Option<i64>) -> Badge {
+        Badge { name: "t4t-7236".into(), badge: "t4t".into(), color: "#e91e63".into(), icon, about: None, members: None, banner: None, title: None, text_color: None }
+    }
+
+    fn watch_art(mark: Mark) -> Art {
+        Art { background: None, fill: name_color("bob"), icon: None, face: "bob".into(), name: "bob".into(), tag: None, live: false, line: None, logo: true, mark }
+    }
+
+    #[test]
+    fn a_watch_card_wears_the_badge_and_the_logo() {
+        let worn = svg_of(&watch_art(Mark::Badge(BadgeArt::of(&badge(None), None))));
+        assert!(worn.contains(">T4T</text>"));
+        assert!(worn.contains("clip-path=\"url(#badge)\""));
+        assert!(worn.contains(logo_uri()));
+        for gone in ["no account needed", DOMAIN] {
+            assert!(!worn.contains(gone), "{gone}");
+        }
+        let bare = svg_of(&watch_art(Mark::Blank));
+        assert!(!bare.contains("url(#badge)"));
+        assert!(bare.contains(logo_uri()));
+        assert!(render(&watch_art(Mark::Badge(BadgeArt::of(&badge(Some(1)), Some(b"broken".to_vec()))))).is_ok());
+        let site = svg_of(&site_art());
+        assert!(site.contains(DOMAIN) && site.contains(SITE_MARK) && !site.contains(logo_uri()));
+    }
+
+    #[test]
+    fn the_badge_is_in_the_watch_image_hash() {
+        let p = profile("", "");
+        let none = watch_head("https://x", &p, Presence::Online, false, None);
+        let worn = watch_head("https://x", &p, Presence::Online, false, Some(&badge(None)));
+        assert_ne!(none.image, worn.image);
+        assert_eq!(none.description, worn.description);
+        assert_eq!(none.description, "online, not live");
+        let mut moved = badge(None);
+        moved.badge = "gay".into();
+        assert_ne!(watch_head("https://x", &p, Presence::Online, false, Some(&moved)).image, worn.image);
+        moved.icon = Some(3);
+        let pictured = watch_head("https://x", &p, Presence::Online, false, Some(&moved)).image;
+        assert_ne!(pictured, worn.image);
+        assert_eq!(about_head("https://x", &p, Some(&moved)).image.split("?v=").nth(1), Some(watch_version(&p, false, Some(&moved)).as_str()));
     }
 
     #[test]

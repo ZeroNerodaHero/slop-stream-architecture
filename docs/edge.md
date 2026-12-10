@@ -80,7 +80,8 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   `/groups/<slug>` with the rest of the path and the query kept: `@group_page` in the Caddyfile
   sends every `/groups/*` page through the head first and passes anything but a 2xx straight on.
 - `/watch/<name>` stays the api's own page (`profile.rs`), with the same tags from `share::watch_head`:
-  the live thumbnail when live, else `/api/og/watch/<name>.png`.
+  the live thumbnail when live, else `/api/og/watch/<name>.png`. The description is the status line
+  alone (the bio, the offline note, or `online, not live` and the like), with no call to action.
 - anything else: the site card, `/api/og/site.png`.
 
 Every value is HTML-escaped, and `[ ] { }` too, because caddy runs the included head as a template.
@@ -88,8 +89,12 @@ When the api is down or refuses (429), nginx answers `<title>nodentity</title>` 
 even that fails caddy serves the plain `index.html` (`@shell_unshared`), so the page always loads.
 
 The cards are 1200x630 PNGs drawn by resvg with Geist Bold and Geist Mono SemiBold (`api/src/share/`, both OFL). Watch and site
-cards: banner or color fill, a dark fade, the icon or the generated face at 160 px, the name,
-`nodentity.xyz` top right and the invite line bottom right. Group cards (`group_svg`): the banner or
+cards: banner or color fill, a dark fade, the icon or the generated face at 160 px and the name.
+The site card has `nodentity.xyz` top right and the invite line bottom right. The watch card has the
+site logo (`api/src/share/logo.png`, the 192 px app icon) top right and the person's group badge
+bottom right, drawn like the chat badge (the group icon or its letter, then the badge words in the
+group color), or nothing there with no badge. The badge is in the watch image's `?v=` hash, so a
+new badge, color or icon is a new url. Group cards (`group_svg`): the banner or
 the dark base, tinted with the group color (the site accent `#4f8bff` when it has none), the icon or
 face at 208 px, the name and `<n> members`, a `join now` button in the group color with white or
 black text, whichever contrasts more (always at least 4.5:1), and the logo plus
