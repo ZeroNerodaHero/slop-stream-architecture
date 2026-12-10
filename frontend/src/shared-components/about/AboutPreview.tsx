@@ -211,7 +211,6 @@ export function AboutPreview({
   const peek = useProfileCard(name);
   const [now] = useState(() => Date.now());
   const desk = useMemo(() => ({ blocks, cols, pcols, meta, phone: false }), [blocks, cols, pcols, meta]);
-  const hand = useMemo(() => ({ blocks, cols, pcols, meta, phone: true }), [blocks, cols, pcols, meta]);
   const loose = useMemo(() => ({ blocks, cols, pcols, meta }), [blocks, cols, pcols, meta]);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const room = useWidth(stage);
@@ -294,7 +293,7 @@ export function AboutPreview({
             </Tooltip>
           </div>
         </header>
-        <AboutDoc.Provider value={view === 'stream' ? desk : view === 'phone' ? hand : loose}>
+        <AboutDoc.Provider value={view === 'profile' ? loose : desk}>
           <div
             id="about-preview-body"
             data-view={view}
