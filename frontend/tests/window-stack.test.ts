@@ -40,7 +40,7 @@ test('drop removes a window and is a no-op when absent', () => {
 
 test('the order never grows past the window kinds', () => {
   let order: readonly (typeof STACK_IDS)[number][] = [];
-  for (let i = 0; i < 10000; i++) order = raise(order, STACK_IDS[(i * 7 + (i % 5)) % STACK_IDS.length]);
+  for (let i = 0; i < 10000; i++) order = raise(order, STACK_IDS[(i * 11 + (i % 5)) % STACK_IDS.length]);
   assert.equal(order.length, STACK_IDS.length);
   assert.equal(new Set(order).size, STACK_IDS.length);
 });
