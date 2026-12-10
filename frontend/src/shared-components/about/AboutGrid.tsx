@@ -1,11 +1,13 @@
 import { type CSSProperties, type HTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useState } from 'react';
 
-import { type AboutBlock, gapFor, phoneColumns, unitPx } from '@/infra/about-blocks';
+import { type AboutBlock, gapFor, PHONE_COLS, phoneColumns, unitPx } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
 export { gapFor };
 
 export const PHONE_AT = 560;
+
+const PHONE_GRID: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3' };
 
 export function cellSize(cols: number): string {
   return `calc((100cqw - ${(cols - 1) * gapFor(cols)}px) / ${cols})`;
@@ -29,9 +31,9 @@ export function useNarrow(el: HTMLElement | null, at = PHONE_AT): boolean {
   return width > 0 && width < at;
 }
 
-export function cellStyle(b: AboutBlock, phone: boolean, cols: number): CSSProperties {
+export function cellStyle(b: AboutBlock, phone: boolean, cols: number, pcols: number = PHONE_COLS): CSSProperties {
   if (!phone) return { gridColumn: `${b.col} / span ${b.w}`, gridRow: `${b.row} / span ${b.h}` };
-  const n = Math.max(1, phoneColumns(b.phone));
+  const n = Math.max(1, phoneColumns(b.phone, pcols));
   const unit = unitPx(cols);
   const gap = gapFor(cols);
   return { gridColumn: `span ${n} / span ${n}`, ...(b.kind === 'image' ? { aspectRatio: `${unit * b.w - gap} / ${unit * b.h - gap}` } : {}) };
@@ -45,6 +47,7 @@ export function GridFrame({
   phone,
   rows,
   cols,
+  pcols = PHONE_COLS,
   fixed = false,
   children,
   className,
@@ -54,6 +57,7 @@ export function GridFrame({
   phone: boolean;
   rows: number;
   cols: number;
+  pcols?: number;
   fixed?: boolean;
   children: ReactNode;
   className?: string;
@@ -61,7 +65,7 @@ export function GridFrame({
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   if (phone)
     return (
-      <div ref={gridRef} {...rest} className={cn('grid grid-cols-2 gap-2', className)}>
+      <div ref={gridRef} {...rest} data-pcols={pcols} className={cn('grid gap-2', PHONE_GRID[pcols] ?? PHONE_GRID[PHONE_COLS], className)}>
         {children}
       </div>
     );

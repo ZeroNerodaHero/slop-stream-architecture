@@ -79,6 +79,8 @@ export function inkOn(hex: string): string {
 
 export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
 export type GridPreset = keyof typeof GRID_PRESETS;
+export const PHONE_PRESETS = { small: 1, normal: 2, large: 3 } as const;
+export const PHONE_COLS = PHONE_PRESETS.normal;
 export const LEGACY_COLS = 10;
 export const NEW_COLS = GRID_PRESETS.normal;
 const SPARE = 20;
@@ -98,7 +100,7 @@ export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
-export const DAY_MAX = 80;
+export const DAY_MAX = 500;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -110,8 +112,16 @@ export function colsOf(raw: unknown): number {
   return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
 }
 
+export function phonePresetOf(pcols: number): GridPreset | null {
+  return GRID_PRESET_NAMES.find((p) => PHONE_PRESETS[p] === pcols) ?? null;
+}
+
+export function pcolsOf(raw: unknown): number {
+  return typeof raw === 'number' && phonePresetOf(raw) !== null ? raw : PHONE_COLS;
+}
+
 export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols) };
+  return { ...page, cols: colsOf(page.cols), pcols: pcolsOf(page.pcols) };
 }
 
 function scaled(n: number, cols: number): number {
@@ -184,6 +194,7 @@ export interface AboutBlock {
 export interface AboutPage {
   blocks: AboutBlock[];
   cols: number;
+  pcols?: number;
   followers: number;
   streams: number;
   joined: string | null;
@@ -536,8 +547,8 @@ export function wireBlock(b: AboutBlock): AboutBlock {
   };
 }
 
-export function phoneColumns(phone: Phone): number {
-  return phone === 'full' ? 2 : phone === 'half' ? 1 : 0;
+export function phoneColumns(phone: Phone, pcols: number = PHONE_COLS): number {
+  return phone === 'full' ? pcols : phone === 'half' ? 1 : 0;
 }
 
 export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {
@@ -592,12 +603,6 @@ export function todayIndex(now: Date = new Date()): number {
   return (now.getDay() + 6) % 7;
 }
 
-export function startDay(notes: readonly string[], today: number): number {
-  if (notes[today]?.trim()) return today;
-  const first = notes.findIndex((n) => n.trim() !== '');
-  return first >= 0 ? first : today;
-}
-
 export function dayStep(at: number, key: string): number | null {
   const n = WEEKDAYS.length;
   if (key === 'ArrowRight') return (at + 1) % n;
@@ -607,9 +612,16 @@ export function dayStep(at: number, key: string): number | null {
   return null;
 }
 
+export type DayShows = 'day' | 'shared' | 'none';
+
+export function dayShows(notes: readonly string[], day: number, md: string): DayShows {
+  if (notes[day]?.trim()) return 'day';
+  return md.trim() ? 'shared' : 'none';
+}
+
 export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
   const notes = dayNotes(b);
-  notes[at] = text.replace(/[\r\n\t]/g, ' ').slice(0, DAY_MAX);
+  notes[at] = capLines(text, DAY_MAX);
   return notes.some((n) => n.trim() !== '') ? notes : [];
 }
 
@@ -1000,6 +1012,10 @@ export function boldHeads(md: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+|\n+$/g, '');
+}
+
+export function capLines(s: string, max: number): string {
+  return [...s.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')].slice(0, max).join('');
 }
 
 export function capText(s: string, max: number): string {

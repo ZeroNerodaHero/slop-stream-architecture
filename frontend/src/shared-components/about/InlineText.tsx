@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 
-import { capText } from '@/infra/about-blocks';
+import { capLines, capText } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
 import { EMPTY_HINT } from './RichText';
@@ -13,6 +13,7 @@ export function InlineText({
   placeholder,
   editable,
   next,
+  lines = false,
   onChange,
   className
 }: {
@@ -23,6 +24,7 @@ export function InlineText({
   placeholder: string;
   editable: boolean;
   next?: string;
+  lines?: boolean;
   onChange: (v: string) => void;
   className?: string;
 }) {
@@ -47,7 +49,7 @@ export function InlineText({
         onInput={(e) => {
           const el = e.currentTarget;
           const raw = el.textContent ?? '';
-          const v = capText(raw, max);
+          const v = lines ? capLines(raw, max) : capText(raw, max);
           if (v !== raw) {
             el.textContent = v;
             window.getSelection()?.selectAllChildren(el);
@@ -59,11 +61,16 @@ export function InlineText({
           e.preventDefault();
           const room = max - count + [...(window.getSelection()?.toString() ?? '')].length;
           if (room <= 0) return;
-          document.execCommand('insertText', false, capText(e.clipboardData.getData('text/plain'), room));
+          const text = e.clipboardData.getData('text/plain');
+          document.execCommand('insertText', false, lines ? capLines(text, room) : capText(text, room));
         }}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
           e.preventDefault();
+          if (lines) {
+            if (count < max) document.execCommand('insertText', false, '\n');
+            return;
+          }
           const to = next ? document.getElementById(next) : null;
           if (to) {
             to.focus();
