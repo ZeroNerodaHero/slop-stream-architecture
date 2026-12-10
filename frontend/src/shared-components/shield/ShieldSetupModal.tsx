@@ -31,7 +31,8 @@ type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'con
 const TITLES = { intro: 'private messages', words: 'recovery words', confirm: 'quick check' } as const;
 const NUMBER = { intro: 1, words: 2, confirm: 3 } as const;
 const GHOST = Array.from({ length: 12 }, () => 'word');
-const FOOTER = 'mt-auto flex items-center justify-between gap-3 pt-5';
+const FOOTER = 'mt-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-5';
+const BODY = 'flex flex-1 flex-col justify-center';
 const STEP = 'col-start-1 row-start-1 flex min-w-0 flex-col';
 
 export function ShieldSetupModal() {
@@ -117,11 +118,6 @@ function SetupDialog({ reset }: { reset: boolean }) {
       <SheetGrab onDismiss={leave} />
       <h2 id="shield-setup-title" className="relative flex items-center gap-3 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
         {TITLES[step.kind]}
-        <span id="shield-setup-dots" aria-hidden className="flex items-center gap-1.5">
-          {[1, 2, 3].map((i) => (
-            <span key={i} className={cn('size-1.5 rounded-full', i === n ? 'bg-primaryBlue' : 'bg-primaryStroke')} />
-          ))}
-        </span>
         <span className="sr-only">step {n} of 3</span>
       </h2>
       <Tooltip at="left" content="close">
@@ -131,9 +127,9 @@ function SetupDialog({ reset }: { reset: boolean }) {
       </Tooltip>
       <div className="mt-4 grid">
         <div aria-hidden inert className={cn(STEP, 'invisible')}>
-          <Words words={GHOST} footer={<GhostFooter />} />
+          <Words words={GHOST} footer={<GhostFooter n={n} />} />
         </div>
-        {step.kind === 'intro' && <Intro onCancel={close} onNext={() => setStep({ kind: 'words', phrase: newPhrase() })} />}
+        {step.kind === 'intro' && <Intro n={n} onCancel={close} onNext={() => setStep({ kind: 'words', phrase: newPhrase() })} />}
         {step.kind === 'words' && (
           <div className={STEP}>
             <Words
@@ -141,24 +137,29 @@ function SetupDialog({ reset }: { reset: boolean }) {
               words={step.phrase.split(' ')}
               footer={
                 <div className={FOOTER}>
-                  {reset ? (
-                    <Button id="shield-cancel" size="sm" onClick={leave}>
-                      cancel
+                  <div className="justify-self-start">
+                    {reset ? (
+                      <Button id="shield-cancel" size="sm" onClick={leave}>
+                        cancel
+                      </Button>
+                    ) : (
+                      <Button id="shield-back" size="sm" onClick={() => setStep({ kind: 'intro' })}>
+                        back
+                      </Button>
+                    )}
+                  </div>
+                  <Dots n={n} />
+                  <div className="justify-self-end">
+                    <Button
+                      id="shield-wrote"
+                      data-first
+                      size="sm"
+                      variant="primary"
+                      onClick={() => setStep({ kind: 'confirm', phrase: step.phrase, ask: confirmPositions(2).sort((a, b) => a - b) })}
+                    >
+                      i wrote it down
                     </Button>
-                  ) : (
-                    <Button id="shield-back" size="sm" onClick={() => setStep({ kind: 'intro' })}>
-                      back
-                    </Button>
-                  )}
-                  <Button
-                    id="shield-wrote"
-                    data-first
-                    size="sm"
-                    variant="primary"
-                    onClick={() => setStep({ kind: 'confirm', phrase: step.phrase, ask: confirmPositions(2).sort((a, b) => a - b) })}
-                  >
-                    i wrote it down
-                  </Button>
+                  </div>
                 </div>
               }
             />
@@ -166,6 +167,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
         )}
         {step.kind === 'confirm' && (
           <Confirm
+            n={n}
             phrase={step.phrase}
             ask={step.ask}
             reset={reset}
@@ -179,22 +181,37 @@ function SetupDialog({ reset }: { reset: boolean }) {
   );
 }
 
-function Intro({ onNext, onCancel }: { onNext: () => void; onCancel: () => void }) {
+function Dots({ n }: { n: number }) {
+  return (
+    <span id="shield-setup-dots" aria-hidden className="flex items-center justify-center gap-1.5">
+      {[1, 2, 3].map((i) => (
+        <span key={i} className={cn('size-1.5 rounded-full', i === n ? 'bg-primaryBlue' : 'bg-primaryStroke')} />
+      ))}
+    </span>
+  );
+}
+
+function Intro({ n, onNext, onCancel }: { n: number; onNext: () => void; onCancel: () => void }) {
   return (
     <div className={STEP}>
-      <div className="flex flex-col items-center gap-3 pt-4 text-center">
+      <div className={cn(BODY, 'items-center gap-3 text-center')}>
         <RiLockLine aria-hidden size={40} className="text-primaryBlue" />
         <p id="shield-intro" className="text-sm text-textSecondary">
           only your devices hold the keys
         </p>
       </div>
       <div className={FOOTER}>
-        <Button id="shield-cancel" size="sm" onClick={onCancel}>
-          cancel
-        </Button>
-        <Button id="shield-intro-next" data-first size="sm" variant="primary" onClick={onNext}>
-          next
-        </Button>
+        <div className="justify-self-start">
+          <Button id="shield-cancel" size="sm" onClick={onCancel}>
+            cancel
+          </Button>
+        </div>
+        <Dots n={n} />
+        <div className="justify-self-end">
+          <Button id="shield-intro-next" data-first size="sm" variant="primary" onClick={onNext}>
+            next
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -203,34 +220,41 @@ function Intro({ onNext, onCancel }: { onNext: () => void; onCancel: () => void 
 function Words({ id, words, footer }: { id?: string; words: string[]; footer: ReactNode }) {
   return (
     <>
-      <p className="truncate text-sm text-textSecondary">write these down</p>
-      <ol id={id} aria-label="your 12 words" className="mt-3 grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
-        {words.map((word, i) => (
-          <li key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-control border border-primaryStroke bg-background px-2.5">
-            <span className="w-5 shrink-0 text-right text-xs tabular-nums text-textTertiary">{i + 1}</span>
-            <span className="min-w-0 truncate font-code text-sm font-semibold">{word}</span>
-          </li>
-        ))}
-      </ol>
+      <div className={BODY}>
+        <p className="truncate text-sm text-textSecondary">write these down</p>
+        <ol id={id} aria-label="your 12 words" className="mt-3 grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
+          {words.map((word, i) => (
+            <li key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-control border border-primaryStroke bg-background px-2.5">
+              <span className="w-5 shrink-0 text-right text-xs tabular-nums text-textTertiary">{i + 1}</span>
+              <span className="min-w-0 truncate font-code text-sm font-semibold">{word}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
       {footer}
     </>
   );
 }
 
-function GhostFooter() {
+function GhostFooter({ n }: { n: number }) {
   return (
     <div className={FOOTER}>
-      <Button size="sm" tabIndex={-1}>
-        back
-      </Button>
-      <Button size="sm" variant="primary" tabIndex={-1}>
-        i wrote it down
-      </Button>
+      <div className="justify-self-start">
+        <Button size="sm" tabIndex={-1}>
+          back
+        </Button>
+      </div>
+      <Dots n={n} />
+      <div className="justify-self-end">
+        <Button size="sm" variant="primary" tabIndex={-1}>
+          i wrote it down
+        </Button>
+      </div>
     </div>
   );
 }
 
-function Confirm({ phrase, ask, reset, onBack, onDone }: { phrase: string; ask: number[]; reset: boolean; onBack: () => void; onDone: () => void }) {
+function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase: string; ask: number[]; reset: boolean; onBack: () => void; onDone: () => void }) {
   const busy = useAtomValue(shieldBusyAtom);
   const error = useAtomValue(shieldErrorAtom);
   const words = phrase.split(' ');
@@ -267,48 +291,55 @@ function Confirm({ phrase, ask, reset, onBack, onDone }: { phrase: string; ask: 
 
   return (
     <form className={STEP} onSubmit={(e) => void submit(e)}>
-      <p id="shield-confirm-ask" className="text-sm text-textSecondary">
-        enter word #{(ask[0] ?? 0) + 1} and #{(ask[1] ?? 0) + 1}
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {ask.map((at, i) => (
-          <div key={at} className="relative min-w-0">
-            <label htmlFor={`shield-confirm-${at + 1}`} className="sr-only">
-              word {at + 1}
-            </label>
-            <input
-              id={`shield-confirm-${at + 1}`}
-              data-first={i === 0 ? '' : undefined}
-              value={typed[i] ?? ''}
-              onChange={(e) => {
-                setTyped((t) => t.map((v, j) => (j === i ? e.target.value : v)));
-                setBad((b) => b.map((v, j) => (j === i ? false : v)));
-              }}
-              onBlur={() => flag([i])}
-              onKeyDown={onKey}
-              onAnimationEnd={() => setShaking((s) => s.map((v, j) => (j === i ? false : v)))}
-              aria-invalid={bad[i] || undefined}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="word"
-              className={cn(INPUT, bad[i] && 'border-decrease focus:border-decrease', shaking[i] && 'motion-safe:animate-shake')}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="relative">
-        <p id="shield-confirm-status" aria-live="polite" className="sr-only">
-          {status}
+      <div className={BODY}>
+        <p id="shield-confirm-ask" className="text-sm text-textSecondary">
+          enter word #{(ask[0] ?? 0) + 1} and #{(ask[1] ?? 0) + 1}
         </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {ask.map((at, i) => (
+            <div key={at} className="relative min-w-0">
+              <label htmlFor={`shield-confirm-${at + 1}`} className="sr-only">
+                word {at + 1}
+              </label>
+              <input
+                id={`shield-confirm-${at + 1}`}
+                data-first={i === 0 ? '' : undefined}
+                value={typed[i] ?? ''}
+                onChange={(e) => {
+                  setTyped((t) => t.map((v, j) => (j === i ? e.target.value : v)));
+                  setBad((b) => b.map((v, j) => (j === i ? false : v)));
+                }}
+                onBlur={() => flag([i])}
+                onKeyDown={onKey}
+                onAnimationEnd={() => setShaking((s) => s.map((v, j) => (j === i ? false : v)))}
+                aria-invalid={bad[i] || undefined}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="word"
+                className={cn(INPUT, bad[i] && 'border-decrease focus:border-decrease', shaking[i] && 'motion-safe:animate-shake')}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="relative">
+          <p id="shield-confirm-status" aria-live="polite" className="sr-only">
+            {status}
+          </p>
+        </div>
       </div>
       <div className={FOOTER}>
-        <Button id="shield-back" size="sm" onClick={onBack}>
-          back
-        </Button>
-        <Button id="shield-confirm" type="submit" size="sm" variant="primary" disabled={busy || !ok}>
-          done
-        </Button>
+        <div className="justify-self-start">
+          <Button id="shield-back" size="sm" onClick={onBack}>
+            back
+          </Button>
+        </div>
+        <Dots n={n} />
+        <div className="justify-self-end">
+          <Button id="shield-confirm" type="submit" size="sm" variant="primary" disabled={busy || !ok}>
+            done
+          </Button>
+        </div>
       </div>
     </form>
   );
