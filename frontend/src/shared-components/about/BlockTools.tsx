@@ -58,7 +58,7 @@ function Stepper({ id, word, value, max, onChange }: { id: string; word: string;
           <RiSubtractLine size={14} aria-hidden />
         </button>
       </Tooltip>
-      <span id={id} aria-label={word} className="min-w-7 text-center text-sm tabular-nums text-textPrimary">
+      <span id={id} aria-label={word} className="min-w-5 text-center text-sm tabular-nums text-textPrimary">
         {value}
       </span>
       <Tooltip content={`more ${word}`}>
@@ -271,12 +271,16 @@ export function BlockSettings({
       {size && (
         <section aria-label="size" className={SECTION}>
           <h3 className={HEAD}>size</h3>
-          <Row label="width">
-            <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
-          </Row>
-          <Row label="height">
-            <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
-          </Row>
+          <div id={id('size-row')} className="flex flex-nowrap items-center gap-2 max-md:gap-6 md:justify-between">
+            <div className="flex items-center gap-1.5">
+              <span className={cn(KEY, 'shrink-0')}>width</span>
+              <Stepper id={id('w')} word="width" value={b.w} max={size.maxW} onChange={(w) => onPatch({ w })} />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className={cn(KEY, 'shrink-0')}>height</span>
+              <Stepper id={id('h')} word="height" value={b.h} max={size.maxH} onChange={(h) => onPatch({ h })} />
+            </div>
+          </div>
         </section>
       )}
       {!UNSTYLED.has(b.kind) && (
@@ -322,7 +326,7 @@ export function BlockSettings({
   );
 
   return (
-    <div id="about-block-settings" className="flex flex-col gap-2.5">
+    <div id="about-block-settings" className="flex min-h-full flex-col gap-2.5">
       {settings}
       {MORE.has(b.kind) && (
         <section aria-label="content" className={SECTION}>
@@ -331,13 +335,15 @@ export function BlockSettings({
         </section>
       )}
       {status}
-      <div className={cn(SECTION, 'flex-row flex-wrap')}>
-        {b.kind === 'image' && (
-          <Button id="about-change-image" size="sm" className="basis-full gap-1.5" onClick={onPicture}>
+      {b.kind === 'image' && (
+        <div className={SECTION}>
+          <Button id="about-change-image" size="sm" className="w-full gap-1.5" onClick={onPicture}>
             <RiImageEditLine size={14} aria-hidden />
             {isVideo(b) ? 'change' : 'crop or change'}
           </Button>
-        )}
+        </div>
+      )}
+      <div id="about-block-actions" className={cn(SECTION, 'mt-auto flex-row flex-wrap')}>
         {!RETIRED_KINDS.has(b.kind) && (
           <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
             <RiFileCopyLine size={14} aria-hidden />
