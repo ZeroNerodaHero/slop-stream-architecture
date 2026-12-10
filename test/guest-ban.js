@@ -39,8 +39,8 @@ async function say(page, text) {
   await page.click('#chat-send');
 }
 async function noticed(page, words) {
-  await page.waitForFunction((w) => (document.querySelector('#chat-notice')?.textContent || '').includes(w), words, { timeout: 10000 });
-  return (await page.textContent('#chat-notice')).trim();
+  await page.waitForFunction((w) => (document.querySelector('#chat-status')?.textContent || '').includes(w), words, { timeout: 10000 });
+  return (await page.textContent('#chat-status')).trim();
 }
 async function lineOf(page, text) {
   const row = page.locator('#chat-lines [data-id]', { hasText: text }).last();
@@ -74,6 +74,12 @@ async function standingSays(page, words) {
   await page.waitForFunction((w) => (document.querySelector('#chat-standing')?.textContent || '').includes(w), words, { timeout: 10000 });
   return (await page.textContent('#chat-standing')).trim();
 }
+const reasonOf = async (page, words) => {
+  await page.waitForFunction((w) => document.querySelector('#chat-state-icon')?.getAttribute('aria-label') === w, words, { timeout: 10000 });
+  return page.getAttribute('#chat-state-icon', 'aria-label');
+};
+const composerOff = (page) => page.$eval('#chat-text', (el) => el.getAttribute('aria-disabled') === 'true').catch(() => false);
+const unblocked = (page) => page.waitForFunction(() => document.querySelector('#chat-text')?.closest('[data-state]')?.getAttribute('data-state') === 'ready', null, { timeout: 10000 });
 const leftOf = (page) => page.$eval('#chat-standing', (el) => Number(el.getAttribute('data-left')));
 const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getItem('guest'))) || '').split('.')[0];
 
@@ -113,12 +119,12 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
   await step('a timeout from the line replaces the guest\'s composer live, with a ticking countdown', async () => {
     guestId = await guestIdOf(g);
     await modFromLine(s, 'hello from a guest', 'timeout');
-    await noticed(s, 'timed out for 10 minutes');
-    await standingSays(g, 'timed out ·');
-    if (await g.$('#chat-text')) throw new Error('the composer is still there');
+    await noticed(s, `${first} timed out 10m`);
+    await standingSays(g, 'timed out');
+    if (!(await composerOff(g))) throw new Error('the composer is not blocked');
     const res = await s.request.post(`${BASE}/api/streams/${ROOM}/timeouts`, { data: { guest: guestId, seconds: 600, reason: 'calm down please' } });
     if (res.status() !== 204) throw new Error(`timeout with a reason ${res.status()}`);
-    const words = await standingSays(g, 'calm down please');
+    const words = await reasonOf(g, 'calm down please');
     const a = await leftOf(g);
     await sleep(2500);
     const b = await leftOf(g);
@@ -137,7 +143,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
 
   await step('a ban from the line shows "you\'re banned from this chat" live, and after a reload', async () => {
     await modFromLine(s, 'hello from a guest', 'ban');
-    await noticed(s, 'is banned from this chat');
+    await noticed(s, `${first} banned`);
     const words = await standingSays(g, "you're banned from this chat");
     await shot('banned.png', g);
     const token = await g.evaluate(() => localStorage.getItem('guest'));
@@ -212,10 +218,9 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     await s.waitForSelector(`#mod-chat-mode-pick-${mode}[aria-checked="true"]`, { timeout: 10000 });
   };
   const blocked = async (page, words) => {
-    await page.waitForFunction((w) => (document.querySelector('#chat-blocked')?.textContent || '').includes(w), words, { timeout: 10000 });
-    const disabled = await page.$eval('#chat-text', (el) => el.disabled).catch(() => null);
-    if (disabled === false) throw new Error('the composer is not disabled');
-    return (await page.textContent('#chat-blocked')).trim();
+    await page.waitForFunction((w) => (document.querySelector('#chat-status')?.textContent || '').includes(w), words, { timeout: 10000 });
+    if (!(await composerOff(page))) throw new Error('the composer is not disabled');
+    return (await page.textContent('#chat-status')).trim();
   };
   const rawSay = (page, nick, text) =>
     page.evaluate(
@@ -239,7 +244,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
   await step('accounts only: the guest\'s composer is blocked live, a send is refused', async () => {
     await setMode('accounts', 'accounts only');
     await snap({ streamer: s }, 'mode-accounts-set');
-    const words = await blocked(g, 'chat is accounts only · log in');
+    const words = await blocked(g, 'log in to chat');
     const raw = await rawSay(g, `${first}r`, 'sneaking in');
     if (raw.error !== 'chat is accounts only · log in') throw new Error(`the socket got ${JSON.stringify(raw)}`);
     await snap({ guest: g }, 'mode-accounts-guest');
@@ -255,11 +260,11 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     if (res.status() !== 201) throw new Error(`signup ${res.status()}`);
     await fan.goto(`${BASE}/watch/${ROOM}`, { waitUntil: 'domcontentloaded' });
     await fan.waitForSelector('#chat-text', { timeout: 15000 });
-    const words = await blocked(fan, 'chat is followers only · follow to talk');
-    await blocked(g, 'chat is accounts only · log in');
+    const words = await blocked(fan, 'follow to chat');
+    await blocked(g, 'log in to chat');
     await snap({ follower: fan, guest: g }, 'mode-followers-blocked');
     await fan.click('#follow');
-    await fan.waitForSelector('#chat-blocked', { state: 'detached', timeout: 10000 });
+    await unblocked(fan);
     await say(fan, 'a follower talks');
     await lineOf(s, 'a follower talks');
     await snap({ follower: fan }, 'mode-followers-followed');
@@ -268,7 +273,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
 
   await step('back to everyone: the guest can post again', async () => {
     await setMode('everyone', 'everyone');
-    await g.waitForSelector('#chat-blocked', { state: 'detached', timeout: 10000 });
+    await unblocked(g);
     await g.evaluate((n) => localStorage.setItem('nick', JSON.stringify(n)), `${first}d`);
     await g.reload({ waitUntil: 'domcontentloaded' });
     await g.waitForSelector('#chat-text', { timeout: 15000 });

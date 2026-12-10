@@ -12,7 +12,7 @@ import { cn } from '@/utils/cn';
 export const ATTACH_ACCEPT = 'image/*,video/mp4,video/webm,video/*';
 
 export const STREAM_CHAT_VIDEO = false;
-export const STREAM_VIDEO_OFF = 'videos are off in stream chat for now';
+export const STREAM_VIDEO_OFF = 'videos are off in stream chat';
 export const PICTURE_ACCEPT = 'image/*';
 
 export function filesOf(data: DataTransfer | null): File[] {

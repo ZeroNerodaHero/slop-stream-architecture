@@ -102,7 +102,7 @@ import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { ProfileLink, profilePath, useShowProfile } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
-import { FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
+import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -132,9 +132,6 @@ const SQUARE_OFF = 'border-transparent hover:border-primaryStroke focus-visible:
 const SQUARE_ON = 'border-primaryBlue';
 const HEADER_BUTTON =
   'shrink-0 rounded-control border border-transparent p-0.5 transition-colors duration-150 bubble:p-px hover:border-primaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
-
-const SLOT =
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const room = () => ({ w: document.documentElement.clientWidth, h: document.documentElement.clientHeight });
@@ -368,7 +365,10 @@ function Picker({ dms, list = false }: { dms: Dm[]; list?: boolean }) {
                       )}
                     </span>
                     {tab && tab.unread > 0 && (
-                      <span aria-hidden className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none text-background">
+                      <span
+                        aria-hidden
+                        className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-control bg-primaryBlue px-1 text-xs font-semibold leading-none text-background"
+                      >
                         {tab.unread > 99 ? '99+' : tab.unread}
                       </span>
                     )}
@@ -559,7 +559,23 @@ interface DmRowProps {
   onJump: (id: number) => void;
 }
 
-const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified, dmAvatar, mine, first, bucket, last, flashed, unencrypted, onReply, onJump }: DmRowProps) {
+const DmRow = memo(function DmRow({
+  line,
+  peer,
+  me,
+  shape,
+  myAvatar,
+  dmVerified,
+  dmAvatar,
+  mine,
+  first,
+  bucket,
+  last,
+  flashed,
+  unencrypted,
+  onReply,
+  onJump
+}: DmRowProps) {
   const person = { name: line.from, verified: mine || dmVerified, avatar: mine ? myAvatar : dmAvatar };
   const mascot = line.kind === 'mascot' && isMascot(line.mascot) ? line.mascot : null;
   const locked = line.sealed && line.lock && line.lock !== 'ok' ? line.lock : null;
@@ -596,9 +612,7 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
           </span>
         ) : null
       }
-      mark={
-        line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined
-      }
+      mark={line.sealed ? <SealedMark /> : unencrypted ? <UnsealedMark /> : undefined}
       media={
         line.images.length > 0 || line.video ? (
           <SealedMedia media={line.sealedMedia} ids={line.video ? [...line.images, line.video.id, line.video.poster] : line.images}>
@@ -657,7 +671,13 @@ const DmRow = memo(function DmRow({ line, peer, me, shape, myAvatar, dmVerified,
         )
       }
       flash={flashed}
-      attrs={{ 'data-id': line.id, 'data-mine': mine || undefined, 'data-reply-to': line.reply?.id, 'data-sealed': line.sealed ? '1' : undefined, 'data-unencrypted': unencrypted || undefined }}
+      attrs={{
+        'data-id': line.id,
+        'data-mine': mine || undefined,
+        'data-reply-to': line.reply?.id,
+        'data-sealed': line.sealed ? '1' : undefined,
+        'data-unencrypted': unencrypted || undefined
+      }}
       first={first}
       bucket={bucket}
       last={last}
@@ -692,7 +712,12 @@ function WaveHello({ name }: { name: string }) {
 function MascotWords({ line, kind, me }: { line: DmLine; kind: MascotKind; me: string | null | undefined }) {
   const color = useMascotColor(line.from);
   return (
-    <span role="img" aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`} data-mascot={kind} className="inline-block align-top">
+    <span
+      role="img"
+      aria-label={kind === 'wave' ? mascotSaid(line.from, me, line.text) : `${mascotSaid(line.from, me, line.text)}, ${kind}`}
+      data-mascot={kind}
+      className="inline-block align-top"
+    >
       <Mascot kind={kind} color={color} size="3.5em" />
     </span>
   );
@@ -703,7 +728,12 @@ function NoticeLine({ line, me }: { line: DmLine; me: string | null | undefined 
   if (!line.notice) return null;
   const bad = line.sealed && line.lock && line.lock !== 'ok' && line.lock !== 'pending' && line.lock !== 'locked' ? line.lock : null;
   return (
-    <p data-id={line.id} data-notice={line.notice} data-sealed={line.sealed ? '1' : undefined} className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary">
+    <p
+      data-id={line.id}
+      data-notice={line.notice}
+      data-sealed={line.sealed ? '1' : undefined}
+      className="flex items-center gap-1.5 px-1 py-0.5 text-xs text-textTertiary"
+    >
       <RiLockLine aria-hidden size={12} className="shrink-0" />
       <span className="min-w-0 truncate">{bad ? <SealedPlaceholder state={bad} /> : noticeWords(line.notice, line.from, me, optin)}</span>
       <Tooltip content={stamp(line.at)}>
@@ -1177,7 +1207,7 @@ export function FriendChat() {
           action: promptAction(shieldPrompt.kind, name)
         }
       : READY;
-  const composerFlash: ComposerFlash | null = notice ?{ kind: 'error', words: notice.words, at: notice.at, retry: notice.retry } : null;
+  const composerFlash: ComposerFlash | null = notice ? { kind: 'error', words: notice.words, at: notice.at, retry: notice.retry } : null;
   const sendSquare = cn(INPUT_BUTTON, 'h-8 w-8 shrink-0 px-0 py-0 text-sm', FIELD_BUTTON, FIELD_BUTTON_SQUARE);
 
   const content = (
@@ -1192,7 +1222,12 @@ export function FriendChat() {
       >
         <header
           {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), title: 'drag to move' })}
-          className={cn('flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent', GRIP, mobile && 'shrink-0 cursor-auto gap-1 py-0.5 pr-1', mobile && name && 'pl-1')}
+          className={cn(
+            'flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent',
+            GRIP,
+            mobile && 'shrink-0 cursor-auto gap-1 py-0.5 pr-1',
+            mobile && name && 'pl-1'
+          )}
         >
           {name && dm ? (
             <>
@@ -1214,7 +1249,10 @@ export function FriendChat() {
                   id="friend-chat-profile"
                   person={dm}
                   live={dm.presence === 'streaming'}
-                  className={cn('min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue', mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5')}
+                  className={cn(
+                    'min-w-0 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
+                    mobile ? 'flex items-center gap-2.5 py-1 pr-1' : '-mx-2 -my-0.5 inline-flex max-w-[calc(100%+1rem)] items-center px-2 py-0.5'
+                  )}
                 >
                   {mobile && (
                     <span id="friend-chat-face" className="relative block shrink-0">
@@ -1398,10 +1436,16 @@ export function FriendChat() {
               data-dock={mobile || undefined}
             >
               {replyTo && (
-                <div id="friend-chat-replying" data-reply-to={replyTo.id} className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs">
+                <div
+                  id="friend-chat-replying"
+                  data-reply-to={replyTo.id}
+                  className="mb-1.5 flex items-center gap-2 border-l-2 border-primaryBlue bg-backgroundTertiary py-0.5 pl-2 text-xs"
+                >
                   <span className="min-w-0 flex-1 truncate text-textSecondary">
                     replying to <span className="font-semibold text-textPrimary">{replyTo.from === me ? 'yourself' : replyTo.from}</span>
-                    <span className="sr-only">: {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}</span>
+                    <span className="sr-only">
+                      : {quoteWords({ text: replyTo.text, images: replyTo.images.length, video: !!replyTo.video, audio: !!replyTo.audio })}
+                    </span>
                   </span>
                   <Tooltip content="cancel reply">
                     <button
@@ -1468,7 +1512,9 @@ export function FriendChat() {
                       id="friend-chat-picture"
                       iconSize={18}
                       className={cn(SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}
-                      onImage={noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())}
+                      onImage={
+                        noMedia ? undefined : () => (pictures.length >= MAX_CHAT_IMAGES ? showDmNotice(`${MAX_CHAT_IMAGES} pictures at most`) : fileRef.current?.click())
+                      }
                       onVoice={noMedia ? undefined : recorder.start}
                       composer={input}
                       mood={me ? { me, onPick: (picked) => void sendMascot(name, picked) } : undefined}
@@ -1476,18 +1522,21 @@ export function FriendChat() {
                   )
                 }
                 replace={
-                  recording ? (
-                    <VoiceBar
-                      recorder={recorder}
-                      idPrefix="friend-chat"
-                      sendClassName={sendSquare}
-                      onSend={(clip) => {
-                        if (!name) return;
-                        dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
-                        void send();
-                      }}
-                    />
-                  ) : undefined
+                  recording
+                    ? (error) => (
+                        <VoiceBar
+                          recorder={recorder}
+                          idPrefix="friend-chat"
+                          sendClassName={sendSquare}
+                          sendSlot={error}
+                          onSend={(clip) => {
+                            if (!name) return;
+                            dmAttach(name).addVoice(clip.blob, clip.durationMs, clip.peaks);
+                            void send();
+                          }}
+                        />
+                      )
+                    : undefined
                 }
                 lists={
                   <>
@@ -1581,10 +1630,7 @@ export function FriendChat() {
       data-with={name}
       style={style}
       className={panelClassName(
-        cn(
-          'group fixed flex text-base',
-          !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]')
-        )
+        cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
       )}
     >
       {content}

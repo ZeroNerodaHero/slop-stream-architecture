@@ -71,10 +71,11 @@ export function VoiceRoom({ room, channel, className }: { room: GroupRoom; chann
 
 function VoiceNotice({ server, className }: { server: string; className: string }) {
   const chat = serverChat(server);
-  const notice = useAtomValue(chat.noticeAtom);
+  const flash = useAtomValue(chat.noticeAtom);
+  const notice = flash?.kind === 'error' ? flash.words : '';
   return (
     <div id="voice-notice-anchor" className={className}>
-      <ChatNotice id="voice-notice" notice={notice} onDismiss={() => chat.showNotice('')} />
+      <ChatNotice id="voice-notice" notice={notice} onDismiss={() => chat.clearNotice()} />
     </div>
   );
 }

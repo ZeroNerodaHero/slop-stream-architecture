@@ -73,7 +73,7 @@ test('group view, chats, dms and the about editor take dropped files', () => {
   assert.match(room, /<DropSinkContext\.Provider value=\{offerDrop\}>/);
   assert.match(room, /id="group-drop-target" shown=\{groupDrop\.over\}/);
   const chat = src('shared-components/ChatPanel.tsx');
-  assert.match(chat, /const canUpload = !needsNick && !held && !blocked && !recording;/);
+  assert.match(chat, /const canUpload = !needsNick && !stopped && !recording;/);
   assert.match(chat, /useOfferDrop\(takeDropped, canUpload\)/);
   assert.match(chat, /onPaste=\{canUpload \?/);
   assert.match(chat, /<DropTarget id="chat-drop" shown=\{drop\.over\} \/>/);

@@ -8,7 +8,8 @@ import {
   RiLockLine,
   RiLockUnlockLine,
   RiLoginBoxLine,
-  RiTimeLine
+  RiTimeLine,
+  RiUserAddLine
 } from '@remixicon/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -37,7 +38,8 @@ const ICONS: Record<ComposerIcon, RemixiconComponentType> = {
   clock: RiTimeLine,
   login: RiLoginBoxLine,
   ban: RiForbidLine,
-  picture: RiImageLine
+  picture: RiImageLine,
+  follow: RiUserAddLine
 };
 
 export interface ComposerFieldProps {
@@ -67,7 +69,8 @@ interface ComposerSlotProps {
   lists?: ReactNode;
   field: (props: ComposerFieldProps) => ReactNode;
   send: ReactNode;
-  replace?: ReactNode;
+  replace?: ReactNode | ((error: ReactNode) => ReactNode);
+  attrs?: Record<string, string | number | undefined>;
 }
 
 export function Countdown({ until, className }: { until: number; className?: string }) {
@@ -103,9 +106,10 @@ function StateIcon({ id, state, className }: { id: string; state: Exclude<Compos
       </Tooltip>
     );
   }
+  const focusable = state.kind === 'blocked' && !!state.tip;
   return (
     <Tooltip content={tip}>
-      <span id={`${id}-state-icon`} role="img" aria-label={tip} className={cn(className, danger && 'text-decrease')}>
+      <span id={`${id}-state-icon`} role="img" aria-label={tip} tabIndex={focusable ? 0 : undefined} className={cn(className, danger && 'text-decrease')}>
         {glyph}
       </span>
     </Tooltip>
@@ -131,7 +135,8 @@ export function ComposerSlot({
   lists,
   field,
   send,
-  replace
+  replace,
+  attrs
 }: ComposerSlotProps) {
   const pill = useRef<HTMLDivElement | null>(null);
   const error = flash?.kind === 'error' ? flash : null;
@@ -166,10 +171,32 @@ export function ComposerSlot({
   };
 
   const action = state.kind === 'prompt' || state.kind === 'blocked' ? state.action : undefined;
+  const errorMark = error && (
+    <Tooltip open content={error.words} id={`${id}-error-tip`}>
+      <button
+        id={`${id}-error`}
+        type="button"
+        aria-label={error.words}
+        onPointerDown={keepFocus}
+        onClick={() => {
+          onFlashClear?.();
+          error.retry?.();
+        }}
+        className={cn(
+          sendClassName,
+          'inline-flex items-center justify-center rounded-control border border-decrease bg-decrease/10 text-decrease transition-colors duration-100 hover:bg-decrease/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue'
+        )}
+      >
+        <RiErrorWarningFill aria-hidden size={18} />
+      </button>
+    </Tooltip>
+  );
+  const swapped = typeof replace === 'function' ? replace(errorMark) : replace;
 
   return (
     <div
       ref={pill}
+      {...attrs}
       data-state={state.kind}
       data-flash={flash?.kind}
       {...(error ? { 'data-shake': error.at } : {})}
@@ -178,6 +205,7 @@ export function ComposerSlot({
         className,
         disabled && 'bubble:bg-backgroundSecondary',
         error && 'bubble:border-decrease bubble:focus-within:border-decrease bubble:motion-safe:animate-shake',
+        error && swapped && 'motion-safe:animate-shake',
         confirm && 'bubble:border-increase bubble:focus-within:border-increase'
       )}
     >
@@ -186,7 +214,7 @@ export function ComposerSlot({
         {liveWordsOf(state, flash, count)}
       </span>
       {state.kind === 'ready' ? attach : <StateIcon id={id} state={state} className={slotClassName} />}
-      {replace ?? (
+      {swapped ?? (
         <>
           {lists}
           <label className={cn('relative flex min-w-0 flex-1', fieldClassName)}>
@@ -224,26 +252,7 @@ export function ComposerSlot({
               </Button>
             </Tooltip>
           )}
-          {right === 'error' && error && (
-            <Tooltip open content={error.words} id={`${id}-error-tip`}>
-              <button
-                id={`${id}-error`}
-                type="button"
-                aria-label={error.words}
-                onPointerDown={keepFocus}
-                onClick={() => {
-                  onFlashClear?.();
-                  error.retry?.();
-                }}
-                className={cn(
-                  sendClassName,
-                  'inline-flex items-center justify-center rounded-control border border-decrease bg-decrease/10 text-decrease transition-colors duration-100 hover:bg-decrease/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue'
-                )}
-              >
-                <RiErrorWarningFill aria-hidden size={18} />
-              </button>
-            </Tooltip>
-          )}
+          {right === 'error' && errorMark}
         </>
       )}
     </div>

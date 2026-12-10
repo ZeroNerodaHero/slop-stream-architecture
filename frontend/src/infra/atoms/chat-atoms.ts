@@ -2,7 +2,7 @@ import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 
 import { api, type GroupBadge, messageOf, type Owner, type PinnedLine } from '@/infra/api';
-import { forgetMe, meAtom } from '@/infra/atoms/auth-atoms';
+import { forgetMe, meAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { record } from '@/infra/atoms/inspector-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { encodeEmotes, tokensAsTyped } from '@/infra/emotes';
@@ -20,6 +20,7 @@ import { store } from '@/infra/store';
 import { fromWire, picturesOf } from '@/infra/chat-wire';
 import { ACCOUNTS_ONLY, type ChatMode, chatModeOf, type ChatStanding, FOLLOW_AGE, FOLLOWERS_ONLY, standingOf } from '@/infra/chat-standing';
 import type { ChatSourceLine } from '@/infra/chat-source';
+import { clampWords, type ComposerFlash, FLASH_MS as NOTICE_MS, type SealHold } from '@/infra/composer-state';
 import { type LinkEmbed, linkEmbedOf } from '@/infra/link-embed';
 import type { SealedState } from '@/infra/shield/dm-logic';
 import type { SealedMedia } from '@/infra/shield/inner';
@@ -87,6 +88,7 @@ const KEEP_LINES = 500;
 const RETRY_FIRST_MS = 250;
 const RETRY_CAP_MS = 15_000;
 const FAILED_SHOWN_MS = 6000;
+const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
 const MAX_LOADED = 2000;
 const LEAVE_MS = 100;
@@ -279,7 +281,12 @@ export function warmChat(name: string) {
     return;
   }
   dropWarm();
-  warm = { name, ws: trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(name)}`)), `/chat/${chatPath(name)}`), me: store.get(meAtom), timer: setTimeout(dropWarm, WARM_CHAT_MS) };
+  warm = {
+    name,
+    ws: trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(name)}`)), `/chat/${chatPath(name)}`),
+    me: store.get(meAtom),
+    timer: setTimeout(dropWarm, WARM_CHAT_MS)
+  };
 }
 
 function takeWarmChat(name: string): WebSocket | null {
@@ -324,7 +331,7 @@ export class ChatRoom {
     () => this.seal?.sealing() ?? null
   );
   seal: SealHooks | null = null;
-  readonly sealHoldAtom: PrimitiveAtom<string> = atom('');
+  readonly sealHoldAtom: PrimitiveAtom<SealHold | null> = atom<SealHold | null>(null);
   readonly sealedAtom: PrimitiveAtom<boolean> = atom(false);
   private sealNext = new Map<string, string | null>();
   readonly picturesAtom = this.attach.picturesAtom;
@@ -332,7 +339,7 @@ export class ChatRoom {
   readonly voiceAtom = this.attach.voiceAtom;
   readonly readyIdsAtom = this.attach.readyIdsAtom;
   readonly sendingAtom: PrimitiveAtom<boolean> = atom(false);
-  readonly noticeAtom: PrimitiveAtom<string> = atom('');
+  readonly noticeAtom: PrimitiveAtom<ComposerFlash | null> = atom<ComposerFlash | null>(null);
   readonly asStreamerAtom: PrimitiveAtom<boolean> = atom(false);
   readonly waitAtom: PrimitiveAtom<number> = atom(0);
   readonly shakeAtom: PrimitiveAtom<number> = atom(0);
@@ -562,7 +569,7 @@ export class ChatRoom {
     store.set(this.sendingAtom, false);
     store.set(this.replyAtom, null);
     store.set(this.flashAtom, null);
-    store.set(this.noticeAtom, '');
+    this.clearNotice();
     store.set(this.waitAtom, 0);
     store.set(this.guestAtom, false);
     store.set(this.readerAtom, false);
@@ -623,7 +630,7 @@ export class ChatRoom {
   react(line: ChatLine, emoji: string) {
     const me = store.get(meAtom);
     if (!me) {
-      this.showNotice('log in to react');
+      openAuthDialog('login');
       return;
     }
     const on = !(line.reactions ?? []).some((r) => r.emoji === emoji && reacted(r, me));
@@ -703,7 +710,11 @@ export class ChatRoom {
     }
     const results = store.get(this.resultsAtom);
     const hit = (l: ChatLine) => l.id === id && (channel === null || l.channel === undefined || l.channel === channel);
-    if (results?.some(hit)) store.set(this.resultsAtom, results.map((l) => (hit(l) ? next(l) : l)));
+    if (results?.some(hit))
+      store.set(
+        this.resultsAtom,
+        results.map((l) => (hit(l) ? next(l) : l))
+      );
   }
 
   setEmbed(id: string, embed: LinkEmbed | null, channel: string | null = null) {
@@ -758,10 +769,33 @@ export class ChatRoom {
     }
   }
 
-  showNotice(text: string, ms = 4000) {
-    store.set(this.noticeAtom, wordsOf(text));
+  showNotice(text: string, ms = NOTICE_MS, retry?: () => void) {
+    const words = clampWords(wordsOf(text));
+    if (!words) {
+      this.clearNotice();
+      return;
+    }
+    this.flashNotice({ kind: 'error', words, at: Date.now(), ...(retry ? { retry } : {}) }, ms);
+  }
+
+  confirm(text: string) {
+    const words = clampWords(text);
+    if (words) this.flashNotice({ kind: 'confirm', words, at: Date.now() }, NOTICE_MS);
+  }
+
+  clearNotice() {
     if (this.noticeTimer) clearTimeout(this.noticeTimer);
-    this.noticeTimer = setTimeout(() => store.set(this.noticeAtom, ''), ms);
+    this.noticeTimer = null;
+    if (store.get(this.noticeAtom)) store.set(this.noticeAtom, null);
+  }
+
+  private flashNotice(flash: ComposerFlash, ms: number) {
+    store.set(this.noticeAtom, flash);
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = null;
+      store.set(this.noticeAtom, null);
+    }, ms);
   }
 
   async send() {
@@ -775,7 +809,7 @@ export class ChatRoom {
     }
     const error = this.attach.errorOf();
     if (error) {
-      this.showNotice(error, 4000);
+      this.showNotice(error);
       return;
     }
     if (this.seal) return this.sendSealed(this.seal);
@@ -787,7 +821,11 @@ export class ChatRoom {
     const video = clip?.video ?? null;
     const audio = this.attach.voice()?.audio;
     const live = this.rt ? store.get(this.phaseAtom) === 'open' : this.hold !== null || (ws !== null && ws.readyState === WebSocket.OPEN);
-    if (!live || (!text && images.length === 0 && !video && !audio)) return;
+    if (!text && images.length === 0 && !video && !audio) return;
+    if (!live) {
+      this.showNotice('chat is down, try again', NOTICE_MS, () => this.sendWhenOpen());
+      return;
+    }
     if (chars(text) > MAX_CHAT_CHARS) {
       this.showNotice('too long');
       return;
@@ -856,13 +894,31 @@ export class ChatRoom {
     this.toLatest();
   }
 
-  private async sendSealed(seal: SealHooks) {
-    const channel = this.channel;
-    const hold = store.get(this.sealHoldAtom);
-    if (hold || !channel) {
-      if (hold) this.showNotice(hold);
+  private sendWhenOpen() {
+    if (store.get(this.phaseAtom) === 'open' || this.hold !== null) {
+      void this.send();
       return;
     }
+    if (!this.rt && !this.ws && this.joins.size > 0) {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      this.retries = 0;
+      this.connect();
+    }
+    const done = () => {
+      off();
+      clearTimeout(give);
+      void this.send();
+    };
+    const off = store.sub(this.phaseAtom, () => {
+      if (store.get(this.phaseAtom) === 'open') done();
+    });
+    const give = setTimeout(done, RETRY_SEND_MS);
+  }
+
+  private async sendSealed(seal: SealHooks) {
+    const channel = this.channel;
+    if (store.get(this.sealHoldAtom) || !channel) return;
     const text = trimBlankLines(store.get(this.draftAtom));
     if (chars(text) > MAX_CHAT_CHARS) return this.showNotice('too long');
     const reply = store.get(this.replyAtom);
@@ -945,7 +1001,8 @@ export class ChatRoom {
 
     this.loadHistory();
     if (this.hold === null) store.set(this.phaseAtom, 'connecting');
-    const ws = (this.server ? null : takeWarmChat(this.key)) ?? trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
+    const ws =
+      (this.server ? null : takeWarmChat(this.key)) ?? trackSocket('chat', new WebSocket(relayUrl(`/chat/${chatPath(this.key)}`)), `/chat/${chatPath(this.key)}`);
     this.ws = ws;
     this.me = known;
     this.nick = me ? '' : nick;
@@ -1224,7 +1281,12 @@ export class ChatRoom {
       this.refuse(ms);
     }
     if (error in NOTICE_WORDS && typeof wait === 'number' && wait > 0) this.refuse(wait);
-    if (unmatched && /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|follow for 1h to chat|no such line|image rejected|never checked|picture/.test(error)) {
+    if (
+      unmatched &&
+      /slow down|cooldown|timed out|banned|chat is (busy|down|accounts only|followers only)|follow for 1h to chat|no such line|image rejected|never checked|picture/.test(
+        error
+      )
+    ) {
       const lost = this.inFlight.shift();
       if (lost) this.restore(lost, error);
     }
@@ -1236,11 +1298,18 @@ export class ChatRoom {
 
   private dropPending(key: string) {
     const pending = store.get(this.pendingAtom);
-    if (pending.some((line) => line.id === key)) store.set(this.pendingAtom, pending.filter((line) => line.id !== key));
+    if (pending.some((line) => line.id === key))
+      store.set(
+        this.pendingAtom,
+        pending.filter((line) => line.id !== key)
+      );
   }
 
   private failPending(key: string) {
-    store.set(this.pendingAtom, store.get(this.pendingAtom).map((line) => (line.id === key ? { ...line, pending: 'failed' as const } : line)));
+    store.set(
+      this.pendingAtom,
+      store.get(this.pendingAtom).map((line) => (line.id === key ? { ...line, pending: 'failed' as const } : line))
+    );
     setTimeout(() => this.dropPending(key), FAILED_SHOWN_MS);
   }
 

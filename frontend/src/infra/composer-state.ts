@@ -1,4 +1,6 @@
-export type ComposerIcon = 'lock' | 'key' | 'unlock' | 'spinner' | 'clock' | 'login' | 'ban' | 'picture';
+import { BANNED_WORDS, type ChatBlock, type ChatStanding } from './chat-standing.ts';
+
+export type ComposerIcon = 'lock' | 'key' | 'unlock' | 'spinner' | 'clock' | 'login' | 'ban' | 'picture' | 'follow';
 
 export interface ComposerAction {
   label: string;
@@ -86,4 +88,55 @@ export const DM_PROMPT_WORDS: Record<DmPrompt, { icon: ComposerIcon; action: str
 
 export function secondsLeft(until: number, now: number): number {
   return Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+export type GroupHold = 'setup' | 'unlock' | 'unsupported' | 'loading' | 'awaiting' | 'rotating' | 'stuck' | 'bad';
+
+export interface SealHold {
+  kind: GroupHold;
+  words: string;
+}
+
+export const GROUP_HOLD_WORDS: Record<GroupHold, string> = {
+  setup: 'set up private messages',
+  unlock: 'unlock to chat',
+  unsupported: 'private chat not available here',
+  loading: 'loading keys…',
+  awaiting: 'waiting for keys…',
+  rotating: 'updating keys…',
+  stuck: 'waiting for a member to come online',
+  bad: 'group keys look wrong'
+};
+
+export function sealHoldOf(kind: GroupHold | null): SealHold | null {
+  return kind ? { kind, words: GROUP_HOLD_WORDS[kind] } : null;
+}
+
+export function groupHoldState(hold: SealHold, run: { setup: () => void; unlock: () => void }): ComposerState {
+  if (hold.kind === 'setup') return { kind: 'blocked', icon: 'lock', words: hold.words, action: { label: 'set up', run: run.setup } };
+  if (hold.kind === 'unlock') return { kind: 'blocked', icon: 'key', words: hold.words, action: { label: 'unlock', run: run.unlock } };
+  if (hold.kind === 'unsupported') return { kind: 'blocked', icon: 'lock', words: hold.words };
+  if (hold.kind === 'bad') return { kind: 'blocked', icon: 'lock', words: hold.words, tone: 'danger' };
+  return { kind: 'busy', words: hold.words };
+}
+
+export const CHAT_BLOCK_WORDS = {
+  accounts: 'log in to chat',
+  followers: 'follow to chat',
+  age: 'follow for 1h to chat'
+} as const;
+
+export function chatBlockState(block: ChatBlock, run: { login: () => void; follow?: ComposerAction }): ComposerState {
+  if (block.kind === 'accounts') return { kind: 'blocked', icon: 'login', words: CHAT_BLOCK_WORDS.accounts, action: { label: 'log in', run: run.login } };
+  if (block.kind === 'followers' || block.until === null)
+    return { kind: 'blocked', icon: 'follow', words: CHAT_BLOCK_WORDS[block.kind], ...(run.follow ? { action: run.follow } : {}) };
+  return { kind: 'blocked', icon: 'clock', words: CHAT_BLOCK_WORDS.age, until: block.until };
+}
+
+export const TIMED_OUT_WORDS = 'timed out';
+
+export function standingState(standing: ChatStanding): ComposerState {
+  const tip = standing.reason ? { tip: standing.reason } : {};
+  if (standing.banned) return { kind: 'blocked', icon: 'ban', words: BANNED_WORDS, ...tip };
+  return { kind: 'blocked', icon: 'clock', words: TIMED_OUT_WORDS, until: standing.until, ...tip };
 }

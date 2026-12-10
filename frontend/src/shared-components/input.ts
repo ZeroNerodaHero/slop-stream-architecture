@@ -16,4 +16,7 @@ export const FIELD_BOX = 'max-md:relative max-md:isolate max-md:min-h-10 max-md:
 
 export const FIELD_BUTTON = 'max-md:relative max-md:h-10 max-md:min-h-0 max-md:after:absolute max-md:after:-inset-0.5 bubble:max-md:h-8 bubble:max-md:after:-inset-1.5';
 
+export const COMPOSER_SLOT =
+  'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors duration-100 hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none bubble:hover:bg-backgroundTertiary bubble:focus-visible:border-primaryBlue';
+
 export const FIELD_BUTTON_SQUARE = 'max-md:w-10 max-md:min-w-10 bubble:max-md:w-8 bubble:max-md:min-w-8';

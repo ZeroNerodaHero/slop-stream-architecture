@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { chatBlockOf, FOLLOW_AGE_MS } from '../src/infra/chat-standing.ts';
 import {
+  CHAT_BLOCK_WORDS,
+  chatBlockState,
   clampWords,
   COUNT_FROM,
   countShown,
@@ -11,13 +14,18 @@ import {
   fieldDisabled,
   FLASH_MS,
   flashLive,
+  GROUP_HOLD_WORDS,
+  groupHoldState,
   liveWordsOf,
   placeholderOf,
   READY,
   rightSlotOf,
+  sealHoldOf,
   secondsLeft,
+  standingState,
   type ComposerFlash,
-  type ComposerState
+  type ComposerState,
+  type GroupHold
 } from '../src/infra/composer-state.ts';
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
@@ -121,4 +129,81 @@ test('the composer slot owns one polite live node and no shadows', () => {
   assert.match(slot, /className="sr-only" aria-live="polite"/);
   assert.match(slot, /<Tooltip open content=\{error\.words\}/);
   assert.doesNotMatch(slot, /shadow-|ring-|\btitle=|z-\[/);
+});
+
+test('group key holds map to blocked or busy, with set up and unlock actions', () => {
+  const kinds: GroupHold[] = ['setup', 'unlock', 'unsupported', 'loading', 'awaiting', 'rotating', 'stuck', 'bad'];
+  const calls: string[] = [];
+  const acts = { setup: () => void calls.push('setup'), unlock: () => void calls.push('unlock') };
+  const states = Object.fromEntries(kinds.map((k) => [k, groupHoldState(sealHoldOf(k)!, acts)])) as Record<GroupHold, ComposerState>;
+  assert.equal(sealHoldOf(null), null);
+  assert.deepEqual(sealHoldOf('awaiting'), { kind: 'awaiting', words: 'waiting for keys…' });
+  const { setup, unlock } = states;
+  assert.ok(setup.kind === 'blocked' && setup.icon === 'lock' && setup.words === 'set up private messages' && setup.action?.label === 'set up');
+  assert.ok(unlock.kind === 'blocked' && unlock.icon === 'key' && unlock.words === 'unlock to chat' && unlock.action?.label === 'unlock');
+  setup.action?.run();
+  unlock.action?.run();
+  assert.deepEqual(calls, ['setup', 'unlock']);
+  assert.deepEqual(states.unsupported, { kind: 'blocked', icon: 'lock', words: 'private chat not available here' });
+  assert.deepEqual(states.bad, { kind: 'blocked', icon: 'lock', words: 'group keys look wrong', tone: 'danger' });
+  assert.deepEqual(states.loading, { kind: 'busy', words: 'loading keys…' });
+  assert.deepEqual(states.awaiting, { kind: 'busy', words: 'waiting for keys…' });
+  assert.deepEqual(states.rotating, { kind: 'busy', words: 'updating keys…' });
+  assert.deepEqual(states.stuck, { kind: 'busy', words: 'waiting for a member to come online' });
+  for (const k of kinds) {
+    assert.ok(GROUP_HOLD_WORDS[k].split(' ').length <= 8);
+    assert.ok(fieldDisabled(states[k]));
+  }
+  assert.equal(rightSlotOf(states.loading, null, true), 'spinner');
+  assert.equal(rightSlotOf(states.bad, null, true), 'send');
+});
+
+test('chat mode blocks: log in, follow, and the follow-age countdown', () => {
+  const login = () => undefined;
+  const follow = { label: 'follow', run };
+  assert.deepEqual(chatBlockState({ kind: 'accounts' }, { login, follow }), { kind: 'blocked', icon: 'login', words: 'log in to chat', action: { label: 'log in', run: login } });
+  assert.deepEqual(chatBlockState({ kind: 'followers' }, { login, follow }), { kind: 'blocked', icon: 'follow', words: 'follow to chat', action: follow });
+  assert.deepEqual(chatBlockState({ kind: 'followers' }, { login }), { kind: 'blocked', icon: 'follow', words: 'follow to chat' });
+  assert.deepEqual(chatBlockState({ kind: 'age', until: null }, { login, follow }), { kind: 'blocked', icon: 'follow', words: 'follow for 1h to chat', action: follow });
+  assert.deepEqual(chatBlockState({ kind: 'age', until: 5000 }, { login, follow }), { kind: 'blocked', icon: 'clock', words: 'follow for 1h to chat', until: 5000 });
+  for (const words of Object.values(CHAT_BLOCK_WORDS)) assert.ok(words.split(' ').length <= 8);
+});
+
+test('chatBlockOf reads the mode, the account and the follow age', () => {
+  const now = 10 * FOLLOW_AGE_MS;
+  assert.equal(chatBlockOf('everyone', false, null, now), null);
+  assert.deepEqual(chatBlockOf('accounts', false, null, now), { kind: 'accounts' });
+  assert.equal(chatBlockOf('accounts', true, null, now), null);
+  assert.deepEqual(chatBlockOf('followers', true, null, now), { kind: 'followers' });
+  assert.equal(chatBlockOf('followers', true, 0, now), null);
+  assert.deepEqual(chatBlockOf('followers_1h', true, null, now), { kind: 'age', until: null });
+  assert.deepEqual(chatBlockOf('followers_1h', true, now - 60_000, now), { kind: 'age', until: now - 60_000 + FOLLOW_AGE_MS });
+  assert.equal(chatBlockOf('followers_1h', true, now - FOLLOW_AGE_MS, now), null);
+});
+
+test('standing: a timeout counts down in the slot, a ban says so, the reason is the tip', () => {
+  assert.deepEqual(standingState({ banned: false, until: 9000, reason: '' }), { kind: 'blocked', icon: 'clock', words: 'timed out', until: 9000 });
+  assert.deepEqual(standingState({ banned: false, until: 9000, reason: 'calm down' }), { kind: 'blocked', icon: 'clock', words: 'timed out', until: 9000, tip: 'calm down' });
+  assert.deepEqual(standingState({ banned: true, until: 0, reason: 'spam' }), { kind: 'blocked', icon: 'ban', words: "you're banned from this chat", tip: 'spam' });
+  assert.equal(liveWordsOf(standingState({ banned: false, until: 9000, reason: '' }), null, null), 'timed out');
+});
+
+test('a confirm flash is the placeholder, not the ! in the send slot', () => {
+  const confirm: ComposerFlash = { kind: 'confirm', words: 'maya timed out 10m', at: 0 };
+  assert.equal(placeholderOf(READY, confirm, 'comment'), 'maya timed out 10m');
+  assert.equal(rightSlotOf(READY, confirm, true), 'send');
+  assert.equal(liveWordsOf(READY, confirm, null), 'maya timed out 10m');
+});
+
+test('the chat composer has no row above or below it', () => {
+  const chat = read('shared-components/ChatPanel.tsx');
+  assert.doesNotMatch(chat, /chat-seal-hold|chat-blocked|chat-notice|StandingBar|ChatNotice/);
+  assert.match(chat, /countId="chat-left"/);
+  assert.match(chat, /id: 'chat-standing',\s+'data-standing'/);
+  const atoms = read('infra/atoms/chat-atoms.ts');
+  assert.doesNotMatch(atoms, /showNotice\('log in to react'\)|showNotice\(hold\)/);
+  assert.match(atoms, /showNotice\('chat is down, try again', NOTICE_MS, \(\) => this\.sendWhenOpen\(\)\)/);
+  const mod = read('shared-components/ChatMod.tsx');
+  assert.match(mod, /room\.confirm\(`\$\{line\.from\} timed out 10m`\)/);
+  assert.match(mod, /room\.confirm\(`\$\{line\.from\} banned`\)/);
 });

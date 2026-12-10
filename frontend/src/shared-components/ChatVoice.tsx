@@ -41,11 +41,13 @@ export function VoiceBar({
   recorder,
   idPrefix,
   sendClassName,
+  sendSlot,
   onSend
 }: {
   recorder: VoiceRecorder;
   idPrefix: string;
   sendClassName: string;
+  sendSlot?: ReactNode;
   onSend: (clip: RecordedClip) => void;
 }) {
   const { phase, elapsedMs, clip } = recorder;
@@ -71,35 +73,51 @@ export function VoiceBar({
           <LiveBars levels={recorder.levels} />
         </span>
       )}
-      {phase === 'stopped' && clip && <AudioPlayer src={clip.url} durationMs={clip.durationMs} peaks={clip.peaks} label="recording" size="bar" className="mt-0 min-w-0 flex-1" />}
+      {phase === 'stopped' && clip && (
+        <AudioPlayer src={clip.url} durationMs={clip.durationMs} peaks={clip.peaks} label="recording" size="bar" className="mt-0 min-w-0 flex-1" />
+      )}
       {live && (
         <IconAction label="stop" onClick={recorder.stop} className="border-decrease text-decrease hover:border-decrease">
           <RiStopFill aria-hidden size={16} />
         </IconAction>
       )}
-      <Tooltip content="send" hideOnPress>
-        <Button
-          id={`${idPrefix}-voice-send`}
-          variant="primary"
-          aria-label="send voice message"
-          disabled={phase === 'asking'}
-          className={sendClassName}
-          onClick={() => {
-            if (phase === 'recording') recorder.stopThen(onSend);
-            else if (clip) {
-              onSend(clip);
-              recorder.discard();
-            }
-          }}
-        >
-          <RiArrowUpLine aria-hidden size={18} />
-        </Button>
-      </Tooltip>
+      {sendSlot || (
+        <Tooltip content="send" hideOnPress>
+          <Button
+            id={`${idPrefix}-voice-send`}
+            variant="primary"
+            aria-label="send voice message"
+            disabled={phase === 'asking'}
+            className={sendClassName}
+            onClick={() => {
+              if (phase === 'recording') recorder.stopThen(onSend);
+              else if (clip) {
+                onSend(clip);
+                recorder.discard();
+              }
+            }}
+          >
+            <RiArrowUpLine aria-hidden size={18} />
+          </Button>
+        </Tooltip>
+      )}
     </div>
   );
 }
 
-export function PendingVoiceChip({ voice, sending, idPrefix, onRemove, onRetry }: { voice: PendingVoice; sending: boolean; idPrefix: string; onRemove: () => void; onRetry: () => void }) {
+export function PendingVoiceChip({
+  voice,
+  sending,
+  idPrefix,
+  onRemove,
+  onRetry
+}: {
+  voice: PendingVoice;
+  sending: boolean;
+  idPrefix: string;
+  onRemove: () => void;
+  onRetry: () => void;
+}) {
   const failed = voice.status === 'error';
   const uploading = voice.status === 'uploading';
   const busy = !failed && (uploading || sending);
@@ -109,7 +127,10 @@ export function PendingVoiceChip({ voice, sending, idPrefix, onRemove, onRetry }
       id={`${idPrefix}-voice-preview`}
       data-status={voice.status}
       data-audio={voice.audio?.id}
-      className={cn('relative flex min-h-9 items-center gap-2 rounded-control border bg-backgroundSecondary pl-2 pr-1 text-sm', failed ? 'border-decrease' : 'border-primaryStroke')}
+      className={cn(
+        'relative flex min-h-9 items-center gap-2 rounded-control border bg-backgroundSecondary pl-2 pr-1 text-sm',
+        failed ? 'border-decrease' : 'border-primaryStroke'
+      )}
     >
       {busy ? (
         <RiLoader4Line aria-hidden size={16} className="shrink-0 text-textSecondary motion-safe:animate-spin" />
