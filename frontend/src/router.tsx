@@ -12,6 +12,7 @@ import { inspectorOpenAtom, qualityOpenAtom, timingsOpenAtom } from '@/infra/ato
 import { notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
 import { profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
+import { logoutToastAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { connectLanding } from '@/infra/destination-connect';
@@ -37,6 +38,8 @@ const AuthDialog = lazy(() => import('@/shared-components/AuthDialog').then((m) 
 const ProfilePopup = lazy(() => import('@/shared-components/ProfilePopup').then((m) => ({ default: m.ProfilePopup })));
 const VoicePip = lazy(() => import('@/app/explore/VoicePip').then((m) => ({ default: m.VoicePip })));
 const CallRing = lazy(() => import('@/shared-components/CallRing').then((m) => ({ default: m.CallRing })));
+const ShieldUnlockSheet = lazy(() => import('@/shared-components/shield/ShieldUnlockSheet').then((m) => ({ default: m.ShieldUnlockSheet })));
+const ShieldToast = lazy(() => import('@/shared-components/shield/ShieldToast').then((m) => ({ default: m.ShieldToast })));
 const CropDialog = lazy(() => import('@/shared-components/CropDialog').then((m) => ({ default: m.CropDialog })));
 
 function FriendChatWhenUsed() {
@@ -130,6 +133,21 @@ function VoicePipWhenUsed() {
   );
 }
 
+function ShieldUnlockWhenUsed() {
+  const open = useAtomValue(unlockSheetAtom);
+  const toast = useAtomValue(logoutToastAtom);
+  return (
+    <>
+      <WhenUsed on={open}>
+        <ShieldUnlockSheet />
+      </WhenUsed>
+      <WhenUsed on={!!toast}>
+        <ShieldToast />
+      </WhenUsed>
+    </>
+  );
+}
+
 function CallRingWhenUsed() {
   const ring = useAtomValue(dmRingAtom);
   return (
@@ -166,6 +184,7 @@ function Shell() {
         <CropDialogWhenUsed />
         <VoicePipWhenUsed />
         <CallRingWhenUsed />
+        <ShieldUnlockWhenUsed />
         <InspectorWhenUsed />
         <TimingsWhenUsed />
         <QualityWhenUsed />
@@ -202,6 +221,7 @@ const OAuthPage = lazy(() => import('@/app/auth/OAuthPage').then((m) => ({ defau
 const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ default: m.PeoplePage })));
 const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
+const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
@@ -257,6 +277,7 @@ export const router = createBrowserRouter([
       { path: '/oauth', element: <OAuthPage /> },
       { path: '/people', element: <PeoplePage /> },
       { path: '/join/:code', element: <JoinPage /> },
+      { path: '/link', element: <LinkPage /> },
       { path: '/admin', element: <AdminPage /> },
       { path: '*', element: <NotFoundPage /> }
     ]

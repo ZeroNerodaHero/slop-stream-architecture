@@ -3,7 +3,7 @@ import { jittered, restartDelay } from './rt/wire.ts';
 
 export type Presence = 'offline' | 'online' | 'dnd' | 'streaming';
 export type PresenceChoice = 'online' | 'dnd' | 'invisible';
-export type NotificationKind = 'live' | 'follow' | 'dm' | 'chat' | 'mention';
+export type NotificationKind = 'live' | 'follow' | 'dm' | 'chat' | 'mention' | 'shield';
 
 export type ClientFrame = { type: 'hello'; nick?: string } | { type: 'watch'; name: string } | { type: 'unwatch'; name: string };
 
@@ -103,6 +103,16 @@ export type ServerFrame =
       notice?: 'shield_on' | 'shield_off' | 'shield_nudge' | null;
     }
   | { type: 'shield_keys'; name: string; user_id: string; kid: string | null }
+  | { type: 'shield_unlock'; what: 'passkeys' }
+  | {
+      type: 'shield_link';
+      link_id: string;
+      state: 'joined' | 'revealed' | 'sealed' | 'done' | 'gone';
+      epk: string | null;
+      peer: { device?: string; place?: string; at?: number; abroad?: boolean } | null;
+      via?: number;
+      reason?: string;
+    }
   | { type: 'dm_react'; id: number; from: string; to: string; emoji: string; on: boolean }
   | { type: 'dm_embed'; id: number; from: string; to: string; embed: unknown }
   | { type: 'dm_delete'; id: number; from: string; to: string }

@@ -29,17 +29,25 @@ export type WireKey = { user_id: string; name?: string; kid: string; x25519: str
 
 export const kidOf = (edpk: Uint8Array, xpk: Uint8Array): Bytes => sha256(cat(L('nodentity/shield/v1/kid'), new Uint8Array([0]), edpk, xpk)).slice(0, 16) as Bytes;
 
-export const derive = (phrase: string, accountId: string): Derived => {
+export const SEED_BYTES = 64;
+
+export const seedOf = (phrase: string): Bytes => {
   const clean = normalize(phrase);
   if (!validate(clean)) throw new Error('bad phrase');
-  const seed = mnemonicToSeedSync(clean, '') as Bytes;
+  return mnemonicToSeedSync(clean, '') as Bytes;
+};
+
+export const derive = (phrase: string, accountId: string): Derived => deriveFromSeed(seedOf(phrase), accountId);
+
+export const deriveFromSeed = (seed: Uint8Array, accountId: string): Derived => {
+  if (seed.length !== SEED_BYTES) throw new Error('bad seed');
   const salt = cat(L('nodentity/shield/v1/account:'), uuid16(accountId));
   const xsk = hkdf(sha256, seed, salt, L('nodentity/shield/v1/x25519'), 32) as Bytes;
   const edSeed = hkdf(sha256, seed, salt, L('nodentity/shield/v1/ed25519'), 32) as Bytes;
   const cacheKey = hkdf(sha256, seed, salt, L('nodentity/shield/v1/local-cache'), 32) as Bytes;
   const xpk = x25519.getPublicKey(xsk) as Bytes;
   const edpk = ed25519.getPublicKey(edSeed) as Bytes;
-  return { seed, xsk, xpk, edSeed, edpk, kid: kidOf(edpk, xpk), cacheKey };
+  return { seed: seed as Bytes, xsk, xpk, edSeed, edpk, kid: kidOf(edpk, xpk), cacheKey };
 };
 
 export const bindingTranscript = (accountId: string, xpk: Uint8Array, edpk: Uint8Array, createdMs: number): Bytes =>

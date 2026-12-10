@@ -22,6 +22,8 @@ const KEYS_PER_DAY: i64 = 5;
 const DAY_SECS: i64 = 24 * 60 * 60;
 const CLOCK_SLACK_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_GROUP_MAX: i64 = 500;
+pub(crate) const DEFAULT_RP_ID: &str = "nodentity.xyz";
+pub(crate) const MAX_PASSKEYS: i64 = 10;
 
 #[derive(Clone)]
 pub(crate) struct Signer(pub(crate) SigningKey);
@@ -64,6 +66,9 @@ pub(crate) struct Config {
     pub(crate) media: bool,
     pub(crate) groups: bool,
     pub(crate) unfurl: bool,
+    pub(crate) passkeys: bool,
+    pub(crate) link: bool,
+    pub(crate) rp_id: String,
     pub(crate) allow: Vec<String>,
     pub(crate) group_max: i64,
     pub(crate) token_key: bool,
@@ -78,12 +83,14 @@ impl Config {
     pub(crate) fn from_env() -> Self {
         let config = Self::from_vars(|k| std::env::var(k).ok());
         log::info!(
-            "shield: keys {} dms {} media {} groups {} unfurl {} allowlist {}",
+            "shield: keys {} dms {} media {} groups {} unfurl {} passkeys {} link {} allowlist {}",
             config.keys,
             config.dms,
             config.media,
             config.groups,
             config.unfurl,
+            config.passkeys,
+            config.link,
             if config.allow.is_empty() { "off".to_string() } else { format!("{} name(s)", config.allow.len()) }
         );
         config
@@ -107,6 +114,9 @@ impl Config {
             media: on(var("SHIELD_MEDIA")) && token_key,
             groups: on(var("SHIELD_GROUPS")),
             unfurl: on(var("SHIELD_UNFURL")),
+            passkeys: on(var("SHIELD_PASSKEYS")),
+            link: on(var("SHIELD_LINK")),
+            rp_id: var("SHIELD_RP_ID").map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_RP_ID.to_string()),
             allow,
             group_max: var("SHIELD_GROUP_MAX_MEMBERS")
                 .and_then(|v| v.trim().parse().ok())
@@ -145,7 +155,7 @@ pub(crate) fn gate_with(c: &Config, me: Option<Account>, flag: bool) -> Result<A
     Ok(me)
 }
 
-fn no_store(body: Value) -> Response {
+pub(crate) fn no_store(body: Value) -> Response {
     let mut r = Json(body).into_response();
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     r
@@ -316,7 +326,7 @@ pub(crate) fn check_env(raw: &Value, me: Uuid, peer: Uuid, my_kid: &[u8], peer_k
 }
 
 #[derive(Deserialize)]
-struct KeyBody {
+pub(crate) struct KeyBody {
     kid: String,
     x25519: String,
     ed25519: String,
@@ -501,8 +511,9 @@ async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
 
 fn config_body(c: &Config, allowed: bool) -> Value {
     json!({
-        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl },
+        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl, "passkeys": c.passkeys, "link": c.link },
         "allowed": allowed,
+        "rp_id": c.rp_id,
         "moderation_keys": c.signer.iter().map(|k| json!({ "mkid": B64U.encode(k.mkid()), "ed25519": B64U.encode(k.pk()) })).collect::<Vec<_>>(),
         "limits": {
             "text_chars": crate::chat::MAX_TEXT_CHARS,
@@ -513,6 +524,7 @@ fn config_body(c: &Config, allowed: bool) -> Value {
             "preview_bytes": 262_144,
             "env_bytes": 16_384,
             "group_members": c.group_max,
+            "passkeys": MAX_PASSKEYS,
         },
     })
 }
@@ -535,7 +547,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError>
     })))
 }
 
-async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
+pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let Json(body) = body?;
     let current = key_of(&s.db, me.id).await?;
@@ -572,18 +584,28 @@ async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBo
         .bind(key.created_ms)
         .execute(&mut *tx)
         .await?;
+    let stale = sqlx::query("DELETE FROM shield_passkeys WHERE user_id = $1 AND kid <> $2")
+        .bind(me.id)
+        .bind(&key.kid[..])
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     tx.commit().await?;
+    if stale > 0 {
+        log::info!("{}: shield passkeys dropped on key change ({stale})", me.name);
+        crate::presence::publish_shield_unlock(&mut s.redis.clone(), &me.name, "passkeys").await;
+    }
     log::info!("{}: shield keys set ({})", me.name, hex_prefix(&key.kid));
     tell_keys(&s, &me, Some(&B64U.encode(key.kid))).await;
     let row = key_of(&s.db, me.id).await?.ok_or_else(not_found)?;
     Ok(no_store(json!({ "key": row.json() })))
 }
 
-fn hex_prefix(kid: &[u8]) -> String {
+pub(crate) fn hex_prefix(kid: &[u8]) -> String {
     kid.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
+pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     crate::auth::limit(&s, &format!("rl:shieldkeys:{}", me.id), DAY_SECS, KEYS_PER_DAY, "too many key changes today").await?;
     let mut tx = s.db.begin().await?;
@@ -596,6 +618,7 @@ async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, 
     .execute(&mut *tx)
     .await?;
     let gone = sqlx::query("DELETE FROM shield_keys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
+    let passkeys = sqlx::query("DELETE FROM shield_passkeys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
     let threads: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT s.id, s.name FROM dm_shield d JOIN streamers s ON s.id = CASE WHEN d.a = $1 THEN d.b ELSE d.a END
          WHERE (d.a = $1 OR d.b = $1) AND d.enabled
@@ -636,6 +659,9 @@ async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, 
     }
     if gone > 0 {
         tell_keys(&s, &me, None).await;
+    }
+    if passkeys > 0 {
+        crate::presence::publish_shield_unlock(&mut r, &me.name, "passkeys").await;
     }
     let mut r = StatusCode::NO_CONTENT.into_response();
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
@@ -698,8 +724,12 @@ mod tests {
     #[test]
     fn every_flag_is_off_unless_set() {
         let c = Config::from_vars(vars(&[]));
-        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl);
+        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl && !c.passkeys && !c.link);
         assert_eq!(c.group_max, 500);
+        assert_eq!(c.rp_id, "nodentity.xyz");
+        let c = Config::from_vars(vars(&[("SHIELD_PASSKEYS", "1"), ("SHIELD_LINK", "on"), ("SHIELD_RP_ID", " LocalHost ")]));
+        assert!(c.passkeys && c.link && !c.keys);
+        assert_eq!(c.rp_id, "localhost");
         assert!(c.allows("anyone"));
     }
 
@@ -724,8 +754,9 @@ mod tests {
         let c = Config::from_vars(vars(&[]));
         assert!(c.signer.is_none() && !c.token_key);
         let main = json!({
-            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false },
+            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false, "passkeys": false, "link": false },
             "allowed": true,
+            "rp_id": "nodentity.xyz",
             "moderation_keys": [],
             "limits": {
                 "text_chars": crate::chat::MAX_TEXT_CHARS,
@@ -736,11 +767,12 @@ mod tests {
                 "preview_bytes": 262_144,
                 "env_bytes": 16_384,
                 "group_members": DEFAULT_GROUP_MAX,
+                "passkeys": MAX_PASSKEYS,
             },
         });
         assert_eq!(config_body(&c, true).to_string(), main.to_string());
         let me = Account { id: Uuid::nil(), name: "billy".into() };
-        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl] {
+        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl, c.keys && c.passkeys, c.keys && c.link] {
             assert_eq!(gate_with(&c, Some(me.clone()), flag).unwrap_err().status(), StatusCode::NOT_FOUND);
             assert_eq!(gate_with(&c, None, flag).unwrap_err().status(), StatusCode::NOT_FOUND);
         }

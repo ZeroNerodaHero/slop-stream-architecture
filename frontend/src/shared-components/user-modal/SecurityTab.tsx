@@ -21,7 +21,9 @@ import {
   passwordStatusAtom
 } from '@/infra/atoms/auth-atoms';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
-import { lastDeviceWarning, logoutWarningAtom } from '@/infra/atoms/shield-state';
+import { addShieldPasskey, shieldBusyAtom } from '@/infra/atoms/shield-atoms';
+import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST, shieldPasskeysOnAtom } from '@/infra/atoms/shield-state';
+import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { newPasswordProblem } from '@/infra/password';
@@ -49,6 +51,44 @@ function LoggedOut() {
   );
 }
 
+function PasskeyLogoutWarning({ kind }: { kind: 'last' | 'note' }) {
+  const busy = useAtomValue(shieldBusyAtom);
+  const [said, setSaid] = useState('');
+  const out = () => {
+    store.set(logoutWarningAtom, false);
+    void logout().then(() => identityChanged('login'));
+  };
+  const add = () =>
+    void addShieldPasskey().then((result) => {
+      if (result === 'ok') {
+        store.set(logoutWarningAtom, false);
+        return;
+      }
+      setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
+    });
+  return (
+    <div id="sec-last-device" data-kind={kind} className="mb-2 flex flex-col gap-1.5">
+      <p className={cn('text-sm font-semibold', kind === 'last' ? 'text-decrease' : 'text-textSecondary')}>
+        {kind === 'last' ? 'last unlocked device, and no passkey' : "you'll unlock with another device or your kit"}
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
+          {kind === 'last' ? 'add passkey' : 'add passkey first'}
+        </Button>
+        <Button id="sec-logout-anyway" size="sm" variant={kind === 'last' ? 'danger' : 'secondary'} onClick={out}>
+          {kind === 'last' ? 'log out anyway' : 'log out'}
+        </Button>
+        {kind === 'last' && (
+          <Button size="sm" onClick={() => store.set(logoutWarningAtom, false)}>
+            keep
+          </Button>
+        )}
+      </div>
+      <Status id="sec-passkey-status" text={said} quiet />
+    </div>
+  );
+}
+
 function LoggedIn({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);
   const oauthVerified = useAtomValue(oauthVerifiedAtom);
@@ -58,6 +98,8 @@ function LoggedIn({ me }: { me: string }) {
   const [fresh, setFresh] = useState('');
   const [sure, setSure] = useState(false);
   const warn = useAtomValue(logoutWarningAtom);
+  const warnKind = useAtomValue(logoutWarnKindAtom);
+  const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const problem = fresh ? newPasswordProblem(fresh) : null;
 
   useEffect(() => {
@@ -138,7 +180,8 @@ function LoggedIn({ me }: { me: string }) {
       <ShieldSettingsSection />
 
       <Block title="sessions">
-        {warn && (
+        {warn && passkeysOn && <PasskeyLogoutWarning kind={warnKind} />}
+        {warn && !passkeysOn && (
           <div id="sec-last-device" className="mb-2 flex flex-wrap items-center gap-1.5">
             <p className="text-sm font-semibold text-decrease">last device. you'll need your 12 words</p>
             <Button
@@ -162,9 +205,14 @@ function LoggedIn({ me }: { me: string }) {
             id="sec-logout"
             size="sm"
             onClick={() => {
-              void lastDeviceWarning().then((last) => {
-                if (last) store.set(logoutWarningAtom, true);
-                else void logout().then(() => identityChanged('login'));
+              void logoutCheck().then((w) => {
+                if (w === 'last' || w === 'note') {
+                  store.set(logoutWarnKindAtom, w);
+                  store.set(logoutWarningAtom, true);
+                  return;
+                }
+                if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
+                void logout().then(() => identityChanged('login'));
               });
             }}
           >

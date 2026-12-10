@@ -229,6 +229,19 @@ enum Out {
     },
     #[serde(rename = "shield_keys")]
     ShieldKeys { name: String, user_id: String, kid: Option<String> },
+    #[serde(rename = "shield_unlock")]
+    ShieldUnlock { what: String },
+    #[serde(rename = "shield_link")]
+    ShieldLink {
+        link_id: String,
+        state: String,
+        epk: Option<String>,
+        peer: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     #[serde(rename = "dm_react")]
     DmReact { id: i64, from: String, to: String, emoji: String, on: bool },
     #[serde(rename = "dm_delete")]
@@ -857,6 +870,21 @@ impl Gateway {
                 names.extend(to.split(',').filter(|n| !n.is_empty()));
                 self.tell(&names, Out::ShieldKeys { name: name.clone(), user_id, kid }).await;
             }
+            "shield_unlock" => {
+                let Some(what): Option<String> = entry.get("what").filter(|w: &String| w == "passkeys") else { return };
+                self.tell(&[&name], Out::ShieldUnlock { what }).await;
+            }
+            "shield_link" => {
+                let (Some(link_id), Some(state)): (Option<String>, Option<String>) = (entry.get("link_id"), entry.get("state")) else { return };
+                if !crate::shield_link::FRAME_STATES.contains(&state.as_str()) {
+                    return;
+                }
+                let epk: Option<String> = entry.get("epk").filter(|e: &String| !e.is_empty());
+                let peer: Option<Value> = entry.get::<String>("peer").and_then(|p| serde_json::from_str(&p).ok());
+                let via: Option<u8> = entry.get::<String>("via").and_then(|v| v.parse().ok());
+                let reason: Option<String> = entry.get("reason").filter(|r: &String| !r.is_empty());
+                self.tell(&[&name], Out::ShieldLink { link_id, state, epk, peer, via, reason }).await;
+            }
             "dm_react" => {
                 let (Some(from), Some(id), Some(emoji)): (Option<String>, Option<i64>, Option<String>) = (entry.get("from"), entry.get("id"), entry.get("emoji")) else { return };
                 let on = entry.get::<String>("on").as_deref() == Some("1");
@@ -1444,6 +1472,23 @@ mod tests {
         let text = serde_json::to_string(&Out::DmDelete { id: 12, from: "alice".into(), to: "billy".into() }).unwrap();
         let back: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(back, serde_json::json!({ "type": "dm_delete", "id": 12, "from": "alice", "to": "billy" }));
+    }
+
+    #[test]
+    fn a_shield_unlock_frame_names_only_what_changed() {
+        let text = serde_json::to_string(&Out::ShieldUnlock { what: "passkeys".into() }).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "shield_unlock", "what": "passkeys" }));
+    }
+
+    #[test]
+    fn a_shield_link_frame_carries_no_ciphertext() {
+        let peer = serde_json::json!({ "device": "Safari on iPhone", "place": "Chicago, US", "at": 1 });
+        let text = serde_json::to_string(&Out::ShieldLink { link_id: "TExM".into(), state: "joined".into(), epk: Some("epk".into()), peer: Some(peer.clone()), via: Some(1), reason: None }).unwrap();
+        let back: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, serde_json::json!({ "type": "shield_link", "link_id": "TExM", "state": "joined", "epk": "epk", "peer": peer, "via": 1 }));
+        let gone = serde_json::to_string(&Out::ShieldLink { link_id: "TExM".into(), state: "gone".into(), epk: None, peer: None, via: None, reason: Some("mismatch".into()) }).unwrap();
+        assert!(!gone.contains("\"ct\"") && !gone.contains("\"iv\"") && gone.contains("mismatch"));
     }
 
     #[test]
