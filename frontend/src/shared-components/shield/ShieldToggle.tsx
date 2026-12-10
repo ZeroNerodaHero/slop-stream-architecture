@@ -15,7 +15,7 @@ import {
   toggleShield,
   verifyPeer
 } from '@/infra/atoms/dm-atoms';
-import { openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { type OptinMode, optinMode } from '@/infra/shield/dm-logic';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -49,7 +49,7 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
 
   function press() {
     if (mode === 'request' && state === 'off') {
-      showDmNotice('set up private messages in settings');
+      openShieldSetup();
       return;
     }
     if (mode === 'request' && state === 'locked') {
@@ -124,7 +124,7 @@ function LegacyToggle({ name, className, size }: { name: string; className: stri
 
   async function flip() {
     if (state === 'off') {
-      showDmNotice('set up private messages in settings');
+      openShieldSetup();
       return;
     }
     if (state !== 'ready') {
