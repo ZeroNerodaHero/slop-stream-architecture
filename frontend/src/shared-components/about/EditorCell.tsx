@@ -1,15 +1,12 @@
-import { RiDeleteBinLine, RiFileCopyLine } from '@remixicon/react';
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
-import { type AboutBlock, blockWord, hMax, type Rect, RETIRED_KINDS, rowsMax } from '@/infra/about-blocks';
+import { type AboutBlock, blockWord, hMax, type Rect, rowsMax } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { DropTarget } from '@/shared-components/FileDrop';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
 import { cellStyle } from './AboutGrid';
-import { TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { EDGES, Resizer, SizePill } from './GridParts';
 
@@ -114,34 +111,6 @@ export const EditorCell = memo(function EditorCell({
       <DropTarget id={`about-drop-${b.id}`} shown={dropOn} className="rounded-card" />
       {tools && (
         <>
-          {!docked && (
-            <div role="toolbar" aria-label="block" className="pointer-events-none absolute left-2 right-5 top-4 flex flex-wrap justify-end gap-1">
-              {!RETIRED_KINDS.has(b.kind) && (
-                <Tooltip content="duplicate">
-                  <button
-                    id="about-cell-duplicate"
-                    type="button"
-                    aria-label="duplicate"
-                    onClick={() => h.duplicate(b.id)}
-                    className={cn(TOOL, 'pointer-events-auto rounded-control')}
-                  >
-                    <RiFileCopyLine size={14} aria-hidden />
-                  </button>
-                </Tooltip>
-              )}
-              <Tooltip content="delete">
-                <button
-                  id="about-delete"
-                  type="button"
-                  aria-label="delete"
-                  onClick={() => h.remove(b.id)}
-                  className={cn(TOOL, 'pointer-events-auto rounded-control text-decrease hover:border-decrease hover:text-decrease')}
-                >
-                  <RiDeleteBinLine size={14} aria-hidden />
-                </button>
-              </Tooltip>
-            </div>
-          )}
           {room &&
             EDGES.map((edge) => (
               <Resizer

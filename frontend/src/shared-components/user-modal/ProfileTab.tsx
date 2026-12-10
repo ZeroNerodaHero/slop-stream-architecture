@@ -233,10 +233,7 @@ export function ProfileTab() {
           >
             <Face name={name} version={avatar} className="h-14 w-14 text-2xl" />
             <span aria-hidden className="absolute inset-0 overflow-hidden rounded-avatar">
-              <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 [@media(hover:none)]:hidden">
-                <RiCameraLine size={12} />
-              </span>
-              <span className="absolute bottom-[calc(var(--r-avatar)*0.293)] right-[calc(var(--r-avatar)*0.293)] flex h-5 w-5 items-center justify-center rounded-avatar bg-black/70 text-white group-hover/avatar:opacity-0">
+              <span className="absolute inset-0 flex items-center justify-center rounded-avatar bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 group-active/avatar:opacity-100">
                 <RiCameraLine size={12} />
               </span>
             </span>
