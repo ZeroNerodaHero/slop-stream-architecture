@@ -48,6 +48,8 @@ import {
   newId,
   occupancy,
   occupant,
+  pcolsOf,
+  PHONE_PRESETS,
   readingOrder,
   rectOf,
   rescaled,
@@ -90,7 +92,7 @@ type Moving = { id: string; rect: Rect; bad: boolean; keys: boolean };
 type Press = { id: string; x: number; y: number; pointer: number; live: boolean; end: (commit: boolean) => void };
 type Pick = { col: number; row: number; rect: Rect | null };
 type Paint = { rect: Rect; bad: boolean };
-type Snap = { blocks: AboutBlock[]; cols: number };
+type Snap = { blocks: AboutBlock[]; cols: number; pcols?: number };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
@@ -148,6 +150,7 @@ export function AboutEditor({
   onClose: (live: AboutPage | null, draft: boolean) => void;
 }) {
   const [cols, setCols] = useState(() => colsOf(start.cols));
+  const [pcols, setPcols] = useState(() => pcolsOf(start.pcols));
   const [blocks, setBlocks] = useState<AboutBlock[]>(() => gridded(start.blocks, colsOf(start.cols)));
   const [sel, setSel] = useState<string | null>(() => readingOrder(gridded(start.blocks, colsOf(start.cols)))[0]?.id ?? null);
   const [view, setView] = useState<View>('desktop');
@@ -210,6 +213,7 @@ export function AboutEditor({
   const saving = useRef<Promise<boolean>>(Promise.resolve(true));
   const latest = useRef(blocks);
   const latestCols = useRef(cols);
+  const latestPcols = useRef(pcols);
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
   const setMoving = useCallback((m: Moving | null) => {
@@ -233,7 +237,8 @@ export function AboutEditor({
   useLayoutEffect(() => {
     latest.current = blocks;
     latestCols.current = cols;
-  }, [blocks, cols]);
+    latestPcols.current = pcols;
+  }, [blocks, cols, pcols]);
   const occOf = (list: AboutBlock[] = latest.current, at: number = latestCols.current): Occupancy => {
     const c = occCache.current;
     if (c && c.list === list && c.cols === at) return c.occ;
@@ -246,7 +251,7 @@ export function AboutEditor({
     (list: AboutBlock[], at: number) => {
       const run = saving.current.then(async () => {
         try {
-          const page = await api.saveAboutDraft(name, list.map(wireBlock), at);
+          const page = await api.saveAboutDraft(name, list.map(wireBlock), at, latestPcols.current);
           setChanged(page.changed ?? true);
           setUnsaved(false);
           setStatus('');
@@ -294,7 +299,7 @@ export function AboutEditor({
       dirty.current = false;
       void save(latest.current, latestCols.current);
     }, wait);
-  }, [blocks, cols, save]);
+  }, [blocks, cols, pcols, save]);
 
   useEffect(
     () => () => {
@@ -304,16 +309,18 @@ export function AboutEditor({
     [save]
   );
 
-  const apply = (next: AboutBlock[], nextCols = latestCols.current) => {
+  const apply = (next: AboutBlock[], nextCols = latestCols.current, nextPcols = latestPcols.current) => {
     latest.current = next;
     latestCols.current = nextCols;
+    latestPcols.current = nextPcols;
     dirty.current = true;
     setChanged(true);
     setBlocks(next);
     setCols(nextCols);
+    setPcols(nextPcols);
   };
   const counted = () => setSteps({ back: past.current.length, ahead: future.current.length });
-  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current });
+  const snap = (): Snap => ({ blocks: latest.current, cols: latestCols.current, pcols: latestPcols.current });
 
   const record = (key?: string) => {
     const mark = marked(key);
@@ -339,7 +346,7 @@ export function AboutEditor({
     to.current = [...to.current, snap()].slice(-HISTORY);
     lastKey.current = null;
     counted();
-    apply(next.blocks, next.cols);
+    apply(next.blocks, next.cols, pcolsOf(next.pcols));
     keepSel(next.blocks);
   };
   const undo = () => step(past, future);
@@ -430,7 +437,7 @@ export function AboutEditor({
     saveNow.current = true;
     const back = gridded(live.blocks, live.cols).map((b) => ({ ...b, items: b.items.map((i) => ({ ...i })) }));
     record();
-    apply(back, live.cols);
+    apply(back, live.cols, pcolsOf(live.pcols));
     keepSel(back);
   };
   const pickDensity = (p: GridPreset) => {
@@ -441,6 +448,13 @@ export function AboutEditor({
     record(`density:${switches.current}`);
     apply(rescaled(latest.current, from, to), to);
     if (sel) reveal.current = sel;
+  };
+  const pickPhoneDensity = (p: GridPreset) => {
+    const to = PHONE_PRESETS[p];
+    if (to === latestPcols.current) return;
+    switches.current += 1;
+    record(`phone-density:${switches.current}`);
+    apply(latest.current, latestCols.current, to);
   };
   const retry = () => {
     void flush().catch(() => undefined);
@@ -1248,6 +1262,7 @@ export function AboutEditor({
         phone={phone}
         gridOn={gridOn}
         cols={cols}
+        pcols={pcols}
         on={on}
         ghost={ghost}
         keyMove={keyMove}
@@ -1368,7 +1383,7 @@ export function AboutEditor({
           </div>
         </div>
       ) : (
-        <GridFrame phone rows={0} cols={cols} gridRef={setGrid} {...canvasProps} className="relative">
+        <GridFrame phone rows={0} cols={cols} pcols={pcols} gridRef={setGrid} {...canvasProps} className="relative">
           {blockNodes}
         </GridFrame>
       )}
@@ -1395,7 +1410,7 @@ export function AboutEditor({
   const zoomWord = zoom ? 'fit to screen' : 'zoom in';
   const tools = (
     <>
-      <AboutSettings cols={cols} phone={phone} tool={bar ? tool : undefined} onDensity={pickDensity} onView={pickView} />
+      <AboutSettings cols={cols} pcols={pcols} phone={phone} tool={bar ? tool : undefined} onDensity={pickDensity} onPhoneDensity={pickPhoneDensity} onView={pickView} />
       <div className="flex shrink-0 gap-1">
         <Tooltip content="undo">
           <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
@@ -1515,7 +1530,7 @@ export function AboutEditor({
       )}
       {preview ? (
         <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
-          <PageView blocks={blocks} cols={cols} meta={meta} name={name} phone={phone} />
+          <PageView blocks={blocks} cols={cols} pcols={pcols} meta={meta} name={name} phone={phone} />
         </div>
       ) : (
         <div className="flex flex-col gap-3">
