@@ -222,6 +222,7 @@ const PeoplePage = lazy(() => import('@/app/people/PeoplePage').then((m) => ({ d
 const AdminPage = lazy(() => import('@/app/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 const JoinPage = lazy(() => import('@/app/join/JoinPage').then((m) => ({ default: m.JoinPage })));
 const LinkPage = lazy(() => import('@/app/link/LinkPage').then((m) => ({ default: m.LinkPage })));
+const AboutMePage = lazy(() => import('@/app/about-me/AboutMePage').then((m) => ({ default: m.AboutMePage })));
 const FleetPage = lazy(() => import('@/app/fleet/FleetPage').then((m) => ({ default: m.FleetPage })));
 
 function ServerRoute() {
@@ -256,6 +257,15 @@ export const router = createBrowserRouter([
     element: (
       <Suspense fallback={null}>
         <FleetPage />
+      </Suspense>
+    )
+  },
+  {
+    path: '/about-me/:name',
+    errorElement: <CrashPage />,
+    element: (
+      <Suspense fallback={null}>
+        <AboutMePage />
       </Suspense>
     )
   },
