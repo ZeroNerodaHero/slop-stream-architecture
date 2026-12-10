@@ -1,4 +1,4 @@
-import { RiPencilLine } from '@remixicon/react';
+import { RiImageEditLine } from '@remixicon/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -15,6 +15,7 @@ import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -165,24 +166,26 @@ export function OfflineEdit({
   return (
     <>
       <div className={cn('absolute right-2 top-2', className)}>
-        <button
-          ref={button}
-          id="offline-edit"
-          type="button"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? 'offline-edit-panel' : undefined}
-          onClick={toggle}
-          className={cn(
-            'inline-flex h-8 items-center gap-1.5 rounded-control border border-white/15 bg-black/70 px-3 text-sm font-semibold text-white opacity-0 transition-[opacity,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100',
-            'focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
-            'group-hover/offline:opacity-100 group-focus-within/offline:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
-            open && 'opacity-100'
-          )}
-        >
-          <RiPencilLine aria-hidden size={14} />
-          edit
-        </button>
+        <Tooltip content="edit offline screen">
+          <button
+            ref={button}
+            id="offline-edit"
+            type="button"
+            aria-label="edit offline screen"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? 'offline-edit-panel' : undefined}
+            onClick={toggle}
+            className={cn(
+              'inline-flex size-8 items-center justify-center rounded-control border border-white/15 bg-black/70 text-white opacity-0 transition-[opacity,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100',
+              'focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+              'group-hover/offline:opacity-100 group-focus-within/offline:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100',
+              open && 'opacity-100'
+            )}
+          >
+            <RiImageEditLine aria-hidden size={14} />
+          </button>
+        </Tooltip>
       </div>
       {open &&
         createPortal(

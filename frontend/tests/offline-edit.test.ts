@@ -64,12 +64,14 @@ test('the watch page draws the edit button only behind the owner check, inside t
   assert.match(watch, /const me = useAtomValue\(meAtom\) \?\? null;/);
 });
 
-test('the edit button fades in on hover or focus and stays on for touch and phones', () => {
-  assert.match(edit, /h-8 items-center gap-1\.5 rounded-control border border-white\/15 bg-black\/70 px-3/);
+test('the edit button is icon-only, fades in on hover or focus and stays on for touch and phones', () => {
+  assert.match(edit, /inline-flex size-8 items-center justify-center rounded-control border border-white\/15 bg-black\/70 text-white/);
   assert.match(edit, /opacity-0 transition-\[opacity,transform\] duration-150/);
   assert.match(edit, /group-hover\/offline:opacity-100 group-focus-within\/offline:opacity-100 max-md:opacity-100 \[@media\(hover:none\)\]:opacity-100/);
-  assert.doesNotMatch(edit, /Tooltip|title=/);
-  assert.match(edit, /<RiPencilLine aria-hidden size=\{14\} \/>\s*edit/);
+  assert.doesNotMatch(edit, /title=/);
+  assert.match(edit, /<Tooltip content="edit offline screen">\s*<button/);
+  assert.match(edit, /aria-label="edit offline screen"/);
+  assert.match(edit, /<RiImageEditLine aria-hidden size=\{14\} \/>\s*<\/button>/);
   assert.match(edit, /active:scale-\[0\.97\]/);
 });
 
