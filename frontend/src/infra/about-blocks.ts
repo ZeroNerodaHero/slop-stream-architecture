@@ -821,8 +821,10 @@ export function isBlank(b: AboutBlock, socials: number): boolean {
   }
 }
 
+const KIND_WORDS: Partial<Record<BlockKind, string>> = { buttons: 'links', image: 'media' };
+
 export function kindWord(kind: BlockKind): string {
-  return kind === 'buttons' ? 'links' : kind;
+  return KIND_WORDS[kind] ?? kind;
 }
 
 export function blockWord(b: AboutBlock): string {
