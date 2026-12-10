@@ -10,6 +10,7 @@ import {
   FILLS,
   FONT_WORD,
   FONTS,
+  RETIRED_KINDS,
   type FileKind,
   ITEMS_MAX,
   LABEL_MAX,
@@ -507,10 +508,12 @@ export function BlockSettings({
             crop or change
           </Button>
         )}
-        <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
-          <RiFileCopyLine size={14} aria-hidden />
-          duplicate
-        </Button>
+        {!RETIRED_KINDS.has(b.kind) && (
+          <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
+            <RiFileCopyLine size={14} aria-hidden />
+            duplicate
+          </Button>
+        )}
         <Button id="about-modal-delete" size="sm" variant="outline-danger" className="flex-1 gap-1.5" onClick={onRemove}>
           <RiDeleteBinLine size={14} aria-hidden />
           delete

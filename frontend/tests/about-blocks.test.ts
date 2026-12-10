@@ -7,6 +7,7 @@ import path from 'node:path';
 import { AFTER_DRAG, STRAY_TAP, tapOpens } from '../src/shared-components/about/gesture.ts';
 import {
   ADD_KINDS,
+  RETIRED_KINDS,
   boldHeads,
   htmlToMarkdown,
   BLOCK_KINDS,
@@ -473,12 +474,29 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
 });
 
-test('the add picker offers every kind except heading', () => {
-  assert.ok(!ADD_KINDS.includes('heading'));
+test('the add picker offers every kind except heading, quote and divider', () => {
+  for (const k of ['heading', 'quote', 'divider'] as const) assert.ok(!ADD_KINDS.includes(k));
   assert.deepEqual(
     ADD_KINDS,
-    BLOCK_KINDS.filter((k) => k !== 'heading')
+    BLOCK_KINDS.filter((k) => k !== 'heading' && k !== 'quote' && k !== 'divider')
   );
+  assert.equal(ADD_KINDS.length % 5, 0);
+});
+
+test('existing quote and divider blocks still load and render', () => {
+  for (const k of ['quote', 'divider'] as const) {
+    assert.ok(BLOCK_KINDS.includes(k));
+    assert.ok(RETIRED_KINDS.has(k));
+    assert.ok(startRows(k, NEW_COLS) >= 1);
+  }
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /case 'quote':/);
+  assert.match(view, /case 'divider':/);
+});
+
+test('quote and divider blocks cannot be duplicated', () => {
+  assert.match(aboutSrc('AboutEditor.tsx'), /RETIRED_KINDS\.has\(src\.kind\)/);
+  assert.match(aboutSrc('BlockTools.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Button id="about-duplicate"/);
 });
 
 test('existing heading blocks still start with rows', () => {
