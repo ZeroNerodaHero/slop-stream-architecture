@@ -402,6 +402,8 @@ api/src/notify.rs    the inbox: /api/notifications, /read, /settings; the rows `
 api/src/debug.rs     the pages' error reports: POST/GET /api/errors, the `debug` database. see docs/debugging.md
 api/src/release.rs   the release this box runs: `api release` writes the `deploys` row deploy.sh records after the health check; /api/health reads the newest for `version`
 api/src/release.rs   the release this box runs: `api release <v<n>> <commit>` writes the `deploys` row deploy.sh records after the health check; /api/health reads the newest. see docs/debugging.md
+api/src/deploy_log.rs the deploy log: GET /api/deploys (ops), POST /api/client-events (the stale-chunk counter). see docs/metrics.md
+api/src/pages_scan.rs the agent's read-only look at the pages volume: assets/ and the .releases/ lists. see docs/metrics.md
 docs/                overview, spec, chat, architecture, accounts, groups, ids, debugging. docs/README.md says which is which
 frontend/            react app (vite). see "frontend" above. Dockerfile builds it, Caddyfile serves it. publish-pages.sh runs inside the pages image
 monitor/             docker-compose.yml for the monitor droplet (uptime kuma). see docs/debugging.md

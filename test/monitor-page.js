@@ -121,7 +121,7 @@ async function pageSurvivesOddAnswers(browser, MON) {
     const row = (await page.textContent('table.eps tr.ep')) || '';
     expect(/no-spark-no-percentiles/.test(row), `the odd row is not in the table: "${row}"`);
     const tabs = await page.$$eval('#views button', (bs) => bs.map((b) => b.textContent));
-    expect(tabs.join('|') === 'Host|Containers|Endpoints|Calls', `the tabs read ${tabs.join(', ')}`);
+    expect(tabs.join('|') === 'Host|Containers|Endpoints|Calls|Deploys', `the tabs read ${tabs.join(', ')}`);
     await page.click('#views button[data-id="calls"]');
     await page.waitForSelector('table.eps tr.ep', { timeout: 10000 });
     await page.click('#views button[data-id="containers"]');
@@ -142,6 +142,98 @@ async function pageSurvivesOddAnswers(browser, MON) {
     await page.waitForTimeout(6000);
     expect(loads === before + 1, `the page reloaded ${loads - before} times for one new build`);
     return 'missing spark and fields, a broken graph answer and a new build: the page keeps drawing, reloads once';
+  } finally {
+    await context.close();
+  }
+}
+
+const SHA = (c) => c.repeat(40);
+const DEPLOY_FIXTURE = {
+  from: 'hub',
+  tried: [],
+  log: {
+    event_days: 7,
+    deploys: [
+      { id: 9, release: 'v680', commit: SHA('c'), subject: 'pages: keep old builds (#750)', pr: 750, deployed_by: 'billy', build: 'ccccccc', deployed_at: '2026-12-10T15:30:00Z' },
+      { id: 8, release: 'v679', commit: SHA('b'), subject: 'Merge pull request #748 from x/y', pr: 748, deployed_by: 'eve', build: 'bbbbbbb', deployed_at: '2026-07-04T03:05:00Z' },
+      { id: 7, release: 'v678', commit: SHA('a'), subject: 'no pr here', pr: null, deployed_by: '', build: 'aaaaaaa', deployed_at: '2026-12-01T00:00:00Z' },
+      { id: 6, release: 'v677', commit: 'not-hex', subject: '', pr: 'x', deployed_by: 'billy', build: '', deployed_at: 'garbage' },
+      null,
+      { id: 5 },
+    ],
+    events: [
+      { hour: '2026-12-10T15:00:00Z', build: 'bbbbbbb', kind: 'chunk_reload', n: 5 },
+      { hour: '2026-12-10T15:00:00Z', build: 'bbbbbbb', kind: 'chunk_stuck', n: 1 },
+      { hour: '2026-12-10T14:00:00Z', build: 'bbbbbbb', kind: 'chunk_reload', n: 2 },
+      { hour: '2026-12-10T14:00:00Z', build: 'zzzzzzz', kind: 'chunk_reload', n: 'x' },
+      { build: 'bbbbbbb' },
+    ],
+  },
+  machines: [
+    {
+      name: 'hub', hub: true, reported: true, agent_build: 'ccccccc',
+      pages: {
+        current: 'ccccccc', files: 70, bytes: 3_000_000, loose_files: 0, loose_bytes: 0, truncated: false, scanned_at: '2026-12-10T15:31:00Z',
+        releases: [
+          { seq: 3, build: 'ccccccc', published_at: '2026-12-10T15:29:00Z', listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: true },
+          { seq: 2, build: 'bbbbbbb', published_at: '2026-12-09T15:29:00Z', listed: 30, present: 30, bytes: 1_100_000, new_files: 12, new_bytes: 450_000, current: false },
+          { seq: 1, build: 'aaaaaaa', published_at: '2026-12-01T00:00:00Z', listed: 30, present: 28, bytes: 900_000, new_files: 30, new_bytes: 900_000, current: false },
+          { seq: 0, build: 'previous', published_at: null, listed: 4, present: 4, bytes: 10_000, new_files: 4, new_bytes: 10_000, current: false },
+          null,
+        ],
+      },
+    },
+    {
+      name: 'eve', hub: false, reported: true, agent_build: 'ccccccc',
+      pages: { current: 'ccccccc', files: 40, bytes: 2_000_000, loose_files: 2, loose_bytes: 5000, truncated: false, scanned_at: '2026-12-10T15:31:00Z', releases: [{ seq: 2, build: 'ccccccc', published_at: '2026-12-10T15:29:00Z', listed: 30, present: 30, bytes: 1_200_000, new_files: 10, new_bytes: 400_000, current: true }] },
+    },
+    { name: 'old-box', hub: false, reported: true, agent_build: '0ld0ld0', pages: null },
+  ],
+  now: '2026-12-10T15:32:00Z',
+};
+
+async function deploysTab(browser, MON) {
+  const context = await signedIn(browser, MON, { viewport: { width: 1400, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route(/\/api\/monitor\/deploys$/, (route) => route.fulfill({ json: DEPLOY_FIXTURE }));
+  try {
+    await page.goto(`${MON}/#tab=deploys`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('table.dps tbody tr td a', { timeout: 20000 });
+    const tables = await page.$$eval('table.dps', (ts) => ts.map((t) => ({
+      heads: [...t.querySelectorAll('thead th')].map((h) => h.textContent),
+      rows: [...t.querySelectorAll('tbody tr')].map((r) => ({ cls: r.className, cells: [...r.children].map((c) => c.textContent), links: [...r.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]) })),
+    })));
+    expect(tables.length === 4, `${tables.length} tables: want deploys, hub, eve and stale chunks (old-box has no pages to list)`);
+    const [log, hub, eve, chunks] = [tables[0], tables[1], tables[2], tables[3]];
+    const col = (t, name) => t.heads.indexOf(name);
+    expect(['release', 'commit', 'pr', 'deployed', 'by', 'build', 'served', 'hub', 'eve', 'reloads', 'stuck'].every((h) => log.heads.includes(h)), `the deploy table heads read ${log.heads.join(', ')}`);
+    expect(!log.heads.includes('old-box'), 'a machine that reports no pages got a column');
+    expect(log.rows.length === 4, `${log.rows.length} deploy rows, want 4 (a null and a row with no release dropped)`);
+    const [v680, v679, v678, v677] = log.rows;
+    expect(v680.cls.includes('cur') && v680.cells[col(log, 'served')] === 'current', `the newest deploy is not current: ${v680.cells.join(' | ')}`);
+    const repo = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
+    expect(JSON.stringify(v680.links) === JSON.stringify([['ccccccc', `${repo}/commit/${SHA('c')}`], ['#750', `${repo}/pull/750`]]), `v680 links ${JSON.stringify(v680.links)}`);
+    expect(v680.cells[col(log, 'deployed')] === 'Dec 10, 09:30 CT', `15:30Z shows as ${v680.cells[col(log, 'deployed')]}, want Dec 10, 09:30 CT`);
+    expect(v679.cells[col(log, 'deployed')] === 'Jul 3, 22:05 CT', `summer time shows as ${v679.cells[col(log, 'deployed')]}, want Jul 3, 22:05 CT`);
+    expect(v679.cells[col(log, 'served')] === 'served' && /^on disk/.test(v679.cells[col(log, 'hub')]) && v679.cells[col(log, 'eve')] === 'pruned', `v679: ${v679.cells.join(' | ')}`);
+    expect(v679.cells[col(log, 'reloads')] === '7' && v679.cells[col(log, 'stuck')] === '1', `v679 counts ${v679.cells[col(log, 'reloads')]}/${v679.cells[col(log, 'stuck')]}, want 7/1`);
+    expect(/^28\/30/.test(v678.cells[col(log, 'hub')]) && v678.cells[col(log, 'by')] === '—' && v678.links.length === 1, `v678: ${v678.cells.join(' | ')}`);
+    expect(!v677.links.length && v677.cells[col(log, 'deployed')] === '—' && v677.cells[col(log, 'served')] === '—', `a deploy with a bad commit and time: ${v677.cells.join(' | ')}`);
+    expect(hub.rows.length === 4 && hub.rows[0].cells.at(-1) === 'current' && hub.rows[1].cells[2] === 'v679' && hub.rows[3].cells[1] === 'before retention', `hub builds: ${hub.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
+    expect(eve.rows.length === 1, `eve shows ${eve.rows.length} builds`);
+    const heads = await page.$$eval('.dpblk h2', (hs) => hs.map((h) => h.textContent));
+    expect(heads.some((h) => /old-box.*predates it/.test(h)), `old-box says nothing about its missing pages: ${heads.join(' / ')}`);
+    expect(heads.some((h) => /eve.*2 loose/.test(h)), `eve's loose files are not said: ${heads.join(' / ')}`);
+    expect(chunks.rows.length === 3 && chunks.rows[0].cells.slice(1).join(' ') === 'bbbbbbb v679 5 1', `stale chunk rows: ${chunks.rows.map((r) => r.cells.join(' ')).join(' / ')}`);
+    expect(/CT$/.test(chunks.rows[0].cells[0]), `the hour is ${chunks.rows[0].cells[0]}`);
+    expect(await page.isHidden('#ranges'), 'the range buttons show on the deploys tab');
+    await page.setViewportSize({ width: 420, height: 900 });
+    const narrow = await page.$eval('table.dps', (t) => [...t.querySelectorAll('thead th')].filter((h) => getComputedStyle(h).display !== 'none').map((h) => h.textContent));
+    expect(!narrow.includes('build') && narrow.includes('served') && narrow.includes('hub'), `at 420px the deploy table shows ${narrow.join(', ')}`);
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return `${log.rows.length} deploys, current marked, commit and pr linked, times in CT across daylight saving, served/pruned/partial per machine, ${hub.rows.length} builds on the hub, a machine with no pages says why, stale chunks per hour, narrow drops the build column`;
   } finally {
     await context.close();
   }
@@ -540,7 +632,7 @@ async function architectureEveryMachine(browser, MON) {
   }
 }
 
-module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, signIn, signedIn };
+module.exports = { pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, signIn, signedIn };
 
 if (require.main === module) {
   (async () => {
@@ -548,7 +640,7 @@ if (require.main === module) {
     const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
     const browser = await chromium.launch({ ...opts, headless: true });
     try {
-      for (const t of [loginGate, machineRowAndSidebar, pageSurvivesOddAnswers]) {
+      for (const t of [loginGate, machineRowAndSidebar, deploysTab, pageSurvivesOddAnswers]) {
         try {
           console.log(`PASS  ${await t(browser, MON)}`);
         } catch (e) {

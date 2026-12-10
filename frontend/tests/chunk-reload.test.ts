@@ -4,11 +4,14 @@ import { test } from 'node:test';
 import {
   CHUNK_RELOAD_KEY,
   CHUNK_RELOAD_QUIET_MS,
+  CLIENT_EVENTS_URL,
+  chunkEventFor,
   claimChunkReload,
-  claimReloadFor,
+  clientEventBody,
   isChunkLoadError,
   preloadFailure,
-  sameOriginAssets
+  sameOriginAssets,
+  sendClientEvent
 } from '../src/infra/chunk-reload.ts';
 
 function memory(): { getItem(key: string): string | null; setItem(key: string, value: string): void; data: Map<string, string> } {
@@ -78,15 +81,34 @@ test('a failed preload reloads once, and the same failure after that reload show
   const event = Object.assign(new Event('vite:preloadError'), {
     payload: new TypeError('Failed to fetch dynamically imported module: https://nodentity.xyz/assets/AboutEditor-old.js')
   });
-  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000), true);
-  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000 + 2_000), false);
-  assert.equal(claimReloadFor(preloadFailure(event), store, 10_000 + CHUNK_RELOAD_QUIET_MS), true);
+  assert.equal(chunkEventFor(preloadFailure(event), store, 10_000), 'chunk_reload');
+  assert.equal(chunkEventFor(preloadFailure(event), store, 10_000 + 2_000), 'chunk_stuck');
+  assert.equal(chunkEventFor(preloadFailure(event), store, 10_000 + CHUNK_RELOAD_QUIET_MS), 'chunk_reload');
 });
 
 test('an ordinary crash never spends the reload', () => {
   const store = memory();
-  assert.equal(claimReloadFor(new TypeError("cannot read properties of undefined (reading 'x')"), store, 1_000), false);
+  assert.equal(chunkEventFor(new TypeError("cannot read properties of undefined (reading 'x')"), store, 1_000), null);
   assert.equal(store.data.has(CHUNK_RELOAD_KEY), false);
-  assert.equal(claimReloadFor(preloadFailure(new Event('vite:preloadError')), store, 1_000), false);
-  assert.equal(claimReloadFor(new Error('Unable to preload CSS for /assets/index-old.css'), store, 1_000), true);
+  assert.equal(chunkEventFor(preloadFailure(new Event('vite:preloadError')), store, 1_000), null);
+  assert.equal(chunkEventFor(new Error('Unable to preload CSS for /assets/index-old.css'), store, 1_000), 'chunk_reload');
+});
+
+test('a chunk failure is counted as a reload, then as stuck while the reload did not fix it', () => {
+  const store = memory();
+  const chunk = new TypeError('Importing a module script failed.');
+  assert.equal(chunkEventFor(new Error('boom'), store, 1_000), null);
+  assert.equal(store.data.size, 0);
+  assert.equal(chunkEventFor(chunk, store, 1_000), 'chunk_reload');
+  assert.equal(chunkEventFor(chunk, store, 2_000), 'chunk_stuck');
+  assert.equal(chunkEventFor(chunk, store, 1_000 + CHUNK_RELOAD_QUIET_MS), 'chunk_reload');
+});
+
+test('the beacon carries the build and the kind, nothing else', () => {
+  const sent: [string, string][] = [];
+  assert.equal(sendClientEvent('chunk_reload', 'aa18f3d', (url, body) => (sent.push([url, body]), true)), true);
+  assert.deepEqual(sent, [[CLIENT_EVENTS_URL, '{"build":"aa18f3d","kind":"chunk_reload"}']]);
+  assert.deepEqual(Object.keys(JSON.parse(clientEventBody('chunk_stuck', 'x'.repeat(80)))), ['build', 'kind']);
+  assert.equal(JSON.parse(clientEventBody('chunk_stuck', 'x'.repeat(80))).build.length, 40);
+  assert.equal(sendClientEvent('chunk_stuck', 'aa18f3d', () => { throw new Error('no beacon'); }), false);
 });

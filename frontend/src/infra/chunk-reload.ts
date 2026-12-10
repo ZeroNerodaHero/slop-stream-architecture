@@ -29,8 +29,35 @@ export function claimChunkReload(store: ReloadStore, now: number): boolean {
   }
 }
 
-export function claimReloadFor(err: unknown, store: ReloadStore, now: number): boolean {
-  return isChunkLoadError(err) && claimChunkReload(store, now);
+export type ChunkEvent = 'chunk_reload' | 'chunk_stuck';
+
+export const CLIENT_EVENTS_URL = '/api/client-events';
+
+export function chunkEventFor(err: unknown, store: ReloadStore, now: number): ChunkEvent | null {
+  if (!isChunkLoadError(err)) return null;
+  return claimChunkReload(store, now) ? 'chunk_reload' : 'chunk_stuck';
+}
+
+export function clientEventBody(kind: ChunkEvent, build: string): string {
+  return JSON.stringify({ build: build.slice(0, 40), kind });
+}
+
+export function sendClientEvent(kind: ChunkEvent, build: string, send: (url: string, body: string) => boolean): boolean {
+  try {
+    return send(CLIENT_EVENTS_URL, clientEventBody(kind, build));
+  } catch {
+    return false;
+  }
+}
+
+let stuckSent = false;
+
+function beacon(kind: ChunkEvent): void {
+  if (kind === 'chunk_stuck') {
+    if (stuckSent) return;
+    stuckSent = true;
+  }
+  sendClientEvent(kind, __BUILD__, (url, body) => navigator.sendBeacon(url, body));
 }
 
 export function preloadFailure(event: Event): unknown {
@@ -59,7 +86,10 @@ function loadedAssets(): string[] {
 }
 
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
-  if (!claimReloadFor(err, sessionStorage, Date.now())) return false;
+  const event = chunkEventFor(err, sessionStorage, Date.now());
+  if (!event) return false;
+  beacon(event);
+  if (event === 'chunk_stuck') return false;
   const refetch = Promise.allSettled(
     loadedAssets().map((url) => fetch(url, { cache: 'reload', credentials: 'same-origin' }).then((response) => response.arrayBuffer()))
   );

@@ -18,3 +18,10 @@ test('the about me route stands outside the shell', () => {
   assert.ok(at > 0);
   assert.ok(at < router.indexOf('element: <Shell />'));
 });
+
+test('the about me page fills phones and takes 80% on desktop', () => {
+  const main = page.slice(page.indexOf('<main className="'), page.indexOf('">', page.indexOf('<main className="')));
+  assert.ok(main.includes('w-full'));
+  assert.ok(main.includes('md:w-4/5'));
+  assert.ok(!/max-w-/.test(main));
+});

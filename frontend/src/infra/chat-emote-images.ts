@@ -52,9 +52,9 @@ export function emoteImage(url: string): HTMLImageElement | null {
   return got instanceof HTMLImageElement ? got : null;
 }
 
-const drawn = new Map<string, HTMLCanvasElement>();
+const drawn = new Map<string, HTMLCanvasElement | ImageBitmap>();
 
-function drawnFace(name: string): HTMLCanvasElement | null {
+function drawnFace(name: string): HTMLCanvasElement | ImageBitmap | null {
   const key = faceKey(name);
   if (!key || typeof document === 'undefined') return null;
   const got = drawn.get(key);
@@ -70,6 +70,14 @@ function drawnFace(name: string): HTMLCanvasElement | null {
     if (oldest !== undefined) drawn.delete(oldest);
   }
   drawn.set(key, canvas);
+  if (typeof createImageBitmap === 'function') {
+    void createImageBitmap(canvas)
+      .then((face) => {
+        if (drawn.get(key) === canvas) drawn.set(key, face);
+        else face.close();
+      })
+      .catch(() => {});
+  }
   return canvas;
 }
 

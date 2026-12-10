@@ -47,7 +47,7 @@ function Body({ name }: { name: string }) {
   useTabTitle(`${name} · about`);
   return (
     <div id="about-page" className="min-h-dvh bg-background" style={GLOW}>
-      <main className="mx-auto flex w-full max-w-[34rem] flex-col gap-4 px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
+      <main className="mx-auto flex w-full flex-col gap-4 px-2 md:w-4/5 md:px-0 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
         <header className="flex items-center gap-3">
           <Link
             id="about-page-stream"
