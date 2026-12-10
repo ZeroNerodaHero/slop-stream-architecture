@@ -14,6 +14,7 @@ interface AboutProps {
   edit?: boolean;
   editing?: boolean;
   onEditing?: (on: boolean) => void;
+  onPending?: (on: boolean) => void;
   id?: string;
 }
 
@@ -44,7 +45,7 @@ function AboutDraft({ name, id, doc }: { name: string; id?: string; doc: AboutDo
   );
 }
 
-function AboutLive({ name, edit = false, editing = false, onEditing, id }: AboutProps) {
+function AboutLive({ name, edit = false, editing = false, onEditing, onPending, id }: AboutProps) {
   const box = id ?? `about-${name}`;
   const [page, setPage] = useState<AboutPage | null>(null);
   const [failed, setFailed] = useState(false);
@@ -52,7 +53,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
   const [draft, setDraft] = useState<AboutPage | null>(null);
   const [draftError, setDraftError] = useState('');
   const [draftTries, setDraftTries] = useState(0);
-  const [pending, setPending] = useState(false);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const phone = useNarrow(frame);
   const bar = useAboutBar();
@@ -78,13 +78,13 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
     api
       .aboutDraft(name)
       .then((d) => {
-        if (live) setPending(Boolean(d.changed));
+        if (live) onPending?.(Boolean(d.changed));
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [edit, editing, name]);
+  }, [edit, editing, name, onPending]);
 
   useEffect(() => {
     if (!editing) return;
@@ -177,7 +177,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
           live={page}
           onClose={(live, left) => {
             setDraft(null);
-            setPending(left);
+            onPending?.(left);
             onEditing?.(false);
             if (live) setPage({ ...live, changed: undefined });
           }}
@@ -187,14 +187,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
   }
 
   const shown = page.blocks.filter((b) => !isBlank(b, page.socials.links.length));
-  const draftBar = edit && pending && (
-    <div id="about-draft-bar" className="flex items-center gap-2 rounded-card border border-primaryStroke px-3 py-2">
-      <span className="min-w-0 flex-1 truncate text-sm text-textSecondary">draft not published</span>
-      <Button id="about-draft-edit" size="sm" onClick={() => onEditing?.(true)}>
-        edit
-      </Button>
-    </div>
-  );
 
   if (shown.length === 0) {
     if (!edit) {
@@ -206,7 +198,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
     }
     return (
       <div ref={setFrame} id={box} data-empty className="flex flex-col gap-3">
-        {draftBar}
         <p className="text-sm text-textSecondary">nothing on your about yet.</p>
       </div>
     );
@@ -214,7 +205,6 @@ function AboutLive({ name, edit = false, editing = false, onEditing, id }: About
 
   return (
     <div ref={setFrame} className="flex flex-col gap-3">
-      {draftBar}
       <section id={box} aria-label={`about ${name}`}>
         <PageView blocks={page.blocks} cols={page.cols} meta={page} name={name} phone={phone} id={box} />
       </section>

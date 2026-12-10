@@ -72,9 +72,9 @@ import {
   dayNotes,
   dayStep,
   hasNotes,
-  startDay,
   todayIndex,
-  withDay
+  withDay,
+  dayShows
 } from '../src/infra/about-blocks.ts';
 
 test('markdown becomes the same tags the server allows', () => {
@@ -660,13 +660,13 @@ test('panel settings show only size, style and delete, and new blocks never seed
   for (const k of ADD_KINDS) assert.notEqual(starterBlock(k, NEW_COLS).kind, 'panel');
 });
 
-test('schedule days pick today when it has a description', () => {
-  const notes = ['', 'chill', '', 'ranked', '', '', ''];
-  assert.equal(startDay(notes, 3), 3);
-  assert.equal(startDay(notes, 0), 1);
-  assert.equal(startDay(['', '', '', '', '', '', ''], 4), 4);
+test('schedule days start on today in local time', () => {
   assert.equal(todayIndex(new Date(2026, 11, 7)), 0);
   assert.equal(todayIndex(new Date(2026, 11, 13)), 6);
+  const view = aboutSrc('BlockView.tsx');
+  assert.match(view, /useState\(today\)/);
+  assert.match(view, /aria-current=\{i === today \? 'date' : undefined\}/);
+  assert.match(aboutSrc('BlockModal.tsx'), /useState\(todayIndex\)/);
 });
 
 test('schedule day tabs move with the arrow keys and wrap', () => {
@@ -690,10 +690,11 @@ test('old schedule blocks have no day descriptions and stay that way', () => {
 
 test('editing a day keeps the rest and caps the length', () => {
   const b = blankBlock('schedule');
-  const one = withDay(b, 2, 'just chatting\nlate');
-  assert.deepEqual(one, ['', '', 'just chatting late', '', '', '', '']);
-  const two = withDay({ days: one }, 5, 'x'.repeat(200));
-  assert.equal(two[2], 'just chatting late');
+  const one = withDay(b, 2, 'just chatting\r\nlate\tnight');
+  assert.deepEqual(one, ['', '', 'just chatting\nlate night', '', '', '', '']);
+  const two = withDay({ days: one }, 5, 'x'.repeat(900));
+  assert.equal(DAY_MAX, 500);
+  assert.equal(two[2], 'just chatting\nlate night');
   assert.equal(two[5]?.length, DAY_MAX);
   assert.deepEqual(withDay({ days: one }, 2, ''), []);
 });
@@ -744,4 +745,15 @@ test('old links blocks keep their buttons and new blocks never seed one', () => 
   const old = wireBlock(blankBlock('buttons', { items: [{ file: 0, label: 'discord', href: 'discord.gg/x' }] }));
   assert.equal(old.kind, 'buttons');
   assert.equal(old.items[0]?.href, 'https://discord.gg/x');
+});
+
+test('a schedule day is the whole body and falls back to the old shared text', () => {
+  const notes = ['gaming', '', '', '', '', '', ''];
+  assert.equal(dayShows(notes, 0, 'old text'), 'day');
+  assert.equal(dayShows(notes, 1, 'old text'), 'shared');
+  assert.equal(dayShows(notes, 1, '  '), 'none');
+  assert.equal(dayShows(['  ', '', '', '', '', '', ''], 0, ''), 'none');
+  const view = aboutSrc('BlockView.tsx');
+  assert.doesNotMatch(view, /<ul aria-label="days streamed/);
+  assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /about-set-day/);
 });
