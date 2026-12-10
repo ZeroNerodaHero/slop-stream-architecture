@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -13,7 +13,7 @@ import {
   useRef,
   useState
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 
 import {
   type AboutBlock,
@@ -67,11 +67,13 @@ import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
+import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { useAboutBar } from './AboutBar';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
 import { BlockDock } from './BlockDock';
@@ -152,6 +154,7 @@ export function AboutEditor({
   const [zoom, setZoom] = useState(false);
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
+  const bar = useAboutBar();
   const [changed, setChangedState] = useState(Boolean(start.changed));
   const changedRef = useRef(Boolean(start.changed));
   const setChanged = useCallback((next: boolean) => {
@@ -1386,80 +1389,137 @@ export function AboutEditor({
   );
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
+  const inBar = bar !== null && !bar.compact;
+  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'size-8 shrink-0');
+  const act = inBar ? 'h-8 shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
+  const zoomWord = zoom ? 'fit to screen' : 'zoom in';
+  const tools = (
+    <>
+      <AboutSettings cols={cols} phone={phone} tool={bar ? tool : undefined} onDensity={pickDensity} onView={pickView} />
+      <div className="flex shrink-0 gap-1">
+        <Tooltip content="undo">
+          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
+            <RiArrowGoBackLine size={14} aria-hidden />
+          </button>
+        </Tooltip>
+        <Tooltip content="redo">
+          <button
+            id="about-redo"
+            type="button"
+            aria-label="redo"
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+            disabled={steps.ahead === 0}
+            onClick={redo}
+            className={tool}
+          >
+            <RiArrowGoForwardLine size={14} aria-hidden />
+          </button>
+        </Tooltip>
+        {scaled && !bar?.compact && (
+          <Tooltip content={zoomWord}>
+            <button
+              id="about-zoom"
+              type="button"
+              aria-label={zoomWord}
+              aria-pressed={zoom}
+              onClick={() => setZoom((z) => !z)}
+              className={cn(tool, zoom && 'border-primaryBlue text-primaryBlue')}
+            >
+              {zoom ? <RiZoomOutLine size={14} aria-hidden /> : <RiZoomInLine size={14} aria-hidden />}
+            </button>
+          </Tooltip>
+        )}
+      </div>
+    </>
+  );
+  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '');
+  const retryButton = unsaved && (
+    <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
+      retry
+    </Button>
+  );
+  const statusLine = (
+    <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
+      <span className="min-w-0 truncate">{sayNow}</span>
+      {retryButton}
+    </span>
+  );
+  const previewButton = (
+    <Button id="about-preview" size="sm" className={act} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
+      {preview ? 'edit' : 'preview'}
+    </Button>
+  );
+  const discardButton = changed && (
+    <Button id="about-discard" size="sm" variant="outline-danger" className={act} disabled={publishing} onClick={() => setAsking(true)}>
+      discard
+    </Button>
+  );
+  const doneButton = (
+    <Button
+      id="about-done"
+      size="sm"
+      variant="primary"
+      className={bar?.compact ? 'h-11 shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : act}
+      disabled={publishing || unsaved}
+      aria-busy={publishing}
+      onClick={() => void done()}
+    >
+      {publishWord}
+    </Button>
+  );
+  const moreItems: MenuItem[] = [
+    ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
+    { key: 'preview', id: 'about-preview', label: preview ? 'edit' : 'preview', onPick: () => setPreview((p) => !p) },
+    ...(changed && !publishing ? [{ key: 'discard', id: 'about-discard', label: 'discard', danger: true, divider: true, onPick: () => setAsking(true) }] : [])
+  ];
+  const barStart = bar?.compact ? (
+    <>
+      {tools}
+      <span role="status" className="sr-only">
+        {sayNow}
+      </span>
+    </>
+  ) : (
+    <>
+      {tools}
+      <span role="status" className="flex min-w-0 items-center text-xs text-textTertiary max-lg:sr-only">
+        <span className="min-w-0 truncate">{sayNow}</span>
+      </span>
+    </>
+  );
+  const barEnd = bar?.compact ? (
+    <>
+      {retryButton}
+      <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} className={cn(tool, preview && 'border-primaryBlue text-primaryBlue')}>
+        <RiMore2Fill size={16} aria-hidden />
+      </MenuButton>
+      {doneButton}
+    </>
+  ) : (
+    <>
+      {retryButton}
+      {previewButton}
+      {discardButton}
+      {doneButton}
+    </>
+  );
 
   return (
     <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
-      <div className="flex flex-wrap items-center gap-2">
-        <AboutSettings cols={cols} phone={phone} onDensity={pickDensity} onView={pickView} />
-        <div className="flex gap-1">
-          <Tooltip content="undo">
-            <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={TOOL}>
-              <RiArrowGoBackLine size={14} aria-hidden />
-            </button>
-          </Tooltip>
-          <Tooltip content="redo">
-            <button
-              id="about-redo"
-              type="button"
-              aria-label="redo"
-              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
-              disabled={steps.ahead === 0}
-              onClick={redo}
-              className={TOOL}
-            >
-              <RiArrowGoForwardLine size={14} aria-hidden />
-            </button>
-          </Tooltip>
-          {scaled && (
-            <Tooltip content={zoom ? 'fit to screen' : 'zoom in'}>
-              <button
-                id="about-zoom"
-                type="button"
-                aria-label={zoom ? 'fit to screen' : 'zoom in'}
-                aria-pressed={zoom}
-                onClick={() => setZoom((z) => !z)}
-                className={cn(TOOL, zoom && 'border-primaryBlue text-primaryBlue')}
-              >
-                {zoom ? <RiZoomOutLine size={14} aria-hidden /> : <RiZoomInLine size={14} aria-hidden />}
-              </button>
-            </Tooltip>
-          )}
+      {bar ? (
+        <>
+          {bar.start && createPortal(barStart, bar.start)}
+          {bar.end && createPortal(barEnd, bar.end)}
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {tools}
+          {statusLine}
+          {previewButton}
+          {discardButton}
+          {doneButton}
         </div>
-        <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
-          <span className="min-w-0 truncate">{unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '')}</span>
-          {unsaved && (
-            <Button id="about-retry-save" size="sm" className="px-2.5 py-1 text-xs max-md:min-h-0" onClick={retry}>
-              retry
-            </Button>
-          )}
-        </span>
-        <Button id="about-preview" size="sm" className="px-2.5 py-1 text-xs max-md:min-h-0" aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
-          {preview ? 'edit' : 'preview'}
-        </Button>
-        {changed && (
-          <Button
-            id="about-discard"
-            size="sm"
-            variant="outline-danger"
-            className="px-2.5 py-1 text-xs max-md:min-h-0"
-            disabled={publishing}
-            onClick={() => setAsking(true)}
-          >
-            discard
-          </Button>
-        )}
-        <Button
-          id="about-done"
-          size="sm"
-          variant="primary"
-          className="px-2.5 py-1 text-xs max-md:min-h-0"
-          disabled={publishing || unsaved}
-          aria-busy={publishing}
-          onClick={() => void done()}
-        >
-          {publishWord}
-        </Button>
-      </div>
+      )}
       {preview ? (
         <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
           <PageView blocks={blocks} cols={cols} meta={meta} name={name} phone={phone} />

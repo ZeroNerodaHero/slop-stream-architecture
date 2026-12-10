@@ -37,7 +37,7 @@ interface SettingsProps {
   onView: (v: View) => void;
 }
 
-export function AboutSettings(props: SettingsProps) {
+export function AboutSettings({ tool, ...props }: SettingsProps & { tool?: string }) {
   const [open, setOpen] = useState(false);
   const gear = useRef<HTMLButtonElement | null>(null);
   return (
@@ -51,7 +51,7 @@ export function AboutSettings(props: SettingsProps) {
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => setOpen(true)}
-          className={cn(TOOL, 'active:scale-[0.97] motion-reduce:active:scale-100', open && 'border-primaryBlue text-primaryBlue')}
+          className={cn(tool ?? TOOL, 'active:scale-[0.97] motion-reduce:active:scale-100', open && 'border-primaryBlue text-primaryBlue')}
         >
           <RiSettings3Line size={14} aria-hidden />
         </button>
