@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AboutBlock, kindWord, WANTS } from '@/infra/about-blocks';
+import { type AboutBlock, dayNotes, kindWord, startDay, todayIndex, WANTS } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
@@ -72,6 +72,8 @@ export function BlockModal({
   const shade = useRef<HTMLDivElement>(null);
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
+  const [day, setDay] = useState(() => startDay(dayNotes(b), todayIndex()));
+  const days = b.kind === 'schedule' ? { day, onDay: setDay } : {};
   useStackedWindow(root, 'about-block');
 
   useLayoutEffect(() => {
@@ -187,7 +189,14 @@ export function BlockModal({
                 className="shrink-0"
               >
                 <div style={{ width: fit.w, height: fit.h, zoom: fit.k }}>
-                  <BlockView b={b} name={name} meta={meta} phone={phone} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch }} />
+                  <BlockView
+                    b={b}
+                    name={name}
+                    meta={meta}
+                    phone={phone}
+                    edit
+                    ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }}
+                  />
                 </div>
               </div>
             )}
@@ -205,6 +214,7 @@ export function BlockModal({
               block={b}
               name={name}
               onPatch={onPatch}
+              {...days}
               upload={upload}
               uploads={uploads}
               size={size}

@@ -22,15 +22,21 @@ const TAGS: Record<string, string> = {
   s: 'line-through'
 };
 
-function render(node: Node, key: string): ReactNode {
+function render(node: Node, key: string, plain: boolean): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
-  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`));
+  const kids = Array.from(node.childNodes, (child, i) => render(child, `${key}.${i}`, plain));
   if (tag === 'br') return <br key={key} />;
   if (tag === 'a') {
     const href = httpUrl(node.getAttribute('href') ?? '');
     if (!href) return <span key={key}>{kids}</span>;
+    if (plain)
+      return (
+        <span data-link key={key} className="text-primaryBlue">
+          {kids}
+        </span>
+      );
     return (
       <ExternalLink data-link key={key} href={href} from={FROM} className="text-primaryBlue underline-offset-2 hover:underline">
         {kids}
@@ -47,11 +53,11 @@ function render(node: Node, key: string): ReactNode {
   );
 }
 
-export function HtmlView({ html, className }: { html: string; className?: string }) {
+export function HtmlView({ html, className, plain = false }: { html: string; className?: string; plain?: boolean }) {
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i)));
-  }, [html]);
+    return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), plain));
+  }, [html, plain]);
   return <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', className)}>{nodes}</div>;
 }

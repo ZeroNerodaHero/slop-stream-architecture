@@ -8,6 +8,7 @@ export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
   disabled?: boolean;
+  className?: string;
 }
 
 interface SelectProps<T extends string> {
@@ -29,18 +30,28 @@ const PAGE = 10;
 
 const BOX =
   'inline-flex cursor-pointer select-none items-center gap-[0.5em] rounded-control border border-primaryStroke bg-background px-[0.5em] py-[0.33em] text-left text-textPrimary transition-colors duration-150 hover:border-secondaryStroke focus-visible:border-primaryBlue focus-visible:outline-none';
-const LIST = 'fixed left-0 top-0 z-[70] w-max overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-backgroundSecondary py-1 soft:px-1 bubble:px-1';
-const OPTION = 'flex cursor-pointer select-none items-center rounded-control gap-[0.5em] whitespace-nowrap px-[0.5em] py-[0.33em] [@media(pointer:coarse)]:py-[0.75em]';
+const LIST = 'fixed left-0 top-0 z-[70] w-max overflow-y-auto overflow-x-hidden overscroll-contain rounded-card border border-primaryStroke bg-backgroundSecondary p-1';
+const OPTION = 'flex cursor-pointer select-none items-center rounded-control gap-[0.5em] whitespace-nowrap px-3 py-[0.33em] [@media(pointer:coarse)]:py-[0.75em]';
+
+function inset(win: Window, el: Element | null | undefined, side: 'Left' | 'Right'): number {
+  if (!el) return 0;
+  const css = win.getComputedStyle(el);
+  return (parseFloat(css[`padding${side}`]) || 0) + (parseFloat(css[`border${side}Width`]) || 0);
+}
 
 function place(el: HTMLElement, anchor: HTMLElement) {
   const view = anchor.ownerDocument.documentElement;
-  const worn = (anchor.ownerDocument.defaultView ?? window).getComputedStyle(anchor);
+  const win = anchor.ownerDocument.defaultView ?? window;
+  const worn = win.getComputedStyle(anchor);
   const a = anchor.getBoundingClientRect();
   const vw = view.clientWidth;
   const vh = view.clientHeight;
   el.style.fontSize = worn.fontSize;
   el.style.lineHeight = worn.lineHeight;
-  el.style.minWidth = `${a.width}px`;
+  const row = el.firstElementChild;
+  const left = Math.max(0, inset(win, el, 'Left') + inset(win, row, 'Left') - inset(win, anchor, 'Left'));
+  const right = Math.max(0, inset(win, el, 'Right') + inset(win, row, 'Right') - inset(win, anchor, 'Right'));
+  el.style.minWidth = `${Math.max(a.width, Math.min(a.right + right, vw - EDGE) - Math.max(EDGE, a.left - left))}px`;
   el.style.maxWidth = `${vw - 2 * EDGE}px`;
   const all = el.scrollHeight + el.offsetHeight - el.clientHeight;
   const wants = Math.min(all, TALLEST);
@@ -50,7 +61,7 @@ function place(el: HTMLElement, anchor: HTMLElement) {
   const height = Math.max(0, Math.min(wants, below ? under : over));
   el.style.maxHeight = `${height}px`;
   el.style.overflowY = all - height > 1 ? 'scroll' : '';
-  el.style.left = `${Math.max(EDGE, Math.min(a.left, vw - el.offsetWidth - EDGE))}px`;
+  el.style.left = `${Math.max(EDGE, Math.min(a.left - left, vw - el.offsetWidth - EDGE))}px`;
   el.style.top = `${below ? a.bottom + GAP : a.top - GAP - height}px`;
 }
 
@@ -196,7 +207,9 @@ export function Select<T extends string>({ id, label, value, options, onChange, 
         onBlur={() => setOpen(false)}
         className={cn(BOX, shown && 'border-primaryBlue hover:border-primaryBlue', disabled && 'cursor-default opacity-40 hover:border-primaryStroke', className)}
       >
-        <span className={cn('min-w-0 flex-1 truncate', chosen < 0 && 'text-textTertiary')}>{options[chosen]?.label ?? placeholder ?? '\u00a0'}</span>
+        <span className={cn('min-w-0 flex-1 truncate', chosen < 0 && 'text-textTertiary', options[chosen]?.className)}>
+          {options[chosen]?.label ?? placeholder ?? '\u00a0'}
+        </span>
         <RiExpandUpDownLine aria-hidden size="1.15em" className="shrink-0 text-textTertiary" />
       </div>
       {shown &&
@@ -228,7 +241,7 @@ export function Select<T extends string>({ id, label, value, options, onChange, 
                   i === chosen ? 'text-primaryBlue' : i === active && !option.disabled ? 'text-textPrimary' : 'text-textSecondary'
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                <span className={cn('min-w-0 flex-1 truncate', option.className)}>{option.label}</span>
                 {i === chosen && <RiCheckLine aria-hidden size="1.15em" className="shrink-0" />}
               </li>
             ))}

@@ -2,7 +2,7 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel']);
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
@@ -91,6 +91,7 @@ export const LABEL_MAX = 40;
 export const MD_MAX = 10_000;
 export const ITEMS_MAX = 12;
 export const LINK_MAX = 500;
+export const DAY_MAX = 80;
 
 export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
 
@@ -168,6 +169,7 @@ export interface AboutBlock {
   link: string;
   socials: boolean;
   items: BlockItem[];
+  days?: string[];
   html?: string;
 }
 
@@ -435,7 +437,6 @@ export function cellPx(width: number, cols: number): number {
 }
 
 export function defaultFill(kind: BlockKind): Fill {
-  if (kind === 'heading') return 'accent';
   if (kind === 'image' || kind === 'gallery' || kind === 'buttons' || kind === 'divider' || kind === 'clip') return 'none';
   return 'card';
 }
@@ -485,8 +486,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
       return { md: '' };
-    case 'buttons':
-      return { items: [{ file: 0, label: 'my link', href: '' }] };
     case 'schedule':
       return { title: "when i'm on" };
     case 'stats':
@@ -567,6 +566,39 @@ export function weekdaysOf(starts: readonly string[]): boolean[] {
     on[(d.getDay() + 6) % 7] = true;
   }
   return on;
+}
+
+export function dayNotes(b: Pick<AboutBlock, 'days'>): string[] {
+  return WEEKDAYS.map((_, i) => b.days?.[i] ?? '');
+}
+
+export function hasNotes(b: Pick<AboutBlock, 'days'>): boolean {
+  return dayNotes(b).some((n) => n.trim() !== '');
+}
+
+export function todayIndex(now: Date = new Date()): number {
+  return (now.getDay() + 6) % 7;
+}
+
+export function startDay(notes: readonly string[], today: number): number {
+  if (notes[today]?.trim()) return today;
+  const first = notes.findIndex((n) => n.trim() !== '');
+  return first >= 0 ? first : today;
+}
+
+export function dayStep(at: number, key: string): number | null {
+  const n = WEEKDAYS.length;
+  if (key === 'ArrowRight') return (at + 1) % n;
+  if (key === 'ArrowLeft') return (at + n - 1) % n;
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return null;
+}
+
+export function withDay(b: Pick<AboutBlock, 'days'>, at: number, text: string): string[] {
+  const notes = dayNotes(b);
+  notes[at] = text.replace(/[\r\n\t]/g, ' ').slice(0, DAY_MAX);
+  return notes.some((n) => n.trim() !== '') ? notes : [];
 }
 
 function escapeText(c: string): string {
