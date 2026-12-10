@@ -10,9 +10,11 @@ A control or a mark drawn as an icon with no words beside it — a `Ri*` glyph, 
 
 The tooltip is the site's, not the browser's. `title=` alone is not it: it waits a second, never shows on keyboard focus or touch, and looks like the OS. Where a `Tooltip` goes on, any `title` comes off.
 
-A tooltip goes **above** its control. `Tooltip` does that unasked; pass `at` only for a control in a corner where above is wrong (the `×` pinned at the top right of a dialog takes `at="left"`). When the asked side has no room in the window the tooltip falls to the opposite side on its own, so never pass `at="bottom"` to get one out of the way of the window's edge.
+A tooltip goes **above** its control. `Tooltip` does that unasked; pass `at` only for a control in a corner where above is wrong (`show members` at the right end of a room header takes `at="left"`). When the asked side has no room in the window the tooltip falls to the opposite side on its own, so never pass `at="bottom"` to get one out of the way of the window's edge.
 
 **The one exception: the back caret** (`HomeLink` in `PageFrame.tsx`, the `<` at the left of a page's title). It keeps its `aria-label="home"` and has no tooltip, and no `title` either. The title row is pinned to the top edge of the window, so above the caret there is no room for a tooltip, and under it is the page: nowhere a `home` could sit reads right. Do not put one back.
+
+**Another exception: the close `×`.** Modal top-right X close buttons have no tooltip; keep aria-label. Every modal, dialog, sheet and popup that closes with an `×` in its top-right corner (`UserModal`, `BlockModal`, `AboutSettings`, `ShieldSetupModal`, `ProfilePopup`, `AuthDialog`, `AvatarDialog` and the rest) keeps `aria-label="close"` and has no `Tooltip` and no `title`. The `×` in that corner says close on its own, and a `close` pill over it is noise. Billy's rule. The `close-no-tooltip` test fails if a `Tooltip content="close"` comes back. Other icon-only buttons in the same header keep their tooltips.
 
 **The other exception: picture picks.** A control that picks or uploads a picture (`PicturePick` over a group icon or banner, the profile avatar, the chat attach `+`, the offline screen's edit) keeps its `aria-label` and has no tooltip and no `title`. The camera over the picture already says what it does, and a pill over the picture hides it. Its hover scrim takes the picture's shape: pass `shape` to `PicturePick`, and clip a hand-made scrim with `overflow-hidden` and the same `rounded-*` as the picture.
 
