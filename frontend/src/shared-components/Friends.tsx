@@ -1,4 +1,4 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiStarFill, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -447,6 +447,7 @@ function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
       style={split !== undefined ? ({ '--g': `${split}px` } as CSSProperties) : undefined}
       data-live={live}
       data-split={split !== undefined ? true : undefined}
+      data-starred={server.favorite ? true : undefined}
     >
       <Link
         id={id}
@@ -466,7 +467,10 @@ function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
             name={server.name}
             color={server.color}
             icon={server.icon}
-            className="h-8 w-8 rounded-control border border-primaryStroke text-base max-md:h-10 max-md:w-10 max-md:text-lg"
+            className={cn(
+              'h-8 w-8 rounded-control border text-base max-md:h-10 max-md:w-10 max-md:text-lg',
+              server.favorite ? 'border-amber-400 outline outline-1 outline-offset-0 outline-amber-400' : 'border-primaryStroke'
+            )}
           />
           {live > 0 && (
             <span
@@ -477,15 +481,6 @@ function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
             </span>
           )}
           <UnreadBadge count={unread} id={`${id}-unread`} />
-          {server.favorite && (
-            <span
-              aria-hidden
-              data-starred
-              className="pointer-events-none absolute -left-[5px] -top-[5px] flex h-4 w-4 items-center justify-center rounded-control bg-background text-amber-400"
-            >
-              <RiStarFill size={11} />
-            </span>
-          )}
         </span>
         <span className="sr-only">{count}</span>
         {open && (
