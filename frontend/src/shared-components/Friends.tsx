@@ -1,6 +1,6 @@
-import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
+import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiStarFill, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type Followed, groupMatches, groupWords, type Server } from '@/infra/api';
@@ -290,25 +290,26 @@ function Head({ icon: Icon, word, count, listId, kind, open, side, below, folded
     >
       {open ? (
         <>
-          <button
-            id={`sidebar-fold-${kind}`}
-            type="button"
-            aria-expanded={!folded}
-            aria-controls={listId}
-            title={folded ? `unfold ${word}` : `fold ${word}`}
-            onClick={() => setSidebarFolded(kind, !folded)}
-            className={cn(FOLD, CARET_ROOM[side], mirrored && 'flex-row-reverse')}
-          >
-            <RiArrowDownSLine
-              aria-hidden
-              size={16}
-              className={cn('absolute top-0 transition-transform', SLIDE, folded && '-rotate-90', mirrored ? 'right-0' : 'left-0')}
-            />
-            {icon}
-            <span className={cn('min-w-0 flex-1 truncate text-xs font-semibold uppercase leading-none tracking-wider', mirrored && 'text-right')}>
-              {word} {count}
-            </span>
-          </button>
+          <Tooltip content={folded ? `unfold ${word}` : `fold ${word}`}>
+            <button
+              id={`sidebar-fold-${kind}`}
+              type="button"
+              aria-expanded={!folded}
+              aria-controls={listId}
+              onClick={() => setSidebarFolded(kind, !folded)}
+              className={cn(FOLD, CARET_ROOM[side], mirrored && 'flex-row-reverse')}
+            >
+              <RiArrowDownSLine
+                aria-hidden
+                size={16}
+                className={cn('absolute top-0 transition-transform', SLIDE, folded && '-rotate-90', mirrored ? 'right-0' : 'left-0')}
+              />
+              {icon}
+              <span className={cn('min-w-0 flex-1 truncate text-xs font-semibold uppercase leading-none tracking-wider', mirrored && 'text-right')}>
+                {word} {count}
+              </span>
+            </button>
+          </Tooltip>
           {action}
         </>
       ) : (
@@ -419,20 +420,40 @@ function Divider({ value, min, max, above, below, onMove, pitch, gap, open, side
   );
 }
 
-function GroupRow({ id, server, side, open, onPick }: { id: string; server: Server; side: PanelSide; open: boolean; onPick: () => void }) {
+const SPLIT: Record<PanelSide, string> = {
+  left: "before:absolute before:left-[calc(0.75rem-1px)] before:right-2 before:top-[calc(var(--g)/-2_-_0.5px)] before:h-px before:bg-primaryStroke before:content-[''] max-md:before:left-[calc(1.25rem-1px)]",
+  right:
+    "before:absolute before:right-[calc(0.75rem-1px)] before:left-2 before:top-[calc(var(--g)/-2_-_0.5px)] before:h-px before:bg-primaryStroke before:content-[''] max-md:before:right-[calc(1.25rem-1px)]"
+};
+
+interface GroupRowProps {
+  id: string;
+  server: Server;
+  side: PanelSide;
+  open: boolean;
+  onPick: () => void;
+  split?: number;
+}
+
+function GroupRow({ id, server, side, open, onPick, split }: GroupRowProps) {
   const mirrored = side === 'right';
   const words = groupWords(server);
   const live = server.live?.length ?? 0;
   const count = live > 0 ? `${live} live` : `${server.members} ${server.members === 1 ? 'member' : 'members'}`;
   const unread = useAtomValue(groupUnreadAtom).get(server.name) ?? 0;
   return (
-    <li className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side])} data-live={live}>
+    <li
+      className={cn('flex snap-start items-center gap-1', mirrored && 'flex-row-reverse', INSET[side], split !== undefined && cn('relative', SPLIT[side]))}
+      style={split !== undefined ? ({ '--g': `${split}px` } as CSSProperties) : undefined}
+      data-live={live}
+      data-split={split !== undefined ? true : undefined}
+    >
       <Link
         id={id}
         to={groupPath(server.name)}
         onClick={onPick}
         draggable={false}
-        aria-label={`${words.title}${words.tag ? ` #${words.tag}` : ''} · ${count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
+        aria-label={`${words.title}${words.tag ? ` #${words.tag}` : ''} · ${count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}${server.favorite ? ' · starred' : ''}`}
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 rounded-control border border-transparent outline-none hover:border-primaryStroke focus-visible:border-primaryBlue',
           ROW_TAP,
@@ -456,6 +477,15 @@ function GroupRow({ id, server, side, open, onPick }: { id: string; server: Serv
             </span>
           )}
           <UnreadBadge count={unread} id={`${id}-unread`} />
+          {server.favorite && (
+            <span
+              aria-hidden
+              data-starred
+              className="pointer-events-none absolute -left-[5px] -top-[5px] flex h-4 w-4 items-center justify-center rounded-control bg-background text-amber-400"
+            >
+              <RiStarFill size={11} />
+            </span>
+          )}
         </span>
         <span className="sr-only">{count}</span>
         {open && (
@@ -540,8 +570,16 @@ function Lists({ side, open, onPick, stack, rows, face, spacing, shares, folds }
             <Head icon={icon} word={word} count={held} listId={id} kind={block.kind} open={open} side={side} below={gaps[`head-${i}`] ?? MIN_GAP} folded={folded} />
             <ul id={id} aria-label={word} inert={folded ? true : undefined} className={LIST} style={{ height: count * pitch, gap }}>
               {block.kind === 'groups'
-                ? block.servers.map((server) => (
-                    <GroupRow key={server.name} id={`sidebar-group-${server.name}`} server={server} side={side} open={open} onPick={onPick} />
+                ? block.servers.map((server, at) => (
+                    <GroupRow
+                      key={server.name}
+                      id={`sidebar-group-${server.name}`}
+                      server={server}
+                      side={side}
+                      open={open}
+                      onPick={onPick}
+                      split={!server.favorite && block.servers[at - 1]?.favorite ? gap : undefined}
+                    />
                   ))
                 : block.people.map((f) => (
                     <Row key={f.name} id={`friend-${f.name}`} person={f} side={side} open={open} folded={folded} onPick={onPick}>

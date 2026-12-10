@@ -73,6 +73,7 @@ import { Face } from '@/shared-components/Face';
 import { ModTab } from '@/shared-components/ModTab';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
+import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { SceneView } from '@/shared-components/SceneView';
 import { BlurredPicture } from '@/shared-components/BlurredPicture';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
@@ -89,7 +90,6 @@ import { OfflineEdit } from '@/app/watch/OfflineEdit';
 import { canEditOffline, offlinePictureUrl } from '@/infra/offline-edit';
 import { cn } from '@/utils/cn';
 import { streamNumbers } from '@/utils/count';
-import { ago } from '@/utils/since';
 import { roveTabs, TAB, TAB_OFF, TAB_ON } from '@/utils/tabs';
 
 const NOT_LIVE_WORDS: Partial<Record<Presence, string>> = {
@@ -416,36 +416,9 @@ export function WatchPage() {
               ) : (
                 name && <BlurredPicture name={name} version={avatar} strong />
               )}
-              {phase === 'waiting' && (
-                <span
-                  title={offlineNote || undefined}
-                  className={cn(
-                    'absolute bottom-2 left-2 flex max-w-[calc(100%-5rem)] items-center gap-1.5 rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-xs font-semibold text-white',
-                    mobile && strip.overlay
-                  )}
-                >
-                  <PresenceSquare status="offline" size="chip" />
-                  <span className="min-w-0 truncate">
-                    offline
-                    {offlineNote && (
-                      <>
-                        : <span id="offline-note">{offlineNote}</span>
-                      </>
-                    )}
-                  </span>
-                </span>
-              )}
+              {phase === 'waiting' && <OfflinePill title={offlineNote || undefined} note={offlineNote} className={mobile ? strip.overlay : undefined} />}
               {phase === 'waiting' && lastLive && (
-                <span
-                  id="last-live"
-                  className={cn(
-                    'absolute bottom-2 flex items-center rounded-control border border-white/10 bg-black/70 px-2 py-0.5 text-xs font-semibold text-white',
-                    !mobile && !chatTab ? 'right-14' : 'right-2',
-                    mobile && strip.overlay
-                  )}
-                >
-                  last live {ago(lastLive, now)}
-                </span>
+                <LastLivePill id="last-live" at={lastLive} now={now} className={cn(!mobile && !chatTab ? 'right-14' : 'right-2', mobile && strip.overlay)} />
               )}
               {playerChip}
               {canEditOffline(me, name, phase, expecting) && <OfflineEdit name={name} avatar={avatar} offline={offline} thumb={thumbs?.[0]} note={offlineNote} className={mobile ? strip.overlay : undefined} />}

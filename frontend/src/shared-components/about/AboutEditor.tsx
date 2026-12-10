@@ -19,6 +19,8 @@ import {
   type AboutBlock,
   type AboutPage,
   ADD_KINDS,
+  PICK_COLS,
+  PICK_GRID,
   RETIRED_KINDS,
   BLOCKS_MAX,
   type BlockKind,
@@ -38,6 +40,7 @@ import {
   freeSpot,
   fileSrc,
   gapFor,
+  isVideo,
   gridded,
   hMax,
   kindWord,
@@ -58,7 +61,7 @@ import {
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
-import { carriesImages, imageFiles, isFileDrag } from '@/infra/file-drop';
+import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
@@ -464,6 +467,10 @@ export function AboutEditor({
     setStatus(out.status);
   };
   const upload: Upload = async (kind, file, key) => {
+    if (kind !== 'image' && key) {
+      const sent = await uploads.run(key, null, async (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
+      return sent ? sent.id : null;
+    }
     if (kind !== 'image') return (await api.saveAboutFile(name, kind, file)).id;
     if (!key) return (await api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX))).id;
     const preview = (await isHeic(file)) ? null : file;
@@ -477,15 +484,21 @@ export function AboutEditor({
   };
   const placePicture = async (id: string, file: File) => {
     const saved = await upload('image', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved });
+    if (saved !== null) patch(id, { file: saved, video: false });
   };
+  const placeVideo = async (id: string, file: File) => {
+    const saved = await upload('video', file, `${id}:file`);
+    if (saved !== null) patch(id, { file: saved, video: true });
+  };
+  const placeMedia = (id: string, file: File) => (isVideoFile(file) ? placeVideo(id, file) : placePicture(id, file));
   const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     const id = pictureFor.current;
     pictureFor.current = null;
     if (!file || id === null) return;
-    await cropAndPlace(id, file);
+    if (isVideoFile(file)) await placeVideo(id, file);
+    else await cropAndPlace(id, file);
   };
   const cropSpec = (b: AboutBlock): PictureSpec => {
     const at = latestCols.current;
@@ -507,7 +520,7 @@ export function AboutEditor({
     const b = latest.current.find((x) => x.id === id);
     if (!b) return;
     setSel(id);
-    if (b.file === 0) {
+    if (b.file === 0 || isVideo(b)) {
       pickPicture(id);
       return;
     }
@@ -526,7 +539,7 @@ export function AboutEditor({
     onDragOver: (e: DragEvent<HTMLDivElement>) => {
       if (!isFileDrag(e.dataTransfer)) return;
       e.preventDefault();
-      const id = carriesImages(e.dataTransfer) ? pictureAt(e.target) : null;
+      const id = carriesMedia(e.dataTransfer) ? pictureAt(e.target) : null;
       e.dataTransfer.dropEffect = id ? 'copy' : 'none';
       setDropOn(id);
     },
@@ -538,10 +551,10 @@ export function AboutEditor({
       e.preventDefault();
       setDropOn(null);
       const id = pictureAt(e.target);
-      const [file] = imageFiles([...e.dataTransfer.files]);
+      const [file] = mediaFiles([...e.dataTransfer.files]);
       if (!id || !file) return;
       setSel(id);
-      void placePicture(id, file);
+      void placeMedia(id, file);
     }
   };
 
@@ -891,11 +904,12 @@ export function AboutEditor({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (!grip && strayAt(e)) return;
     const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
-    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)))) return;
+    if (!grip && e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
     if (!grid) return;
     if (grip) e.stopPropagation();
     const held = e.pointerType === 'touch' && !grip && !sole;
+    const slow = e.pointerType !== 'touch' && !grip;
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -978,6 +992,8 @@ export function AboutEditor({
           if (!p.live) return;
         } else {
           if (far < 4) return;
+          if (timer !== null) window.clearTimeout(timer);
+          timer = null;
           lift();
         }
       }
@@ -1041,7 +1057,7 @@ export function AboutEditor({
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
-    if (held) timer = window.setTimeout(lift, LONG_PRESS);
+    if (held || slow) timer = window.setTimeout(lift, LONG_PRESS);
   };
 
   const place = () => {
@@ -1113,6 +1129,12 @@ export function AboutEditor({
       setSel(null);
       return;
     }
+    const step = ARROWS[e.key];
+    if (gridOn && step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      nudge(b, step);
+      return;
+    }
     if (gridOn ? stepFrom(b, e.key) : false) {
       e.preventDefault();
       return;
@@ -1126,6 +1148,15 @@ export function AboutEditor({
     if (e.key !== 'e' && e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     openModal(b.id);
+  };
+  const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
+    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: clamp(b.row + dy, 1, rowsMax(cols) - b.h + 1) };
+    if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
+      setSay("can't drop here");
+      return;
+    }
+    patch(b.id, { col: next.col, row: next.row });
+    setSay(`column ${next.col} row ${next.row}`);
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
@@ -1521,7 +1552,7 @@ export function AboutEditor({
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
-          <div className="grid grid-cols-4 gap-2 pb-2">
+          <div className={cn('grid gap-2 pb-2', PICK_GRID[PICK_COLS])}>
             {ADD_KINDS.map((kind) => (
               <Button
                 key={kind}
@@ -1554,7 +1585,7 @@ export function AboutEditor({
           onNo={() => setAsking(false)}
         />
       )}
-      <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*" className="hidden" onChange={(e) => void onPicture(e)} />
+      <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );
 }
