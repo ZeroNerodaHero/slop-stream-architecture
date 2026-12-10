@@ -901,11 +901,12 @@ export function AboutEditor({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (!grip && strayAt(e)) return;
     const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
-    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)))) return;
+    if (!grip && e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
     if (!grid) return;
     if (grip) e.stopPropagation();
     const held = e.pointerType === 'touch' && !grip && !sole;
+    const slow = e.pointerType !== 'touch' && !grip;
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -988,6 +989,8 @@ export function AboutEditor({
           if (!p.live) return;
         } else {
           if (far < 4) return;
+          if (timer !== null) window.clearTimeout(timer);
+          timer = null;
           lift();
         }
       }
@@ -1051,7 +1054,7 @@ export function AboutEditor({
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
-    if (held) timer = window.setTimeout(lift, LONG_PRESS);
+    if (held || slow) timer = window.setTimeout(lift, LONG_PRESS);
   };
 
   const place = () => {
@@ -1123,6 +1126,12 @@ export function AboutEditor({
       setSel(null);
       return;
     }
+    const step = ARROWS[e.key];
+    if (gridOn && step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      nudge(b, step);
+      return;
+    }
     if (gridOn ? stepFrom(b, e.key) : false) {
       e.preventDefault();
       return;
@@ -1136,6 +1145,15 @@ export function AboutEditor({
     if (e.key !== 'e' && e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     openModal(b.id);
+  };
+  const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
+    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: clamp(b.row + dy, 1, rowsMax(cols) - b.h + 1) };
+    if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
+      setSay("can't drop here");
+      return;
+    }
+    patch(b.id, { col: next.col, row: next.row });
+    setSay(`column ${next.col} row ${next.row}`);
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
