@@ -581,3 +581,11 @@ test('new text blocks start empty for the placeholder', () => {
   assert.equal(starterBlock('text', NEW_COLS).md, '');
   assert.match(aboutSrc('BlockView.tsx'), /'write something'/);
 });
+
+test('picker arrow keys step by the rendered column count', () => {
+  const src = aboutSrc('GridParts.tsx');
+  const cols = Number(/const PICK_COLS = (\d+);/.exec(src)?.[1]);
+  const picker = /id="about-cell-picker"[\s\S]*?grid-cols-(\d+)/.exec(src)?.[1];
+  assert.equal(cols, Number(picker));
+  assert.equal(ADD_KINDS.length % cols, 0);
+});
