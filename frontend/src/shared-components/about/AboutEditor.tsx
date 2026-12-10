@@ -197,7 +197,7 @@ export function AboutEditor({
   }, []);
   const width = useWidth(frame);
   const gridWidth = useWidth(gridEl);
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const svgRef = useRef<HTMLDivElement | null>(null);
   const footRef = useRef<HTMLDivElement | null>(null);
   const hoverRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<HTMLButtonElement | null>(null);

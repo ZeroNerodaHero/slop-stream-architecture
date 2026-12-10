@@ -74,23 +74,48 @@ function box(r: Rect, g: Geo) {
   return { x: (r.col - 1) * g.pitch, y: (r.row - 1) * g.pitch, width: Math.max(0, r.w * g.pitch - g.gap), height: Math.max(0, r.h * g.pitch - g.gap) };
 }
 
-const NONE = { x: 0, y: 0, width: 0, height: 0 };
+type Box = { x: number; y: number; width: number; height: number };
+type Band = { y: number; h: number };
 
-export function restPath(g: Geo, r: Rect | null): string {
-  const w = g.cols * g.pitch - g.gap;
-  const h = g.rows * g.pitch - g.gap;
-  const all = `M0 0H${w}V${h}H0Z`;
-  if (!r) return all;
-  const b = box(r, g);
-  return `${all}M${b.x} ${b.y}h${b.width}v${b.height}h${-b.width}Z`;
+const NONE: Box = { x: 0, y: 0, width: 0, height: 0 };
+const BAND_PX = 256;
+
+function bandsOf(g: Geo): Band[] {
+  const h = Math.max(0, g.rows * g.pitch - g.gap);
+  const per = Math.max(1, Math.floor(BAND_PX / g.pitch));
+  const cuts = [0];
+  for (let row = per; row < g.rows; row += per) cuts.push(Math.floor(row * g.pitch - g.gap / 2));
+  return cuts.map((y, i) => ({ y, h: (cuts[i + 1] ?? h) - y }));
 }
 
-function setBox(el: Element | null | undefined, b: { x: number; y: number; width: number; height: number }) {
+function inBand(b: Box, band: Band): Box {
+  return b.width > 0 && b.height > 0 && b.y < band.y + band.h && b.y + b.height > band.y ? b : NONE;
+}
+
+function bandRest(g: Geo, band: Band, b: Box): string {
+  const w = g.cols * g.pitch - g.gap;
+  const all = `M0 ${band.y}H${w}V${band.y + band.h}H0Z`;
+  if (b.width === 0) return all;
+  const top = Math.max(b.y, band.y);
+  const height = Math.min(b.y + b.height, band.y + band.h) - top;
+  return `${all}M${b.x} ${top}h${b.width}v${height}h${-b.width}Z`;
+}
+
+function setAttr(el: Element, name: string, value: string) {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+function setBox(el: Element | null | undefined, b: Box) {
   if (!el) return;
-  el.setAttribute('x', String(b.x));
-  el.setAttribute('y', String(b.y));
-  el.setAttribute('width', String(b.width));
-  el.setAttribute('height', String(b.height));
+  setAttr(el, 'x', String(b.x));
+  setAttr(el, 'y', String(b.y));
+  setAttr(el, 'width', String(b.width));
+  setAttr(el, 'height', String(b.height));
+}
+
+function eachBand(root: Element | null, fn: (svg: SVGSVGElement, band: Band) => void) {
+  if (!root) return;
+  for (const svg of root.querySelectorAll<SVGSVGElement>('svg[data-band]')) fn(svg, { y: Number(svg.dataset.y), h: Number(svg.dataset.h) });
 }
 
 export function footClass(bad: boolean): string {
@@ -100,7 +125,7 @@ export function footClass(bad: boolean): string {
   );
 }
 
-export function drawFoot(svg: SVGSVGElement | null, el: HTMLElement | null, g: Geo, foot: Foot) {
+export function drawFoot(root: Element | null, el: HTMLElement | null, g: Geo, foot: Foot) {
   if (el) {
     el.style.gridColumn = `${foot.rect.col} / span ${foot.rect.w}`;
     el.style.gridRow = `${foot.rect.row} / span ${foot.rect.h}`;
@@ -108,18 +133,23 @@ export function drawFoot(svg: SVGSVGElement | null, el: HTMLElement | null, g: G
     if (foot.bad) el.dataset.bad = 'true';
     else delete el.dataset.bad;
   }
-  if (!svg) return;
-  svg.querySelector('[data-rest]')?.setAttribute('d', restPath(g, foot.rect));
-  setBox(svg.querySelector('[data-foot="ok"]'), foot.bad ? NONE : box(foot.rect, g));
-  setBox(svg.querySelector('[data-foot="bad"]'), foot.bad ? box(foot.rect, g) : NONE);
+  const b = box(foot.rect, g);
+  eachBand(root, (svg, band) => {
+    const rest = svg.querySelector('[data-rest]');
+    if (rest) setAttr(rest, 'd', bandRest(g, band, inBand(b, band)));
+    setBox(svg.querySelector('[data-foot="ok"]'), foot.bad ? NONE : inBand(b, band));
+    setBox(svg.querySelector('[data-foot="bad"]'), foot.bad ? inBand(b, band) : NONE);
+  });
 }
 
-export function drawKnock(svg: SVGSVGElement | null, id: string, r: Rect, g: Geo) {
-  setBox(svg?.querySelector(`[data-knock="${CSS.escape(id)}"]`), box(r, g));
+export function drawKnock(root: Element | null, id: string, r: Rect, g: Geo) {
+  const b = box(r, g);
+  eachBand(root, (svg, band) => setBox(svg.querySelector(`[data-knock="${CSS.escape(id)}"]`), inBand(b, band)));
 }
 
-export function drawHoverKnock(svg: SVGSVGElement | null, at: { col: number; row: number } | null, g: Geo) {
-  setBox(svg?.querySelector('[data-hover-knock]'), at ? box({ ...at, w: 1, h: 1 }, g) : NONE);
+export function drawHoverKnock(root: Element | null, at: { col: number; row: number } | null, g: Geo) {
+  const b = at ? box({ ...at, w: 1, h: 1 }, g) : NONE;
+  eachBand(root, (svg, band) => setBox(svg.querySelector('[data-hover-knock]'), inBand(b, band)));
 }
 
 const TONE = {
@@ -139,33 +169,103 @@ function Tiles({ id, g, tone }: { id: string; g: Geo; tone: keyof typeof TONE })
   );
 }
 
-export const MarkerLayer = memo(function MarkerLayer({ g, base, blocks, skip, hole, foot, svgRef }: MarkProps) {
-  const id = `about-marks-${useId().replace(/[^\w-]/g, '')}`;
-  const w = Math.max(0, g.cols * g.pitch - g.gap);
-  const h = Math.max(0, g.rows * g.pitch - g.gap);
-  const spare: ReactNode[] = [];
-  for (let row = base + 1; row <= g.rows; row += 1)
-    spare.push(<rect key={row} y={(row - 1) * g.pitch} width={w} height={g.pitch} fill="white" fillOpacity={spareFade(row, base, g.cols)} />);
+type BandProps = {
+  id: string;
+  g: Geo;
+  band: Band;
+  base: number;
+  blocks: MarkProps['blocks'];
+  skip: string | undefined;
+  holeBox: Box;
+  footBox: Box;
+  bad: boolean;
+};
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function sameBand(a: BandProps, b: BandProps): boolean {
   return (
-    <svg ref={svgRef} id="about-marks" aria-hidden width={w} height={h} className="pointer-events-none absolute left-0 top-0">
+    a.id === b.id &&
+    a.g.pitch === b.g.pitch &&
+    a.g.cols === b.g.cols &&
+    a.g.rows === b.g.rows &&
+    a.band.y === b.band.y &&
+    a.band.h === b.band.h &&
+    a.base === b.base &&
+    a.skip === b.skip &&
+    a.bad === b.bad &&
+    sameBox(a.holeBox, b.holeBox) &&
+    sameBox(a.footBox, b.footBox) &&
+    sameBlocks(a.blocks, b.blocks)
+  );
+}
+
+const MarkBand = memo(function MarkBand({ id, g, band, base, blocks, skip, holeBox, footBox, bad }: BandProps) {
+  const w = Math.max(0, g.cols * g.pitch - g.gap);
+  const spare: ReactNode[] = [];
+  for (let row = base + 1; row <= g.rows; row += 1) {
+    const y = (row - 1) * g.pitch;
+    if (y < band.y + band.h && y + g.pitch > band.y)
+      spare.push(<rect key={row} y={y} width={w} height={g.pitch} fill="white" fillOpacity={spareFade(row, base, g.cols)} />);
+  }
+  return (
+    <svg
+      data-band=""
+      data-y={band.y}
+      data-h={band.h}
+      width={w}
+      height={band.h}
+      viewBox={`0 ${band.y} ${w} ${band.h}`}
+      style={{ top: band.y }}
+      className="absolute left-0"
+    >
       <defs>
         <Tiles id={`${id}-n`} g={g} tone="n" />
         <Tiles id={`${id}-ok`} g={g} tone="ok" />
         <Tiles id={`${id}-bad`} g={g} tone="bad" />
-        <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={0} y={0} width={w} height={h}>
+        <mask id={`${id}-m`} maskUnits="userSpaceOnUse" x={0} y={band.y} width={w} height={band.h}>
           <rect width={w} height={Math.min(base, g.rows) * g.pitch} fill="white" />
           {spare}
-          {blocks.map((b) => (b.id === skip ? null : <rect key={b.id} data-knock={b.id} {...box(b, g)} fill="black" />))}
-          {hole && <rect {...box(hole, g)} fill="black" />}
+          {blocks.map((b) => (b.id === skip ? null : <rect key={b.id} data-knock={b.id} {...inBand(box(b, g), band)} fill="black" />))}
+          {holeBox.width > 0 && <rect {...holeBox} fill="black" />}
           <rect data-hover-knock="" {...NONE} fill="black" />
         </mask>
       </defs>
       <g mask={`url(#${id}-m)`}>
-        <path data-rest="" d={restPath(g, foot?.rect ?? null)} fillRule="evenodd" fill={`url(#${id}-n)`} />
-        <rect data-foot="ok" {...(foot && !foot.bad ? box(foot.rect, g) : NONE)} fill={`url(#${id}-ok)`} />
-        <rect data-foot="bad" {...(foot?.bad ? box(foot.rect, g) : NONE)} fill={`url(#${id}-bad)`} />
+        <path data-rest="" d={bandRest(g, band, footBox)} fillRule="evenodd" fill={`url(#${id}-n)`} />
+        <rect data-foot="ok" {...(bad ? NONE : footBox)} fill={`url(#${id}-ok)`} />
+        <rect data-foot="bad" {...(bad ? footBox : NONE)} fill={`url(#${id}-bad)`} />
       </g>
     </svg>
+  );
+}, sameBand);
+
+export const MarkerLayer = memo(function MarkerLayer({ g, base, blocks, skip, hole, foot, svgRef }: MarkProps) {
+  const id = `about-marks-${useId().replace(/[^\w-]/g, '')}`;
+  const w = Math.max(0, g.cols * g.pitch - g.gap);
+  const h = Math.max(0, g.rows * g.pitch - g.gap);
+  return (
+    <div ref={svgRef} id="about-marks" aria-hidden style={{ width: w, height: h }} className="pointer-events-none absolute left-0 top-0">
+      {bandsOf(g).map((band, i) => {
+        const footBox = foot ? inBand(box(foot.rect, g), band) : NONE;
+        return (
+          <MarkBand
+            key={i}
+            id={`${id}-${i}`}
+            g={g}
+            band={band}
+            base={base}
+            blocks={blocks}
+            skip={skip}
+            holeBox={hole ? inBand(box(hole, g), band) : NONE}
+            footBox={footBox}
+            bad={Boolean(foot?.bad) && footBox.width > 0}
+          />
+        );
+      })}
+    </div>
   );
 }, sameMarks);
 
@@ -181,8 +281,12 @@ type MarkProps = {
   skip: string | undefined;
   hole: Rect | null;
   foot: Foot | null;
-  svgRef: Ref<SVGSVGElement>;
+  svgRef: Ref<HTMLDivElement>;
 };
+
+function sameBlocks(a: MarkProps['blocks'], b: MarkProps['blocks']): boolean {
+  return a === b || (a.length === b.length && a.every((x, i) => x.id === b[i]?.id && sameRect(x, b[i])));
+}
 
 function sameMarks(a: MarkProps, b: MarkProps): boolean {
   return (
@@ -190,7 +294,7 @@ function sameMarks(a: MarkProps, b: MarkProps): boolean {
     a.g.cols === b.g.cols &&
     a.g.rows === b.g.rows &&
     a.base === b.base &&
-    a.blocks === b.blocks &&
+    sameBlocks(a.blocks, b.blocks) &&
     a.skip === b.skip &&
     a.svgRef === b.svgRef &&
     sameRect(a.hole, b.hole) &&
