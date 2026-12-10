@@ -55,6 +55,7 @@ const FONT_LOOK: Record<AboutBlock['font'], string> = {
   display: 'font-sans font-extrabold uppercase tracking-wide'
 };
 const MORE: ReadonlySet<BlockKind> = new Set(['sound', 'stats']);
+const UNSTYLED: ReadonlySet<BlockKind> = new Set(['image']);
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
@@ -334,10 +335,12 @@ export function BlockSettings({
           </Row>
         </section>
       )}
-      <section aria-label="style" className={SECTION}>
-        <h3 className={HEAD}>style</h3>
-        {style}
-      </section>
+      {!UNSTYLED.has(b.kind) && (
+        <section aria-label="style" className={SECTION}>
+          <h3 className={HEAD}>style</h3>
+          {style}
+        </section>
+      )}
     </>
   );
 
