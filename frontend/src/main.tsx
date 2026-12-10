@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router-dom';
 
 import { loadMe } from '@/infra/atoms/auth-atoms';
 import { applyStoredShape, applyStoredTextSize, applyStoredTheme } from '@/infra/atoms/settings-atoms';
+import { installChunkReload } from '@/infra/chunk-reload';
 import { installDesktopLogin } from '@/infra/desktop/login';
 import { startEvents } from '@/infra/events';
 import { installDropGuard } from '@/infra/file-drop';
@@ -25,6 +26,8 @@ applyStoredTextSize();
 applyStoredShape();
 
 installReporting();
+
+installChunkReload();
 
 void loadMe();
 
