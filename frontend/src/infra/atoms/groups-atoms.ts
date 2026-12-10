@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { favoritesFirst } from '@/app/home/arrange';
+import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { api, type Explore, type Group, type NewGroup, type Server, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
@@ -81,11 +81,13 @@ function retitle(name: string, title: string) {
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: rename(found.yours), discover: rename(found.discover) });
 }
 
+let fetchedRank: ReadonlyMap<string, number> = new Map();
+
 function markFavorite(name: string, favorite: boolean) {
   const mark = <T extends { name: string; favorite?: boolean }>(list: T[]): T[] => list.map((g) => (g.name === name ? { ...g, favorite } : g));
   store.set(groupsAtom, mark(store.get(groupsAtom)));
   const mine = store.get(myServersAtom);
-  if (mine) store.set(myServersAtom, favoritesFirst(mark(mine)));
+  if (mine) store.set(myServersAtom, favoritesInOrder(mark(mine), fetchedRank));
   queryClient.setQueryData<Explore>(['explore'], (found) => found && { ...found, yours: mark(found.yours) });
   const room = store.get(roomAtom);
   if (room?.name === name) store.set(roomAtom, { ...room, favorite });
@@ -142,6 +144,7 @@ export function loadServers(maxAgeMs = 0): Promise<void> {
       .then((found) => {
         if (stamp !== serversStamp) return;
         serversAt = Date.now();
+        fetchedRank = new Map(found.yours.map((server, at) => [server.name, at]));
         store.set(myServersAtom, favoritesFirst(found.yours));
         store.set(
           publicServersAtom,
