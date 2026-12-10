@@ -98,7 +98,7 @@ export const EditorCell = memo(function EditorCell({
         aria-label={`edit ${blockWord(b)}`}
         aria-haspopup="dialog"
         aria-pressed={on}
-        aria-keyshortcuts="e"
+        aria-keyshortcuts={gridOn ? 'e Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight' : 'e'}
         onPointerDown={(e) => h.startMove(e, b.id, false)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
@@ -106,7 +106,7 @@ export const EditorCell = memo(function EditorCell({
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
           stacked ? 'min-h-0 flex-1' : 'h-full',
-          'cursor-pointer',
+          gridOn ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           keyMove
             ? 'outline-dashed outline-1 outline-primaryBlue'
             : on
