@@ -13,6 +13,7 @@ mod chat_audio;
 mod chat_images;
 mod chat_videos;
 mod debug;
+mod deploy_log;
 mod destinations;
 mod dm_calls;
 mod dms;
@@ -41,6 +42,7 @@ mod moderate;
 mod monitor;
 mod monitor_gate;
 mod notify;
+mod pages_scan;
 mod og;
 mod share;
 mod shield;
@@ -924,6 +926,7 @@ fn routes(state: AppState) -> Router {
         .merge(notify::routes())
         .merge(presence::routes())
         .merge(debug::routes())
+        .merge(deploy_log::routes())
         .merge(csp_report::routes())
         .merge(shield::routes())
         .merge(shield_passkeys::routes())

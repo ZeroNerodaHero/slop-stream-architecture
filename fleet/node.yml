@@ -59,6 +59,7 @@ services:
     volumes: !override
       - /proc:/host/proc:ro
       - agent-disk:/disk:ro
+      - pages-data:/pages:ro
     environment:
       MACHINE_NAME: ${NODE_NAME:?}
       DOCKER_SOCKET: tcp://agent-docker:2375
