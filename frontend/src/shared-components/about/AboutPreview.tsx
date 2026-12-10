@@ -309,11 +309,9 @@ export function AboutPreview({
           </h2>
           <Segmented id="about-preview-view" label="preview as" options={VIEWS} value={view} onChange={setView} className={cn('shrink-0', small && 'h-9')} />
           <div className="flex min-w-0 flex-1 justify-end">
-            <Tooltip content="close">
-              <button id="about-preview-close" type="button" aria-label="close" aria-keyshortcuts="Escape" onClick={onClose} className={cn(TOOL, small && 'size-10')}>
-                <RiCloseLine size={16} aria-hidden />
-              </button>
-            </Tooltip>
+            <button id="about-preview-close" type="button" aria-label="close" aria-keyshortcuts="Escape" onClick={onClose} className={cn(TOOL, small && 'size-10')}>
+              <RiCloseLine size={16} aria-hidden />
+            </button>
           </div>
         </header>
         <AboutDoc.Provider value={doc}>

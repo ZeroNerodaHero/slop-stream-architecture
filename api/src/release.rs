@@ -75,10 +75,11 @@ pub(crate) struct Deploy {
     pub(crate) deployed_at: DateTime<Utc>,
 }
 
-pub(crate) async fn list(db: &PgPool, limit: i64) -> Result<Vec<Deploy>, sqlx::Error> {
+pub(crate) async fn list(db: &PgPool, limit: i64, after: i64) -> Result<Vec<Deploy>, sqlx::Error> {
     let rows: Vec<(i64, String, String, String, String, String, DateTime<Utc>)> =
-        sqlx::query_as("SELECT id, release, commit, subject, deployed_by, build, deployed_at FROM deploys ORDER BY id DESC LIMIT $1")
+        sqlx::query_as("SELECT id, release, commit, subject, deployed_by, build, deployed_at FROM deploys WHERE id > $2 ORDER BY id DESC LIMIT $1")
             .bind(limit)
+            .bind(after)
             .fetch_all(db)
             .await?;
     Ok(rows
@@ -135,9 +136,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let rows = list(&pool, 5).await.unwrap();
+        let rows = list(&pool, 5, 0).await.unwrap();
         let mine = rows.iter().find(|d| d.release == run).expect("the row");
         assert_eq!((mine.pr, mine.deployed_by.as_str(), mine.build.as_str()), (Some(77), "billy", "abc1234"));
         assert!(rows.windows(2).all(|w| w[0].id > w[1].id));
+        assert!(list(&pool, 5, mine.id).await.unwrap().is_empty());
+        let before = list(&pool, 5, mine.id - 1).await.unwrap();
+        assert_eq!(before.iter().map(|d| d.id).collect::<Vec<_>>(), vec![mine.id]);
     }
 }

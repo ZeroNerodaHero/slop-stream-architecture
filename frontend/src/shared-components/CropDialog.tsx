@@ -1,4 +1,4 @@
-import { RiAddLine, RiClockwiseLine, RiRefreshLine, RiSubtractLine } from '@remixicon/react';
+import { RiAddLine, RiCheckLine, RiClockwiseLine, RiCloseLine, RiImageLine, RiRefreshLine, RiSubtractLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -23,6 +23,7 @@ import {
   zoomedRect,
   zoomOf
 } from '@/infra/picture';
+import { BadgedIcon } from '@/shared-components/BadgedIcon';
 import { Button } from '@/shared-components/Button';
 import { Slider } from '@/shared-components/Slider';
 import { CONTROL_HEIGHT, INPUT } from '@/shared-components/input';
@@ -39,6 +40,8 @@ const ZOOM_BUTTON = cn(
   CONTROL_HEIGHT,
   'w-7 shrink-0 px-0 py-0 max-md:w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-primaryStroke aria-disabled:hover:bg-backgroundSecondary'
 );
+const FOOT_BUTTON = 'group h-9 w-9 shrink-0 px-0 py-0 max-md:h-11 max-md:w-11';
+const SwapImageIcon = () => <BadgedIcon base={RiImageLine} badge={RiRefreshLine} />;
 function cutOut(x: number, y: number, w: number, h: number): string {
   const [l, t, r, b] = [`${x}px`, `${y}px`, `${x + w}px`, `${y + h}px`];
   return `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
@@ -458,26 +461,34 @@ function CropBox({ request }: { request: CropRequest }) {
               if (next) void swapCropFile(id, next);
             }}
           />
-          <button
-            id="crop-pick"
-            type="button"
-            className="text-base font-semibold text-textTertiary hover:text-textPrimary focus-visible:text-textPrimary focus-visible:outline-none disabled:opacity-50"
-            disabled={busy}
-            onClick={() => fileRef.current?.click()}
-          >
-            pick another image
-          </button>
+          <Tooltip content="swap image">
+            <Button id="crop-pick" size="sm" aria-label="swap image" disabled={busy} onClick={() => fileRef.current?.click()} className={FOOT_BUTTON}>
+              <SwapImageIcon />
+            </Button>
+          </Tooltip>
           <span id="crop-status" className="text-sm text-decrease" aria-live="polite">
             {loaded ? error : ''}
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <button id="crop-cancel" type="button" className="text-base font-semibold text-textTertiary" onClick={close}>
-            cancel
-          </button>
-          <Button id="crop-use" variant="primary" className="px-4 py-2" disabled={!loaded || !rect || busy} onClick={() => void use()}>
-            {named ? (busy ? 'saving…' : 'save') : busy ? 'cutting…' : 'use it'}
-          </Button>
+        <div className="flex items-center gap-2">
+          <Tooltip content="cancel">
+            <Button id="crop-cancel" size="sm" aria-label="cancel" onClick={close} className={FOOT_BUTTON}>
+              <RiCloseLine aria-hidden size={18} />
+            </Button>
+          </Tooltip>
+          <Tooltip content={named ? 'save' : 'use it'}>
+            <Button
+              id="crop-use"
+              variant="primary"
+              size="sm"
+              aria-label={named ? (busy ? 'saving' : 'save') : busy ? 'cutting' : 'use it'}
+              disabled={!loaded || !rect || busy}
+              onClick={() => void use()}
+              className={FOOT_BUTTON}
+            >
+              <RiCheckLine aria-hidden size={18} />
+            </Button>
+          </Tooltip>
         </div>
       </div>
     </dialog>

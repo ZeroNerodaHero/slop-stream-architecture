@@ -351,11 +351,9 @@ function NotificationsList() {
             </button>
           </Tooltip>
         )}
-        <Tooltip content="close">
-          <button id="notifications-close" type="button" aria-label="close" onClick={closeNotifications} className={cn(ICON_BUTTON, SHEET_CLOSE)}>
-            <RiCloseLine aria-hidden size={18} />
-          </button>
-        </Tooltip>
+        <button id="notifications-close" type="button" aria-label="close" onClick={closeNotifications} className={cn(ICON_BUTTON, SHEET_CLOSE)}>
+          <RiCloseLine aria-hidden size={18} />
+        </button>
       </header>
 
       {!me ? (
