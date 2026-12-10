@@ -31,6 +31,8 @@ const OLD_COLS: i64 = 12;
 pub(crate) const GRID_PRESETS: [(&str, i64); 3] = [("small", 8), ("normal", 16), ("large", 32)];
 pub(crate) const LEGACY_COLS: i64 = 10;
 pub(crate) const NEW_COLS: i64 = GRID_PRESETS[1].1;
+const PHONE_PRESETS: [(&str, i64); 3] = [("small", 1), ("normal", 2), ("large", 3)];
+const PHONE_COLS: i64 = PHONE_PRESETS[1].1;
 const ROWS_MAX: i64 = 100;
 const H_MAX: i64 = 20;
 const UNIT_PX: i64 = 66;
@@ -103,6 +105,8 @@ pub(crate) struct Block {
 pub(crate) struct Doc {
     pub(crate) v: i64,
     pub(crate) cols: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pcols: Option<i64>,
     pub(crate) blocks: Vec<Block>,
 }
 
@@ -110,11 +114,13 @@ pub(crate) struct Doc {
 struct DraftBody {
     blocks: Vec<Block>,
     cols: Option<i64>,
+    pcols: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Page {
     cols: i64,
+    pcols: i64,
     blocks: Vec<Block>,
 }
 
@@ -128,6 +134,18 @@ pub(crate) fn h_max(cols: i64) -> i64 {
 
 fn good_cols(cols: i64) -> bool {
     cols == LEGACY_COLS || GRID_PRESETS.iter().any(|(_, n)| *n == cols)
+}
+
+fn good_pcols(pcols: i64) -> bool {
+    PHONE_PRESETS.iter().any(|(_, n)| *n == pcols)
+}
+
+fn doc_pcols(doc: &Doc) -> i64 {
+    doc.pcols.filter(|n| good_pcols(*n)).unwrap_or(PHONE_COLS)
+}
+
+fn stored_pcols(pcols: i64) -> Option<i64> {
+    (pcols != PHONE_COLS).then_some(pcols)
 }
 
 fn doc_cols(doc: &Doc) -> i64 {
@@ -496,11 +514,11 @@ fn normalize(blocks: &[Block], have: &Files, cols: i64) -> Vec<Block> {
 
 fn read_doc(doc: &Doc, have: &Files) -> Page {
     let cols = doc_cols(doc);
-    Page { cols, blocks: normalize(&laid(doc), have, cols) }
+    Page { cols, pcols: doc_pcols(doc), blocks: normalize(&laid(doc), have, cols) }
 }
 
 fn upgraded_page(blocks: Vec<Block>) -> Page {
-    Page { cols: if blocks.is_empty() { NEW_COLS } else { LEGACY_COLS }, blocks }
+    Page { cols: if blocks.is_empty() { NEW_COLS } else { LEGACY_COLS }, pcols: PHONE_COLS, blocks }
 }
 
 fn files_of(blocks: &[Block]) -> impl Iterator<Item = i64> + '_ {
@@ -736,7 +754,7 @@ async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<Val
         _ => sqlx::query_scalar("SELECT count(*) FROM sessions WHERE name = $1").bind(name).fetch_one(&s.db).await?,
     };
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
+    Ok(json!({ "blocks": shown(&page.blocks), "cols": page.cols, "pcols": page.pcols, "followers": followers, "streams": streams, "joined": l.joined, "avatar": l.avatar, "socials": socials }))
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -788,13 +806,17 @@ where
 
 fn draft_doc(body: DraftBody, have: &Files) -> Result<Doc, ApiError> {
     let cols = body.cols.unwrap_or(LEGACY_COLS);
+    let pcols = body.pcols.unwrap_or(PHONE_COLS);
+    if !good_pcols(pcols) {
+        return Err(bad("bad phone grid size"));
+    }
     let given = if legacy_shape(&body.blocks) { flow(&body.blocks) } else { body.blocks };
     let blocks = clean_all(&given, have, cols)?;
-    Ok(Doc { v: DOC_V, cols, blocks })
+    Ok(Doc { v: DOC_V, cols, pcols: stored_pcols(pcols), blocks })
 }
 
 fn doc_of(page: Page) -> Doc {
-    Doc { v: DOC_V, cols: page.cols, blocks: page.blocks }
+    Doc { v: DOC_V, cols: page.cols, pcols: stored_pcols(page.pcols), blocks: page.blocks }
 }
 
 async fn put_draft(State(s): State<AppState>, Name(name): Name, me: Me, secret: DummySecret, body: Result<Json<DraftBody>, JsonRejection>) -> ApiResult {
@@ -990,7 +1012,7 @@ mod tests {
         assert_eq!((page.cols, rects(&page.blocks)), (LEGACY_COLS, vec![(9, 1, 2, 2)]));
         let empty: Doc = serde_json::from_value(json!({ "v": 3, "blocks": [] })).unwrap();
         assert_eq!(read_doc(&empty, &have).cols, NEW_COLS);
-        let flowed = Doc { v: 2, cols: 32, blocks: spans(&[("divider", 6)]) };
+        let flowed = Doc { v: 2, cols: 32, pcols: None, blocks: spans(&[("divider", 6)]) };
         assert_eq!(read_doc(&flowed, &have).cols, LEGACY_COLS);
         let wide: Doc = serde_json::from_value(json!({ "v": 3, "cols": 32, "blocks": [{ "id": "a", "kind": "text", "col": 30, "row": 1, "w": 3, "h": 2 }] })).unwrap();
         let page = read_doc(&wide, &have);
@@ -1000,9 +1022,43 @@ mod tests {
     }
 
     #[test]
+    fn a_doc_without_phone_cols_is_two_columns_and_stays_untouched() {
+        let have = files();
+        let raw = json!({ "v": DOC_V, "cols": 16, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 2 }] });
+        let doc: Doc = serde_json::from_value(raw).unwrap();
+        assert_eq!(doc.pcols, None);
+        let page = read_doc(&doc, &have);
+        assert_eq!(page.pcols, PHONE_COLS);
+        let back = serde_json::to_value(doc_of(page)).unwrap();
+        assert!(back.get("pcols").is_none());
+    }
+
+    #[test]
+    fn phone_cols_save_publish_and_reject_bad_sizes() {
+        let have = files();
+        for (n, kept) in [(1, Some(1)), (2, None), (3, Some(3))] {
+            let body: DraftBody = serde_json::from_value(json!({ "cols": 16, "pcols": n, "blocks": [] })).unwrap();
+            let doc = draft_doc(body, &have).unwrap();
+            assert_eq!(doc.pcols, kept, "{n}");
+            let page = read_doc(&doc, &have);
+            assert_eq!(page.pcols, n);
+            let live: Doc = serde_json::from_value(serde_json::to_value(doc_of(page.clone())).unwrap()).unwrap();
+            assert_eq!(read_doc(&live, &have), page);
+        }
+        let body: DraftBody = serde_json::from_value(json!({ "cols": 16, "blocks": [] })).unwrap();
+        assert_eq!(draft_doc(body, &have).unwrap().pcols, None);
+        for n in [0, -1, 4, 16] {
+            let body: DraftBody = serde_json::from_value(json!({ "cols": 16, "pcols": n, "blocks": [] })).unwrap();
+            assert_eq!(draft_doc(body, &have).unwrap_err().message(), "bad phone grid size", "{n}");
+        }
+        let odd: Doc = serde_json::from_value(json!({ "v": DOC_V, "cols": 16, "pcols": 9, "blocks": [] })).unwrap();
+        assert_eq!(read_doc(&odd, &have).pcols, PHONE_COLS);
+    }
+
+    #[test]
     fn publishing_keeps_the_columns() {
         let have = files();
-        let draft = Doc { v: DOC_V, cols: 32, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
+        let draft = Doc { v: DOC_V, cols: 32, pcols: None, blocks: vec![at("text", "a", 30, 1, 3, 2)] };
         let live = doc_of(read_doc(&draft, &have));
         let stored: Doc = serde_json::from_value(serde_json::to_value(&live).unwrap()).unwrap();
         assert_eq!(stored.cols, 32);
@@ -1082,9 +1138,9 @@ mod tests {
         let mut old = spans(&[("divider", 6), ("divider", 6)]);
         old[0].id = "a".into();
         old[1].id = "b".into();
-        let doc = Doc { v: 2, cols: 0, blocks: old };
+        let doc = Doc { v: 2, cols: 0, pcols: None, blocks: old };
         assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(1, 1, 5, 1), (6, 1, 5, 1)]);
-        let doc = Doc { v: DOC_V, cols: 0, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
+        let doc = Doc { v: DOC_V, cols: 0, pcols: None, blocks: vec![at("divider", "a", 4, 7, 2, 1)] };
         assert_eq!(rects(&normalize(&laid(&doc), &have, LEGACY_COLS)), vec![(4, 7, 2, 1)]);
         assert!(legacy_shape(&spans(&[("text", 6)])));
         assert!(!legacy_shape(&[at("text", "a", 1, 1, 2, 2)]));
@@ -1296,7 +1352,7 @@ mod tests {
         heading.fill = "image".into();
         heading.bg = 7;
         let saved = clean_all(&[heading], &have, LEGACY_COLS).unwrap();
-        let doc = serde_json::to_value(Doc { v: DOC_V, cols: LEGACY_COLS, blocks: saved.clone() }).unwrap();
+        let doc = serde_json::to_value(Doc { v: DOC_V, cols: LEGACY_COLS, pcols: None, blocks: saved.clone() }).unwrap();
         assert!(doc["blocks"][0].get("span").is_none());
         assert_eq!(doc["blocks"][0]["w"], 10);
         let back: Doc = serde_json::from_value(doc).unwrap();
