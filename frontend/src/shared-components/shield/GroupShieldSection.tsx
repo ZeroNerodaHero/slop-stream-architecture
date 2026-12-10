@@ -95,7 +95,7 @@ export function GroupShieldSection({ server, room }: { server: string; room: Gro
           onYes={() => void (shield ? saveKeepers() : flip())}
           onNo={close}
         >
-          <KeeperPicker id="group-keeper-picker" members={room.roster ?? []} picked={picked} onPick={setPicked} />
+          <KeeperPicker id="group-keeper-picker" members={(room.roster ?? []).filter((m) => !m.owner)} picked={picked} onPick={setPicked} />
         </ConfirmDialog>
       )}
     </div>

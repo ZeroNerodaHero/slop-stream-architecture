@@ -154,6 +154,7 @@ export async function load(group: string, fresh = false): Promise<void> {
     if (open) wipeKeys(open.keys);
     open = { group, sid, epochs, keys: new Map(), newest: info.epoch, names: namesOf(info), book, keeper: info.keeper };
     setGroupKeys(group, 'bad');
+    openShown(group);
   };
   const epochs = info.epochs.map((w) => epochOf(sid, w));
   if (epochs.some((e) => e === null)) return bad();
