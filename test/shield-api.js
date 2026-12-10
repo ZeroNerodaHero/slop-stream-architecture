@@ -57,13 +57,12 @@ const hkdf32 = (ikm, salt, info) => Buffer.from(crypto.hkdfSync('sha256', ikm, s
 const rawPublic = (key) => fromB64u(key.export({ format: 'jwk' }).x);
 const x25519Public = (raw) => crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: b64u(raw) }, format: 'jwk' });
 
-function newKeys(userId) {
+function newKeys(userId, createdMs = Date.now()) {
   const ed = crypto.generateKeyPairSync('ed25519');
   const x = crypto.generateKeyPairSync('x25519');
   const edpk = rawPublic(ed.publicKey);
   const xpk = rawPublic(x.publicKey);
   const kid = sha256(Buffer.concat([Buffer.from('nodentity/shield/v1/kid'), Buffer.from([0]), edpk, xpk])).subarray(0, 16);
-  const createdMs = Date.now();
   const transcript = Buffer.concat([enc('nodentity/shield/v1/bind'), enc(uuid16(userId)), enc(xpk), enc(edpk), enc(u64(createdMs))]);
   const bindingSig = crypto.sign(null, transcript, ed.privateKey);
   return {
@@ -310,6 +309,36 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       const benPut = await ben.put('/api/shield/keys', { data: benKeys.body });
       expect(benPut.status() === 200, `ben's put got ${benPut.status()}`);
       return 'two keys, one retired';
+    });
+
+    await step('I-21 the same key again days later is 200; a new stale key is 400', async () => {
+      const dan = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true });
+      const name = 'shd' + RUN;
+      const up = await dan.post('/api/signup', { data: { name, password: PW } });
+      expect(up.status() === 201, `signup of ${name} got ${up.status()}`);
+      const id = (await body(await dan.get('/api/me')))?.id;
+      const old = Date.now() - 3 * 24 * 60 * 60 * 1000;
+      const stale = newKeys(id, old);
+      const refused = await dan.put('/api/shield/keys', { data: stale.body });
+      expect(refused.status() === 400, `a new stale key got ${refused.status()}`);
+      if (!LOCAL) {
+        await dan.dispose();
+        return 'the stored old key needs LOCAL=1 (psql)';
+      }
+      const hex = (b) => `'\\x${Buffer.from(b).toString('hex')}'::bytea`;
+      sql(
+        `INSERT INTO shield_keys (user_id, kid, x25519, ed25519, binding_sig, created_ms) VALUES ('${id}', ${hex(stale.kid)}, ${hex(stale.xpk)}, ${hex(stale.edpk)}, ${hex(fromB64u(stale.body.binding_sig))}, ${old})`
+      );
+      const again = await dan.put('/api/shield/keys', { data: stale.body });
+      const answer = await body(again);
+      expect(again.status() === 200 && answer?.key?.kid === stale.body.kid && answer.key.created_ms === old, `the stored key again got ${again.status()}: ${JSON.stringify(answer)}`);
+      const other = newKeys(id, old);
+      const changed = await dan.put('/api/shield/keys', { data: other.body });
+      expect(changed.status() === 400, `a new stale key over a stored one got ${changed.status()}`);
+      const me = await body(await dan.get('/api/shield/me'));
+      expect(me?.key?.kid === stale.body.kid, `the stored key stays: ${JSON.stringify(me?.key)}`);
+      await dan.dispose();
+      return 'old key kept';
     });
 
     await step('shield on: 409 before keys, then on with a control envelope', async () => {

@@ -7,6 +7,7 @@ import { forgetBooks } from '@/infra/shield/dm-store';
 import { derive, publicOf, toWire } from '@/infra/shield/keys';
 import { keepSelf, loadSelf, type SelfRecord, signerOf, storageKind, wipe } from '@/infra/shield/keystore';
 import { normalize, validate } from '@/infra/shield/phrase';
+import { unlockPlan } from '@/infra/shield/unlock';
 import type { Signer } from '@/infra/shield/primitives';
 import { shieldConfigAtom, shieldMeAtom, type ShieldState, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { store } from '@/infra/store';
@@ -115,13 +116,15 @@ const useWords = async (phrase: string, expectKid: string | null): Promise<'ok' 
   if (!myId || !validate(phrase)) return 'bad';
   const keys = derive(normalize(phrase), myId);
   try {
-    if (expectKid && b64u.encode(keys.kid) !== expectKid) return 'mismatch';
-    const createdMs = store.get(shieldMeAtom)?.key?.created_ms ?? Date.now();
-    const pub = publicOf(keys, myId, expectKid ? createdMs : Date.now());
-    const { user_id: _drop, ...body } = toWire(pub);
-    const answer = await api.putShieldKeys(body);
-    const record = await keepSelf(keys, myId, pub.createdMs);
-    store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key: answer.key });
+    const kid = b64u.encode(keys.kid);
+    if (expectKid && kid !== expectKid) return 'mismatch';
+    const plan = unlockPlan(kid, store.get(shieldMeAtom)?.key, Date.now());
+    if (plan.put) {
+      const { user_id: _drop, ...body } = toWire(publicOf(keys, myId, plan.createdMs));
+      const answer = await api.putShieldKeys(body);
+      store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key: answer.key });
+    }
+    const record = await keepSelf(keys, myId, plan.createdMs);
     await setReady(record);
     return 'ok';
   } finally {
