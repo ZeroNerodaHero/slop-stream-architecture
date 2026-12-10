@@ -52,9 +52,26 @@ export function noticeWords(notice: DmNotice, from: string, me: string | null | 
   return from === me ? 'you asked to chat privately' : `${from} wants to chat privately`;
 }
 
-export function sendRoute(shieldOn: boolean, media: boolean, mediaOn = false): 'sealed' | 'plain' | 'refuse' {
+export const SEALED_ELSEWHERE = 'encrypted on another device';
+export const UNSEALED_MARK = 'unencrypted';
+
+export const plainHere = (state: string): boolean => state === 'locked' || state === 'off' || state === 'unsupported';
+
+export function sendRoute(shieldOn: boolean, media: boolean, mediaOn = false, sealsHere = true): 'sealed' | 'plain' | 'unsealed' | 'refuse' {
   if (!shieldOn) return 'plain';
+  if (!sealsHere) return media ? 'refuse' : 'unsealed';
   return media && !mediaOn ? 'refuse' : 'sealed';
+}
+
+export function rawSealed(sealed: unknown): string {
+  if (!sealed || typeof sealed !== 'object') return '';
+  const ct = (sealed as { ct?: unknown }).ct;
+  if (typeof ct === 'string' && ct) return ct;
+  try {
+    return JSON.stringify(sealed);
+  } catch {
+    return '';
+  }
 }
 
 export type BlobCount = { images: number; video: boolean; poster: boolean; audio: boolean; preview: boolean };
