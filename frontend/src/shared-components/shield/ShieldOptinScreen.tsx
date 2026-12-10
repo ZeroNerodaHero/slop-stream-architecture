@@ -6,7 +6,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayou
 import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { acceptShield, askShield, closeShieldScreen, dmNoticeAtom, dmsAtom, dmThreadsAtom, dropShieldAsk, openShieldScreenAfterUnlock } from '@/infra/atoms/dm-atoms';
+import { acceptShield, askShield, closeShieldScreen, dmsAtom, dmThreadsAtom, dropShieldAsk, openShieldScreenAfterUnlock } from '@/infra/atoms/dm-atoms';
 import { openUnlockSheet, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { OPTIN_SUBTEXT, type OptinMode, optinMode } from '@/infra/shield/dm-logic';
@@ -46,7 +46,6 @@ function Screen({ name }: { name: string }) {
   const optin = useAtomValue(shieldOptinAtom);
   const state = useAtomValue(shieldStateAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
-  const notice = useAtomValue(dmNoticeAtom);
   const thread = useAtomValue(dmThreadsAtom)[name];
   const mode = optinMode(optin, thread?.shield, me);
   const [busy, setBusy] = useState(false);
@@ -116,7 +115,6 @@ function Screen({ name }: { name: string }) {
   if (mode === 'request' && needsSetup) {
     actions = (
       <>
-        <p className="shield-optin-hint">set up private messages first</p>
         <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSettings}>
           set up
         </Button>
@@ -165,7 +163,6 @@ function Screen({ name }: { name: string }) {
   } else if (mode === 'pending-theirs' && needsSetup) {
     actions = (
       <>
-        <p className="shield-optin-hint">set up private messages first</p>
         <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSettings}>
           set up
         </Button>
@@ -256,11 +253,6 @@ function Screen({ name }: { name: string }) {
           </p>
         </div>
         <div className="shield-optin-actions">
-          {notice && !on && (
-            <p id="shield-optin-status" role="status" className="shield-optin-hint">
-              {notice}
-            </p>
-          )}
           {actions}
         </div>
       </div>

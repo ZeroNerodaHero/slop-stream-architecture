@@ -1,6 +1,6 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -20,9 +20,13 @@ import { embedOf } from '@/shared-components/ChatEmbeds';
 
 const SEALED_CHARS = 500;
 const QUOTE_CHARS = 120;
+const UNLOCK_FIRST = 'unlock private messages first';
+const NO_PEER_KEY = "they haven't set up private messaging";
 
-function refused(error: string): string {
-  showDmNotice(error);
+function refused(error: string, name?: string): string {
+  if (name && error === UNLOCK_FIRST) setDmPrompt(name, 'unlock');
+  else if (name && error === NO_PEER_KEY) setDmPrompt(name, 'nudge');
+  else showDmNotice(error);
   return error;
 }
 
@@ -63,9 +67,9 @@ async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
 
 export async function sendSealed(name: string, text: string, reply: number | null, parts: SealedParts | null = null): Promise<string | null> {
   const signer = shieldSigner();
-  if (!signer) return refused('unlock private messages first');
+  if (!signer) return refused(UNLOCK_FIRST, name);
   const them = peerKeyOf(name);
-  if (!them) return refused("they haven't set up private messaging");
+  if (!them) return refused(NO_PEER_KEY, name);
   const words = encodeEmotes(text);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return refused('too long');
   const images = (parts?.images ?? []) as MediaRef[];
@@ -101,7 +105,7 @@ export async function sendSealed(name: string, text: string, reply: number | nul
 export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'nudge' | 'failed'> {
   const signer = shieldSigner();
   if (!signer) {
-    refused('unlock private messages first');
+    refused(UNLOCK_FIRST, name);
     return 'failed';
   }
   const them = peerKeyOf(name);

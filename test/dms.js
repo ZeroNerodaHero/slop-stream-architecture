@@ -444,14 +444,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
   await step('pictures over the api: a picture alone is a line with its id and no words, read back everywhere; a bad id, an unknown one and eleven are refused', picturesOverTheApi);
 
-  await step('a stranger again: unfollowed, the thread still reads but a line is refused with the words under the box; the line button goes', async () => {
+  await step('a stranger again: unfollowed, the thread still reads but a line is refused with the words in the composer; the line button goes', async () => {
     const undo = await ben.post(`/api/streamers/${ANN}/unfollow`);
     expect(undo.status() === 204, `ben unfollowing ann got ${undo.status()}`);
     const thread = await body(await ann.get(`/api/dm/${BEN}`));
     expect(thread.friends === false && thread.lines.length === 50, `the thread after the unfollow: friends ${thread.friends}, ${thread.lines.length} lines`);
+    const composerTop = await annPage.$eval('#friend-chat-text', (el) => el.closest('[data-state]').getBoundingClientRect().top);
     await annPage.fill('#friend-chat-text', 'still there?');
     await annPage.press('#friend-chat-text', 'Enter');
-    await annPage.waitForFunction(() => /not friends/.test(document.querySelector('#friend-chat-notice')?.textContent || ''), null, { timeout: 10000 });
+    await annPage.waitForFunction(
+      () => /not friends/.test(document.querySelector('#friend-chat-error')?.getAttribute('aria-label') || '') && /not friends/.test(document.querySelector('#friend-chat-status')?.textContent || ''),
+      null,
+      { timeout: 10000 }
+    );
+    expect(!(await annPage.$('#friend-chat-notice')), 'no notice row under the composer');
+    const errorTop = await annPage.$eval('#friend-chat-text', (el) => el.closest('[data-state]').getBoundingClientRect().top);
+    expect(Math.abs(errorTop - composerTop) < 0.5, `the composer moved on the refusal: ${composerTop} to ${errorTop}`);
     expect((await annPage.inputValue('#friend-chat-text')) === 'still there?', 'a refused line stays in the box');
     await annPage.goto(`${BASE}/watch/${BEN}`, { waitUntil: 'domcontentloaded' });
     await annPage.waitForSelector('#profile #chat-open', { timeout: 10000 });

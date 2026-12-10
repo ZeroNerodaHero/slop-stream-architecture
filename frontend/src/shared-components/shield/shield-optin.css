@@ -105,12 +105,6 @@
   gap: 0.625rem;
 }
 
-.shield-optin-hint {
-  font-size: 0.875rem;
-  text-align: center;
-  color: rgb(var(--text-secondary));
-}
-
 @media (min-width: 768px) {
   .shield-optin-body {
     justify-content: center;
