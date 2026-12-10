@@ -29,6 +29,14 @@ export function claimChunkReload(store: ReloadStore, now: number): boolean {
   }
 }
 
+export function claimReloadFor(err: unknown, store: ReloadStore, now: number): boolean {
+  return isChunkLoadError(err) && claimChunkReload(store, now);
+}
+
+export function preloadFailure(event: Event): unknown {
+  return (event as Event & { payload?: unknown }).payload;
+}
+
 export const REFETCH_WAIT_MS = 4000;
 
 export function sameOriginAssets(urls: Iterable<string>, origin: string): string[] {
@@ -51,11 +59,15 @@ function loadedAssets(): string[] {
 }
 
 export async function reloadOnChunkError(err: unknown): Promise<boolean> {
-  if (!isChunkLoadError(err) || !claimChunkReload(sessionStorage, Date.now())) return false;
+  if (!claimReloadFor(err, sessionStorage, Date.now())) return false;
   const refetch = Promise.allSettled(
     loadedAssets().map((url) => fetch(url, { cache: 'reload', credentials: 'same-origin' }).then((response) => response.arrayBuffer()))
   );
   await Promise.race([refetch, new Promise((resolve) => setTimeout(resolve, REFETCH_WAIT_MS))]);
   location.reload();
   return true;
+}
+
+export function installChunkReload(target: Window = window): void {
+  target.addEventListener('vite:preloadError', (event) => void reloadOnChunkError(preloadFailure(event)));
 }

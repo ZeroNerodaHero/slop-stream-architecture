@@ -6,6 +6,7 @@ import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { publishPipAtom } from '@/infra/atoms/publish-state';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { pipAtom, watchNameAtom } from '@/infra/atoms/watch-state';
+import { reloadOnChunkError } from '@/infra/chunk-reload';
 import { useIsMobile } from '@/infra/mobile';
 import { report } from '@/infra/report';
 import { cn } from '@/utils/cn';
@@ -26,6 +27,7 @@ class CornerCatch extends Component<{ at: string; children: ReactNode }, { faile
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     report('crash', error, { componentStack: info.componentStack ?? undefined });
+    void reloadOnChunkError(error);
   }
 
   render() {
