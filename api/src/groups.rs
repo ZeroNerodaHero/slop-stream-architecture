@@ -19,6 +19,11 @@ use crate::presence;
 use crate::{valid_name, ApiError, ApiResult, AppState};
 
 pub(crate) const BOT_GROUP: &str = "bot";
+const JOIN_SEGMENT: &str = "join";
+
+fn reserved_group(name: &str) -> bool {
+    name == BOT_GROUP || name == JOIN_SEGMENT
+}
 const MAX_BADGE_CHARS: usize = 12;
 const MAX_ABOUT_CHARS: usize = 200;
 pub(crate) const MAX_TAB_TITLE_CHARS: usize = 60;
@@ -237,7 +242,7 @@ pub(crate) async fn slug_of(db: &PgPool, group: &str) -> Result<Option<String>, 
 pub(crate) fn group_segment(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/groups/")?;
     let (slug, tail) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
-    (valid_name(slug) && slug != BOT_GROUP && slug != "join").then_some((slug, tail))
+    (valid_name(slug) && !reserved_group(slug)).then_some((slug, tail))
 }
 
 pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
@@ -254,7 +259,7 @@ pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extrac
 
 pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<Renamed, ApiError> {
     let title = group_name(raw)?;
-    if title == BOT_GROUP {
+    if reserved_group(&title) {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     let mut tx = db.begin().await?;
@@ -285,7 +290,7 @@ pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<
         .bind(group)
         .fetch_one(&mut *tx)
         .await?;
-        if taken || next == BOT_GROUP {
+        if taken || reserved_group(&next) {
             return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
         }
         sqlx::query("INSERT INTO group_slugs (slug, group_name) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING").bind(&next).bind(group).execute(&mut *tx).await?;
@@ -563,7 +568,7 @@ async fn create(State(s): State<AppState>, Me(me): Me, body: Result<Json<NewGrou
     let color = clean_color(&body.color)?;
     let text_color = clean_text_color(body.text_color.as_deref())?;
     let about = clean_about(&body.about);
-    if title == BOT_GROUP {
+    if reserved_group(&title) {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
     }
     let (slug, tag) = make_group(&s.db, maker.id, &maker.name, &title, &badge, &color, &about, body.public, s.groups_per_owner).await?;
@@ -1870,6 +1875,8 @@ mod tests {
         assert_eq!(group_segment("/api/groups/t4t-7236"), Some(("t4t-7236", "")));
         assert_eq!(group_segment("/api/groups/t4t-7236/channels/general"), Some(("t4t-7236", "/channels/general")));
         assert_eq!(group_segment("/api/groups/bot/join"), None);
+        assert_eq!(group_segment("/api/groups/join/AbC123"), None);
+        assert!(reserved_group("join") && reserved_group("bot") && !reserved_group("joiners"));
         assert_eq!(group_segment("/api/groups/"), None);
         assert_eq!(group_segment("/api/groups/A%20B"), None);
         assert_eq!(group_segment("/api/groupsx/a"), None);
