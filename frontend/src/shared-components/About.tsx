@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { api } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
+import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { useNarrow } from '@/shared-components/about/AboutGrid';
 import { AboutEditor } from '@/shared-components/about/AboutEditor';
 import { PageView } from '@/shared-components/about/PageView';
@@ -26,6 +27,7 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
   const [pending, setPending] = useState(false);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const phone = useNarrow(frame);
+  const bar = useAboutBar();
 
   useEffect(() => {
     let live = true;
@@ -121,10 +123,12 @@ export function About({ name, edit = false, editing = false, onEditing, id }: Ab
     return (
       <section id={box} aria-label={`edit about ${name}`} aria-busy="true">
         <div id="about-editor-loading" className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <span className="h-7 w-32 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
-            <span className="ml-auto h-7 w-20 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
-          </div>
+          {!bar && (
+            <div className="flex gap-2">
+              <span className="h-7 w-32 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+              <span className="ml-auto h-7 w-20 rounded-control bg-backgroundTertiary motion-safe:animate-pulse" />
+            </div>
+          )}
           {[0, 1, 2].map((i) => (
             <span key={i} className="block h-20 rounded-card bg-backgroundTertiary motion-safe:animate-pulse" />
           ))}

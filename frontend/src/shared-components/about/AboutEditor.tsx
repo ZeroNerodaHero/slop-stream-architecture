@@ -1,4 +1,4 @@
-import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
+import { RiAddLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiMore2Fill, RiZoomInLine, RiZoomOutLine } from '@remixicon/react';
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -13,12 +13,14 @@ import {
   useRef,
   useState
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 
 import {
   type AboutBlock,
   type AboutPage,
   ADD_KINDS,
+  PICK_COLS,
+  PICK_GRID,
   RETIRED_KINDS,
   BLOCKS_MAX,
   type BlockKind,
@@ -38,6 +40,7 @@ import {
   freeSpot,
   fileSrc,
   gapFor,
+  isVideo,
   gridded,
   hMax,
   kindWord,
@@ -58,17 +61,19 @@ import {
 } from '@/infra/about-blocks';
 import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
-import { carriesImages, imageFiles, isFileDrag } from '@/infra/file-drop';
+import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
+import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
+import { useAboutBar } from './AboutBar';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
 import { BlockDock } from './BlockDock';
@@ -149,6 +154,7 @@ export function AboutEditor({
   const [zoom, setZoom] = useState(false);
   const zoomRef = useRef(1);
   const [preview, setPreview] = useState(false);
+  const bar = useAboutBar();
   const [changed, setChangedState] = useState(Boolean(start.changed));
   const changedRef = useRef(Boolean(start.changed));
   const setChanged = useCallback((next: boolean) => {
@@ -461,6 +467,10 @@ export function AboutEditor({
     setStatus(out.status);
   };
   const upload: Upload = async (kind, file, key) => {
+    if (kind !== 'image' && key) {
+      const sent = await uploads.run(key, null, async (onProgress) => api.saveAboutFile(name, kind, file, onProgress));
+      return sent ? sent.id : null;
+    }
     if (kind !== 'image') return (await api.saveAboutFile(name, kind, file)).id;
     if (!key) return (await api.saveAboutFile(name, kind, await fitPicture(file, ABOUT_PICTURE_MAX))).id;
     const preview = (await isHeic(file)) ? null : file;
@@ -474,15 +484,21 @@ export function AboutEditor({
   };
   const placePicture = async (id: string, file: File) => {
     const saved = await upload('image', file, `${id}:file`);
-    if (saved !== null) patch(id, { file: saved });
+    if (saved !== null) patch(id, { file: saved, video: false });
   };
+  const placeVideo = async (id: string, file: File) => {
+    const saved = await upload('video', file, `${id}:file`);
+    if (saved !== null) patch(id, { file: saved, video: true });
+  };
+  const placeMedia = (id: string, file: File) => (isVideoFile(file) ? placeVideo(id, file) : placePicture(id, file));
   const onPicture = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     const id = pictureFor.current;
     pictureFor.current = null;
     if (!file || id === null) return;
-    await cropAndPlace(id, file);
+    if (isVideoFile(file)) await placeVideo(id, file);
+    else await cropAndPlace(id, file);
   };
   const cropSpec = (b: AboutBlock): PictureSpec => {
     const at = latestCols.current;
@@ -504,7 +520,7 @@ export function AboutEditor({
     const b = latest.current.find((x) => x.id === id);
     if (!b) return;
     setSel(id);
-    if (b.file === 0) {
+    if (b.file === 0 || isVideo(b)) {
       pickPicture(id);
       return;
     }
@@ -523,7 +539,7 @@ export function AboutEditor({
     onDragOver: (e: DragEvent<HTMLDivElement>) => {
       if (!isFileDrag(e.dataTransfer)) return;
       e.preventDefault();
-      const id = carriesImages(e.dataTransfer) ? pictureAt(e.target) : null;
+      const id = carriesMedia(e.dataTransfer) ? pictureAt(e.target) : null;
       e.dataTransfer.dropEffect = id ? 'copy' : 'none';
       setDropOn(id);
     },
@@ -535,10 +551,10 @@ export function AboutEditor({
       e.preventDefault();
       setDropOn(null);
       const id = pictureAt(e.target);
-      const [file] = imageFiles([...e.dataTransfer.files]);
+      const [file] = mediaFiles([...e.dataTransfer.files]);
       if (!id || !file) return;
       setSel(id);
-      void placePicture(id, file);
+      void placeMedia(id, file);
     }
   };
 
@@ -888,11 +904,12 @@ export function AboutEditor({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (!grip && strayAt(e)) return;
     const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
-    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)))) return;
+    if (!grip && e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
     if (!grid) return;
     if (grip) e.stopPropagation();
     const held = e.pointerType === 'touch' && !grip && !sole;
+    const slow = e.pointerType !== 'touch' && !grip;
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -975,6 +992,8 @@ export function AboutEditor({
           if (!p.live) return;
         } else {
           if (far < 4) return;
+          if (timer !== null) window.clearTimeout(timer);
+          timer = null;
           lift();
         }
       }
@@ -1038,7 +1057,7 @@ export function AboutEditor({
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('touchmove', onTouch, { passive: false });
-    if (held) timer = window.setTimeout(lift, LONG_PRESS);
+    if (held || slow) timer = window.setTimeout(lift, LONG_PRESS);
   };
 
   const place = () => {
@@ -1110,6 +1129,12 @@ export function AboutEditor({
       setSel(null);
       return;
     }
+    const step = ARROWS[e.key];
+    if (gridOn && step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      nudge(b, step);
+      return;
+    }
     if (gridOn ? stepFrom(b, e.key) : false) {
       e.preventDefault();
       return;
@@ -1123,6 +1148,15 @@ export function AboutEditor({
     if (e.key !== 'e' && e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     openModal(b.id);
+  };
+  const nudge = (b: AboutBlock, [dx, dy]: [number, number]) => {
+    const next = { ...rectOf(b), col: clamp(b.col + dx, 1, cols - b.w + 1), row: clamp(b.row + dy, 1, rowsMax(cols) - b.h + 1) };
+    if ((next.col === b.col && next.row === b.row) || !fitsIn(occOf(), next, b.id)) {
+      setSay("can't drop here");
+      return;
+    }
+    patch(b.id, { col: next.col, row: next.row });
+    setSay(`column ${next.col} row ${next.row}`);
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
@@ -1355,80 +1389,137 @@ export function AboutEditor({
   );
 
   const publishWord = publishing ? 'publishing…' : finishWord(changed);
+  const inBar = bar !== null && !bar.compact;
+  const tool = !bar ? TOOL : bar.compact ? cn(TOOL, 'shrink-0 bubble:size-10') : cn(TOOL, 'size-8 shrink-0');
+  const act = inBar ? 'h-8 shrink-0 px-3 py-0 text-xs' : 'px-2.5 py-1 text-xs max-md:min-h-0';
+  const zoomWord = zoom ? 'fit to screen' : 'zoom in';
+  const tools = (
+    <>
+      <AboutSettings cols={cols} phone={phone} tool={bar ? tool : undefined} onDensity={pickDensity} onView={pickView} />
+      <div className="flex shrink-0 gap-1">
+        <Tooltip content="undo">
+          <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={tool}>
+            <RiArrowGoBackLine size={14} aria-hidden />
+          </button>
+        </Tooltip>
+        <Tooltip content="redo">
+          <button
+            id="about-redo"
+            type="button"
+            aria-label="redo"
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+            disabled={steps.ahead === 0}
+            onClick={redo}
+            className={tool}
+          >
+            <RiArrowGoForwardLine size={14} aria-hidden />
+          </button>
+        </Tooltip>
+        {scaled && !bar?.compact && (
+          <Tooltip content={zoomWord}>
+            <button
+              id="about-zoom"
+              type="button"
+              aria-label={zoomWord}
+              aria-pressed={zoom}
+              onClick={() => setZoom((z) => !z)}
+              className={cn(tool, zoom && 'border-primaryBlue text-primaryBlue')}
+            >
+              {zoom ? <RiZoomOutLine size={14} aria-hidden /> : <RiZoomInLine size={14} aria-hidden />}
+            </button>
+          </Tooltip>
+        )}
+      </div>
+    </>
+  );
+  const sayNow = unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '');
+  const retryButton = unsaved && (
+    <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
+      retry
+    </Button>
+  );
+  const statusLine = (
+    <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
+      <span className="min-w-0 truncate">{sayNow}</span>
+      {retryButton}
+    </span>
+  );
+  const previewButton = (
+    <Button id="about-preview" size="sm" className={act} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
+      {preview ? 'edit' : 'preview'}
+    </Button>
+  );
+  const discardButton = changed && (
+    <Button id="about-discard" size="sm" variant="outline-danger" className={act} disabled={publishing} onClick={() => setAsking(true)}>
+      discard
+    </Button>
+  );
+  const doneButton = (
+    <Button
+      id="about-done"
+      size="sm"
+      variant="primary"
+      className={bar?.compact ? 'h-11 shrink-0 px-3 py-0 text-sm bubble:h-10 bubble:min-h-10' : act}
+      disabled={publishing || unsaved}
+      aria-busy={publishing}
+      onClick={() => void done()}
+    >
+      {publishWord}
+    </Button>
+  );
+  const moreItems: MenuItem[] = [
+    ...(scaled ? [{ key: 'zoom', id: 'about-zoom', label: zoomWord, onPick: () => setZoom((z) => !z) }] : []),
+    { key: 'preview', id: 'about-preview', label: preview ? 'edit' : 'preview', onPick: () => setPreview((p) => !p) },
+    ...(changed && !publishing ? [{ key: 'discard', id: 'about-discard', label: 'discard', danger: true, divider: true, onPick: () => setAsking(true) }] : [])
+  ];
+  const barStart = bar?.compact ? (
+    <>
+      {tools}
+      <span role="status" className="sr-only">
+        {sayNow}
+      </span>
+    </>
+  ) : (
+    <>
+      {tools}
+      <span role="status" className="flex min-w-0 items-center text-xs text-textTertiary max-lg:sr-only">
+        <span className="min-w-0 truncate">{sayNow}</span>
+      </span>
+    </>
+  );
+  const barEnd = bar?.compact ? (
+    <>
+      {retryButton}
+      <MenuButton id="about-more" menuId="about-more-menu" label="more" items={moreItems} className={cn(tool, preview && 'border-primaryBlue text-primaryBlue')}>
+        <RiMore2Fill size={16} aria-hidden />
+      </MenuButton>
+      {doneButton}
+    </>
+  ) : (
+    <>
+      {retryButton}
+      {previewButton}
+      {discardButton}
+      {doneButton}
+    </>
+  );
 
   return (
     <div ref={setFrame} id="about-editor" className={cn('flex flex-col gap-3', scaled && 'pb-16')}>
-      <div className="flex flex-wrap items-center gap-2">
-        <AboutSettings cols={cols} phone={phone} onDensity={pickDensity} onView={pickView} />
-        <div className="flex gap-1">
-          <Tooltip content="undo">
-            <button id="about-undo" type="button" aria-label="undo" aria-keyshortcuts="Control+Z Meta+Z" disabled={steps.back === 0} onClick={undo} className={TOOL}>
-              <RiArrowGoBackLine size={14} aria-hidden />
-            </button>
-          </Tooltip>
-          <Tooltip content="redo">
-            <button
-              id="about-redo"
-              type="button"
-              aria-label="redo"
-              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
-              disabled={steps.ahead === 0}
-              onClick={redo}
-              className={TOOL}
-            >
-              <RiArrowGoForwardLine size={14} aria-hidden />
-            </button>
-          </Tooltip>
-          {scaled && (
-            <Tooltip content={zoom ? 'fit to screen' : 'zoom in'}>
-              <button
-                id="about-zoom"
-                type="button"
-                aria-label={zoom ? 'fit to screen' : 'zoom in'}
-                aria-pressed={zoom}
-                onClick={() => setZoom((z) => !z)}
-                className={cn(TOOL, zoom && 'border-primaryBlue text-primaryBlue')}
-              >
-                {zoom ? <RiZoomOutLine size={14} aria-hidden /> : <RiZoomInLine size={14} aria-hidden />}
-              </button>
-            </Tooltip>
-          )}
+      {bar ? (
+        <>
+          {bar.start && createPortal(barStart, bar.start)}
+          {bar.end && createPortal(barEnd, bar.end)}
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {tools}
+          {statusLine}
+          {previewButton}
+          {discardButton}
+          {doneButton}
         </div>
-        <span role="status" className="ml-auto flex min-w-0 items-center gap-2 text-xs text-textTertiary">
-          <span className="min-w-0 truncate">{unsaved ? NOT_SAVED : status || (changed ? 'not published yet' : '')}</span>
-          {unsaved && (
-            <Button id="about-retry-save" size="sm" className="px-2.5 py-1 text-xs max-md:min-h-0" onClick={retry}>
-              retry
-            </Button>
-          )}
-        </span>
-        <Button id="about-preview" size="sm" className="px-2.5 py-1 text-xs max-md:min-h-0" aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
-          {preview ? 'edit' : 'preview'}
-        </Button>
-        {changed && (
-          <Button
-            id="about-discard"
-            size="sm"
-            variant="outline-danger"
-            className="px-2.5 py-1 text-xs max-md:min-h-0"
-            disabled={publishing}
-            onClick={() => setAsking(true)}
-          >
-            discard
-          </Button>
-        )}
-        <Button
-          id="about-done"
-          size="sm"
-          variant="primary"
-          className="px-2.5 py-1 text-xs max-md:min-h-0"
-          disabled={publishing || unsaved}
-          aria-busy={publishing}
-          onClick={() => void done()}
-        >
-          {publishWord}
-        </Button>
-      </div>
+      )}
       {preview ? (
         <div id="about-preview-page" className={cn(phone && 'mx-auto w-[390px] max-w-full rounded-panel border border-primaryStroke bg-background p-2')}>
           <PageView blocks={blocks} cols={cols} meta={meta} name={name} phone={phone} />
@@ -1461,7 +1552,7 @@ export function AboutEditor({
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
-          <div className="grid grid-cols-4 gap-2 pb-2">
+          <div className={cn('grid gap-2 pb-2', PICK_GRID[PICK_COLS])}>
             {ADD_KINDS.map((kind) => (
               <Button
                 key={kind}
@@ -1494,7 +1585,7 @@ export function AboutEditor({
           onNo={() => setAsking(false)}
         />
       )}
-      <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*" className="hidden" onChange={(e) => void onPicture(e)} />
+      <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );
 }

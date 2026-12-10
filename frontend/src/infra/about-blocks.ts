@@ -2,8 +2,15 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons']);
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider', 'gallery', 'panel', 'buttons', 'clip']);
 export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
+
+export function pickCols(n: number): number {
+  return n <= 6 ? 3 : 4;
+}
+
+export const PICK_COLS = pickCols(ADD_KINDS.length);
+export const PICK_GRID: Record<number, string> = { 3: 'grid-cols-3', 4: 'grid-cols-4' };
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
 export const FILLS = ['none', 'card', 'accent', 'image'] as const;
@@ -171,6 +178,7 @@ export interface AboutBlock {
   items: BlockItem[];
   days?: string[];
   html?: string;
+  video?: boolean;
 }
 
 export interface AboutPage {
@@ -530,6 +538,10 @@ export function wireBlock(b: AboutBlock): AboutBlock {
 
 export function phoneColumns(phone: Phone): number {
   return phone === 'full' ? 2 : phone === 'half' ? 1 : 0;
+}
+
+export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {
+  return b.file > 0 && (b.kind === 'clip' || (b.kind === 'image' && b.video === true));
 }
 
 export function fileSrc(name: string, id: number): string {
