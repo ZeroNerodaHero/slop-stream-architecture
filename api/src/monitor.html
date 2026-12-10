@@ -233,6 +233,8 @@
   .dpblk { display: flex; flex-direction: column; gap: 4px; }
   .dpblk h2 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .dpblk h2 .dim { font-weight: 400; font-size: 12px; }
+  .dpblk h2 .dpall { font-weight: 400; align-self: center; }
+  .dpall:focus-visible { outline: none; border-color: var(--blue); }
   .dps td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dps th.num, .dps td.num { text-align: right; padding-right: 10px; }
   .dps td.dsub { max-width: 380px; overflow: hidden; text-overflow: ellipsis; color: var(--t2); }
@@ -690,7 +692,8 @@
   const tm = { data: null, error: null, at: 0, key: '' };
   const mc = { data: null, error: null, at: 0 };
   const MACHINES_EVERY = 5000;
-  const dp = { data: null, error: null, at: 0, built: null, sig: '' };
+  const dp = { data: null, error: null, at: 0, built: null, sig: '', all: false };
+  const DEPLOYS_SHOWN = 100;
   const DEPLOYS_EVERY = 30000;
   const REPO = 'https://github.com/ZeroNerodaHero/slop-stream-architecture';
   let state = null, stateError = null, pageBuild = null;
@@ -4100,9 +4103,13 @@
   const normPages = (p) => (p && typeof p === 'object' && !Array.isArray(p)
     ? { current: str(p.current), files: nz(p.files), bytes: nz(p.bytes), looseFiles: nz(p.loose_files), looseBytes: nz(p.loose_bytes), truncated: p.truncated === true, scannedAt: str(p.scanned_at), releases: list(p.releases).filter((r) => r && typeof r === 'object' && r.build).map(normRelease) }
     : null);
-  const normDeploys = (d) => {
+  const normDeploys = (d, prev) => {
     const log = obj(d.log);
+    if (log.same === true && prev && prev.version === nz(log.version)) log.deploys = prev.raw;
     return {
+      version: nz(log.version),
+      count: nz(log.count),
+      raw: list(log.deploys),
       from: str(d.from),
       hasLog: !!(d.log && typeof d.log === 'object'),
       tried: list(d.tried).filter((t) => t && typeof t === 'object').map((t) => ({ target: str(t.target), error: str(t.error) })),
@@ -4117,7 +4124,7 @@
   };
   const buildMatches = (build, d) => !!build && (d.build === build || (!d.build && build.length >= 7 && d.commit.startsWith(build)));
 
-  function deployTable(data, machines, counts) {
+  function deployTable(data, machines, counts, shown) {
     const table = el('table', 'dps');
     const thead = el('thead');
     const htr = el('tr');
@@ -4140,7 +4147,10 @@
       tr.append(td);
       tbody.append(tr);
     }
-    data.deploys.forEach((d, i) => {
+    const firstOf = new Map();
+    data.deploys.forEach((d, i) => { if (d.build && !firstOf.has(d.build)) firstOf.set(d.build, i); });
+    const frag = document.createDocumentFragment();
+    shown.forEach((d, i) => {
       const tr = el('tr', i === 0 ? 'cur' : null);
       const commit = el('td', 'mono');
       if (d.commit) {
@@ -4183,7 +4193,7 @@
         return td;
       });
       const c = counts.get(d.build) || { chunk_reload: 0, chunk_stuck: 0 };
-      const first = !d.build || data.deploys.findIndex((x) => x.build === d.build) === i;
+      const first = !d.build || firstOf.get(d.build) === i;
       const n = (v, cls) => el('td', `num mono${v && first ? ` ${cls}` : ''}`, first ? (v ? count(v) : '·') : '');
       tr.append(
         el('td', 'mono', d.release),
@@ -4198,8 +4208,9 @@
         n(c.chunk_stuck, 'bad'),
         el('td', 'dsub', d.subject),
       );
-      tbody.append(tr);
+      frag.append(tr);
     });
+    tbody.append(frag);
     return table;
   }
 
@@ -4232,7 +4243,7 @@
       tbody.append(tr);
     }
     for (const r of p.releases) {
-      const tags = data.deploys.filter((d) => buildMatches(r.build, d)).map((d) => d.release);
+      const tags = data.tagsOf(r.build);
       const tagText = !tags.length ? '—' : tags.length <= 2 ? tags.join(', ') : `${tags[tags.length - 1]} … ${tags[0]} (${tags.length})`;
       const c = counts.get(r.build) || { chunk_reload: 0, chunk_stuck: 0 };
       const ok = r.present >= r.listed && r.listed > 0;
@@ -4270,6 +4281,7 @@
       if (e.kind in r) r[e.kind] += e.n;
       rows.set(k, r);
     }
+    const tagOf = (build) => (data.tagsOf(build) || [])[0];
     const table = el('table', 'dps');
     const thead = el('thead');
     const htr = el('tr');
@@ -4286,12 +4298,12 @@
       tbody.append(tr);
     }
     for (const r of sorted) {
-      const tag = data.deploys.find((d) => buildMatches(r.build, d));
+      const tag = tagOf(r.build);
       const tr = el('tr');
       tr.append(
         el('td', 'mono', ctHour(r.hour)),
         el('td', 'mono', r.build),
-        el('td', `mono${tag ? '' : ' dim'}`, tag ? tag.release : '—'),
+        el('td', `mono${tag ? '' : ' dim'}`, tag || '—'),
         el('td', `num mono${r.chunk_reload ? ' hot' : ''}`, r.chunk_reload ? count(r.chunk_reload) : '·'),
         el('td', `num mono${r.chunk_stuck ? ' bad' : ''}`, r.chunk_stuck ? count(r.chunk_stuck) : '·'),
       );
@@ -4302,7 +4314,10 @@
   }
 
   function deploysTab() {
-    const sig = `${dp.data ? dp.data.received || dp.at : 'none'}|${dp.error || ''}`;
+    const d0 = dp.data;
+    const sig = d0
+      ? JSON.stringify([d0.version, d0.deploys.length, dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages && m.pages.scannedAt]), dp.error])
+      : `none|${dp.error || ''}`;
     if (dp.built && dp.sig === sig) return dp.built;
     const sec = el('section', 'grow dpsec');
     const bar = el('div', 'tbar');
@@ -4330,10 +4345,20 @@
       counts.set(e.build, c);
     }
     const reporting = data.machines.filter((m) => m.pages);
+    const tagMap = new Map();
+    for (const d of data.deploys) if (d.build) tagMap.set(d.build, [...(tagMap.get(d.build) || []), d.release]);
+    data.tagsOf = (build) => (tagMap.has(build) ? tagMap.get(build) : data.deploys.filter((d) => buildMatches(build, d)).map((d) => d.release));
+    const many = data.deploys.length > DEPLOYS_SHOWN;
+    const shown = many && !dp.all ? data.deploys.slice(0, DEPLOYS_SHOWN) : data.deploys;
     const dblk = el('div', 'dpblk');
     const h = el('h2', null, 'Deploys');
-    h.append(el('span', 'dim', `${data.deploys.length} recorded · newest first${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
-    dblk.append(h, deployTable(data, reporting, counts));
+    h.append(el('span', 'dim', `${many && !dp.all ? `newest ${shown.length} of ` : ''}${data.deploys.length} recorded${reporting.length ? ` · assets checked on ${reporting.map((m) => m.name).join(', ')}` : ''}`));
+    if (many) {
+      const t = button('afclear dpall', dp.all ? `show newest ${DEPLOYS_SHOWN}` : `show all ${data.deploys.length}`, () => { dp.all = !dp.all; render(); });
+      t.setAttribute('aria-pressed', String(dp.all));
+      h.append(t);
+    }
+    dblk.append(h, deployTable(data, reporting, counts, shown));
     body.append(dblk);
     for (const m of [...data.machines].sort((a, b) => (b.hub - a.hub) || (!!b.pages - !!a.pages) || a.name.localeCompare(b.name))) body.append(releasesTable(m, data, counts));
     body.append(eventsTable(data));
@@ -4560,7 +4585,8 @@
     if (!force && Date.now() - dp.at < DEPLOYS_EVERY) return false;
     dp.at = Date.now();
     try {
-      dp.data = normDeploys(await getJson('/api/monitor/deploys'));
+      const have = dp.data && dp.data.version ? `?have=${dp.data.version}` : '';
+      dp.data = normDeploys(await getJson(`/api/monitor/deploys${have}`), dp.data);
       dp.error = null;
       problems.delete('deploys');
     } catch (e) {

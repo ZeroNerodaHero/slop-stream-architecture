@@ -5,7 +5,6 @@ import type { WindowId } from '@/infra/debug/window-store';
 import { useIsMobile } from '@/infra/mobile';
 import { FRAME, GRIP, useDialogBox } from '@/shared-components/debug/useDialogBox';
 import { SHEET_CLOSE, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 export function DebugPanel({
@@ -57,17 +56,15 @@ export function DebugPanel({
         {note && <span className="min-w-0 truncate text-xs text-textTertiary">{note}</span>}
         <span className="ml-auto flex items-center gap-2">
           {actions}
-          <Tooltip content="close">
-            <button
-              id={`${id}-close`}
-              type="button"
-              aria-label="close"
-              onClick={onClose}
-              className={cn('flex h-7 w-7 items-center justify-center rounded-control border border-transparent hover:border-primaryBlue hover:text-primaryBlue', SHEET_CLOSE)}
-            >
-              <RiCloseLine aria-hidden size={18} />
-            </button>
-          </Tooltip>
+          <button
+            id={`${id}-close`}
+            type="button"
+            aria-label="close"
+            onClick={onClose}
+            className={cn('flex h-7 w-7 items-center justify-center rounded-control border border-transparent hover:border-primaryBlue hover:text-primaryBlue', SHEET_CLOSE)}
+          >
+            <RiCloseLine aria-hidden size={18} />
+          </button>
         </span>
       </header>
 

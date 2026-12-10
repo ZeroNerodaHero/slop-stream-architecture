@@ -243,11 +243,9 @@ export function ModelDialog({ onClose }: { onClose: () => void }) {
           </h2>
           <p className="mt-2 text-sm text-textSecondary">it wears your face. only the model is sent.</p>
         </div>
-        <Tooltip content="close" at="left">
-          <button id="model-dialog-close" type="button" aria-label="close" onClick={onClose} className={cn(ICON_BUTTON, 'absolute right-0 top-0 rounded-control', SHEET_CLOSE)}>
-            <RiCloseLine aria-hidden size={18} />
-          </button>
-        </Tooltip>
+        <button id="model-dialog-close" type="button" aria-label="close" onClick={onClose} className={cn(ICON_BUTTON, 'absolute right-0 top-0 rounded-control', SHEET_CLOSE)}>
+          <RiCloseLine aria-hidden size={18} />
+        </button>
 
         <section aria-labelledby="model-demos-title">
           <h3 id="model-demos-title" className={SECTION_TITLE}>

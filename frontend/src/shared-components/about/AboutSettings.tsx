@@ -115,11 +115,9 @@ function SettingsDialog({ cols, onDensity, onClosed }: SettingsProps & { onClose
       <h2 id="about-settings-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
         settings
       </h2>
-      <Tooltip at="left" content="close">
-        <button id="about-settings-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
-          <RiCloseLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
+      <button id="about-settings-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <RiCloseLine size={14} aria-hidden />
+      </button>
       <h3 className="mt-4 mb-2 text-xs font-semibold text-textSecondary">grid size</h3>
       <div id="about-density" role="radiogroup" aria-label="grid size" onKeyDown={onCardKey} className="grid grid-cols-3 gap-2">
         {GRID_PRESET_NAMES.map((p, i) => {
