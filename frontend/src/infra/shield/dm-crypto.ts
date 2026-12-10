@@ -1,6 +1,6 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchThread, type SealedParts, showDmNotice } from '@/infra/atoms/dm-atoms';
+import { append, dmsAtom, dmThreadsAtom, find, lineOf, patchLine, patchShield, patchThread, type SealedParts, showDmNotice } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -109,7 +109,7 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   try {
     const { wire } = await sealDm(signer, them, controlInner(on ? 'on' : 'off'));
     const answer = await api.setDmShield(name, on, wire);
-    patchThread(name, { shield: { on: answer.on, by: answer.by, at: answer.at } });
+    patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
     await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
     return 'ok';
   } catch (err) {

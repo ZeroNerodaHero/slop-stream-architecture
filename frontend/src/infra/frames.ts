@@ -104,6 +104,7 @@ export type ServerFrame =
     }
   | { type: 'shield_keys'; name: string; user_id: string; kid: string | null }
   | { type: 'shield_unlock'; what: 'passkeys' }
+  | { type: 'dm_shield_req'; from: string; to: string; by: string | null; at: number | null; state: 'pending' | 'none' | 'on' }
   | {
       type: 'shield_link';
       link_id: string;

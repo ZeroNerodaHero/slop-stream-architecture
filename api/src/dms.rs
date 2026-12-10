@@ -16,7 +16,7 @@ use crate::chat::{audio_id, audio_of, clean_lines, picture_ids, split_pictures, 
 use crate::media::{self, Kind, Place, Refusal};
 use crate::history::{self, Bind, Search};
 use crate::presence::{self, Presence};
-use crate::{chat_videos, emotes, follows, notify, reactions, shield};
+use crate::{chat_videos, emotes, follows, notify, reactions, shield, shield_optin};
 use crate::{ApiError, ApiResult, AppState, Name};
 
 const PAGE: i64 = 50;
@@ -246,11 +246,11 @@ async fn pictures_exist(db: &PgPool, ids: &[String], who: Uuid) -> Result<(), Ap
 }
 
 #[derive(Deserialize, Default)]
-struct BeforeQuery {
+pub(crate) struct BeforeQuery {
     before: Option<i64>,
 }
 
-async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Result<Query<BeforeQuery>, QueryRejection>) -> ApiResult {
+pub(crate) async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Result<Query<BeforeQuery>, QueryRejection>) -> ApiResult {
     let me = me.ok_or_else(not_logged_in)?;
     let Query(q) = q?;
     let other = peer(&s.db, &me, name).await?;
@@ -270,12 +270,17 @@ async fn thread(State(s): State<AppState>, Name(name): Name, Me(me): Me, q: Resu
         let mine = shield::current_key(&s.db, me.id).await?.map(|(kid, _, _)| B64U.encode(kid));
         let theirs = if friends { shield::key_json(&s.db, other.id).await? } else { None };
         out["shield"] = json!({ "on": on, "by": by, "at": at });
+        if shield_optin::on_for(&s, &me) {
+            let pending = shield_optin::pending(&s.db, me.id, other.id).await?;
+            out["shield"]["pending"] = shield_optin::pending_json(pending.as_ref());
+            out["shield"]["optin"] = json!(true);
+        }
         out["keys"] = json!({ "me": mine, "them": theirs });
     }
     Ok(Json(out))
 }
 
-async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
+pub(crate) async fn shield_of(db: &PgPool, a: Uuid, b: Uuid) -> Result<(bool, Option<String>, Option<i64>), sqlx::Error> {
     let row: Option<(bool, Option<String>, i64)> = sqlx::query_as(
         "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint
          FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
@@ -953,18 +958,18 @@ async fn thread_marks(db: &PgPool, me: Uuid, last_ids: &[i64]) -> Result<Marks, 
 }
 
 #[derive(Deserialize)]
-struct ShieldBody {
+pub(crate) struct ShieldBody {
     on: bool,
     sealed: Value,
 }
 
-const DMSHIELD_PER_HOUR: i64 = 30;
-const HOUR_SECS: i64 = 60 * 60;
+pub(crate) const DMSHIELD_PER_HOUR: i64 = 30;
+pub(crate) const HOUR_SECS: i64 = 60 * 60;
 const NUDGE_SECS: i64 = 24 * 60 * 60;
 const SHIELD_FIRST: &str = "turn the shield on first";
 const NUDGE_WORDS: &str = "wants to chat privately";
 
-async fn friend_of(s: &AppState, me: &Account, name: String) -> Result<Account, ApiError> {
+pub(crate) async fn friend_of(s: &AppState, me: &Account, name: String) -> Result<Account, ApiError> {
     let other = peer(&s.db, me, name).await?;
     if !follows::friends(&s.db, me.id, other.id).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, NOT_FRIENDS));
@@ -980,7 +985,7 @@ fn checked_env(raw: &Value, me: Uuid, other: Uuid, mine: &(Vec<u8>, Vec<u8>, Vec
     }
 }
 
-async fn insert_sealed<'e, E: sqlx::PgExecutor<'e>>(ex: E, from: Uuid, to: Uuid, env: &Value, mid: &[u8], notice: Option<&str>) -> Result<(i64, i64), ApiError> {
+pub(crate) async fn insert_sealed<'e, E: sqlx::PgExecutor<'e>>(ex: E, from: Uuid, to: Uuid, env: &Value, mid: &[u8], notice: Option<&str>) -> Result<(i64, i64), ApiError> {
     let row: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
         "INSERT INTO dms (from_id, to_id, text, sealed, sealed_v, sealed_mid, notice) VALUES ($1, $2, '', $3, 1, $4, $5)
          RETURNING id, (EXTRACT(EPOCH FROM sent_at) * 1000)::bigint",
@@ -1027,7 +1032,7 @@ async fn send_sealed(s: &AppState, me: Account, name: String, body: TextBody) ->
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "from": me.name, "to": other.name, "text": "", "at": at, "images": [], "reply": null, "sealed": env }))))
 }
 
-async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ShieldBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ShieldBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
     let me = shield::gate(&s, me, s.shield.dms)?;
     let Json(body) = body?;
     let other = friend_of(&s, &me, name).await?;
@@ -1038,6 +1043,10 @@ async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, bod
     let Some(theirs) = shield::current_key(&s.db, other.id).await? else {
         return Ok((StatusCode::CONFLICT, Json(json!({ "error": "they haven't set up private messaging", "nudge": true }))));
     };
+    let optin = shield_optin::on_for(&s, &me);
+    if optin && !body.on {
+        return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::STAYS_ON, "code": "stays_on" }))));
+    }
     let now: Option<(bool, Option<String>, i64, Option<i64>)> = sqlx::query_as(
         "SELECT d.enabled, s.name, (EXTRACT(EPOCH FROM d.changed_at) * 1000)::bigint, d.control_id
          FROM dm_shield d LEFT JOIN streamers s ON s.id = d.changed_by
@@ -1056,24 +1065,48 @@ async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(me): Me, bod
         return shield::keys_changed(&s.db, me.id, other.id).await;
     };
     let notice = if body.on { "shield_on" } else { "shield_off" };
-    let mut tx = s.db.begin().await?;
-    let (id, at) = insert_sealed(&mut *tx, me.id, other.id, &body.sealed, &mid, Some(notice)).await?;
+    let (id, at) = if optin {
+        match shield_optin::accept(&s.db, me.id, other.id, &body.sealed, &mid).await? {
+            shield_optin::Accepted::On { id, at } => (id, at),
+            shield_optin::Accepted::Already { by, at, id } => return Ok((StatusCode::OK, Json(json!({ "on": true, "by": by, "at": at, "id": id })))),
+            shield_optin::Accepted::AskFirst => return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::ASK_FIRST, "code": "ask_first" })))),
+            shield_optin::Accepted::Yours => return Ok((StatusCode::CONFLICT, Json(json!({ "error": shield_optin::WAITING, "code": "yours" })))),
+        }
+    } else {
+        flip(&s.db, me.id, other.id, body.on, &body.sealed, &mid).await?
+    };
+    mark_read(&s.db, me.id, other.id, id).await?;
+    let mut r = s.redis.clone();
+    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
+    if optin {
+        presence::publish_dm_shield_req(&mut r, &me.name, &other.name, None, None, "on").await;
+        log::info!("{}: shield request from {} accepted", me.name, other.name);
+    }
+    log::info!("{}: shield {} with {}", me.name, if body.on { "on" } else { "off" }, other.name);
+    Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": me.name, "at": at, "id": id }))))
+}
+
+async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, env: &Value, mid: &[u8]) -> Result<(i64, i64), ApiError> {
+    let notice = if on { "shield_on" } else { "shield_off" };
+    let mut tx = db.begin().await?;
+    let (id, at) = insert_sealed(&mut *tx, me, other, env, mid, Some(notice)).await?;
+    upsert_shield(&mut *tx, me, other, on, id).await?;
+    tx.commit().await?;
+    Ok((id, at))
+}
+
+pub(crate) async fn upsert_shield<'e, E: sqlx::PgExecutor<'e>>(ex: E, me: Uuid, other: Uuid, on: bool, control: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO dm_shield (a, b, enabled, changed_by, control_id, changed_at) VALUES (LEAST($1, $2), GREATEST($1, $2), $3, $1, $4, now())
          ON CONFLICT (a, b) DO UPDATE SET enabled = EXCLUDED.enabled, changed_by = EXCLUDED.changed_by, control_id = EXCLUDED.control_id, changed_at = now()",
     )
-    .bind(me.id)
-    .bind(other.id)
-    .bind(body.on)
-    .bind(id)
-    .execute(&mut *tx)
+    .bind(me)
+    .bind(other)
+    .bind(on)
+    .bind(control)
+    .execute(ex)
     .await?;
-    tx.commit().await?;
-    mark_read(&s.db, me.id, other.id, id).await?;
-    let mut r = s.redis.clone();
-    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some(notice)).await;
-    log::info!("{}: shield {} with {}", me.name, if body.on { "on" } else { "off" }, other.name);
-    Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": me.name, "at": at, "id": id }))))
+    Ok(())
 }
 
 async fn nudge(State(s): State<AppState>, Name(name): Name, Me(me): Me) -> Result<Response, ApiError> {
