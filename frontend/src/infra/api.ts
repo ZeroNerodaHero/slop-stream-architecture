@@ -773,8 +773,39 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
-export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean };
-export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; link?: boolean };
+export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; rp_id?: string; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
+export type ShieldPasskey = {
+  cred_hash: string;
+  cred_id: string;
+  prf_salt: string;
+  kid: string;
+  iv: string;
+  ct: string;
+  label: string;
+  aaguid: string | null;
+  transports: string[];
+  created_at: number;
+  last_used_at: number | null;
+};
+export type ShieldPasskeyBody = { cred_id: string; prf_salt: string; kid: string; iv: string; ct: string; label: string; aaguid?: string; transports?: string[] };
+export type ShieldLinkState = 'new' | 'open' | 'joined' | 'revealed' | 'sealed' | 'done' | 'gone';
+export type ShieldLinkPeer = { device?: string | null; place?: string | null; at?: number | null; abroad?: boolean };
+export type ShieldLinkMade = { link_id: string; handle: string; expires_ms: number };
+export type ShieldLinkJoined = { link_id: string; giver: ShieldLinkPeer };
+export type ShieldLinkJoin = { link_id?: string; handle?: string; via: 1 | 2; epk: string };
+export type ShieldLinkView = {
+  state: ShieldLinkState;
+  reason?: string;
+  via?: number;
+  epk_c?: string;
+  commit?: string;
+  epk_j?: string;
+  peer?: ShieldLinkPeer;
+  iv?: string;
+  ct?: string;
+  expires_ms?: number;
+};
 export type ShieldKey = { user_id: string; name: string; kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number; retired_at?: string | null };
 export type ShieldMe = { key: ShieldKey | null; history: string[]; logins: number };
 export type ShieldKeyBody = { kid: string; x25519: string; ed25519: string; binding_sig: string; created_ms: number };
@@ -787,6 +818,20 @@ export const api = {
   deleteShieldKeys: () => request<null>('DELETE', '/api/shield/keys', undefined, { report: false }),
   shieldKeysOf: (name: string) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { report: false }),
   shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
+  shieldPasskeys: () => request<{ passkeys: ShieldPasskey[] }>('GET', '/api/shield/passkeys', undefined, { report: false }),
+  addShieldPasskey: (body: ShieldPasskeyBody) => request<{ passkey: ShieldPasskey }>('POST', '/api/shield/passkeys', body, { report: false }),
+  renameShieldPasskey: (cred: string, label: string) =>
+    request<{ passkey: ShieldPasskey }>('PATCH', `/api/shield/passkeys/${encodeURIComponent(cred)}`, { label }, { report: false }),
+  usedShieldPasskey: (cred: string) => request<null>('POST', `/api/shield/passkeys/${encodeURIComponent(cred)}/used`, undefined, { report: false }),
+  removeShieldPasskey: (cred: string) => request<null>('DELETE', `/api/shield/passkeys/${encodeURIComponent(cred)}`, undefined, { report: false }),
+  makeShieldLink: () => request<ShieldLinkMade>('POST', '/api/shield/links', {}, { report: false }),
+  commitShieldLink: (id: string, commit: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/commit`, { commit }, { report: false }),
+  joinShieldLink: (body: ShieldLinkJoin) => request<ShieldLinkJoined>('POST', '/api/shield/links/join', body, { report: false }),
+  revealShieldLink: (id: string, epk: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/reveal`, { epk }, { report: false }),
+  sealShieldLink: (id: string, iv: string, ct: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/seal`, { iv, ct }, { report: false }),
+  shieldLink: (id: string) => request<ShieldLinkView>('GET', `/api/shield/links/${encodeURIComponent(id)}`, undefined, { report: false, cache: 'no-store' }),
+  doneShieldLink: (id: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/done`, undefined, { report: false }),
+  stopShieldLink: (id: string, reason: 'mismatch' | 'cancel') => request<null>('DELETE', `/api/shield/links/${encodeURIComponent(id)}`, { reason }, { report: false }),
   destinations: () => request<Destinations>('GET', '/api/destinations', undefined, { report: false }),
   setExternalChat: (mode: ExternalChat) => request<{ external_chat: ExternalChat }>('PUT', '/api/destinations/external-chat', { mode }),
   chatSources: (name: string) => request<ChatSources>('GET', `/api/streamers/${encodeURIComponent(name)}/chat-sources`, undefined, { report: false }),

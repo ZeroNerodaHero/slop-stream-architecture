@@ -12,7 +12,7 @@ import { forgetNotifications, loadNotifications, toggleNotifications, unreadNoti
 import { myPresenceAtom, type Presence, PRESENCE_TEXT, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { identityChanged, loadMyProfile, myAvatarVersionAtom, myNameAtom } from '@/infra/atoms/profile-atoms';
 import { panelSideAtom } from '@/infra/atoms/settings-atoms';
-import { lastDeviceWarning, logoutWarningAtom } from '@/infra/atoms/shield-state';
+import { logoutCheck, logoutToastAtom, logoutWarnKindAtom, logoutWarningAtom, PASSKEY_TOAST } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
@@ -120,8 +120,12 @@ function LogoutButton() {
         type="button"
         aria-label="log out"
         onClick={() =>
-          void lastDeviceWarning().then((last) => {
-            if (!last) return logout().then(() => identityChanged('login'));
+          void logoutCheck().then((w) => {
+            if (w === 'none' || w === 'toast') {
+              if (w === 'toast') store.set(logoutToastAtom, PASSKEY_TOAST);
+              return logout().then(() => identityChanged('login'));
+            }
+            store.set(logoutWarnKindAtom, w);
             store.set(logoutWarningAtom, true);
             openUserModal('security');
           })

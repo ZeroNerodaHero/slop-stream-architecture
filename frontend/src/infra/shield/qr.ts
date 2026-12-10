@@ -213,11 +213,41 @@ export function draw(codewords: readonly number[], version: number, mask: number
   return { size, dark };
 }
 
+const dataBits = (version: number) => LEVEL_M[version - 1]!.blocks.reduce((a, b) => a + b, 0) * 8;
+
+export function byteCodewords(bytes: Uint8Array, version: number): number[] {
+  const cap = dataBits(version);
+  const bits: number[] = [];
+  const push = (v: number, n: number) => {
+    for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1);
+  };
+  push(4, 4);
+  push(bytes.length, 8);
+  for (const b of bytes) push(b, 8);
+  if (bits.length > cap) throw new Error('too long');
+  push(0, Math.min(4, cap - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const out: number[] = [];
+  for (let i = 0; i < bits.length; i += 8) out.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  for (let pad = 0xec; out.length < cap / 8; pad ^= 0xec ^ 0x11) out.push(pad);
+  return out;
+}
+
+export function qrBytes(text: string): { size: number; dark: boolean[]; version: number } {
+  const bytes = new TextEncoder().encode(text);
+  const version = LEVEL_M.findIndex((_, i) => 12 + bytes.length * 8 <= dataBits(i + 1)) + 1;
+  if (version === 0) throw new Error('too long');
+  return { ...bestMask(interleave(byteCodewords(bytes, version), version), version), version };
+}
+
 export function qrNumeric(digits: string): { size: number; dark: boolean[] } {
   const clean = digits.replace(/\D/g, '');
   const version = LEVEL_M.findIndex((v) => 14 + Math.ceil((clean.length * 10) / 3) <= v.blocks.reduce((a, b) => a + b, 0) * 8) + 1;
   if (version === 0) throw new Error('too long');
-  const codewords = interleave(numericCodewords(clean, version), version);
+  return bestMask(interleave(numericCodewords(clean, version), version), version);
+}
+
+function bestMask(codewords: readonly number[], version: number): { size: number; dark: boolean[] } {
   let best: { size: number; dark: boolean[] } | null = null;
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask++) {

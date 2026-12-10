@@ -17,7 +17,7 @@ import { CHECKBOX, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/u
 import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
 import { cn } from '@/utils/cn';
 
-const KINDS: readonly { kind: NotificationKind; label: string; icon: ReactNode }[] = [
+const KINDS: readonly { kind: Exclude<NotificationKind, 'shield'>; label: string; icon: ReactNode }[] = [
   {
     kind: 'live',
     label: 'someone goes live',

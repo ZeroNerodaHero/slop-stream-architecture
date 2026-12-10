@@ -33,6 +33,7 @@ pub(crate) enum Kind {
     Dm,
     Chat,
     Mention,
+    Shield,
 }
 
 impl Kind {
@@ -43,6 +44,7 @@ impl Kind {
             Kind::Dm => "dm",
             Kind::Chat => "chat",
             Kind::Mention => "mention",
+            Kind::Shield => "shield",
         }
     }
 }
@@ -223,6 +225,31 @@ async fn follow_row(s: &AppState, followed: Uuid, followed_name: &str, follower:
     clip(&s.db, &[followed]).await?;
     let made = Made { to: HashMap::from([(followed_name.to_owned(), id)]), at_ms, text: String::new(), session: None, room: None, sealed: false };
     tell(&s.redis, Kind::Follow, &actor, &made).await;
+    Ok(())
+}
+
+pub(crate) async fn shield_notice(s: &AppState, me: &Account, text: &str) {
+    if let Err(e) = shield_row(s, me, text).await {
+        log::warn!("notify: {} shield notice: {}", me.name, e.message());
+    }
+}
+
+async fn shield_row(s: &AppState, me: &Account, text: &str) -> Result<(), ApiError> {
+    let Some(actor) = actor_by_id(&s.db, me.id).await? else { return Ok(()) };
+    let words: String = text.chars().take(TEXT_CHARS).collect();
+    let row: Option<(i64, i64)> = sqlx::query_as(
+        "INSERT INTO notifications (user_id, kind, actor_id, text)
+         SELECT u.id, 'shield', u.id, $2 FROM streamers u WHERE u.id = $1
+         RETURNING id, (EXTRACT(EPOCH FROM at) * 1000)::bigint",
+    )
+    .bind(me.id)
+    .bind(&words)
+    .fetch_optional(&s.db)
+    .await?;
+    let Some((id, at_ms)) = row else { return Ok(()) };
+    clip(&s.db, &[me.id]).await?;
+    let made = Made { to: HashMap::from([(me.name.clone(), id)]), at_ms, text: words, session: None, room: None, sealed: false };
+    tell(&s.redis, Kind::Shield, &actor, &made).await;
     Ok(())
 }
 

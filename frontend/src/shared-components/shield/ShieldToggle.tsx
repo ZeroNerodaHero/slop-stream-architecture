@@ -3,7 +3,8 @@ import { atom, useAtom, useAtomValue } from 'jotai';
 import { lazy, Suspense, useState } from 'react';
 
 import { deleteMyPlaintext, dmThreadsAtom, nudgeShield, showDmNotice, toggleShield, verifyPeer } from '@/infra/atoms/dm-atoms';
-import { shieldDmsAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { openUnlockSheet, shieldDmsAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -37,6 +38,10 @@ export function ShieldToggle({ name, className, size }: { name: string; classNam
       return;
     }
     if (state !== 'ready') {
+      if (state === 'locked' && store.get(shieldUnlockOnAtom)) {
+        openUnlockSheet();
+        return;
+      }
       showDmNotice('unlock private messages first');
       return;
     }

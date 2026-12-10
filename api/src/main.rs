@@ -45,6 +45,8 @@ mod og;
 mod share;
 mod shield;
 mod shield_media;
+mod shield_passkeys;
+mod shield_link;
 mod shield_groups;
 mod oauth;
 mod pictures;
@@ -923,6 +925,8 @@ fn routes(state: AppState) -> Router {
         .merge(debug::routes())
         .merge(csp_report::routes())
         .merge(shield::routes())
+        .merge(shield_passkeys::routes())
+        .merge(shield_link::routes())
         .merge(shield_media::routes())
         .merge(shield_groups::routes())
         .merge(voice::routes())
@@ -1212,6 +1216,36 @@ async fn main() {
         .await
         .expect("server");
     multichat::settle(socket::DRAIN_LIMIT).await;
+}
+
+#[cfg(test)]
+pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
+    let url = env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into());
+    AppState {
+        db,
+        debug: None,
+        redis: connect_redis(&url).await,
+        http: reqwest::Client::new(),
+        video_url: String::new(),
+        dummy_prefix: "dummy-".into(),
+        dummy_password: None,
+        hide_test: false,
+        env_name: "test".into(),
+        build: "test".into(),
+        started: Instant::now(),
+        admins: Vec::new(),
+        ops_token: None,
+        s3: s3::from_env().expect("s3 config"),
+        groups_per_owner: 5,
+        live_cache: Arc::default(),
+        recent_cache: Arc::default(),
+        oauth: Arc::new(oauth::Config::from_env()),
+        destinations: Arc::new(destinations::Config::from_env()),
+        relay: Arc::new(relay::Config::from_env()),
+        turnstile: Arc::new(turnstile::Config::from_env()),
+        shield: Arc::new(shield),
+        replica: None,
+    }
 }
 
 #[cfg(test)]

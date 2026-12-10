@@ -11,6 +11,8 @@ export const PLACEHOLDER: Record<Exclude<SealedState, 'ok'>, string> = {
 
 export const GROUP_NOKEY = '🔒 sent before you joined';
 
+export const TAP_TO_UNLOCK = '🔒 locked. tap to unlock';
+
 export const MEDIA_BAD = "🔒 media couldn't be verified";
 export const MEDIA_REMOVED = 'media removed';
 export const MAX_BLOBS = 14;
