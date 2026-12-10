@@ -1,6 +1,6 @@
 import { RiChat3Line, RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import {
@@ -62,6 +62,7 @@ import { usePrefetchOnPointerDown } from '@/infra/prefetch';
 import { useShowsWatch } from '@/infra/watch-view';
 import { store } from '@/infra/store';
 import { About } from '@/shared-components/About';
+import { AboutBar, type AboutBarSlots } from '@/shared-components/about/AboutBar';
 import { Calendar } from '@/shared-components/Calendar';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { Badge } from '@/shared-components/Badge';
@@ -118,6 +119,33 @@ function useNarrowBody(on: boolean) {
     return () => watcher.disconnect();
   }, [on]);
   return [ref, narrow] as const;
+}
+
+function headerBottom(from: Element): number {
+  const head = from.closest('main')?.querySelector('header');
+  if (!head) return 0;
+  const at = getComputedStyle(head).position;
+  return at === 'sticky' || at === 'fixed' ? head.getBoundingClientRect().bottom : 0;
+}
+
+function glide(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+}
+
+function useEditScroll(on: boolean, tabsId: string) {
+  const back = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (on) {
+      const tabs = document.getElementById(tabsId);
+      if (!tabs) return;
+      back.current = window.scrollY;
+      window.scrollTo({ top: Math.max(0, tabs.getBoundingClientRect().top + window.scrollY - headerBottom(tabs)), behavior: glide() });
+      return;
+    }
+    const was = back.current;
+    back.current = null;
+    if (was !== null) window.scrollTo({ top: was, behavior: glide() });
+  }, [on]);
 }
 
 let servedWithCard = location.pathname.startsWith('/watch/');
@@ -238,6 +266,9 @@ export function WatchPage() {
   const theater = !mobile && !chatTab;
   const [fitCell, fitTail, fitWidth] = useFitWidth(theater && !!name);
   const cornerTaken = useAtomValue(publishPipAtom);
+  const [barStart, setBarStart] = useState<HTMLElement | null>(null);
+  const [barEnd, setBarEnd] = useState<HTMLElement | null>(null);
+  const slots = useMemo<AboutBarSlots>(() => ({ start: barStart, end: barEnd, compact: mobile }), [barStart, barEnd, mobile]);
   const card = useAtomValue(peeksAtom)[name]?.card;
   const thumbs = card?.thumbs;
   const lastLive = card?.last_live ?? null;
@@ -313,6 +344,9 @@ export function WatchPage() {
 
   const deskTabs: readonly PhoneTab[] = !name ? [] : phase === 'bad-name' ? (chatTab ? ['chat'] : []) : chatTab ? phoneTabs : watchTabs;
   const deskTab: PhoneTab | undefined = deskTabs.includes(tab) ? tab : deskTabs[0];
+  const phoneShown: PhoneTab = !name || phase === 'bad-name' || !phoneTabs.includes(phoneTab) ? 'chat' : phoneTab;
+  const barOn = mine && aboutEditing && (mobile ? phoneShown === 'about' : deskTab === 'about');
+  useEditScroll(barOn && !mobile, 'watch-tabs');
   const videoCap = chatTab
     ? deskTab === 'chat' && 'mx-auto max-w-[max(320px,calc((100dvh_-_var(--page-top,4rem)_-_var(--banner-h,0px)_-_4.25rem_-_260px_-_2.5rem)_*_16_/_9))]'
     : theater && 'mx-auto';
@@ -571,7 +605,9 @@ export function WatchPage() {
         <>
           <div className="[&>div]:mt-0">{status}</div>
           {offlineWords}
-          <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+          <AboutBar.Provider value={slots}>
+            <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+          </AboutBar.Provider>
         </>
       ) : t === 'calendar' ? (
         <Calendar name={name} />
@@ -595,29 +631,42 @@ export function WatchPage() {
           <div className="shrink-0">{player}</div>
           {tabs.length > 0 && (
             <div id="watch-tabs" className="flex min-h-0 flex-1 flex-col">
-              <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className={cn('flex shrink-0 border-b border-primaryStroke px-1 bubble:gap-1 bubble:border-transparent bubble:px-2 bubble:py-1', docked && 'hidden')}>
-                {tabs.map((t) => {
-                  const on = t === shown;
-                  return (
-                    <button
-                      key={t}
-                      id={`tab-${t}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={on}
-                      aria-controls={`panel-${t}`}
-                      tabIndex={on ? 0 : -1}
-                      onClick={() => openTab(t)}
-                      className={cn(
-                        '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight transition-colors duration-150 bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
-                        t === 'chat' && 'ml-auto',
-                        on ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
-                      )}
-                    >
-                      {t}
-                    </button>
-                  );
-                })}
+              <div className={cn('flex shrink-0 border-b border-primaryStroke px-1 bubble:gap-1 bubble:border-transparent bubble:px-2 bubble:py-1', docked && 'hidden')}>
+                {barOn && (
+                  <>
+                    <div ref={setBarStart} id="about-bar" className="-mb-px flex shrink-0 items-center gap-1 pl-1 bubble:mb-0" />
+                    <div ref={setBarEnd} id="about-bar-end" className="-mb-px ml-auto flex shrink-0 items-center gap-1 pr-2 bubble:mb-0" />
+                  </>
+                )}
+                <div
+                  role="tablist"
+                  aria-label="about them"
+                  onKeyDown={roveTabs}
+                  className={cn('flex min-w-0 flex-1 bubble:gap-1', barOn && 'flex-initial overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden')}
+                >
+                  {tabs.map((t) => {
+                    const on = t === shown;
+                    return (
+                      <button
+                        key={t}
+                        id={`tab-${t}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={on}
+                        aria-controls={`panel-${t}`}
+                        tabIndex={on ? 0 : -1}
+                        onClick={() => openTab(t)}
+                        className={cn(
+                          '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight transition-colors duration-150 bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                          t === 'chat' && 'ml-auto',
+                          on ? 'border-primaryBlue text-textPrimary bubble:bg-backgroundTertiary' : 'border-transparent text-textSecondary'
+                        )}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <div className="relative min-h-0 flex-1">
                 {tabs.map((t) => (
@@ -691,12 +740,25 @@ export function WatchPage() {
               chatSide === 'left' && 'beside:col-start-2 beside:row-start-2 beside:mt-0',
               theater && 'beside:mt-2',
               'pb-4 bubble:mt-2 bubble:rounded-panel bubble:bg-backgroundSecondary bubble:px-3 bubble:pt-2',
-              theater && 'bubble:pt-0'
+              theater && 'bubble:pt-0',
+              barOn && 'min-h-dvh'
             )}
           >
             <div ref={theater ? fitTail : undefined} id={theater ? 'watch-strip' : undefined} className={cn('flex border-b border-primaryStroke bubble:border-transparent', theater && 'min-h-12 items-end gap-4 bubble:items-center')}>
-              {theater && stripInfo}
-              <div role="tablist" aria-label="about them" onKeyDown={roveTabs} className={cn('flex gap-1', theater ? 'shrink-0' : 'flex-1')}>
+              {barOn ? (
+                <>
+                  <div ref={setBarStart} id="about-bar" className={cn('flex min-w-0 flex-1 items-center gap-2', theater ? 'self-end pb-px bubble:self-center bubble:pb-0' : 'pr-3')} />
+                  <div ref={setBarEnd} id="about-bar-end" className={cn('flex shrink-0 items-center gap-2', theater ? 'self-end pb-px bubble:self-center bubble:pb-0' : 'mr-3')} />
+                </>
+              ) : (
+                theater && stripInfo
+              )}
+              <div
+                role="tablist"
+                aria-label="about them"
+                onKeyDown={roveTabs}
+                className={cn('flex gap-1', theater ? 'shrink-0' : barOn ? 'min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'flex-1')}
+              >
                 {deskTabs.map((t) => {
                   const on = t === deskTab;
                   return (
@@ -724,7 +786,9 @@ export function WatchPage() {
                 {deskTab === 'about' ? (
                   <>
                     {offlineWords}
-                    <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+                    <AboutBar.Provider value={slots}>
+                      <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} />
+                    </AboutBar.Provider>
                   </>
                 ) : deskTab === 'calendar' ? (
                   <Calendar name={name} />
