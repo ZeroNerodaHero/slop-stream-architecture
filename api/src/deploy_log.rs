@@ -15,7 +15,7 @@ const PER_IP: i64 = 20;
 const TOTAL: i64 = 3000;
 const WINDOW_SECS: i64 = 600;
 const DEFAULT_LIST: i64 = 40;
-const MAX_LIST: i64 = 200;
+pub(crate) const MAX_LIST: i64 = 1000;
 const EVENT_DAYS: i32 = 7;
 const KEEP_EVENT_DAYS: i32 = 30;
 
@@ -62,6 +62,7 @@ async fn post_event(State(s): State<AppState>, headers: HeaderMap, body: String)
 #[derive(Deserialize, Default)]
 struct ListQuery {
     limit: Option<i64>,
+    after: Option<i64>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -99,7 +100,7 @@ async fn list(State(s): State<AppState>, headers: HeaderMap, q: Result<Query<Lis
     }
     let Query(q) = q?;
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
-    let deploys = release::list(&s.db, limit).await?;
+    let deploys = release::list(&s.db, limit, q.after.unwrap_or(0).max(0)).await?;
     let events = events(&s.db).await?;
     Ok(Json(DeployLog { deploys, events, event_days: EVENT_DAYS }))
 }

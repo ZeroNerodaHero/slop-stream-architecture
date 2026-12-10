@@ -81,6 +81,7 @@ export const SQUARE = {
   'src/shared-components/ChatPanel.tsx <button> focus-visible:outline': 'picture mosaic tiles, clipped by their bubble',
   'src/shared-components/ChatPausedBar.tsx <button> focus-visible:bg-backgroundSecondary': 'full-width bar pinned to the chat edge',
   'src/shared-components/ChatSearch.tsx <li> hover:bg-backgroundTertiary': 'result rows are full-bleed bands split by dividers',
+  'src/shared-components/BadgedIcon.tsx <span> group-hover:bg-backgroundTertiary': 'badge cutout ring tracks the button surface, not a highlight',
   'src/shared-components/CropDialog.tsx <div> focus-visible:outline-white': 'crop frame is the crop rectangle',
   'src/shared-components/SceneView.tsx <div> hover:outline-primaryBlue': 'scene layer frame shows the real layer bounds',
   'src/shared-components/Friends.tsx <span> group-hover:bg-secondaryStroke': 'one pixel divider line',

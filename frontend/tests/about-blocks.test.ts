@@ -537,9 +537,11 @@ test('block settings live in the modal with duplicate and no layout', () => {
   assert.doesNotMatch(tools, /'layout'|'style'|PHONES|ToolPop|about-tool-/);
   assert.match(tools, /about-duplicate/);
   assert.match(tools, /about-change-image/);
-  const cellAndDock = aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx');
+  const cellAndDock = aboutSrc('EditorCell.tsx') + aboutSrc('BlockActions.tsx') + aboutSrc('BlockDock.tsx');
   assert.doesNotMatch(cellAndDock, /about-copy|<BlockTools|<BlockSettings|about-change-image/);
-  assert.match(aboutSrc('EditorCell.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Tooltip content="duplicate">/);
+  assert.match(aboutSrc('BlockActions.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Tooltip content="duplicate"/);
+  assert.doesNotMatch(aboutSrc('EditorCell.tsx'), /about-delete|about-cell-duplicate|role="toolbar"/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /\{blockNodes\}\s*\{actions\}/);
   assert.doesNotMatch(aboutSrc('EditorCell.tsx'), /about-grip|RiDraggable/);
   assert.match(aboutSrc('BlockModal.tsx'), /<BlockSettings/);
 });
