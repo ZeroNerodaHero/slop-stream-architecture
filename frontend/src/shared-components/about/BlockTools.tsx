@@ -1,6 +1,5 @@
-import { RiAddLine, RiDeleteBinLine, RiEqualizerLine, RiFileCopyLine, RiSettings3Line, RiSubtractLine } from '@remixicon/react';
-import { type ChangeEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { RiAddLine, RiDeleteBinLine, RiFileCopyLine, RiImageEditLine, RiSubtractLine } from '@remixicon/react';
+import { type ChangeEvent, type ReactNode, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -54,17 +53,6 @@ const FALLBACK: Record<ColorKey, string> = {
 const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
 const MORE: ReadonlySet<BlockKind> = new Set(['panel', 'clip', 'sound', 'stats', 'gallery']);
-
-type Tool = 'settings' | 'more';
-const TOOL_ICON: Record<Tool, ReactNode> = {
-  settings: <RiSettings3Line size={14} aria-hidden />,
-  more: <RiEqualizerLine size={14} aria-hidden />
-};
-
-const MARGIN = 8;
-const GAP = 4;
-const SHORTEST = 160;
-const FOCUSABLE = 'button:not(:disabled):not([tabindex="-1"]), input, textarea, [tabindex="0"]';
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
@@ -187,119 +175,16 @@ function FilePick({
   );
 }
 
-function ToolPop({
-  tool,
-  anchor,
-  host,
-  onClose,
-  children
-}: {
-  tool: Tool;
-  anchor: RefObject<HTMLButtonElement | null>;
-  host: HTMLElement;
-  onClose: (back: boolean) => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  useLayoutEffect(() => {
-    close.current = onClose;
-  });
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const place = () => {
-      const a = anchor.current?.getBoundingClientRect();
-      if (!a) return;
-      const view = document.documentElement;
-      const vw = view.clientWidth;
-      const vh = view.clientHeight;
-      const w = el.offsetWidth;
-      const all = el.scrollHeight + el.offsetHeight - el.clientHeight;
-      const under = vh - MARGIN - GAP - a.bottom;
-      const over = a.top - GAP - MARGIN;
-      const below = all <= under || under >= over;
-      const height = Math.max(0, Math.min(all, vh - 2 * MARGIN, Math.max(SHORTEST, below ? under : over)));
-      const top = below ? a.bottom + GAP : a.top - GAP - height;
-      el.style.maxHeight = `${height}px`;
-      el.style.left = `${Math.max(MARGIN, Math.min(a.right - w, vw - w - MARGIN))}px`;
-      el.style.top = `${Math.max(MARGIN, Math.min(top, vh - height - MARGIN))}px`;
-    };
-    let frame = 0;
-    const later = () => {
-      window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(place);
-    };
-    const follows = (e: Event) => {
-      if (e.target !== el) place();
-    };
-    place();
-    const sized = new ResizeObserver(later);
-    const watch = () => {
-      sized.observe(el);
-      for (const child of el.children) sized.observe(child);
-    };
-    watch();
-    const grown = new MutationObserver(() => {
-      watch();
-      later();
-    });
-    grown.observe(el, { childList: true, subtree: true });
-    window.addEventListener('scroll', follows, true);
-    window.addEventListener('resize', place);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      sized.disconnect();
-      grown.disconnect();
-      window.removeEventListener('scroll', follows, true);
-      window.removeEventListener('resize', place);
-    };
-  }, [anchor]);
-
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
-    const outside = (e: PointerEvent) => {
-      const t = e.target;
-      if (t instanceof Element && (ref.current?.contains(t) || anchor.current?.contains(t) || t.closest('[role=listbox]'))) return;
-      close.current(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.preventDefault();
-      close.current(true);
-    };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [anchor]);
-
-  return createPortal(
-    <div
-      ref={ref}
-      id={`about-pop-${tool}`}
-      role="dialog"
-      aria-label={tool}
-      data-tool-pop=""
-      className="fixed left-0 top-0 z-[60] flex w-64 max-w-[calc(100vw-16px)] flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-card border border-primaryStroke bg-backgroundSecondary p-2.5 text-textPrimary"
-    >
-      {children}
-    </div>,
-    host
-  );
-}
-
-export function BlockTools({
+export function BlockSettings({
   block: b,
   name,
   onPatch,
   upload,
   uploads,
   size,
-  onDuplicate
+  onDuplicate,
+  onPicture,
+  onRemove
 }: {
   block: AboutBlock;
   name: string;
@@ -307,16 +192,13 @@ export function BlockTools({
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
   size?: Size;
-  onDuplicate?: () => void;
+  onDuplicate: () => void;
+  onPicture: () => void;
+  onRemove: () => void;
 }) {
-  const [open, setOpen] = useState<Tool | null>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  const anchor = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState('');
   const [color, setColor] = useState<ColorKey | null>(null);
   const wants = WANTS[b.kind];
-  const tools: Tool[] = ['settings'];
-  if (MORE.has(b.kind)) tools.push('more');
 
   const id = (part: string) => `about-set-${part}`;
   const preset = (ACCENTS as readonly string[]).includes(b.accent);
@@ -354,10 +236,6 @@ export function BlockTools({
     }
   };
   const setItem = (i: number, part: Partial<AboutBlock['items'][number]>) => onPatch({ items: b.items.map((item, j) => (j === i ? { ...item, ...part } : item)) });
-  const close = (back: boolean) => {
-    setOpen(null);
-    if (back) anchor.current?.focus();
-  };
   const status = busy && (
     <p role="status" className="text-xs text-textTertiary">
       {busy}
@@ -478,7 +356,6 @@ export function BlockTools({
           className="w-full"
         />
       </Row>
-      {status}
     </>
   );
 
@@ -507,22 +384,6 @@ export function BlockTools({
         <h3 className={HEAD}>style</h3>
         {style}
       </section>
-      {onDuplicate && (
-        <div className={SECTION}>
-          <Button
-            id="about-duplicate"
-            size="sm"
-            className="w-full gap-1.5"
-            onClick={() => {
-              close(false);
-              onDuplicate();
-            }}
-          >
-            <RiFileCopyLine size={14} aria-hidden />
-            duplicate
-          </Button>
-        </div>
-      )}
     </>
   );
 
@@ -626,42 +487,35 @@ export function BlockTools({
           )}
         </div>
       )}
-      {status}
     </>
   );
 
-  const body: Record<Tool, ReactNode> = { settings, more };
-
   return (
-    <>
-      {tools.map((tool) => {
-        const on = open === tool;
-        return (
-          <Tooltip key={tool} content={on ? null : tool}>
-            <button
-              id={`about-tool-${tool}`}
-              type="button"
-              aria-label={tool}
-              aria-haspopup="dialog"
-              aria-expanded={on}
-              aria-controls={on ? `about-pop-${tool}` : undefined}
-              onClick={(e) => {
-                anchor.current = e.currentTarget;
-                setHost(e.currentTarget.closest<HTMLElement>('dialog:modal') ?? document.body);
-                setOpen(on ? null : tool);
-              }}
-              className={cn(TOOL, 'pointer-events-auto', on && 'border-primaryBlue text-primaryBlue')}
-            >
-              {TOOL_ICON[tool]}
-            </button>
-          </Tooltip>
-        );
-      })}
-      {open && host && (
-        <ToolPop key={open} tool={open} anchor={anchor} host={host} onClose={close}>
-          {body[open]}
-        </ToolPop>
+    <div id="about-block-settings" className="flex flex-col gap-2.5">
+      {settings}
+      {MORE.has(b.kind) && (
+        <section aria-label="content" className={SECTION}>
+          <h3 className={HEAD}>content</h3>
+          {more}
+        </section>
       )}
-    </>
+      {status}
+      <div className={cn(SECTION, 'flex-row flex-wrap')}>
+        {b.kind === 'image' && (
+          <Button id="about-change-image" size="sm" className="basis-full gap-1.5" onClick={onPicture}>
+            <RiImageEditLine size={14} aria-hidden />
+            crop or change
+          </Button>
+        )}
+        <Button id="about-duplicate" size="sm" className="flex-1 gap-1.5" onClick={onDuplicate}>
+          <RiFileCopyLine size={14} aria-hidden />
+          duplicate
+        </Button>
+        <Button id="about-modal-delete" size="sm" variant="outline-danger" className="flex-1 gap-1.5" onClick={onRemove}>
+          <RiDeleteBinLine size={14} aria-hidden />
+          delete
+        </Button>
+      </div>
+    </div>
   );
 }

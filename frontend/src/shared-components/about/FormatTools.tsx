@@ -1,11 +1,11 @@
 import { RiBold, RiCheckLine, RiItalic, RiLinkM, RiLinkUnlinkM, RiListUnordered } from '@remixicon/react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useState } from 'react';
 
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-import { applyLink, currentLink, dropLink, linkOf, restoreRange, runTool, saveRange, shortcut, type Tool, type ToolState } from './format';
+import { applyLink, currentLink, dropLink, linkOf, restoreRange, runTool, saveRange, shortcut, type Tool, toolState, type ToolState } from './format';
 
 const TOOLS: readonly [Exclude<Tool, 'link'>, ReactNode, string][] = [
   ['bold', <RiBold key="b" size={14} aria-hidden />, 'b'],
@@ -71,8 +71,23 @@ export function useLinkEdit(onChange: () => void): LinkEdit {
   };
 }
 
-export function FormatTools({ state, big, link, onChange }: { state: ToolState; big: boolean; link: LinkEdit; onChange: () => void }) {
+export function FormatTools({
+  state,
+  big,
+  link,
+  onChange,
+  boldOnly = false,
+  ready
+}: {
+  state: ToolState;
+  big: boolean;
+  link: LinkEdit;
+  onChange: () => void;
+  boldOnly?: boolean;
+  ready?: () => void;
+}) {
   const size = big ? 'size-11' : 'size-7';
+  const tools = boldOnly ? TOOLS.filter(([tool]) => tool === 'bold') : TOOLS;
   const { linking, value, bad, open, save } = link;
   if (linking) {
     return (
@@ -113,7 +128,7 @@ export function FormatTools({ state, big, link, onChange }: { state: ToolState; 
   }
   return (
     <div className="flex items-center gap-0.5">
-      {TOOLS.map(([tool, icon, key]) => (
+      {tools.map(([tool, icon, key]) => (
         <Tooltip key={tool} content={key ? `${tool} ${shortcut(key)}` : tool}>
           <button
             id={`about-format-${tool}`}
@@ -122,6 +137,7 @@ export function FormatTools({ state, big, link, onChange }: { state: ToolState; 
             aria-pressed={state[tool]}
             onPointerDown={keep}
             onClick={() => {
+              ready?.();
               runTool(tool);
               onChange();
             }}
@@ -131,19 +147,61 @@ export function FormatTools({ state, big, link, onChange }: { state: ToolState; 
           </button>
         </Tooltip>
       ))}
-      <Tooltip content={`link ${shortcut('k')}`}>
-        <button
-          id="about-format-link-open"
-          type="button"
-          aria-label="link"
-          aria-pressed={state.link}
-          onPointerDown={keep}
-          onClick={open}
-          className={cn(TOOL_BUTTON, size, state.link && ON)}
-        >
-          <RiLinkM size={14} aria-hidden />
-        </button>
-      </Tooltip>
+      {!boldOnly && (
+        <Tooltip content={`link ${shortcut('k')}`}>
+          <button
+            id="about-format-link-open"
+            type="button"
+            aria-label="link"
+            aria-pressed={state.link}
+            onPointerDown={keep}
+            onClick={() => {
+              ready?.();
+              open();
+            }}
+            className={cn(TOOL_BUTTON, size, state.link && ON)}
+          >
+            <RiLinkM size={14} aria-hidden />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+const NONE: ToolState = { bold: false, italic: false, list: false, link: false };
+const idle = () => undefined;
+
+function richIn(root: HTMLElement | null): HTMLElement | null {
+  const node = window.getSelection()?.anchorNode ?? null;
+  const el = node instanceof Element ? node : (node?.parentElement ?? null);
+  const rich = el?.closest<HTMLElement>('[data-rich]') ?? null;
+  return rich && root?.contains(rich) ? rich : null;
+}
+
+export function FormatRow({ root, boldOnly, big }: { root: RefObject<HTMLElement | null>; boldOnly: boolean; big: boolean }) {
+  const [state, setState] = useState<ToolState>(NONE);
+  const link = useLinkEdit(idle);
+  useEffect(() => {
+    const on = () => setState(richIn(root.current) ? toolState() : NONE);
+    document.addEventListener('selectionchange', on);
+    return () => document.removeEventListener('selectionchange', on);
+  }, [root]);
+  const ready = () => {
+    if (richIn(root.current)) return;
+    const rich = root.current?.querySelector<HTMLElement>('[data-rich][contenteditable]');
+    if (!rich) return;
+    rich.focus({ preventScroll: true });
+    const r = document.createRange();
+    r.selectNodeContents(rich);
+    r.collapse(false);
+    const s = window.getSelection();
+    s?.removeAllRanges();
+    s?.addRange(r);
+  };
+  return (
+    <div id="about-modal-format" role="toolbar" aria-label="format" className="flex items-center">
+      <FormatTools state={state} big={big} link={link} onChange={idle} boldOnly={boldOnly} ready={ready} />
     </div>
   );
 }

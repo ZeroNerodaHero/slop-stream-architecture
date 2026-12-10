@@ -483,7 +483,7 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
     case 'heading':
       return { title: 'my page', sub: 'what i do · when i stream' };
     case 'text':
-      return { md: '### hi\na few words about you.' };
+      return { md: '' };
     case 'panel':
       return { title: 'panel', md: 'what this panel is about.' };
     case 'buttons':
@@ -943,6 +943,24 @@ export function htmlToMarkdown(html: string): string {
       return b.lines.join('\n');
     })
     .join('\n\n');
+}
+
+export function boldHeads(md: string): string {
+  const out: string[] = [];
+  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+    const head = /^\s*#{1,6} +(.*\S)\s*$/.exec(raw);
+    if (!head) {
+      out.push(raw);
+      continue;
+    }
+    const text = (head[1] ?? '').replace(/^\*\*(.+)\*\*$/, '$1');
+    if (out.length && out[out.length - 1]?.trim()) out.push('');
+    out.push(`**${text}**`, '');
+  }
+  return out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+|\n+$/g, '');
 }
 
 export function capText(s: string, max: number): string {

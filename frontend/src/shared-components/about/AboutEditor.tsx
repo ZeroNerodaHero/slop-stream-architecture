@@ -3,7 +3,6 @@ import {
   type ChangeEvent,
   type CSSProperties,
   type DragEvent,
-  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -72,10 +71,11 @@ import { GridFrame, PHONE_AT, shownOn, useWidth } from './AboutGrid';
 import { AboutSettings } from './AboutSettings';
 import { AboutSheet } from './AboutSheet';
 import { BlockDock } from './BlockDock';
+import { BlockModal } from './BlockModal';
 import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
-import { FormatDock } from './FormatDock';
+import { tapOpens } from './gesture';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 import { PageView } from './PageView';
 
@@ -90,7 +90,6 @@ const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=sl
 const LONG_PRESS = 300;
 const DRAW_HOLD = 150;
 const CROP_LONG = 1600;
-const STRAY_TAP = 600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
 const DESIGN_WIDTH = 800;
@@ -99,15 +98,10 @@ const COALESCE_MS = 1000;
 const EDGE = 64;
 const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
-const POP = '[data-tool-pop]';
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
-}
-
-function inPop(t: EventTarget | null): boolean {
-  return t instanceof Element && t.closest(POP) !== null;
 }
 
 type Mark = { key: string; at: number } | null;
@@ -173,8 +167,6 @@ export function AboutEditor({
   const [asking, setAsking] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [resizing, setResizing] = useState(false);
-  const [typing, setTyping] = useState<'rich' | 'plain' | null>(null);
-  const [quiet, setQuiet] = useState(false);
   const [steps, setSteps] = useState({ back: 0, ahead: 0 });
   const past = useRef<Snap[]>([]);
   const future = useRef<Snap[]>([]);
@@ -183,7 +175,6 @@ export function AboutEditor({
   const focusTo = useRef<string | null>(null);
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
-  const toTools = useRef(false);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -220,6 +211,9 @@ export function AboutEditor({
   }, []);
   const press = useRef<Press | null>(null);
   const stray = useRef(Number.NEGATIVE_INFINITY);
+  const dragged = useRef(Number.NEGATIVE_INFINITY);
+  const [modal, setModal] = useState<string | null>(null);
+  const modalCell = useCallback(() => (modal ? (gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(modal)}"]`) ?? null) : null), [modal]);
   const [pick, setPick] = useState<Pick | null>(null);
   const [pickKind, setPickKind] = useState<BlockKind | null>(null);
   const [paint, setPaint] = useState<Paint | null>(null);
@@ -375,10 +369,6 @@ export function AboutEditor({
     const shown = reveal.current;
     reveal.current = null;
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
-    if (toTools.current) {
-      toTools.current = false;
-      document.getElementById('about-tool-settings')?.focus();
-    }
   });
 
   const opened = useRef(false);
@@ -817,7 +807,7 @@ export function AboutEditor({
     },
     []
   );
-  const offNow = !gridOn || Boolean(moving || paint || resizing || quiet || pick || lifted);
+  const offNow = !gridOn || Boolean(moving || paint || resizing || pick || lifted);
   useLayoutEffect(() => {
     hoverOff.current = offNow;
     if (offNow) hideHover();
@@ -896,7 +886,7 @@ export function AboutEditor({
     if (press.current || phone) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (!grip && strayAt(e)) return;
-    const sole = scaled && e.pointerType === 'touch' && !grip && id === sel && !(typing && e.target instanceof Element && e.target.closest('[contenteditable]'));
+    const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
     if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)))) return;
     const grid = gridRef.current;
     if (!grid) return;
@@ -992,7 +982,9 @@ export function AboutEditor({
       follow();
     };
     const onUp = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId === p.pointer) end(p.live && ev.type === 'pointerup');
+      if (ev.pointerId !== p.pointer) return;
+      if (p.live) dragged.current = ev.timeStamp;
+      end(p.live && ev.type === 'pointerup');
     };
     const onKey = (ev: globalThis.KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
@@ -1093,40 +1085,25 @@ export function AboutEditor({
     touch((now) => now.map((b) => (grow.has(b.id) ? { ...b, h: grow.get(b.id) ?? b.h } : b)), last?.startsWith('density:') ? last : 'grow');
   }, [blocks, cols, view, width, gridOn, resizing, moving]);
 
-  useEffect(() => {
-    if (!quiet) return;
-    const wake = () => setQuiet(false);
-    window.addEventListener('pointermove', wake);
-    return () => window.removeEventListener('pointermove', wake);
-  }, [quiet]);
   const cellOf = (id: string) => gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"] > [role=button]`);
-  const stopTyping = () => {
-    const at = document.activeElement;
-    if (at instanceof HTMLElement) at.blur();
-    setTyping(null);
-    setQuiet(false);
-    if (sel) cellOf(sel)?.focus({ preventScroll: true });
-  };
 
   const cells = () => [...(gridRef.current?.querySelectorAll<HTMLElement>(CELL) ?? [])];
   const focusBy = (from: HTMLElement, by: number) => {
     const all = cells();
     all[all.indexOf(from) + by]?.focus();
   };
-  const openTools = (id: string) => {
+  const openModal = (id: string) => {
     setSel(id);
-    toTools.current = true;
+    setModal(id);
+  };
+  const closeModal = () => {
+    const id = modal;
+    setModal(null);
+    if (id) cellOf(id)?.focus({ preventScroll: true });
   };
 
   const cellKey = (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => {
-    if (e.target !== e.currentTarget) {
-      if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
-        e.preventDefault();
-        setQuiet(false);
-        e.currentTarget.focus();
-      }
-      return;
-    }
+    if (e.target !== e.currentTarget) return;
     if (e.key === 'Escape' && on) {
       e.preventDefault();
       setSel(null);
@@ -1142,22 +1119,13 @@ export function AboutEditor({
       focusBy(e.currentTarget, by);
       return;
     }
-    if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
-      e.preventDefault();
-      openTools(b.id);
-      return;
-    }
-    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.key !== 'e' && e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
-    setSel(b.id);
+    openModal(b.id);
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
-    if (scaled && e.timeStamp - stray.current < STRAY_TAP) return;
-    setSel(b.id);
-  };
-  const cellDoubleClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
-    if (b.kind !== 'image' || scaled || (e.target instanceof Element && e.target.closest(TYPING))) return;
-    void changePicture(b.id);
+    if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
+    openModal(b.id);
   };
   const sizeTo = (id: string, w: number, n: number) => {
     const b = latest.current.find((x) => x.id === id);
@@ -1195,15 +1163,11 @@ export function AboutEditor({
       if (press.current) e.preventDefault();
     },
     click: cellClick,
-    doubleClick: cellDoubleClick,
-    picture: (id: string) => void changePicture(id),
     keyDown: cellKey,
     gripKey,
     gripBlur,
     patch,
-    copy,
     remove,
-    upload,
     pitch,
     sizePreview,
     sizeTo,
@@ -1220,15 +1184,11 @@ export function AboutEditor({
       startMove: (...a) => at().startMove(...a),
       contextMenu: (...a) => at().contextMenu(...a),
       click: (...a) => at().click(...a),
-      doubleClick: (...a) => at().doubleClick(...a),
-      picture: (...a) => at().picture(...a),
       keyDown: (...a) => at().keyDown(...a),
       gripKey: (...a) => at().gripKey(...a),
       gripBlur: (...a) => at().gripBlur(...a),
       patch: (...a) => at().patch(...a),
-      copy: (...a) => at().copy(...a),
       remove: (...a) => at().remove(...a),
-      upload: (...a) => at().upload(...a),
       pitch: () => at().pitch(),
       sizePreview: (...a) => at().sizePreview(...a),
       sizeTo: (...a) => at().sizeTo(...a),
@@ -1242,7 +1202,7 @@ export function AboutEditor({
     const keyMove = moving?.id === b.id && moving.keys;
     const ghost = moving?.id === b.id && !moving.keys;
     const on = b.id === sel && !ghost;
-    const tools = on && (!quiet || phone);
+    const tools = on;
     const room = gridOn && tools ? biggest(blocks, b, cols) : null;
     return (
       <EditorCell
@@ -1251,7 +1211,6 @@ export function AboutEditor({
         name={name}
         meta={meta}
         phone={phone}
-        small={small}
         gridOn={gridOn}
         cols={cols}
         on={on}
@@ -1265,7 +1224,6 @@ export function AboutEditor({
         born={born === b.id}
         dropOn={dropOn === b.id}
         busy={cellUpload(b.id)}
-        uploads={tools ? uploads.states : null}
         pill={pill?.id === b.id ? pill.on : null}
         docked={scaled}
         h={h}
@@ -1273,19 +1231,31 @@ export function AboutEditor({
     );
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
-  const selRoom = selBlock ? biggest(blocks, selBlock, cols) : null;
-  const dock = selBlock && !typing && !moving && !lifted && !pick && !sheet && (
-    <BlockDock
-      b={selBlock}
+  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && <BlockDock b={selBlock} onRemove={() => h.remove(selBlock.id)} />;
+  const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
+  const modalRoom = modalBlock && gridOn ? biggest(blocks, modalBlock, cols) : null;
+  const modalNode = modalBlock && (
+    <BlockModal
+      b={modalBlock}
       name={name}
-      roomW={selRoom?.w ?? 0}
-      roomH={selRoom?.h ?? 0}
-      upload={h.upload}
+      meta={meta}
+      phone={phone}
+      small={small}
+      cell={modalCell}
+      size={modalRoom && modalRoom.w > 0 && modalRoom.h > 0 ? { w: modalBlock.w, h: modalBlock.h, maxW: modalRoom.w, maxH: modalRoom.h } : undefined}
+      upload={upload}
       uploads={uploads.states}
-      onPatch={(part) => h.patch(selBlock.id, part)}
-      onPicture={() => h.picture(selBlock.id)}
-      onDuplicate={() => h.copy(selBlock.id)}
-      onRemove={() => h.remove(selBlock.id)}
+      onPatch={(part) => patch(modalBlock.id, part)}
+      onPicture={() => void changePicture(modalBlock.id)}
+      onDuplicate={() => {
+        setModal(null);
+        copy(modalBlock.id);
+      }}
+      onRemove={() => {
+        setModal(null);
+        remove(modalBlock.id);
+      }}
+      onClose={closeModal}
     />
   );
 
@@ -1319,25 +1289,7 @@ export function AboutEditor({
     />
   );
 
-  const canvasProps = {
-    id: 'about-canvas',
-    onFocusCapture: (e: FocusEvent<HTMLDivElement>) => {
-      const t = e.target;
-      if (!(t instanceof HTMLElement) || !t.matches(TYPING) || inPop(t)) return;
-      setTyping(t.closest('[data-rich]') ? 'rich' : 'plain');
-    },
-    onBlurCapture: (e: FocusEvent<HTMLDivElement>) => {
-      if (inPop(e.target)) return;
-      const to = e.relatedTarget;
-      if (to instanceof Element && (to.closest('#about-dock') || (to.matches(TYPING) && !inPop(to)))) return;
-      setTyping(null);
-      setQuiet(false);
-    },
-    onKeyDownCapture: (e: KeyboardEvent<HTMLDivElement>) => {
-      if (inPop(e.target)) return;
-      if (!quiet && e.target instanceof Element && e.target.matches(TYPING) && e.key !== 'Escape') setQuiet(true);
-    }
-  };
+  const canvasProps = { id: 'about-canvas' };
 
   const pickView = (next: View) => setView(next);
   const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
@@ -1504,8 +1456,8 @@ export function AboutEditor({
           )}
         </div>
       )}
-      {small && typing && !sheet && <FormatDock rich={typing === 'rich'} onDone={stopTyping} />}
       {dock}
+      {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
           <div className="grid grid-cols-3 gap-2 pb-2">

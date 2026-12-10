@@ -4,8 +4,11 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { AFTER_DRAG, STRAY_TAP, tapOpens } from '../src/shared-components/about/gesture.ts';
 import {
   ADD_KINDS,
+  boldHeads,
+  htmlToMarkdown,
   BLOCK_KINDS,
   GRID_PRESETS,
   ITEMS_MAX,
@@ -491,16 +494,72 @@ test('pickers list kinds from ADD_KINDS', () => {
   assert.doesNotMatch(aboutSrc('GridParts.tsx'), /BLOCK_KINDS\.map/);
 });
 
-test('block tools are one settings popup with duplicate and no layout', () => {
+test('block settings live in the modal with duplicate and no layout', () => {
   const tools = aboutSrc('BlockTools.tsx');
-  assert.doesNotMatch(tools, /'layout'|'style'|PHONES/);
+  assert.doesNotMatch(tools, /'layout'|'style'|PHONES|ToolPop|about-tool-/);
   assert.match(tools, /about-duplicate/);
-  assert.doesNotMatch(aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx'), /about-copy/);
+  assert.match(tools, /about-change-image/);
+  const cellAndDock = aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx');
+  assert.doesNotMatch(cellAndDock, /about-copy|<BlockTools|<BlockSettings|about-change-image/);
+  assert.match(aboutSrc('BlockModal.tsx'), /<BlockSettings/);
 });
 
-test('picking an image block only selects it', () => {
+test('a tap opens the block modal unless a drag or stray tap just ended', () => {
+  assert.equal(tapOpens(1000, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, false), true);
+  assert.equal(tapOpens(1000, 900, Number.NEGATIVE_INFINITY, false), false);
+  assert.equal(tapOpens(1000, 1000 - AFTER_DRAG, Number.NEGATIVE_INFINITY, false), true);
+  assert.equal(tapOpens(1000, Number.NEGATIVE_INFINITY, 700, true), false);
+  assert.equal(tapOpens(1000, Number.NEGATIVE_INFINITY, 700, false), true);
+  assert.equal(tapOpens(1000, Number.NEGATIVE_INFINITY, 1000 - STRAY_TAP, true), true);
+});
+
+test('cells open the modal on click and drags stamp the end time', () => {
   const editor = aboutSrc('AboutEditor.tsx');
-  const click = editor.slice(editor.indexOf('const cellClick'), editor.indexOf('const cellDoubleClick'));
+  const click = editor.slice(editor.indexOf('const cellClick'), editor.indexOf('const sizeTo'));
+  assert.match(click, /tapOpens\(e\.timeStamp, dragged\.current, stray\.current, scaled\)/);
+  assert.match(click, /openModal\(b\.id\)/);
   assert.doesNotMatch(click, /pickPicture|changePicture/);
-  assert.match(editor.slice(editor.indexOf('const cellDoubleClick')), /changePicture/);
+  assert.match(editor, /if \(p\.live\) dragged\.current = ev\.timeStamp;/);
+  assert.doesNotMatch(editor, /cellDoubleClick/);
+  assert.match(aboutSrc('EditorCell.tsx'), /editable: false/);
+});
+
+test('the block modal stacks, traps focus and closes on escape', () => {
+  const modal = aboutSrc('BlockModal.tsx');
+  assert.match(modal, /useStackedWindow\(root, 'about-block'\)/);
+  assert.match(modal, /aria-modal="true"/);
+  assert.match(modal, /e\.key === 'Escape'/);
+  assert.match(modal, /e\.key !== 'Tab'/);
+  assert.match(modal, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(modal, /z-\[|zIndex/);
+});
+
+test('text rich text round trips bold and regular', () => {
+  const md = '**hi** there\nsecond line';
+  const html = markdownToHtml(md);
+  assert.equal(html, '<p><strong>hi</strong> there<br>second line</p>');
+  assert.equal(htmlToMarkdown(html), md);
+  assert.equal(htmlToMarkdown('<p><b>bold</b> and plain</p>'), '**bold** and plain');
+  assert.equal(htmlToMarkdown(markdownToHtml('')), '');
+});
+
+test('text rich text never passes raw html through', () => {
+  const html = markdownToHtml('<img src=x onerror=alert(1)> **ok** <script>x</script>');
+  assert.doesNotMatch(html, /<img|<script/);
+  assert.match(html, /<strong>ok<\/strong>/);
+  assert.doesNotMatch(aboutSrc('HtmlView.tsx') + aboutSrc('BlockView.tsx'), /dangerouslySetInnerHTML/);
+});
+
+test('legacy text titles become a bold first line', () => {
+  assert.equal(boldHeads('### hi\na few words about you.'), '**hi**\n\na few words about you.');
+  assert.equal(boldHeads('## big\n\nbody\n### next'), '**big**\n\nbody\n\n**next**');
+  assert.equal(boldHeads('### **already**'), '**already**');
+  assert.equal(boldHeads('plain **text**'), 'plain **text**');
+  assert.equal(markdownToHtml(boldHeads('### hi\na few words about you.')), '<p><strong>hi</strong></p><p>a few words about you.</p>');
+  assert.equal(htmlToMarkdown(markdownToHtml(boldHeads('### hi\nbody'))), '**hi**\n\nbody');
+});
+
+test('new text blocks start empty for the placeholder', () => {
+  assert.equal(starterBlock('text', NEW_COLS).md, '');
+  assert.match(aboutSrc('BlockView.tsx'), /'write something'/);
 });
