@@ -1072,8 +1072,8 @@ export const api = {
   saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/streamers/${name}`, { bio }),
   aboutBlocks: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks`).then(withCols),
   aboutDraft: (name: string) => request<AboutPage>('GET', `/api/streamers/${encodeURIComponent(name)}/about-blocks/draft`).then(withCols),
-  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols: number) =>
-    request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, pcols }).then(withCols),
+  saveAboutDraft: (name: string, blocks: AboutBlock[], cols: number, pcols?: number) =>
+    request<AboutPage>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-blocks`, { blocks, cols, ...(pcols === undefined ? {} : { pcols }) }).then(withCols),
   publishAbout: (name: string) => request<AboutPage>('POST', `/api/streamers/${encodeURIComponent(name)}/about-blocks/publish`).then(withCols),
   saveAboutFile: (name: string, type: 'image' | 'video' | 'sound', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/streamers/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),

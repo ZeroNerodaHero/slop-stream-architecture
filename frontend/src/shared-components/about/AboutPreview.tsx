@@ -1,5 +1,5 @@
 import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFileCopyLine } from '@remixicon/react';
-import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { AboutBlock } from '@/infra/about-blocks';
@@ -28,7 +28,7 @@ export type PreviewView = 'stream' | 'phone' | 'profile';
 
 const VIEWS: readonly { value: PreviewView; label: string }[] = [
   { value: 'stream', label: 'stream' },
-  { value: 'phone', label: 'phone' },
+  { value: 'phone', label: 'mobile' },
   { value: 'profile', label: 'profile' }
 ];
 const DESK_TABS = ['about', 'calendar', 'socials'] as const;
@@ -36,11 +36,37 @@ const PHONE_TABS = [...DESK_TABS, 'chat'] as const;
 const PHONE_TAB =
   '-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold leading-tight bubble:mb-0 bubble:min-h-10 bubble:rounded-control bubble:border-b-0';
 const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex="0"]';
+const LIVE_IN_PREVIEW = '[data-kind="schedule"] [role=tablist]';
+const DEAD = 'a, button, [role=button], [role=tab], [role=link], input, textarea, label, summary, [tabindex]';
 const SITE = 'https://nodentity.xyz';
 const STAGE = 880;
 
 export function aboutMeUrl(name: string): string {
   return `${SITE}/about-me/${encodeURIComponent(name)}`;
+}
+
+function stopDead(e: SyntheticEvent) {
+  const at = e.target;
+  if (!(at instanceof Element)) return;
+  if (at.closest(LIVE_IN_PREVIEW)) return;
+  if (!at.closest(DEAD)) return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function ReadOnly({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
+  return (
+    <div
+      data-read-only=""
+      onClickCapture={stopDead}
+      onAuxClickCapture={stopDead}
+      onDragStartCapture={(e) => e.preventDefault()}
+      style={style}
+      className={cn('[&_audio]:pointer-events-none [&_iframe]:pointer-events-none [&_video]:pointer-events-none', className)}
+    >
+      {children}
+    </div>
+  );
 }
 
 function Player({ name, peek, now, phone }: { name: string; peek: ProfilePeek; now: number; phone: boolean }) {
@@ -102,7 +128,7 @@ function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: 
         <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
       </div>
       <div id="about-preview-phone-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div inert>
+        <ReadOnly>
           <Player name={name} peek={peek} now={now} phone />
           <div className="flex border-b border-primaryStroke px-1 bubble:border-transparent">
             {PHONE_TABS.map((t) => (
@@ -122,7 +148,7 @@ function PhoneView({ name, peek, now }: { name: string; peek: ProfilePeek; now: 
           <div className="px-4 pb-4 pt-4">
             <About name={name} id="about-preview-phone-about" />
           </div>
-        </div>
+        </ReadOnly>
       </div>
     </div>
   );
@@ -134,9 +160,9 @@ function ProfileView({ name, peek, avatar }: { name: string; peek: ProfilePeek; 
       id="about-preview-profile"
       className="mx-auto flex w-full max-w-[720px] flex-col overflow-hidden border border-primaryStroke bg-backgroundSecondary text-base text-textPrimary md:rounded-panel max-md:rounded-panel"
     >
-      <div inert className="flex flex-col pb-0 pt-0 max-md:pt-5">
+      <ReadOnly className="flex flex-col pb-0 pt-0 max-md:pt-5">
         <ProfileCard target={{ name, verified: false, avatar }} peek={peek} openedOn="" close={() => undefined} />
-      </div>
+      </ReadOnly>
     </div>
   );
 }
@@ -185,7 +211,6 @@ export function AboutPreview({
   name,
   blocks,
   cols,
-  pcols,
   meta,
   changed,
   busy,
@@ -196,7 +221,6 @@ export function AboutPreview({
   name: string;
   blocks: readonly AboutBlock[];
   cols: number;
-  pcols: number;
   meta: PageMeta;
   changed: boolean;
   busy: boolean;
@@ -210,9 +234,7 @@ export function AboutPreview({
   const small = useIsMobile();
   const peek = useProfileCard(name);
   const [now] = useState(() => Date.now());
-  const desk = useMemo(() => ({ blocks, cols, pcols, meta, phone: false }), [blocks, cols, pcols, meta]);
-  const hand = useMemo(() => ({ blocks, cols, pcols, meta, phone: true }), [blocks, cols, pcols, meta]);
-  const loose = useMemo(() => ({ blocks, cols, pcols, meta }), [blocks, cols, pcols, meta]);
+  const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const room = useWidth(stage);
   const fit = room > 0 && room < STAGE ? room / STAGE : 1;
@@ -233,7 +255,7 @@ export function AboutPreview({
       return;
     }
     if (e.key !== 'Tab') return;
-    const all = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.getClientRects().length > 0 && !el.closest('[inert]'));
+    const all = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.getClientRects().length > 0);
     const first = all[0];
     const last = all[all.length - 1];
     if (!first || !last) return;
@@ -294,7 +316,7 @@ export function AboutPreview({
             </Tooltip>
           </div>
         </header>
-        <AboutDoc.Provider value={view === 'stream' ? desk : view === 'phone' ? hand : loose}>
+        <AboutDoc.Provider value={doc}>
           <div
             id="about-preview-body"
             data-view={view}
@@ -306,9 +328,9 @@ export function AboutPreview({
           >
             {view === 'stream' ? (
               <div ref={setStage} className="w-full">
-                <div inert style={fit < 1 ? { width: STAGE, zoom: fit } : undefined}>
+                <ReadOnly style={fit < 1 ? { width: STAGE, zoom: fit } : undefined}>
                   <StreamView name={name} peek={peek} now={now} />
-                </div>
+                </ReadOnly>
               </div>
             ) : view === 'phone' ? (
               <PhoneView name={name} peek={peek} now={now} />

@@ -39,7 +39,6 @@ export function BlockModal({
   b,
   name,
   meta,
-  phone,
   small,
   cell,
   size,
@@ -54,7 +53,6 @@ export function BlockModal({
   b: AboutBlock;
   name: string;
   meta: PageMeta;
-  phone: boolean;
   small: boolean;
   cell: () => HTMLElement | null;
   size?: Size;
@@ -195,16 +193,9 @@ export function BlockModal({
                 <div
                   id="about-modal-face"
                   style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
-                  className={cn(!phone && 'overflow-hidden')}
+                  className="overflow-hidden"
                 >
-                  <BlockView
-                    b={b}
-                    name={name}
-                    meta={meta}
-                    phone={phone}
-                    edit
-                    ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }}
-                  />
+                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, ...days }} />
                 </div>
               </div>
             )}
