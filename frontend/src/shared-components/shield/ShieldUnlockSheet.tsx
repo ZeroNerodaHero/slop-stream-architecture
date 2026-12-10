@@ -1,6 +1,6 @@
 import { RiCameraLine, RiKey2Line, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { addShieldPasskey, type PasskeyUnlock, removeShieldPasskey, shieldBusyAtom, unlockPasskey } from '@/infra/atoms/shield-atoms';
@@ -21,13 +21,7 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
-type Scan = (() => void) | null;
-
-let scanHandler: Scan = null;
-
-export const setScanHandler = (handler: Scan) => {
-  scanHandler = handler;
-};
+const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
 export function ShieldUnlockSheet() {
   const open = useAtomValue(unlockSheetAtom);
@@ -56,6 +50,7 @@ function Sheet() {
   const [probed, setSupport] = useState<PrfSupport | null>(null);
   const support = passkeysOn ? probed : 'no';
   const [words, setWords] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<{ result: PasskeyUnlock; cred: string | null } | null>(null);
   const [nudge, setNudge] = useState<'ask' | 'busy' | PasskeyUnlock | null>(null);
   const tried = useRef<string | null>(null);
@@ -79,10 +74,10 @@ function Sheet() {
   }, [passkeysOn, support, passkeys]);
 
   useEffect(() => {
-    if (state !== 'ready' || nudge) return;
+    if (state !== 'ready' || nudge || scanning) return;
     if (tried.current && nudgeWanted.current) setNudge('ask');
     else closeUnlockSheet();
-  }, [state, nudge]);
+  }, [state, nudge, scanning]);
 
   useEffect(
     () => () => {
@@ -150,7 +145,18 @@ function Sheet() {
         <RiLockLine aria-hidden size={20} />
         {nudge ? 'skip the words next time' : 'unlock private messages'}
       </h2>
-      {nudge ? (
+      {scanning ? (
+        <div className="mt-4 flex flex-col gap-2">
+          <Suspense fallback={null}>
+            <LinkReceiver entry={null} onDone={closeUnlockSheet} />
+          </Suspense>
+          {state !== 'ready' && (
+            <Button id="shield-sheet-back" size="sm" className="self-start" onClick={() => setScanning(false)}>
+              back
+            </Button>
+          )}
+        </div>
+      ) : nudge ? (
         <div className="mt-4 flex flex-col gap-2">
           <Button id="shield-nudge-on" data-first variant="primary" className="w-full max-md:min-h-12" disabled={nudge === 'busy'} onClick={() => void turnOn()}>
             turn on passkey unlock
@@ -199,9 +205,8 @@ function Sheet() {
                     data-first={i === 0 || undefined}
                     variant={none || !options.includes('passkey') ? 'primary' : 'secondary'}
                     className="w-full max-md:min-h-12"
-                    disabled={!scanHandler}
                     aria-describedby="shield-sheet-scan-hint"
-                    onClick={() => scanHandler?.()}
+                    onClick={() => setScanning(true)}
                   >
                     <span className="flex items-center justify-center gap-2">
                       <RiCameraLine aria-hidden size={18} />

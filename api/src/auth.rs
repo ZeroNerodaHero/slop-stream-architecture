@@ -192,6 +192,10 @@ pub(crate) fn cookie_token(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(crate) fn session_hash(headers: &HeaderMap) -> Option<[u8; 32]> {
+    cookie_token(headers).map(|t| Sha256::digest(t.as_bytes()).into())
+}
+
 pub(crate) fn set_cookie(token: &str) -> String {
     format!("{COOKIE}={token}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax", LOGIN_DAYS * 86400)
 }

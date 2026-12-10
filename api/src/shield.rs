@@ -326,7 +326,7 @@ pub(crate) fn check_env(raw: &Value, me: Uuid, peer: Uuid, my_kid: &[u8], peer_k
 }
 
 #[derive(Deserialize)]
-struct KeyBody {
+pub(crate) struct KeyBody {
     kid: String,
     x25519: String,
     ed25519: String,
@@ -522,7 +522,7 @@ async fn me(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError>
     })))
 }
 
-async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
+pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result<Json<KeyBody>, JsonRejection>) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let Json(body) = body?;
     let key = check_key(me.id, &body, Utc::now().timestamp_millis())?;
@@ -582,7 +582,7 @@ pub(crate) fn hex_prefix(kid: &[u8]) -> String {
     kid.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
+pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     crate::auth::limit(&s, &format!("rl:shieldkeys:{}", me.id), DAY_SECS, KEYS_PER_DAY, "too many key changes today").await?;
     let mut tx = s.db.begin().await?;

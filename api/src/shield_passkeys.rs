@@ -318,4 +318,185 @@ mod tests {
         assert_eq!(clean_transports(&vec!["usb".to_string(); 7]), None);
         assert_eq!(clean_transports(&[]), Some(vec![]));
     }
+
+    mod db {
+        use super::*;
+        use crate::auth::tests::{row, test_db};
+        use crate::shield::{binding_transcript, kid_of, Config};
+        use ed25519_dalek::{Signer, SigningKey};
+
+        fn config(on: bool) -> Config {
+            Config::from_vars(move |k| (k == "SHIELD_KEYS" || (on && k == "SHIELD_PASSKEYS")).then(|| "1".to_string()))
+        }
+
+        async fn person(s: &AppState, tag: &str) -> Account {
+            let name = format!("spk{tag}{}{}", std::process::id(), rand::random::<u16>());
+            Account { id: row(&s.db, &name, Some("h")).await, name }
+        }
+
+        fn key_body(me: &Account, created_ms: i64) -> ([u8; 16], Value) {
+            let sk = SigningKey::from_bytes(&rand::random());
+            let ed = sk.verifying_key().to_bytes();
+            let mut x: [u8; 32] = rand::random();
+            x[0] |= 0x40;
+            let kid = kid_of(&ed, &x);
+            let sig = sk.sign(&binding_transcript(me.id, &x, &ed, created_ms));
+            (kid, json!({ "kid": B64U.encode(kid), "x25519": B64U.encode(x), "ed25519": B64U.encode(ed), "binding_sig": B64U.encode(sig.to_bytes()), "created_ms": created_ms }))
+        }
+
+        async fn set_keys(s: &AppState, me: &Account) -> [u8; 16] {
+            let (kid, body) = key_body(me, chrono::Utc::now().timestamp_millis());
+            crate::shield::put_keys(State(s.clone()), Me(Some(me.clone())), Ok(Json(serde_json::from_value(body).unwrap()))).await.unwrap();
+            kid
+        }
+
+        fn add_body(kid: &[u8; 16], n: u8) -> AddBody {
+            with_cred(kid, n, rand::random::<[u8; 24]>().to_vec())
+        }
+
+        fn hash_of(body: &AddBody) -> String {
+            B64U.encode(cred_hash(&B64U.decode(&body.cred_id).unwrap()))
+        }
+
+        fn with_cred(kid: &[u8; 16], n: u8, cred: Vec<u8>) -> AddBody {
+            AddBody {
+                cred_id: B64U.encode(cred),
+                prf_salt: B64U.encode(rand::random::<[u8; 32]>()),
+                kid: B64U.encode(kid),
+                iv: B64U.encode([7u8; 12]),
+                ct: B64U.encode(&rand::random::<[u8; 32]>().repeat(3)[..80]),
+                label: format!("key {n}"),
+                aaguid: None,
+                transports: Some(vec!["internal".into()]),
+            }
+        }
+
+        fn status(r: &Result<Response, ApiError>) -> StatusCode {
+            match r {
+                Ok(r) => r.status(),
+                Err(e) => e.status(),
+            }
+        }
+
+        async fn json_of(r: Response) -> Value {
+            let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        }
+
+        async fn count(s: &AppState, me: &Account) -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM shield_passkeys WHERE user_id = $1").bind(me.id).fetch_one(&s.db).await.unwrap()
+        }
+
+        async fn clear_buckets(s: &AppState, me: &Account) {
+            for k in [format!("rl:shieldpk:{}", me.id), format!("rl:shieldpk:get:{}", me.id), format!("rl:shieldkeys:{}", me.id)] {
+                let () = redis::cmd("DEL").arg(k).query_async(&mut s.redis.clone()).await.unwrap();
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn shield_passkeys_i22_i23_crud_ownership_cap_duplicate_and_stale_kid() {
+            let s = crate::test_state(test_db().await, config(true)).await;
+            let me = person(&s, "a").await;
+            let other = person(&s, "b").await;
+            clear_buckets(&s, &me).await;
+            let kid = set_keys(&s, &me).await;
+            let first = add_body(&kid, 1);
+            let raw = B64U.decode(&first.cred_id).unwrap();
+            let want = hash_of(&first);
+            let made = add(State(s.clone()), Me(Some(me.clone())), Ok(Json(first))).await.unwrap();
+            assert_eq!(made.status(), StatusCode::CREATED);
+            let made = json_of(made).await;
+            let cred = made["passkey"]["cred_hash"].as_str().unwrap().to_string();
+            assert_eq!(cred, want, "the cred hash is computed server-side");
+            let listed = list(State(s.clone()), Me(Some(me.clone()))).await.unwrap();
+            assert_eq!(listed.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("private, no-store"));
+            assert_eq!(json_of(listed).await["passkeys"].as_array().unwrap().len(), 1);
+            let renamed = rename(State(s.clone()), Me(Some(me.clone())), Path(cred.clone()), Ok(Json(RenameBody { label: " my\u{7} phone ".into() }))).await.unwrap();
+            assert_eq!(json_of(renamed).await["passkey"]["label"], "my phone");
+            assert_eq!(status(&remove(State(s.clone()), Me(Some(other.clone())), Path(cred.clone())).await), StatusCode::NOT_FOUND);
+            assert_eq!(status(&rename(State(s.clone()), Me(Some(other.clone())), Path(cred.clone()), Ok(Json(RenameBody { label: "x".into() }))).await), StatusCode::NOT_FOUND);
+            assert_eq!(status(&used(State(s.clone()), Me(Some(other.clone())), Path(cred.clone())).await), StatusCode::NOT_FOUND);
+            let dup = add(State(s.clone()), Me(Some(me.clone())), Ok(Json(with_cred(&kid, 1, raw)))).await;
+            assert_eq!((status(&dup), dup.unwrap_err().message().to_string()), (StatusCode::CONFLICT, "already added".to_string()));
+            let stale = add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&rand::random(), 2)))).await;
+            assert_eq!((status(&stale), stale.unwrap_err().message().to_string()), (StatusCode::CONFLICT, "keys changed".to_string()));
+            clear_buckets(&s, &me).await;
+            for n in 2..=10 {
+                add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&kid, n)))).await.unwrap();
+            }
+            let eleventh = add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&kid, 11)))).await;
+            assert_eq!((status(&eleventh), eleventh.unwrap_err().message().to_string()), (StatusCode::BAD_REQUEST, "too many passkeys".to_string()));
+            assert_eq!(count(&s, &me).await, 10);
+            clear_buckets(&s, &me).await;
+            assert_eq!(remove(State(s.clone()), Me(Some(me.clone())), Path(cred.clone())).await.unwrap().status(), StatusCode::NO_CONTENT);
+            assert_eq!(status(&remove(State(s.clone()), Me(Some(me.clone())), Path(cred.clone())).await), StatusCode::NOT_FOUND);
+            sqlx::query("DELETE FROM streamers WHERE id = ANY($1)").bind(vec![me.id, other.id]).execute(&s.db).await.unwrap();
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn shield_passkeys_i24_key_change_turn_off_and_flags_off() {
+            let s = crate::test_state(test_db().await, config(true)).await;
+            let me = person(&s, "c").await;
+            clear_buckets(&s, &me).await;
+            let old = set_keys(&s, &me).await;
+            add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&old, 1)))).await.unwrap();
+            add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&old, 2)))).await.unwrap();
+            let new = set_keys(&s, &me).await;
+            assert_eq!(count(&s, &me).await, 0, "a key change drops the old kid's rows");
+            let third = add_body(&new, 3);
+            let third_hash = hash_of(&third);
+            add(State(s.clone()), Me(Some(me.clone())), Ok(Json(third))).await.unwrap();
+
+            let off = crate::test_state(s.db.clone(), config(false)).await;
+            assert_eq!(status(&list(State(off.clone()), Me(Some(me.clone()))).await), StatusCode::NOT_FOUND);
+            assert_eq!(status(&add(State(off.clone()), Me(Some(me.clone())), Ok(Json(add_body(&new, 4)))).await), StatusCode::NOT_FOUND);
+            assert_eq!(status(&remove(State(off.clone()), Me(Some(me.clone())), Path(third_hash)).await), StatusCode::NOT_FOUND);
+            assert_eq!(count(&s, &me).await, 1, "flags off never deletes rows");
+
+            crate::shield::delete_keys(State(s.clone()), Me(Some(me.clone()))).await.unwrap();
+            assert_eq!(count(&s, &me).await, 0, "turning off drops every row");
+            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn shield_passkeys_i27_notifications_hold_no_blob_and_buckets_say_429() {
+            let s = crate::test_state(test_db().await, config(true)).await;
+            let me = person(&s, "d").await;
+            clear_buckets(&s, &me).await;
+            let kid = set_keys(&s, &me).await;
+            let body = add_body(&kid, 5);
+            let ct = body.ct.clone();
+            let salt = body.prf_salt.clone();
+            let hash = hash_of(&body);
+            add(State(s.clone()), Me(Some(me.clone())), Ok(Json(body))).await.unwrap();
+            remove(State(s.clone()), Me(Some(me.clone())), Path(hash)).await.unwrap();
+            let notes: Vec<String> = sqlx::query_scalar("SELECT text FROM notifications WHERE user_id = $1 AND kind = 'shield' ORDER BY id").bind(me.id).fetch_all(&s.db).await.unwrap();
+            assert_eq!(notes, vec!["passkey added · key 5".to_string(), "passkey removed · key 5".to_string()]);
+            assert!(notes.iter().all(|n| !n.contains(&ct) && !n.contains(&salt)));
+            let mut limited = None;
+            for _ in 0..=GETS_PER_HOUR {
+                let r = list(State(s.clone()), Me(Some(me.clone()))).await;
+                if status(&r) == StatusCode::TOO_MANY_REQUESTS {
+                    limited = r.err();
+                    break;
+                }
+            }
+            let limited = limited.expect("the read bucket never said 429").into_response();
+            assert!(limited.headers().get(header::RETRY_AFTER).is_some());
+            let mut changes = None;
+            for n in 0..=CHANGES_PER_DAY {
+                let r = add(State(s.clone()), Me(Some(me.clone())), Ok(Json(add_body(&kid, 40 + n as u8)))).await;
+                if status(&r) == StatusCode::TOO_MANY_REQUESTS {
+                    changes = Some(());
+                    break;
+                }
+            }
+            assert!(changes.is_some(), "the change bucket never said 429");
+            clear_buckets(&s, &me).await;
+            sqlx::query("DELETE FROM streamers WHERE id = $1").bind(me.id).execute(&s.db).await.unwrap();
+        }
+    }
 }

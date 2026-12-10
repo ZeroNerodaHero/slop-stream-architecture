@@ -406,6 +406,14 @@ mod tests {
         assert_eq!(api_rule(&Method::PATCH, "/api/shield/passkeys/{cred}"), WRITE);
         assert_eq!(api_rule(&post, "/api/shield/passkeys/{cred}/used"), WRITE);
         assert_eq!(api_rule(&del, "/api/shield/passkeys/{cred}"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/links"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/links/join"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/links/{id}/commit"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/links/{id}/reveal"), WRITE);
+        assert_eq!(api_rule(&post, "/api/shield/links/{id}/seal"), WRITE);
+        assert_eq!(api_rule(&get, "/api/shield/links/{id}"), READ);
+        assert_eq!(api_rule(&post, "/api/shield/links/{id}/done"), WRITE);
+        assert_eq!(api_rule(&del, "/api/shield/links/{id}"), WRITE);
         assert_eq!(api_rule(&get, "/api/errors"), READ);
         assert_eq!(api_rule(&get, "/api/dm/{name}/search"), SEARCH);
         assert_eq!(api_rule(&get, "/api/names/{name}"), SEARCH);

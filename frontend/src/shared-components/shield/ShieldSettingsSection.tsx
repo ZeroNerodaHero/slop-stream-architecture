@@ -1,7 +1,7 @@
 import './shield-kit-print.css';
 
 import { useAtomValue } from 'jotai';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
@@ -27,6 +27,7 @@ import {
   loadShieldPasskeys,
   openUnlockSheet,
   shieldConfigAtom,
+  shieldLinkOnAtom,
   shieldMeAtom,
   shieldPasskeysAtom,
   shieldPasskeysOnAtom,
@@ -42,6 +43,8 @@ import { INPUT } from '@/shared-components/input';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
+
+const LinkGiver = lazy(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })));
 
 type Step =
   | { kind: 'idle' }
@@ -358,6 +361,7 @@ function Ready({ onReset, support }: { onReset: () => void; support: PrfSupport 
   const unfurl = !!useAtomValue(shieldConfigAtom)?.enabled.unfurl;
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
+  const linkOn = useAtomValue(shieldLinkOnAtom);
   const previews = useAtomValue(shieldPreviewsAtom);
   const [sure, setSure] = useState<'off' | 'new' | null>(null);
 
@@ -383,6 +387,11 @@ function Ready({ onReset, support }: { onReset: () => void; support: PrfSupport 
         </div>
       )}
       {unlockOn && passkeysOn && <Passkeys support={support} />}
+      {linkOn && (
+        <Suspense fallback={null}>
+          <LinkGiver />
+        </Suspense>
+      )}
       {unlockOn && <LinkToggle />}
       <div className={ROW}>
         <span className="text-sm font-semibold text-textPrimary">{unlockOn ? 'recovery kit' : 'your 12 words'}</span>

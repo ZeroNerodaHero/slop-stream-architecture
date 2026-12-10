@@ -13,9 +13,11 @@ interface WordsUnlockProps {
   hint: string;
   lost?: { label: string; onReset: () => void };
   onTry?: (phrase: string) => void;
+  onWords?: (phrase: string) => Promise<string>;
+  action?: string;
 }
 
-export function WordsUnlock({ idPrefix, hint, lost, onTry }: WordsUnlockProps) {
+export function WordsUnlock({ idPrefix, hint, lost, onTry, onWords, action = 'unlock' }: WordsUnlockProps) {
   const busy = useAtomValue(shieldBusyAtom);
   const error = useAtomValue(shieldErrorAtom);
   const [phrase, setPhrase] = useState('');
@@ -31,6 +33,12 @@ export function WordsUnlock({ idPrefix, hint, lost, onTry }: WordsUnlockProps) {
       return;
     }
     onTry?.(phrase);
+    if (onWords) {
+      const wrong = await onWords(phrase);
+      setSaid(wrong);
+      if (!wrong) setPhrase('');
+      return;
+    }
     const done = await unlockShield(phrase);
     setSaid(done === 'mismatch' ? 'wrong words for this account' : '');
     if (done === 'ok') setPhrase('');
@@ -59,7 +67,7 @@ export function WordsUnlock({ idPrefix, hint, lost, onTry }: WordsUnlockProps) {
           className={cn(INPUT, 'min-w-0 flex-1 basis-60')}
         />
         <Button id={`${idPrefix}-unlock`} type="submit" size="sm" variant="primary" className="max-md:min-h-10" disabled={busy || !phrase.trim()}>
-          unlock
+          {action}
         </Button>
       </div>
       <p id={`${idPrefix}-phrase-hint`} className="text-xs text-textTertiary">

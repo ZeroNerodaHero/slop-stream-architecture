@@ -9,7 +9,8 @@ import { canLinkPhones, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCa
 import { addPasskey, forgetPasskey, type PasskeyFailure, PasskeyError, unlockWithPasskey } from '@/infra/shield/passkey';
 import { normalize, validate } from '@/infra/shield/phrase';
 import type { Signer } from '@/infra/shield/primitives';
-import { type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
+import { receiveSeed } from '@/infra/shield/link';
+import { type SeedDeps, type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
 import {
   loadShieldPasskeys,
   shieldConfigAtom,
@@ -120,16 +121,12 @@ const busy = async <T>(work: () => Promise<T>): Promise<T | null> => {
   }
 };
 
+const seedDeps: SeedDeps = { put: (body) => api.putShieldKeys(body), keep: (k, id, at, s) => keepSelf(k, id, at, s), ready: setReady, now: Date.now };
+
 const useSeed = async (seed: Uint8Array, expectKid: string | null): Promise<SeedResult> => {
   const myId = store.get(myIdAtom);
   if (!myId) return 'bad';
-  const { result, key } = await useSeedWith(
-    { put: (body) => api.putShieldKeys(body), keep: (k, id, at, s) => keepSelf(k, id, at, s), ready: setReady, now: Date.now },
-    seed,
-    expectKid,
-    myId,
-    store.get(shieldMeAtom)?.key ?? null
-  );
+  const { result, key } = await useSeedWith(seedDeps, seed, expectKid, myId, store.get(shieldMeAtom)?.key ?? null);
   if (result === 'ok') store.set(shieldMeAtom, { ...(store.get(shieldMeAtom) ?? { history: [], logins: 1 }), key });
   return result;
 };
@@ -224,6 +221,79 @@ export const removeShieldPasskey = (cred: string) =>
     if (row && rpId) forgetPasskey(rpId, row.cred_id);
     return true;
   });
+
+export const unlockWithLink = async (payload: Uint8Array): Promise<'ok' | 'bad' | 'stale'> => {
+  const myId = store.get(myIdAtom);
+  if (!myId || store.get(shieldStateAtom) !== 'locked') return 'bad';
+  store.set(shieldBusyAtom, true);
+  try {
+    return await receiveSeed(seedDeps, payload, myId, store.get(shieldMeAtom)?.key ?? null);
+  } catch (err) {
+    await failed(err);
+    return 'bad';
+  } finally {
+    store.set(shieldBusyAtom, false);
+  }
+};
+
+export type GiveSeed = { seed: Uint8Array; kid: Uint8Array; createdMs: number };
+
+const giveSeedOf = (seed: Uint8Array): GiveSeed | 'stale' => {
+  const myId = store.get(myIdAtom);
+  const key = store.get(shieldMeAtom)?.key;
+  if (!myId || !key || store.get(shieldStateAtom) !== 'ready') return 'stale';
+  const derived = deriveFromSeed(seed, myId);
+  const kid = derived.kid;
+  derived.xsk.fill(0);
+  derived.edSeed.fill(0);
+  derived.cacheKey.fill(0);
+  if (b64u.encode(kid) !== key.kid) return 'stale';
+  return { seed, kid, createdMs: key.created_ms };
+};
+
+export const seedFromCopy = async (): Promise<GiveSeed | null> => {
+  const seed = await seedFromLink(await loadSelf().catch(() => undefined));
+  if (!seed) return null;
+  const got = giveSeedOf(seed);
+  if (got === 'stale') {
+    seed.fill(0);
+    return null;
+  }
+  return got;
+};
+
+export const seedFromPasskey = async (): Promise<GiveSeed | PasskeyFailure> => {
+  const myId = store.get(myIdAtom);
+  const rpId = store.get(shieldConfigAtom)?.rp_id;
+  if (!myId || !rpId) return 'unsupported';
+  try {
+    const { row, seed } = await unlockWithPasskey((await loadShieldPasskeys()) ?? [], myId, rpId);
+    const got = giveSeedOf(seed);
+    if (got === 'stale') {
+      seed.fill(0);
+      return 'stale';
+    }
+    void api.usedShieldPasskey(row.cred_hash).catch(() => undefined);
+    await storeLink(seed).catch(() => undefined);
+    return got;
+  } catch (err) {
+    if (err instanceof PasskeyError) return err.why;
+    await failed(err);
+    return 'unsupported';
+  }
+};
+
+export const seedFromWords = async (phrase: string): Promise<GiveSeed | 'bad' | 'stale'> => {
+  if (!validate(phrase)) return 'bad';
+  const seed = seedOf(normalize(phrase));
+  const got = giveSeedOf(seed);
+  if (got === 'stale') {
+    seed.fill(0);
+    return 'stale';
+  }
+  await storeLink(seed).catch(() => undefined);
+  return got;
+};
 
 export const hasLinkCopy = async (): Promise<boolean> => !!(await loadSelf().catch(() => undefined))?.link;
 

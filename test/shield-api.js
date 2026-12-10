@@ -804,6 +804,119 @@ const controlInner = (shield) => ({ ...textInner(''), kind: 'control', control: 
       });
     }
     await dee.dispose();
+
+    const EVE = 'she' + RUN;
+    const giver = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, extraHTTPHeaders: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36' } });
+    const made = await giver.post('/api/signup', { data: { name: EVE, password: PW } });
+    if (made.status() !== 201) throw new Error(`signup of ${EVE} got ${made.status()}`);
+    const phone = await request.newContext({ baseURL: BASE, ignoreHTTPSErrors: true, extraHTTPHeaders: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' } });
+    const logged = await phone.post('/api/login', { data: { name: EVE, password: PW } });
+    if (logged.status() !== 200) throw new Error(`second login of ${EVE} got ${logged.status()}`);
+    const eveId = (await body(await giver.get('/api/me')))?.id;
+    await giver.put('/api/shield/keys', { data: newKeys(eveId).body });
+    const ephemeral = () => {
+      const k = crypto.generateKeyPairSync('x25519');
+      return { sk: k.privateKey, pk: rawPublic(k.publicKey) };
+    };
+    const commitOf = (linkId, epk) => sha256(Buffer.concat([Buffer.from('nodentity/shield/v1/link-commit'), linkId, epk]));
+    const newLink = async () => {
+      const c = ephemeral();
+      const res = await giver.post('/api/shield/links', { data: {} });
+      const made = await body(res);
+      expect(res.status() === 201 && /no-store/.test(res.headers()['cache-control'] ?? ''), `create got ${res.status()}`);
+      const committed = await giver.post(`/api/shield/links/${made.link_id}/commit`, { data: { commit: b64u(commitOf(fromB64u(made.link_id), c.pk)) } });
+      expect(committed.status() === 204, `commit got ${committed.status()}`);
+      return { id: made.link_id, handle: made.handle, c };
+    };
+
+    if (!config.enabled.link) {
+      await step('I-25 flags off: every link route is a 404', async () => {
+        const make = await giver.post('/api/shield/links', { data: { commit: b64u(crypto.randomBytes(32)) } });
+        const join = await phone.post('/api/shield/links/join', { data: { link_id: b64u(crypto.randomBytes(16)), via: 1, epk: b64u(ephemeral().pk) } });
+        const read = await phone.get(`/api/shield/links/${b64u(crypto.randomBytes(16))}`);
+        expect(make.status() === 404 && join.status() === 404 && read.status() === 404, `create ${make.status()}, join ${join.status()}, read ${read.status()}`);
+        return 'flags off';
+      });
+    } else {
+      await step('I-25 link: two sessions of one account, other account 404, giver join 409, phone seal refused, ct hidden from giver', async () => {
+        const j = ephemeral();
+        const live = await newLink();
+        expect(live.handle.length === 5, `handle ${live.handle}`);
+        const other = await ann.post('/api/shield/links/join', { data: { link_id: live.id, via: 1, epk: b64u(j.pk) } });
+        const unknown = await phone.post('/api/shield/links/join', { data: { link_id: b64u(crypto.randomBytes(16)), via: 1, epk: b64u(j.pk) } });
+        expect(other.status() === 404 && unknown.status() === 404, `other account ${other.status()}, unknown ${unknown.status()}`);
+        expect((await body(other))?.error === (await body(unknown))?.error, 'another account sees the generic 404');
+        const self = await giver.post('/api/shield/links/join', { data: { link_id: live.id, via: 1, epk: b64u(j.pk) } });
+        expect(self.status() === 409, `a join from the giver session got ${self.status()}`);
+        return 'account and session match';
+      });
+
+      await step('I-25 link: happy path to done, frames never carry ct', async () => {
+        const j = ephemeral();
+        const { id, c } = await newLink();
+        const joined = await phone.post('/api/shield/links/join', { data: { link_id: id, via: 1, epk: b64u(j.pk) } });
+        expect(joined.status() === 200 && (await body(joined)).giver.device === 'Chrome on Windows', `join got ${joined.status()}`);
+        const again = await phone.post('/api/shield/links/join', { data: { link_id: id, via: 1, epk: b64u(j.pk) } });
+        expect(again.status() === 409, `a second join got ${again.status()}`);
+        await giver.post(`/api/shield/links/${id}/reveal`, { data: { epk: b64u(c.pk) } });
+        const ct = crypto.randomBytes(105);
+        const phoneSeal = await phone.post(`/api/shield/links/${id}/seal`, { data: { iv: b64u(crypto.randomBytes(12)), ct: b64u(ct) } });
+        expect([403, 404].includes(phoneSeal.status()), `a seal from the phone got ${phoneSeal.status()}`);
+        const sealed = await giver.post(`/api/shield/links/${id}/seal`, { data: { iv: b64u(crypto.randomBytes(12)), ct: b64u(ct) } });
+        expect(sealed.status() === 204, `seal got ${sealed.status()}`);
+        const giverView = await body(await giver.get(`/api/shield/links/${id}`));
+        const phoneView = await body(await phone.get(`/api/shield/links/${id}`));
+        expect(giverView.state === 'sealed' && giverView.ct === undefined, `the giver sees ${JSON.stringify(giverView)}`);
+        expect(phoneView.ct === b64u(ct), 'the phone gets ct');
+        const fin = await phone.post(`/api/shield/links/${id}/done`);
+        expect(fin.status() === 204, `done got ${fin.status()}`);
+        const after = await body(await giver.get(`/api/shield/links/${id}`));
+        expect(after.state === 'done', `after done ${JSON.stringify(after)}`);
+        if (LOCAL) {
+          const frames = execFileSync('docker', ['compose', 'exec', '-T', 'redis', 'redis-cli', 'XREVRANGE', 'events', '+', '-', 'COUNT', '200'], { cwd: REPO }).toString();
+          expect(!frames.includes(b64u(ct)), 'a frame carries ct');
+        }
+        return 'done';
+      });
+
+      await step('I-26 link: wrong epk kills it, mismatch is gone for both, a new link cancels the old', async () => {
+        const j = ephemeral();
+        const a = await newLink();
+        await phone.post('/api/shield/links/join', { data: { handle: a.handle.toLowerCase(), via: 2, epk: b64u(j.pk) } });
+        const wrong = await giver.post(`/api/shield/links/${a.id}/reveal`, { data: { epk: b64u(ephemeral().pk) } });
+        expect(wrong.status() === 409, `a wrong epk got ${wrong.status()}`);
+        const killed = await body(await phone.get(`/api/shield/links/${a.id}`));
+        expect(killed?.state === 'gone', `after a wrong epk ${JSON.stringify(killed)}`);
+        const b = await newLink();
+        const c2 = await newLink();
+        const old = await body(await giver.get(`/api/shield/links/${b.id}`));
+        expect(old?.state === 'gone' && old?.reason === 'cancel', `the old link after a new one ${JSON.stringify(old)}`);
+        await phone.post('/api/shield/links/join', { data: { link_id: c2.id, via: 1, epk: b64u(j.pk) } });
+        const stop = await giver.delete(`/api/shield/links/${c2.id}`, { data: { reason: 'mismatch' } });
+        expect(stop.status() === 204, `mismatch got ${stop.status()}`);
+        for (const ctx of [giver, phone]) {
+          const seen = await body(await ctx.get(`/api/shield/links/${c2.id}`));
+          expect(seen?.state === 'gone' && seen?.reason === 'mismatch', `after mismatch ${JSON.stringify(seen)}`);
+        }
+        return 'single use holds';
+      });
+
+      await step('I-27 notifications: link done is written with no ct', async () => {
+        const inbox = await body(await giver.get('/api/notifications'));
+        const notes = (inbox?.items ?? []).filter((n) => n.kind === 'shield');
+        expect(notes.some((n) => /^phone unlocked private messages · Safari on iPhone/.test(n.text)), `notes ${JSON.stringify(notes)}`);
+        expect(!/"ct"|"iv"|"epk"/.test(JSON.stringify(notes)), 'a note carries a link field');
+        let limited = null;
+        for (let i = 0; i < 12 && !limited; i++) {
+          const res = await phone.post('/api/shield/links/join', { data: { link_id: b64u(crypto.randomBytes(16)), via: 1, epk: b64u(ephemeral().pk) } });
+          if (res.status() === 429) limited = res;
+        }
+        expect(limited, 'the join bucket never said 429');
+        return 'notified';
+      });
+    }
+    await giver.dispose();
+    await phone.dispose();
   }
 
   await ann.post(`/api/streamers/${BEN}/unfollow`);

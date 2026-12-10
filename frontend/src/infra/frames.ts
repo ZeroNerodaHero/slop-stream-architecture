@@ -104,6 +104,15 @@ export type ServerFrame =
     }
   | { type: 'shield_keys'; name: string; user_id: string; kid: string | null }
   | { type: 'shield_unlock'; what: 'passkeys' }
+  | {
+      type: 'shield_link';
+      link_id: string;
+      state: 'joined' | 'revealed' | 'sealed' | 'done' | 'gone';
+      epk: string | null;
+      peer: { device?: string; place?: string; at?: number; abroad?: boolean } | null;
+      via?: number;
+      reason?: string;
+    }
   | { type: 'dm_react'; id: number; from: string; to: string; emoji: string; on: boolean }
   | { type: 'dm_embed'; id: number; from: string; to: string; embed: unknown }
   | { type: 'dm_delete'; id: number; from: string; to: string }

@@ -252,6 +252,32 @@ pub(crate) async fn publish_shield_unlock<C: AsyncCommands>(r: &mut C, name: &st
     publish(r, &[("type", "shield_unlock".into()), ("name", name.into()), ("what", what.into())]).await;
 }
 
+pub(crate) struct LinkFact<'a> {
+    pub(crate) link_id: &'a str,
+    pub(crate) state: &'a str,
+    pub(crate) epk: Option<&'a str>,
+    pub(crate) peer: Option<&'a serde_json::Value>,
+    pub(crate) via: Option<u8>,
+    pub(crate) reason: Option<&'a str>,
+}
+
+pub(crate) async fn publish_shield_link<C: AsyncCommands>(r: &mut C, name: &str, fact: &LinkFact<'_>) {
+    publish(
+        r,
+        &[
+            ("type", "shield_link".into()),
+            ("name", name.into()),
+            ("link_id", fact.link_id.into()),
+            ("state", fact.state.into()),
+            ("epk", fact.epk.unwrap_or_default().into()),
+            ("peer", fact.peer.map(|p| p.to_string()).unwrap_or_default()),
+            ("via", fact.via.map(|v| v.to_string()).unwrap_or_default()),
+            ("reason", fact.reason.unwrap_or_default().into()),
+        ],
+    )
+    .await;
+}
+
 pub(crate) async fn publish_call<C: AsyncCommands>(r: &mut C, caller: &str, callee: &str, what: &str, data: &serde_json::Value) {
     publish(r, &[("type", "call".into()), ("name", callee.into()), ("caller", caller.into()), ("what", what.into()), ("data", data.to_string())]).await;
 }

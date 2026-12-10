@@ -10,7 +10,7 @@
     "inochi": "node scripts/inochi.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
-    "lint": "sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && node scripts/shape-audit.mjs && oxlint --quiet",
+    "lint": "sh scripts/no-box-shadow.sh && sh scripts/no-native-select.sh && sh scripts/no-inner-html.sh && sh scripts/permissions-policy.sh && node scripts/shape-audit.mjs && oxlint --quiet",
     "format": "oxfmt ./src",
     "format:check": "oxfmt --check ./src"
   },
