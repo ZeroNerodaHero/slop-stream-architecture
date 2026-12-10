@@ -15,6 +15,7 @@ import {
   cleanLink,
   dayNotes,
   fileSrc,
+  isVideo,
   withDay
 } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
@@ -53,7 +54,7 @@ const FONT_LOOK: Record<AboutBlock['font'], string> = {
   serif: 'font-serif',
   display: 'font-sans font-extrabold uppercase tracking-wide'
 };
-const MORE: ReadonlySet<BlockKind> = new Set(['clip', 'sound', 'stats']);
+const MORE: ReadonlySet<BlockKind> = new Set(['sound', 'stats']);
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
@@ -314,7 +315,7 @@ export function BlockSettings({
   const settings = (
     <>
       {b.kind === 'schedule' && day !== undefined && onDay && <DaySettings b={b} name={name} day={day} onDay={onDay} onPatch={onPatch} />}
-      {wants.href && !RETIRED_KINDS.has(b.kind) && (
+      {wants.href && !RETIRED_KINDS.has(b.kind) && !isVideo(b) && (
         <section aria-label="link" className={SECTION}>
           <h3 className={HEAD}>link</h3>
           <Row label="link" htmlFor={id('href')}>
@@ -387,7 +388,7 @@ export function BlockSettings({
         {b.kind === 'image' && (
           <Button id="about-change-image" size="sm" className="basis-full gap-1.5" onClick={onPicture}>
             <RiImageEditLine size={14} aria-hidden />
-            crop or change
+            {isVideo(b) ? 'change' : 'crop or change'}
           </Button>
         )}
         {!RETIRED_KINDS.has(b.kind) && (

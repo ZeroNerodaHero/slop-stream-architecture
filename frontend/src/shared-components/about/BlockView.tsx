@@ -14,6 +14,7 @@ import {
   dayStep,
   fileSrc,
   inkOn,
+  isVideo,
   joinedWord,
   markdownToHtml,
   startDay,
@@ -314,7 +315,13 @@ function Panel({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) 
 }
 
 function Picture({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
-  if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture" /> : null;
+  if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture or video" /> : null;
+  if (isVideo(b))
+    return (
+      <Shell b={b} name={name}>
+        <Player src={fileSrc(name, b.file)} className="h-full min-h-0" fit="object-cover" />
+      </Shell>
+    );
   const img = (
     <img
       src={fileSrc(name, b.file)}
@@ -534,40 +541,46 @@ function Schedule({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline 
   );
 }
 
-function Clip({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
+function Player({ src, className, fit }: { src: string; className: string; fit?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [on, setOn] = useState(false);
   const [length, setLength] = useState(0);
+  return (
+    <div className={cn('relative w-full overflow-hidden rounded-card border border-primaryStroke bg-black', className)}>
+      <video
+        ref={ref}
+        src={src}
+        preload="metadata"
+        playsInline
+        controls={on}
+        onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
+        onEnded={() => setOn(false)}
+        className={cn('h-full w-full', fit)}
+      />
+      {!on && (
+        <button
+          type="button"
+          aria-label="play the clip"
+          onClick={() => {
+            setOn(true);
+            ref.current?.play().catch(() => setOn(false));
+          }}
+          className="absolute inset-0 flex items-center justify-center text-white"
+        >
+          <PlayGlyph size={40} />
+          {length > 0 && <span className="absolute bottom-2 right-2 rounded-control bg-black/70 px-1.5 text-xs tabular-nums">{fmtClock(length)}</span>}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Clip({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   if (b.file === 0) return edit ? <Missing icon={<RiVideoLine size={16} aria-hidden />} word="clip" /> : null;
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
-      <div className="relative aspect-video w-full overflow-hidden rounded-card border border-primaryStroke bg-black">
-        <video
-          ref={ref}
-          src={fileSrc(name, b.file)}
-          preload="metadata"
-          playsInline
-          controls={on}
-          onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
-          onEnded={() => setOn(false)}
-          className="h-full w-full"
-        />
-        {!on && (
-          <button
-            type="button"
-            aria-label="play the clip"
-            onClick={() => {
-              setOn(true);
-              ref.current?.play().catch(() => setOn(false));
-            }}
-            className="absolute inset-0 flex items-center justify-center text-white"
-          >
-            <PlayGlyph size={40} />
-            {length > 0 && <span className="absolute bottom-2 right-2 rounded-control bg-black/70 px-1.5 text-xs tabular-nums">{fmtClock(length)}</span>}
-          </button>
-        )}
-      </div>
+      <Player src={fileSrc(name, b.file)} className="aspect-video" />
     </Shell>
   );
 }
