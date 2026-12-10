@@ -1,7 +1,7 @@
-import { RiDeleteBinLine, RiDraggable, RiFileCopyLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiDraggable, RiImageEditLine } from '@remixicon/react';
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
-import { type AboutBlock, blockWord } from '@/infra/about-blocks';
+import { type AboutBlock, blockWord, hMax } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { DropTarget } from '@/shared-components/FileDrop';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -11,12 +11,14 @@ import { cn } from '@/utils/cn';
 import { cellStyle } from './AboutGrid';
 import { BlockTools, TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
-import { Resize, SizePill } from './GridParts';
+import { Resize, ResizeCorner, SizePill } from './GridParts';
 
 export type CellHandlers = {
   startMove: (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => void;
   contextMenu: (e: MouseEvent<HTMLDivElement>) => void;
   click: (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => void;
+  doubleClick: (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => void;
+  picture: (id: string) => void;
   keyDown: (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => void;
   gripKey: (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => void;
   gripBlur: (b: AboutBlock) => void;
@@ -26,6 +28,8 @@ export type CellHandlers = {
   upload: Upload;
   pitch: () => number;
   sizePreview: (id: string, axis: 'w' | 'h', n: number) => void;
+  sizeTo: (id: string, w: number, h: number) => void;
+  sizeFits: (id: string, w: number, h: number) => boolean;
   sizeHeld: (id: string, held: boolean) => void;
 };
 
@@ -101,12 +105,13 @@ export const EditorCell = memo(function EditorCell({
       <div
         role="button"
         tabIndex={0}
-        aria-label={picture ? (b.file === 0 ? 'add picture' : 'replace picture') : `select ${blockWord(b)}`}
+        aria-label={`select ${blockWord(b)}`}
         aria-pressed={on}
         aria-keyshortcuts="e"
         onPointerDown={(e) => h.startMove(e, b.id, false)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
+        onDoubleClick={(e) => h.doubleClick(e, b)}
         onKeyDown={(e) => h.keyDown(e, b, on)}
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
@@ -163,13 +168,16 @@ export const EditorCell = memo(function EditorCell({
                 onPatch={onPatch}
                 upload={h.upload}
                 uploads={uploads ?? NO_UPLOADS}
+                onDuplicate={() => h.copy(b.id)}
                 size={room ? { w: b.w, h: b.h, maxW: roomW, maxH: roomH } : undefined}
               />
-              <Tooltip content="copy">
-                <button id="about-copy" type="button" aria-label="copy" onClick={() => h.copy(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
-                  <RiFileCopyLine size={14} aria-hidden />
-                </button>
-              </Tooltip>
+              {picture && (
+                <Tooltip content="change image">
+                  <button id="about-change-image" type="button" aria-label="change image" onClick={() => h.picture(b.id)} className={cn(TOOL, 'pointer-events-auto')}>
+                    <RiImageEditLine size={14} aria-hidden />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip content="delete">
                 <button
                   id="about-delete"
@@ -205,11 +213,24 @@ export const EditorCell = memo(function EditorCell({
                 onHeld={onHeld}
                 big={docked}
               />
+              {docked && (
+                <ResizeCorner
+                  w={b.w}
+                  h={b.h}
+                  maxW={cols - b.col + 1}
+                  maxH={hMax(cols)}
+                  pitch={h.pitch}
+                  fits={(w, n) => h.sizeFits(b.id, w, n)}
+                  onSize={(w, n) => h.patch(b.id, { w, h: n })}
+                  onPreview={(w, n) => h.sizeTo(b.id, w, n)}
+                  onHeld={onHeld}
+                />
+              )}
             </>
           )}
         </>
       )}
-      {pill !== null && gridOn && <SizePill w={b.w} h={b.h} on={pill} />}
+      {pill !== null && gridOn && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
     </div>
   );
 });

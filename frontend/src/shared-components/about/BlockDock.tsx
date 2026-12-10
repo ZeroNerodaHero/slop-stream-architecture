@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiFileCopyLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiImageEditLine } from '@remixicon/react';
 import { useLayoutEffect, useRef } from 'react';
 
 import { type AboutBlock, blockWord } from '@/infra/about-blocks';
@@ -16,7 +16,8 @@ export function BlockDock({
   upload,
   uploads,
   onPatch,
-  onCopy,
+  onPicture,
+  onDuplicate,
   onRemove
 }: {
   b: AboutBlock;
@@ -26,7 +27,8 @@ export function BlockDock({
   upload: Upload;
   uploads: Readonly<Record<string, UploadState>>;
   onPatch: (part: Partial<AboutBlock>) => void;
-  onCopy: () => void;
+  onPicture: () => void;
+  onDuplicate: () => void;
   onRemove: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -50,13 +52,16 @@ export function BlockDock({
         onPatch={onPatch}
         upload={upload}
         uploads={uploads}
+        onDuplicate={onDuplicate}
         size={roomW > 0 && roomH > 0 ? { w: b.w, h: b.h, maxW: roomW, maxH: roomH } : undefined}
       />
-      <Tooltip content="copy">
-        <button id="about-copy" type="button" aria-label="copy" onClick={onCopy} className={TOOL}>
-          <RiFileCopyLine size={14} aria-hidden />
-        </button>
-      </Tooltip>
+      {b.kind === 'image' && (
+        <Tooltip content="change image">
+          <button id="about-change-image" type="button" aria-label="change image" onClick={onPicture} className={TOOL}>
+            <RiImageEditLine size={14} aria-hidden />
+          </button>
+        </Tooltip>
+      )}
       <Tooltip content="delete">
         <button
           id="about-delete"

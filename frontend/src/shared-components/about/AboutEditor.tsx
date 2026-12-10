@@ -19,7 +19,7 @@ import { flushSync } from 'react-dom';
 import {
   type AboutBlock,
   type AboutPage,
-  BLOCK_KINDS,
+  ADD_KINDS,
   BLOCKS_MAX,
   type BlockKind,
   GRID_PRESETS,
@@ -36,12 +36,13 @@ import {
   fitsIn,
   freeRun,
   freeSpot,
+  fileSrc,
   gapFor,
   gridded,
   hMax,
   kindWord,
-  newId,
   type Occupancy,
+  newId,
   occupancy,
   occupant,
   readingOrder,
@@ -59,7 +60,8 @@ import { finish, finishWord, NOT_SAVED } from '@/infra/about-finish';
 import { api } from '@/infra/api';
 import { carriesImages, imageFiles, isFileDrag } from '@/infra/file-drop';
 import { isHeic } from '@/infra/heic';
-import { ABOUT_PICTURE_MAX, fitPicture } from '@/infra/picture';
+import { cropPicture } from '@/infra/atoms/crop-atoms';
+import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { uploadBusy, useUploads } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -74,7 +76,7 @@ import { TOOL, type Upload } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { FormatDock } from './FormatDock';
-import { CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
+import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, KIND_ICON, MarkerLayer } from './GridParts';
 import { PageView } from './PageView';
 
 type View = 'desktop' | 'phone';
@@ -86,6 +88,10 @@ type Snap = { blocks: AboutBlock[]; cols: number };
 
 const NO_GRAB = 'input, textarea, select, button, a, [contenteditable], [role=slider], [role=toolbar]';
 const LONG_PRESS = 300;
+const DRAW_HOLD = 150;
+const CROP_LONG = 1600;
+const STRAY_TAP = 600;
+const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
 const DESIGN_WIDTH = 800;
 const HISTORY = 50;
@@ -94,15 +100,10 @@ const EDGE = 64;
 const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
 const CELL = '[data-block] > [role=button]';
 const POP = '[data-tool-pop]';
-const AFTER_DROP = 300;
 const ARROWS: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
-}
-
-function justDropped(at: number): boolean {
-  return Date.now() - at < AFTER_DROP;
 }
 
 function inPop(t: EventTarget | null): boolean {
@@ -183,7 +184,6 @@ export function AboutEditor({
   const reveal = useRef<string | null>(null);
   const saveNow = useRef(false);
   const toTools = useRef(false);
-  const dropped = useRef(0);
   const pictureFor = useRef<string | null>(null);
   const pictureInput = useRef<HTMLInputElement | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -219,6 +219,7 @@ export function AboutEditor({
     setMovingState(m);
   }, []);
   const press = useRef<Press | null>(null);
+  const stray = useRef(Number.NEGATIVE_INFINITY);
   const [pick, setPick] = useState<Pick | null>(null);
   const [pickKind, setPickKind] = useState<BlockKind | null>(null);
   const [paint, setPaint] = useState<Paint | null>(null);
@@ -376,7 +377,7 @@ export function AboutEditor({
     if (shown !== null) grid?.querySelector(`[data-block="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: 'nearest' });
     if (toTools.current) {
       toTools.current = false;
-      document.getElementById('about-tool-layout')?.focus();
+      document.getElementById('about-tool-settings')?.focus();
     }
   });
 
@@ -490,7 +491,40 @@ export function AboutEditor({
     const id = pictureFor.current;
     pictureFor.current = null;
     if (!file || id === null) return;
-    await placePicture(id, file);
+    await cropAndPlace(id, file);
+  };
+  const cropSpec = (b: AboutBlock): PictureSpec => {
+    const at = latestCols.current;
+    const aspect = (unitPx(at) * b.w - gapFor(at)) / (unitPx(at) * b.h - gapFor(at));
+    const size =
+      aspect >= 1
+        ? { width: CROP_LONG, height: Math.max(1, Math.round(CROP_LONG / aspect)) }
+        : { width: Math.max(1, Math.round(CROP_LONG * aspect)), height: CROP_LONG };
+    return { title: 'this picture', size, qualities: [0.9, 0.8, 0.7], max: ABOUT_PICTURE_MAX, animates: true };
+  };
+  const cropAndPlace = async (id: string, file: File) => {
+    const b = latest.current.find((x) => x.id === id);
+    if (!b) return;
+    const cut = await cropPicture(file, cropSpec(b));
+    if (!cut) return;
+    await placePicture(id, cut instanceof File ? cut : new File([cut], 'picture', { type: cut.type }));
+  };
+  const changePicture = async (id: string) => {
+    const b = latest.current.find((x) => x.id === id);
+    if (!b) return;
+    setSel(id);
+    if (b.file === 0) {
+      pickPicture(id);
+      return;
+    }
+    try {
+      const res = await fetch(fileSrc(name, b.file));
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      await cropAndPlace(id, new File([blob], 'picture', { type: blob.type }));
+    } catch {
+      pickPicture(id);
+    }
   };
   const pictureAt = (target: EventTarget | null) =>
     target instanceof Element ? (target.closest<HTMLElement>('[data-block][data-kind="image"]')?.dataset.block ?? null) : null;
@@ -634,30 +668,69 @@ export function AboutEditor({
     if (press.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const pointer = e.pointerId;
     const touchy = e.pointerType === 'touch';
+    const drawy = touchy && scaled;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const t0 = e.timeStamp;
     let rect: Rect = { col, row, w: 1, h: 1 };
     let painted = false;
+    let drawing = false;
+    let gone = false;
+    const held = (at: number) => at - t0 >= DRAW_HOLD;
+    const startDraw = () => {
+      if (drawing || gone) return;
+      drawing = true;
+      setPaint({ rect, bad: !fitsIn(occOf(), rect) });
+      buzz();
+    };
+    const hold = drawy ? window.setTimeout(startDraw, DRAW_HOLD) : null;
     const onMove = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId !== pointer || touchy) return;
+      if (ev.pointerId !== pointer) return;
+      if (touchy && !drawy) return;
+      if (drawy && !drawing) {
+        if (gone) return;
+        if (!held(ev.timeStamp)) {
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) gone = true;
+          return;
+        }
+        startDraw();
+      }
       const at = cellAt(ev.clientX, ev.clientY);
       if (!at || (!painted && at.col === col && at.row === row)) return;
-      painted = true;
       const now = latestCols.current;
-      rect = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(hMax(now), Math.abs(at.row - row) + 1) };
+      const next = { col: Math.min(at.col, col), row: Math.min(at.row, row), w: Math.abs(at.col - col) + 1, h: Math.min(hMax(now), Math.abs(at.row - row) + 1) };
+      if (painted && next.col === rect.col && next.row === rect.row && next.w === rect.w && next.h === rect.h) return;
+      painted = true;
+      rect = next;
+      if (drawy) buzz();
       setPaint({ rect, bad: !fitsIn(occOf(), rect) });
+    };
+    const onTouch = (ev: TouchEvent) => {
+      if (ev.touches.length > 1) {
+        gone = true;
+        drawing = false;
+        painted = false;
+        setPaint(null);
+        return;
+      }
+      if (!gone && (drawing || held(ev.timeStamp))) ev.preventDefault();
     };
     const done = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointer) return;
+      if (hold !== null) window.clearTimeout(hold);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', done);
       window.removeEventListener('pointercancel', done);
+      window.removeEventListener('touchmove', onTouch);
       setPaint(null);
-      if (ev.type !== 'pointerup') return;
+      if (ev.type !== 'pointerup' || gone) return;
       if (!painted) openPick(col, row, null);
       else if (fitsIn(occOf(), rect)) openPick(rect.col, rect.row, rect);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', done);
     window.addEventListener('pointercancel', done);
+    if (drawy) window.addEventListener('touchmove', onTouch, { passive: false });
   };
   const onCellKey = (e: KeyboardEvent<HTMLButtonElement>, col: number, row: number) => {
     if (stepFrom({ col, row, w: 1, h: 1 }, e.key)) {
@@ -720,8 +793,15 @@ export function AboutEditor({
     hoverFrame.current = 0;
     hideHover();
   };
+  const strayAt = (e: PointerEvent<HTMLElement>) => {
+    if (!scaled || e.pointerType !== 'touch') return null;
+    const at = cellAt(e.clientX, e.clientY);
+    return at && at.row <= rowsRef.current && occupant(occOf(), at.col, at.row) === null ? at : null;
+  };
   const onGridDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.target instanceof Element && e.target.closest('[data-block]')) return;
+    const onBlock = e.target instanceof Element && e.target.closest('[data-block]') !== null;
+    if (onBlock && (!(e.target instanceof Element) || e.target.closest(NO_GRAB) || !strayAt(e))) return;
+    if (onBlock) stray.current = e.timeStamp;
     const at = cellAt(e.clientX, e.clientY);
     if (!at || at.row > rowsRef.current || occupant(occOf(), at.col, at.row) !== null) return;
     if (e.pointerType === 'mouse') {
@@ -815,11 +895,13 @@ export function AboutEditor({
   const startMove = (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => {
     if (press.current || phone) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(NO_GRAB)))) return;
+    if (!grip && strayAt(e)) return;
+    const sole = scaled && e.pointerType === 'touch' && !grip && id === sel && !(typing && e.target instanceof Element && e.target.closest('[contenteditable]'));
+    if (!grip && (e.pointerType !== 'touch' || (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)))) return;
     const grid = gridRef.current;
     if (!grid) return;
     if (grip) e.stopPropagation();
-    const held = e.pointerType === 'touch' && !grip;
+    const held = e.pointerType === 'touch' && !grip && !sole;
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -849,6 +931,7 @@ export function AboutEditor({
         return;
       }
       if (cur.rect.col === m.rect.col && cur.rect.row === m.rect.row && cur.bad === m.bad) return;
+      if (scaled && (cur.rect.col !== m.rect.col || cur.rect.row !== m.rect.row)) buzz();
       movingRef.current = m;
       drawFoot(svgRef.current, footRef.current, geoRef.current, m);
       const low = bottom(m.rect);
@@ -918,12 +1001,15 @@ export function AboutEditor({
       end(false);
     };
     const onTouch = (ev: TouchEvent) => {
-      if (p.live || (held && longEnough(ev.timeStamp))) ev.preventDefault();
+      if (sole && ev.touches.length > 1) {
+        end(false);
+        return;
+      }
+      if (p.live || (held && longEnough(ev.timeStamp)) || sole) ev.preventDefault();
     };
     const end = (commit: boolean) => {
       if (press.current !== p) return;
       press.current = null;
-      if (p.live) dropped.current = Date.now();
       if (timer !== null) window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
       setLifted(null);
@@ -1033,7 +1119,6 @@ export function AboutEditor({
   };
 
   const cellKey = (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => {
-    const picture = b.kind === 'image';
     if (e.target !== e.currentTarget) {
       if (e.key === 'Escape' && e.target instanceof Element && e.target.matches(TYPING)) {
         e.preventDefault();
@@ -1057,11 +1142,6 @@ export function AboutEditor({
       focusBy(e.currentTarget, by);
       return;
     }
-    if (picture && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      pickPicture(b.id);
-      return;
-    }
     if (e.key === 'e' || ((e.key === 'Enter' || e.key === ' ') && on)) {
       e.preventDefault();
       openTools(b.id);
@@ -1072,10 +1152,27 @@ export function AboutEditor({
     setSel(b.id);
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
+    if (scaled && e.timeStamp - stray.current < STRAY_TAP) return;
     setSel(b.id);
-    if (b.kind !== 'image' || justDropped(dropped.current)) return;
-    if (e.target instanceof Element && e.target.closest(TYPING)) return;
-    pickPicture(b.id);
+  };
+  const cellDoubleClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
+    if (b.kind !== 'image' || scaled || (e.target instanceof Element && e.target.closest(TYPING))) return;
+    void changePicture(b.id);
+  };
+  const sizeTo = (id: string, w: number, n: number) => {
+    const b = latest.current.find((x) => x.id === id);
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
+    if (!b || !el) return;
+    const r = { ...rectOf(b), w, h: n };
+    el.style.gridColumn = `${r.col} / span ${r.w}`;
+    el.style.gridRow = `${r.row} / span ${r.h}`;
+    const tag = el.querySelector('#about-size-pill');
+    if (tag) tag.textContent = `${r.w}×${r.h}`;
+    drawKnock(svgRef.current, id, r, geoRef.current);
+  };
+  const sizeFits = (id: string, w: number, n: number) => {
+    const b = latest.current.find((x) => x.id === id);
+    return b !== undefined && fitsIn(occOf(), { ...rectOf(b), w, h: n }, id);
   };
   const sizePreview = (id: string, axis: 'w' | 'h', n: number) => {
     const b = latest.current.find((x) => x.id === id);
@@ -1098,6 +1195,8 @@ export function AboutEditor({
       if (press.current) e.preventDefault();
     },
     click: cellClick,
+    doubleClick: cellDoubleClick,
+    picture: (id: string) => void changePicture(id),
     keyDown: cellKey,
     gripKey,
     gripBlur,
@@ -1107,6 +1206,8 @@ export function AboutEditor({
     upload,
     pitch,
     sizePreview,
+    sizeTo,
+    sizeFits,
     sizeHeld
   };
   const latestHandlers = useRef<CellHandlers | null>(null);
@@ -1119,6 +1220,8 @@ export function AboutEditor({
       startMove: (...a) => at().startMove(...a),
       contextMenu: (...a) => at().contextMenu(...a),
       click: (...a) => at().click(...a),
+      doubleClick: (...a) => at().doubleClick(...a),
+      picture: (...a) => at().picture(...a),
       keyDown: (...a) => at().keyDown(...a),
       gripKey: (...a) => at().gripKey(...a),
       gripBlur: (...a) => at().gripBlur(...a),
@@ -1128,6 +1231,8 @@ export function AboutEditor({
       upload: (...a) => at().upload(...a),
       pitch: () => at().pitch(),
       sizePreview: (...a) => at().sizePreview(...a),
+      sizeTo: (...a) => at().sizeTo(...a),
+      sizeFits: (...a) => at().sizeFits(...a),
       sizeHeld: (...a) => at().sizeHeld(...a)
     };
   });
@@ -1178,7 +1283,8 @@ export function AboutEditor({
       upload={h.upload}
       uploads={uploads.states}
       onPatch={(part) => h.patch(selBlock.id, part)}
-      onCopy={() => h.copy(selBlock.id)}
+      onPicture={() => h.picture(selBlock.id)}
+      onDuplicate={() => h.copy(selBlock.id)}
       onRemove={() => h.remove(selBlock.id)}
     />
   );
@@ -1403,7 +1509,7 @@ export function AboutEditor({
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
           <div className="grid grid-cols-3 gap-2 pb-2">
-            {BLOCK_KINDS.map((kind) => (
+            {ADD_KINDS.map((kind) => (
               <Button
                 key={kind}
                 id={`about-pick-${kind}`}

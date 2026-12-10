@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  ADD_KINDS,
+  BLOCK_KINDS,
   GRID_PRESETS,
   ITEMS_MAX,
   LEGACY_COLS,
@@ -466,4 +468,39 @@ test('new blocks start at the same physical height at every density', () => {
   assert.equal(startRows('image', GRID_PRESETS.normal), 5);
   assert.equal(startRows('image', GRID_PRESETS.large), 10);
   assert.equal(startRows('divider', GRID_PRESETS.small), 1);
+});
+
+test('the add picker offers every kind except heading', () => {
+  assert.ok(!ADD_KINDS.includes('heading'));
+  assert.deepEqual(
+    ADD_KINDS,
+    BLOCK_KINDS.filter((k) => k !== 'heading')
+  );
+});
+
+test('existing heading blocks still start with rows', () => {
+  assert.ok(BLOCK_KINDS.includes('heading'));
+  assert.ok(startRows('heading', NEW_COLS) >= 1);
+});
+
+const aboutSrc = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about', f), 'utf8');
+
+test('pickers list kinds from ADD_KINDS', () => {
+  assert.match(aboutSrc('GridParts.tsx'), /ADD_KINDS\.map/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /ADD_KINDS\.map/);
+  assert.doesNotMatch(aboutSrc('GridParts.tsx'), /BLOCK_KINDS\.map/);
+});
+
+test('block tools are one settings popup with duplicate and no layout', () => {
+  const tools = aboutSrc('BlockTools.tsx');
+  assert.doesNotMatch(tools, /'layout'|'style'|PHONES/);
+  assert.match(tools, /about-duplicate/);
+  assert.doesNotMatch(aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx'), /about-copy/);
+});
+
+test('picking an image block only selects it', () => {
+  const editor = aboutSrc('AboutEditor.tsx');
+  const click = editor.slice(editor.indexOf('const cellClick'), editor.indexOf('const cellDoubleClick'));
+  assert.doesNotMatch(click, /pickPicture|changePicture/);
+  assert.match(editor.slice(editor.indexOf('const cellDoubleClick')), /changePicture/);
 });

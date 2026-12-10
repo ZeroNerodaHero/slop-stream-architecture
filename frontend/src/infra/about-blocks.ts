@@ -2,6 +2,7 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
+export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading');
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
 export const FILLS = ['none', 'card', 'accent', 'image'] as const;
