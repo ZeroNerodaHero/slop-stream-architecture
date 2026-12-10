@@ -202,9 +202,9 @@ function Shell({ b, name, children, pad = true }: { b: AboutBlock; name: string;
   );
 }
 
-function Heading({ b, name, meta, phone, ink }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean; ink?: Inline }) {
+function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: PageMeta; ink?: Inline }) {
   const banner = b.fill === 'accent' || b.fill === 'image';
-  const art = banner && !phone && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
+  const art = banner && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
   const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold');
   const body = (
     <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24')}>
@@ -381,11 +381,11 @@ function Gallery({ b, name }: { b: AboutBlock; name: string }) {
   );
 }
 
-function Buttons({ b, name, phone, ink }: { b: AboutBlock; name: string; phone: boolean; ink?: Inline }) {
+function Buttons({ b, name, ink }: { b: AboutBlock; name: string; ink?: Inline }) {
   if (ink?.on) {
     return (
       <Shell b={b} name={name}>
-        <LinkRows id={`${ink.id}-links`} items={b.items} phone={phone} onItems={(items) => ink.onPatch({ items })} />
+        <LinkRows id={`${ink.id}-links`} items={b.items} onItems={(items) => ink.onPatch({ items })} />
       </Shell>
     );
   }
@@ -701,21 +701,15 @@ function Sound({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: bool
 
 const STAT_COLS = ['grid-cols-1', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3'];
 const STAT_ROOM = 'min-h-0 flex-1 [container-type:size]';
-const STAT_ROOM_TALL = 'flex flex-1 flex-col justify-center [container-type:inline-size]';
 const STAT_GRID = cn(
   '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-flow-col [@container(max-height:63.98px)_and_(max-width:14.99rem)]:grid-cols-none [@container(max-height:63.98px)_and_(max-width:14.99rem)]:auto-cols-auto [@container(max-height:63.98px)_and_(max-width:14.99rem)]:justify-between',
   '[@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:64px)_and_(max-height:159.98px)_and_(max-width:14.99rem)]:gap-y-0.5',
   '[@container(min-height:160px)_and_(max-width:14.99rem)]:grid-cols-1 [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-y-2'
 );
-const STAT_GRID_TALL = '[@container(max-width:14.99rem)]:grid-cols-1 [@container(max-width:14.99rem)]:gap-y-1';
 const STAT_ITEM = cn(
   'flex min-w-0 items-baseline gap-1.5',
   '[@container(min-height:42px)_and_(min-width:15rem)]:flex-col [@container(min-height:42px)_and_(min-width:15rem)]:items-stretch [@container(min-height:42px)_and_(min-width:15rem)]:gap-0.5',
   '[@container(min-height:160px)_and_(max-width:14.99rem)]:flex-col [@container(min-height:160px)_and_(max-width:14.99rem)]:items-stretch [@container(min-height:160px)_and_(max-width:14.99rem)]:gap-0.5'
-);
-const STAT_ITEM_TALL = cn(
-  'flex min-w-0 flex-col items-stretch gap-0.5',
-  '[@container(max-width:14.99rem)]:flex-row [@container(max-width:14.99rem)]:items-baseline [@container(max-width:14.99rem)]:gap-1.5'
 );
 const STAT_VALUE = cn(
   'truncate text-base font-extrabold leading-6 tabular-nums text-textPrimary',
@@ -724,16 +718,12 @@ const STAT_VALUE = cn(
   '[@container(min-height:52px)_and_(min-width:15rem)]:text-2xl [@container(min-height:52px)_and_(min-width:15rem)]:leading-8',
   '[@container(min-height:160px)_and_(max-width:14.99rem)]:text-2xl [@container(min-height:160px)_and_(max-width:14.99rem)]:leading-8'
 );
-const STAT_VALUE_TALL = cn(
-  'truncate text-2xl font-extrabold leading-8 tabular-nums text-textPrimary',
-  '[@container(max-width:14.99rem)]:text-xl [@container(max-width:14.99rem)]:leading-7'
-);
 const STAT_WORD = cn(
   'truncate text-[10px] font-semibold uppercase leading-4 tracking-wider text-textTertiary',
   '[@container(max-height:63.98px)_and_(max-width:14.99rem)]:sr-only'
 );
 
-function Stats({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: PageMeta; phone: boolean }) {
+function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta }) {
   const figures: [string, string][] = [
     [compactCount(meta.followers), 'followers'],
     [compactCount(meta.streams), 'streams']
@@ -742,13 +732,13 @@ function Stats({ b, name, meta, phone }: { b: AboutBlock; name: string; meta: Pa
   if (joined) figures.push([joined, 'joined']);
   return (
     <Shell b={b} name={name}>
-      <div className={phone ? STAT_ROOM_TALL : STAT_ROOM}>
-        <dl className={cn('grid h-full content-center items-center gap-x-3', STAT_COLS[figures.length], phone ? STAT_GRID_TALL : STAT_GRID)}>
+      <div className={STAT_ROOM}>
+        <dl className={cn('grid h-full content-center items-center gap-x-3', STAT_COLS[figures.length], STAT_GRID)}>
           {figures.map(([value, word]) => (
             <div key={word} className={cn('flex min-w-0', JUSTIFY[b.align])}>
-              <div className={phone ? STAT_ITEM_TALL : STAT_ITEM}>
+              <div className={STAT_ITEM}>
                 <dt className={cn('order-2', STAT_WORD)}>{word}</dt>
-                <dd className={cn('order-1', phone ? STAT_VALUE_TALL : STAT_VALUE)}>{value}</dd>
+                <dd className={cn('order-1', STAT_VALUE)}>{value}</dd>
               </div>
             </div>
           ))}
@@ -857,24 +847,10 @@ function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: 
   );
 }
 
-export function BlockView({
-  b,
-  name,
-  meta,
-  edit = false,
-  phone = false,
-  ink
-}: {
-  b: AboutBlock;
-  name: string;
-  meta: PageMeta;
-  edit?: boolean;
-  phone?: boolean;
-  ink?: Inline;
-}) {
+export function BlockView({ b, name, meta, edit = false, ink }: { b: AboutBlock; name: string; meta: PageMeta; edit?: boolean; ink?: Inline }) {
   switch (b.kind) {
     case 'heading':
-      return <Heading b={b} name={name} meta={meta} phone={phone} ink={ink} />;
+      return <Heading b={b} name={name} meta={meta} ink={ink} />;
     case 'text':
       return <TextBlock b={b} name={name} edit={edit} ink={ink} />;
     case 'panel':
@@ -884,7 +860,7 @@ export function BlockView({
     case 'gallery':
       return b.items.length === 0 && edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="gallery" /> : <Gallery b={b} name={name} />;
     case 'buttons':
-      return <Buttons b={b} name={name} phone={phone} ink={ink} />;
+      return <Buttons b={b} name={name} ink={ink} />;
     case 'socials':
       return <SocialsBlock b={b} name={name} meta={meta} edit={edit} ink={ink} />;
     case 'schedule':
@@ -894,7 +870,7 @@ export function BlockView({
     case 'sound':
       return <Sound b={b} name={name} edit={edit} ink={ink} />;
     case 'stats':
-      return <Stats b={b} name={name} meta={meta} phone={phone} />;
+      return <Stats b={b} name={name} meta={meta} />;
     case 'quote':
       return <Quote b={b} name={name} ink={ink} />;
     case 'divider':

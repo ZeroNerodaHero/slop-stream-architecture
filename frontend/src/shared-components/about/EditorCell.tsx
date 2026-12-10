@@ -35,10 +35,7 @@ export const EditorCell = memo(function EditorCell({
   b,
   name,
   meta,
-  phone,
-  gridOn,
   cols,
-  pcols,
   on,
   ghost,
   keyMove,
@@ -57,10 +54,7 @@ export const EditorCell = memo(function EditorCell({
   b: AboutBlock;
   name: string;
   meta: PageMeta;
-  phone: boolean;
-  gridOn: boolean;
   cols: number;
-  pcols: number;
   on: boolean;
   ghost: boolean;
   keyMove: boolean;
@@ -76,7 +70,6 @@ export const EditorCell = memo(function EditorCell({
   docked: boolean;
   h: CellHandlers;
 }) {
-  const stacked = tools && phone;
   const room = roomW > 0 && roomH > 0;
   const onHeld = (held: boolean) => h.sizeHeld(b.id, held);
   return (
@@ -84,12 +77,11 @@ export const EditorCell = memo(function EditorCell({
       data-block={b.id}
       data-kind={b.kind}
       data-ghost={ghost || keyMove || undefined}
-      style={cellStyle(b, !gridOn, cols, pcols)}
+      style={cellStyle(b)}
       className={cn(
         'group/block relative min-w-0',
         ghost && 'pointer-events-none opacity-0',
         keyMove && 'opacity-40',
-        stacked && 'flex flex-col gap-1',
         landed && 'motion-safe:animate-[about-land_160ms_ease-out]',
         born && 'motion-safe:animate-[about-new_200ms_ease-out]'
       )}
@@ -100,15 +92,14 @@ export const EditorCell = memo(function EditorCell({
         aria-label={`edit ${blockWord(b)}`}
         aria-haspopup="dialog"
         aria-pressed={on}
-        aria-keyshortcuts={gridOn ? 'e Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight' : 'e'}
+        aria-keyshortcuts="e Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
         onPointerDown={(e) => h.startMove(e, b.id, false)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
         onKeyDown={(e) => h.keyDown(e, b, on)}
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
-          stacked ? 'min-h-0 flex-1' : 'h-full',
-          gridOn ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+          'h-full cursor-grab active:cursor-grabbing',
           keyMove
             ? 'outline-dashed outline-1 outline-primaryBlue'
             : on
@@ -116,44 +107,38 @@ export const EditorCell = memo(function EditorCell({
               : 'hover:outline hover:outline-1 hover:outline-secondaryStroke'
         )}
       >
-        <div data-fit className={cn('pointer-events-none h-full', gridOn && 'overflow-hidden')}>
+        <div data-fit className="pointer-events-none h-full overflow-hidden">
           <UploadProgress kind="bucket" state={busy} className="h-full">
-            <BlockView b={b} name={name} meta={meta} phone={phone} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
+            <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
           </UploadProgress>
         </div>
       </div>
       <DropTarget id={`about-drop-${b.id}`} shown={dropOn} className="rounded-card" />
-      {gridOn && (
-        <Tooltip content={anyMoving ? null : 'drag to move'}>
-          <button
-            id={`about-grip-${b.id}`}
-            type="button"
-            aria-label={`move ${blockWord(b)}`}
-            aria-roledescription="drag handle"
-            aria-pressed={keyMove}
-            onPointerDown={(e) => h.startMove(e, b.id, true)}
-            onKeyDown={(e) => h.gripKey(e, b)}
-            onBlur={() => h.gripBlur(b)}
-            className={cn(
-              TOOL,
-              'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
-              docked && 'scale-[var(--about-unzoom)]',
-              on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
-              keyMove && 'border-primaryBlue text-primaryBlue'
-            )}
-          >
-            <RiDraggable size={16} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
+      <Tooltip content={anyMoving ? null : 'drag to move'}>
+        <button
+          id={`about-grip-${b.id}`}
+          type="button"
+          aria-label={`move ${blockWord(b)}`}
+          aria-roledescription="drag handle"
+          aria-pressed={keyMove}
+          onPointerDown={(e) => h.startMove(e, b.id, true)}
+          onKeyDown={(e) => h.gripKey(e, b)}
+          onBlur={() => h.gripBlur(b)}
+          className={cn(
+            TOOL,
+            'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
+            docked && 'scale-[var(--about-unzoom)]',
+            on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
+            keyMove && 'border-primaryBlue text-primaryBlue'
+          )}
+        >
+          <RiDraggable size={16} aria-hidden />
+        </button>
+      </Tooltip>
       {tools && (
         <>
           {!docked && (
-            <div
-              role="toolbar"
-              aria-label="block"
-              className={cn('flex flex-wrap justify-end gap-1', stacked ? 'order-first' : 'pointer-events-none absolute inset-x-2 top-2')}
-            >
+            <div role="toolbar" aria-label="block" className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap justify-end gap-1">
               <Tooltip content="delete">
                 <button
                   id="about-delete"
@@ -206,7 +191,7 @@ export const EditorCell = memo(function EditorCell({
           )}
         </>
       )}
-      {pill !== null && gridOn && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
+      {pill !== null && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
     </div>
   );
 });

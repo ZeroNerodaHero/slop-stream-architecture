@@ -2,7 +2,7 @@ import { RiArrowLeftSLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { type AboutPage, isBlank, pcolsOf } from '@/infra/about-blocks';
+import { type AboutPage, isBlank } from '@/infra/about-blocks';
 import { ApiError, api } from '@/infra/api';
 import { cleanName, isValidName } from '@/infra/names';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -73,7 +73,7 @@ function Body({ name }: { name: string }) {
         )}
         {load.kind === 'page' && (
           <section id={`about-${name}`} aria-label={`about ${name}`}>
-            <PageView blocks={load.page.blocks} cols={load.page.cols} pcols={pcolsOf(load.page.pcols)} meta={load.page} name={name} phone id={`about-${name}`} />
+            <PageView blocks={load.page.blocks} cols={load.page.cols} meta={load.page} name={name} id={`about-${name}`} />
           </section>
         )}
         {load.kind === 'none' && (

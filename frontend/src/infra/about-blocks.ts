@@ -79,8 +79,6 @@ export function inkOn(hex: string): string {
 
 export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
 export type GridPreset = keyof typeof GRID_PRESETS;
-export const PHONE_PRESETS = { small: 1, normal: 2, large: 3 } as const;
-export const PHONE_COLS = PHONE_PRESETS.normal;
 export const LEGACY_COLS = 10;
 export const NEW_COLS = GRID_PRESETS.normal;
 const SPARE = 20;
@@ -112,16 +110,8 @@ export function colsOf(raw: unknown): number {
   return typeof raw === 'number' && (raw === LEGACY_COLS || presetOf(raw) !== null) ? raw : LEGACY_COLS;
 }
 
-export function phonePresetOf(pcols: number): GridPreset | null {
-  return GRID_PRESET_NAMES.find((p) => PHONE_PRESETS[p] === pcols) ?? null;
-}
-
-export function pcolsOf(raw: unknown): number {
-  return typeof raw === 'number' && phonePresetOf(raw) !== null ? raw : PHONE_COLS;
-}
-
 export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols), pcols: pcolsOf(page.pcols) };
+  return { ...page, cols: colsOf(page.cols) };
 }
 
 function scaled(n: number, cols: number): number {
@@ -545,10 +535,6 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     link: cleanLink(b.link) ?? '',
     items: b.items.slice(0, ITEMS_MAX).map((item) => ({ ...item, href: cleanLink(item.href) ?? '' }))
   };
-}
-
-export function phoneColumns(phone: Phone, pcols: number = PHONE_COLS): number {
-  return phone === 'full' ? pcols : phone === 'half' ? 1 : 0;
 }
 
 export function isVideo(b: Pick<AboutBlock, 'kind' | 'file' | 'video'>): boolean {
