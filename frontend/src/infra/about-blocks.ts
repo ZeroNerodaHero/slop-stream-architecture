@@ -435,7 +435,6 @@ export function cellPx(width: number, cols: number): number {
 }
 
 export function defaultFill(kind: BlockKind): Fill {
-  if (kind === 'heading') return 'accent';
   if (kind === 'image' || kind === 'gallery' || kind === 'buttons' || kind === 'divider' || kind === 'clip') return 'none';
   return 'card';
 }

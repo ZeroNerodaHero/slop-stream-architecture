@@ -5,7 +5,6 @@ import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
-export const RAINBOW = 'conic-gradient(#ff3b3b, #ffd23b, #3bff6b, #3bd8ff, #4f3bff, #ff3bd2, #ff3b3b)';
 const HUES = 'linear-gradient(90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)';
 const KNOB = 'pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-control border-2 border-white outline outline-1 outline-black/60';
 

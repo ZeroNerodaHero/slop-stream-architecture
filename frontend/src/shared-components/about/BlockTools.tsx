@@ -2,12 +2,9 @@ import { RiAddLine, RiDeleteBinLine, RiFileCopyLine, RiImageEditLine, RiSubtract
 import { type ChangeEvent, type ReactNode, useRef, useState } from 'react';
 
 import {
-  ACCENTS,
   type AboutBlock,
   ALIGNS,
   type BlockKind,
-  type ColorKey,
-  FILLS,
   FONT_WORD,
   FONTS,
   RETIRED_KINDS,
@@ -25,7 +22,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
 
-import { ColorChip, ColorPick, RAINBOW } from './ColorPick';
+import { ColorChip, ColorPick } from './ColorPick';
 
 export const TOOL =
   'flex size-7 max-md:size-11 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
@@ -40,16 +37,10 @@ const SMALL_INPUT = cn(INPUT, 'py-1 text-sm');
 const ICON_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary disabled:opacity-40 disabled:hover:border-primaryStroke';
 
-const FALLBACK: Record<ColorKey, string> = {
-  accent: '#5b3ea6',
-  paint: '#1b1b24',
-  ink: '#ffffff',
-  edge: '#3a3a4a',
-  tint: '#4f8bff',
-  from: '#0d1530',
-  to: '#2d2140'
-};
-const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
+type Chip = 'paint' | 'ink' | 'edge' | 'tint';
+const FALLBACK: Record<Chip, string> = { paint: '#1b1b24', ink: '#ffffff', edge: '#3a3a4a', tint: '#4f8bff' };
+const COLOR_WORD: Record<Chip, string> = { paint: 'fill', ink: 'text', edge: 'border', tint: 'link' };
+const BARE: ReadonlySet<BlockKind> = new Set(['image', 'clip', 'divider']);
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
 const FONT_LOOK: Record<AboutBlock['font'], string> = {
   geist: 'font-sans',
@@ -202,25 +193,14 @@ export function BlockSettings({
   onRemove: () => void;
 }) {
   const [busy, setBusy] = useState('');
-  const [color, setColor] = useState<ColorKey | null>(null);
+  const [color, setColor] = useState<Chip | null>(null);
   const wants = WANTS[b.kind];
 
   const id = (part: string) => `about-set-${part}`;
-  const preset = (ACCENTS as readonly string[]).includes(b.accent);
-  const toggle = (key: ColorKey) => setColor((now) => (now === key ? null : key));
-  const picker = (keys: readonly ColorKey[]) =>
-    color && keys.includes(color) ? (
-      <ColorPick
-        key={color}
-        id={id(`color-${color}`)}
-        label={COLOR_WORD[color]}
-        value={b[color] ?? ''}
-        fallback={FALLBACK[color]}
-        onChange={(hex) => onPatch({ [color]: hex })}
-      />
-    ) : null;
-  const shown: ColorKey[] = [];
-  if (b.fill === 'card' || (b.kind === 'panel' && b.fill !== 'none')) shown.push('paint');
+  const toggle = (key: Chip) => setColor((now) => (now === key ? null : key));
+  const paintTo = (hex: string) => onPatch(hex && b.fill !== 'card' ? { paint: hex, fill: 'card' } : { paint: hex });
+  const shown: Chip[] = [];
+  if (b.fill === 'card' || !(BARE.has(b.kind) || RETIRED_KINDS.has(b.kind))) shown.push('paint');
   shown.push('ink');
   if (b.fill !== 'none' || b.kind === 'divider') shown.push('edge');
   if (LINKY.has(b.kind)) shown.push('tint');
@@ -248,78 +228,6 @@ export function BlockSettings({
 
   const style = (
     <>
-      {b.kind !== 'divider' && (
-        <div className="flex flex-col gap-1">
-          <span className={KEY}>fill</span>
-          <Segmented
-            id={id('fill')}
-            label="fill"
-            value={b.fill}
-            options={FILLS.map((f) => ({ value: f, label: f }))}
-            onChange={(fill) => onPatch({ fill })}
-            className="w-full [&>button]:px-1"
-          />
-        </div>
-      )}
-      {b.fill === 'image' && (
-        <Row label="bg">
-          <FilePick
-            id={id('bg')}
-            name={name}
-            kind="image"
-            value={b.bg}
-            upload={uploads[key('bg')]}
-            onPick={(f) => void send('image', f, 'bg', (bg) => onPatch({ bg }))}
-            onClear={() => onPatch({ bg: 0 })}
-          />
-        </Row>
-      )}
-      <Row label="accent">
-        <div role="radiogroup" aria-label="accent" className="flex flex-wrap gap-1.5">
-          {ACCENTS.map((c) => {
-            const on = b.accent === c;
-            const word = c || 'default';
-            return (
-              <Tooltip key={word} content={word}>
-                <button
-                  id={id(`accent-${c.slice(1) || 'none'}`)}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  aria-label={word}
-                  onClick={() => {
-                    onPatch({ accent: c });
-                    if (color === 'accent') setColor(null);
-                  }}
-                  style={{ backgroundColor: c || undefined }}
-                  className={cn(
-                    'size-5 rounded-control border-2 outline-offset-1',
-                    c ? 'border-transparent' : 'border-secondaryStroke bg-background',
-                    on && 'outline outline-2 outline-textPrimary'
-                  )}
-                />
-              </Tooltip>
-            );
-          })}
-          <Tooltip content={!preset ? `custom ${b.accent}` : 'custom'}>
-            <button
-              id={id('accent-custom')}
-              type="button"
-              role="radio"
-              aria-checked={!preset}
-              aria-expanded={color === 'accent'}
-              aria-label="custom"
-              onClick={() => toggle('accent')}
-              style={{ backgroundColor: !preset ? b.accent : undefined, backgroundImage: preset ? RAINBOW : undefined }}
-              className={cn(
-                'size-5 rounded-control border-2 border-transparent outline-offset-1',
-                (!preset || color === 'accent') && 'outline outline-2 outline-textPrimary'
-              )}
-            />
-          </Tooltip>
-        </div>
-      </Row>
-      {picker(['accent'])}
       <Row label="colors">
         <div className="flex flex-wrap gap-1">
           {shown.map((key) => (
@@ -327,18 +235,15 @@ export function BlockSettings({
           ))}
         </div>
       </Row>
-      {picker(shown)}
-      {b.fill === 'accent' && (
-        <>
-          <Row label="gradient">
-            <div className="flex flex-wrap gap-1">
-              {(['from', 'to'] as const).map((key) => (
-                <ColorChip key={key} id={id(`color-${key}-chip`)} word={COLOR_WORD[key]} value={b[key] ?? ''} open={color === key} onClick={() => toggle(key)} />
-              ))}
-            </div>
-          </Row>
-          {picker(['from', 'to'])}
-        </>
+      {color && shown.includes(color) && (
+        <ColorPick
+          key={color}
+          id={id(`color-${color}`)}
+          label={COLOR_WORD[color]}
+          value={b[color] ?? ''}
+          fallback={FALLBACK[color]}
+          onChange={(hex) => (color === 'paint' ? paintTo(hex) : onPatch({ [color]: hex }))}
+        />
       )}
       <Row label="font">
         <Select
