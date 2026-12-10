@@ -151,17 +151,15 @@ function InspectorPanel() {
               <RiDeleteBinLine aria-hidden size={16} />
             </button>
           </Tooltip>
-          <Tooltip content="close">
-            <button
-              id="inspector-close"
-              type="button"
-              aria-label="close"
-              onClick={closeInspector}
-              className={cn('flex h-7 w-7 items-center justify-center rounded-control border border-transparent hover:border-primaryBlue hover:text-primaryBlue', SHEET_CLOSE)}
-            >
-              <RiCloseLine aria-hidden size={18} />
-            </button>
-          </Tooltip>
+          <button
+            id="inspector-close"
+            type="button"
+            aria-label="close"
+            onClick={closeInspector}
+            className={cn('flex h-7 w-7 items-center justify-center rounded-control border border-transparent hover:border-primaryBlue hover:text-primaryBlue', SHEET_CLOSE)}
+          >
+            <RiCloseLine aria-hidden size={18} />
+          </button>
         </span>
       </header>
       <SocketRow />

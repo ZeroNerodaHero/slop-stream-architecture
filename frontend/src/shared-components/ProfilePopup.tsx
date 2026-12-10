@@ -29,7 +29,6 @@ import { LastLivePill, OfflinePill } from '@/shared-components/PlayerPills';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Socials } from '@/shared-components/Socials';
 import { StreamStill } from '@/shared-components/StreamStill';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { ViewerCount } from '@/shared-components/ViewerCount';
 import { useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { cn } from '@/utils/cn';
@@ -257,22 +256,20 @@ export function ProfileCard({
             </p>
           )}
         </div>
-        <Tooltip content="close" at="left">
-          <button
-            ref={closeRef}
-            id="profile-popup-close"
-            type="button"
-            aria-label="close"
-            aria-keyshortcuts="Escape"
-            onClick={close}
-            className={cn(
-              'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-              SHEET_CLOSE
-            )}
-          >
-            <RiCloseLine aria-hidden size={20} />
-          </button>
-        </Tooltip>
+        <button
+          ref={closeRef}
+          id="profile-popup-close"
+          type="button"
+          aria-label="close"
+          aria-keyshortcuts="Escape"
+          onClick={close}
+          className={cn(
+            'flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
+            SHEET_CLOSE
+          )}
+        >
+          <RiCloseLine aria-hidden size={20} />
+        </button>
       </header>
 
       <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-primaryStroke px-5 py-3 bubble:border-b-0 bubble:pb-4 max-md:grid max-md:auto-cols-fr max-md:grid-flow-col max-md:items-stretch max-md:gap-x-2">

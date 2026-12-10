@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord, todayIndex, WANTS } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
@@ -168,11 +167,9 @@ export function BlockModal({
             <span className="min-w-0 truncate">{word}</span>
           </h2>
           {rich && <FormatRow root={pop} boldOnly={b.kind === 'text'} big={small} />}
-          <Tooltip content="close">
-            <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
-              <RiCloseLine size={16} aria-hidden />
-            </button>
-          </Tooltip>
+          <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
+            <RiCloseLine size={16} aria-hidden />
+          </button>
         </header>
         <div className={cn('flex min-h-0 flex-1', small ? 'flex-col overflow-y-auto overscroll-contain' : 'flex-row')}>
           <div

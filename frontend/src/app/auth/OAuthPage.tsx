@@ -132,17 +132,15 @@ const COOLDOWN = '30 day cooldown on name changes';
 function CloseScreen({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex shrink-0 justify-end p-4">
-      <Tooltip content="close" at="left">
-        <button
-          id="oauth-close"
-          type="button"
-          aria-label="close"
-          onClick={onClose}
-          className="flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
-        >
-          <RiCloseLine aria-hidden size={18} />
-        </button>
-      </Tooltip>
+      <button
+        id="oauth-close"
+        type="button"
+        aria-label="close"
+        onClick={onClose}
+        className="flex h-8 w-8 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-colors duration-150 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue max-md:h-11 max-md:w-11"
+      >
+        <RiCloseLine aria-hidden size={18} />
+      </button>
     </div>
   );
 }
