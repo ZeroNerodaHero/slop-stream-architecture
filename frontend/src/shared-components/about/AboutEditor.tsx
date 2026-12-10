@@ -834,10 +834,10 @@ export function AboutEditor({
     if (!on) pillTimer.current = window.setTimeout(() => setPill(null), 250);
   };
 
-  const gripKey = (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => {
+  const gripKey = (e: KeyboardEvent<HTMLElement>, b: AboutBlock) => {
     const cur = movingRef.current;
     const m = cur && cur.keys && cur.id === b.id ? cur : null;
-    if (e.key === ' ' || e.key === 'Enter') {
+    if (e.key === ' ' || e.key === 'Enter' || e.key === 'm') {
       e.preventDefault();
       e.stopPropagation();
       if (!m) {
@@ -896,17 +896,16 @@ export function AboutEditor({
     setSay('dropped');
   };
 
-  const startMove = (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => {
+  const startMove = (e: PointerEvent<HTMLElement>, id: string) => {
     if (press.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (!grip && strayAt(e)) return;
-    const sole = scaled && e.pointerType === 'touch' && !grip && id === sel;
-    if (!grip && e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
+    if (strayAt(e)) return;
+    const sole = scaled && e.pointerType === 'touch' && id === sel;
+    if (e.target instanceof Element && e.target.closest(sole ? NO_GRAB_SOLE : NO_GRAB)) return;
     const grid = gridRef.current;
     if (!grid) return;
-    if (grip) e.stopPropagation();
-    const held = e.pointerType === 'touch' && !grip && !sole;
-    const slow = e.pointerType !== 'touch' && !grip;
+    const held = e.pointerType === 'touch' && !sole;
+    const slow = e.pointerType !== 'touch';
     let timer: number | null = null;
     let frame = 0;
     const pressedAt = e.timeStamp;
@@ -1127,6 +1126,11 @@ export function AboutEditor({
       return;
     }
     const step = ARROWS[e.key];
+    const cur = movingRef.current;
+    if ((cur && cur.keys && cur.id === b.id) || e.key === 'm' || (step && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+      gripKey(e, b);
+      return;
+    }
     if (step && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       nudge(b, step);
@@ -1159,32 +1163,16 @@ export function AboutEditor({
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
     openModal(b.id);
   };
-  const sizeTo = (id: string, w: number, n: number) => {
-    const b = latest.current.find((x) => x.id === id);
+  const sizeTo = (id: string, r: Rect) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
-    if (!b || !el) return;
-    const r = { ...rectOf(b), w, h: n };
+    if (!el) return;
     el.style.gridColumn = `${r.col} / span ${r.w}`;
     el.style.gridRow = `${r.row} / span ${r.h}`;
     const tag = el.querySelector('#about-size-pill');
     if (tag) tag.textContent = `${r.w}×${r.h}`;
     drawKnock(svgRef.current, id, r, geoRef.current);
   };
-  const sizeFits = (id: string, w: number, n: number) => {
-    const b = latest.current.find((x) => x.id === id);
-    return b !== undefined && fitsIn(occOf(), { ...rectOf(b), w, h: n }, id);
-  };
-  const sizePreview = (id: string, axis: 'w' | 'h', n: number) => {
-    const b = latest.current.find((x) => x.id === id);
-    const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
-    if (!b || !el) return;
-    const r = { ...rectOf(b), [axis]: n };
-    el.style.gridColumn = `${r.col} / span ${r.w}`;
-    el.style.gridRow = `${r.row} / span ${r.h}`;
-    const tag = el.querySelector('#about-size-pill');
-    if (tag) tag.textContent = `${r.w}×${r.h}`;
-    drawKnock(svgRef.current, id, r, geoRef.current);
-  };
+  const sizeFits = (id: string, r: Rect) => fitsIn(occOf(), r, id);
   const sizeHeld = (id: string, held: boolean) => {
     setResizing(held);
     showPill(id, held);
@@ -1196,12 +1184,11 @@ export function AboutEditor({
     },
     click: cellClick,
     keyDown: cellKey,
-    gripKey,
     gripBlur,
     patch,
     remove,
+    duplicate: copy,
     pitch,
-    sizePreview,
     sizeTo,
     sizeFits,
     sizeHeld
@@ -1217,12 +1204,11 @@ export function AboutEditor({
       contextMenu: (...a) => at().contextMenu(...a),
       click: (...a) => at().click(...a),
       keyDown: (...a) => at().keyDown(...a),
-      gripKey: (...a) => at().gripKey(...a),
       gripBlur: (...a) => at().gripBlur(...a),
       patch: (...a) => at().patch(...a),
       remove: (...a) => at().remove(...a),
+      duplicate: (...a) => at().duplicate(...a),
       pitch: () => at().pitch(),
-      sizePreview: (...a) => at().sizePreview(...a),
       sizeTo: (...a) => at().sizeTo(...a),
       sizeFits: (...a) => at().sizeFits(...a),
       sizeHeld: (...a) => at().sizeHeld(...a)
@@ -1245,7 +1231,6 @@ export function AboutEditor({
         on={on}
         ghost={ghost}
         keyMove={keyMove}
-        anyMoving={moving !== null}
         tools={tools}
         roomW={room?.w ?? 0}
         roomH={room?.h ?? 0}
@@ -1260,7 +1245,9 @@ export function AboutEditor({
     );
   });
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
-  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && <BlockDock b={selBlock} onRemove={() => h.remove(selBlock.id)} />;
+  const dock = selBlock && !moving && !lifted && !pick && !sheet && !modal && (
+    <BlockDock b={selBlock} onDuplicate={() => h.duplicate(selBlock.id)} onRemove={() => h.remove(selBlock.id)} />
+  );
   const modalBlock = modal ? blocks.find((b) => b.id === modal) : undefined;
   const modalRoom = modalBlock ? biggest(blocks, modalBlock, cols) : null;
   const modalNode = modalBlock && (

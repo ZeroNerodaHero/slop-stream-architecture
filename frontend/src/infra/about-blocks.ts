@@ -346,6 +346,33 @@ export function freeRun(blocks: readonly (Rect & { id: string })[], col: number,
   return { col: a, row, w: z - a + 1, h: 1 };
 }
 
+export type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+export function grown(r: Rect, edge: Edge, dx: number, dy: number, cols: number, maxH: number, rows: number): Rect {
+  let { col, row, w, h } = r;
+  if (edge.includes('e')) w = Math.max(1, Math.min(cols - col + 1, r.w + dx));
+  if (edge.includes('w')) {
+    const x = Math.max(1 - r.col, Math.min(r.w - 1, dx));
+    col = r.col + x;
+    w = r.w - x;
+  }
+  if (edge.includes('s')) h = Math.max(1, Math.min(maxH, rows - row + 1, r.h + dy));
+  if (edge.includes('n')) {
+    const y = Math.max(1 - r.row, r.h - maxH, Math.min(r.h - 1, dy));
+    row = r.row + y;
+    h = r.h - y;
+  }
+  return { col, row, w, h };
+}
+
+export function reach(r: Rect, edge: Edge, dx: number, dy: number, cols: number, maxH: number, rows: number, fits: (r: Rect) => boolean): Rect {
+  let x = dx;
+  while (x !== 0 && !fits(grown(r, edge, x, 0, cols, maxH, rows))) x -= Math.sign(x);
+  let y = dy;
+  while (y !== 0 && !fits(grown(r, edge, x, y, cols, maxH, rows))) y -= Math.sign(y);
+  return grown(r, edge, x, y, cols, maxH, rows);
+}
+
 export function biggest(blocks: readonly (Rect & { id: string })[], b: Rect & { id: string }, cols: number): { w: number; h: number } {
   let w = b.w;
   while (fits(blocks, { ...b, w: w + 1 }, cols, b.id)) w += 1;

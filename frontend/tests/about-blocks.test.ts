@@ -74,7 +74,9 @@ import {
   hasNotes,
   todayIndex,
   withDay,
-  dayShows
+  dayShows,
+  grown,
+  reach
 } from '../src/infra/about-blocks.ts';
 
 test('markdown becomes the same tags the server allows', () => {
@@ -537,6 +539,8 @@ test('block settings live in the modal with duplicate and no layout', () => {
   assert.match(tools, /about-change-image/);
   const cellAndDock = aboutSrc('EditorCell.tsx') + aboutSrc('BlockDock.tsx');
   assert.doesNotMatch(cellAndDock, /about-copy|<BlockTools|<BlockSettings|about-change-image/);
+  assert.match(aboutSrc('EditorCell.tsx'), /!RETIRED_KINDS\.has\(b\.kind\) && \(\s*<Tooltip content="duplicate">/);
+  assert.doesNotMatch(aboutSrc('EditorCell.tsx'), /about-grip|RiDraggable/);
   assert.match(aboutSrc('BlockModal.tsx'), /<BlockSettings/);
 });
 
@@ -770,4 +774,13 @@ test('a schedule day is the whole body and falls back to the old shared text', (
   const view = aboutSrc('BlockView.tsx');
   assert.doesNotMatch(view, /<ul aria-label="days streamed/);
   assert.doesNotMatch(aboutSrc('BlockTools.tsx'), /about-set-day/);
+});
+
+test('resize grows from every edge and corner within the grid', () => {
+  const r = { col: 4, row: 4, w: 3, h: 3 };
+  assert.deepEqual(grown(r, 'w', -2, 0, 16, 12, 60), { col: 2, row: 4, w: 5, h: 3 });
+  assert.deepEqual(grown(r, 'n', 0, -5, 16, 12, 60), { col: 4, row: 1, w: 3, h: 6 });
+  assert.deepEqual(grown(r, 'nw', 9, 9, 16, 12, 60), { col: 6, row: 6, w: 1, h: 1 });
+  assert.deepEqual(grown(r, 'se', 20, 20, 16, 12, 60), { col: 4, row: 4, w: 13, h: 12 });
+  assert.deepEqual(reach(r, 'e', 5, 0, 16, 12, 60, (x) => x.col + x.w - 1 <= 8), { col: 4, row: 4, w: 5, h: 3 });
 });

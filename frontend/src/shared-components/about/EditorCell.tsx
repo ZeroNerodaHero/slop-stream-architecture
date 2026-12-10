@@ -1,7 +1,7 @@
-import { RiDeleteBinLine, RiDraggable } from '@remixicon/react';
+import { RiDeleteBinLine, RiFileCopyLine } from '@remixicon/react';
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
-import { type AboutBlock, blockWord, hMax } from '@/infra/about-blocks';
+import { type AboutBlock, blockWord, hMax, type Rect, RETIRED_KINDS, rowsMax } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { DropTarget } from '@/shared-components/FileDrop';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -11,21 +11,20 @@ import { cn } from '@/utils/cn';
 import { cellStyle } from './AboutGrid';
 import { TOOL } from './BlockTools';
 import { BlockView, type PageMeta } from './BlockView';
-import { Resize, ResizeCorner, SizePill } from './GridParts';
+import { EDGES, Resizer, SizePill } from './GridParts';
 
 export type CellHandlers = {
-  startMove: (e: PointerEvent<HTMLElement>, id: string, grip: boolean) => void;
+  startMove: (e: PointerEvent<HTMLElement>, id: string) => void;
   contextMenu: (e: MouseEvent<HTMLDivElement>) => void;
   click: (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => void;
   keyDown: (e: KeyboardEvent<HTMLDivElement>, b: AboutBlock, on: boolean) => void;
-  gripKey: (e: KeyboardEvent<HTMLButtonElement>, b: AboutBlock) => void;
   gripBlur: (b: AboutBlock) => void;
   patch: (id: string, part: Partial<AboutBlock>) => void;
   remove: (id: string) => void;
+  duplicate: (id: string) => void;
   pitch: () => number;
-  sizePreview: (id: string, axis: 'w' | 'h', n: number) => void;
-  sizeTo: (id: string, w: number, h: number) => void;
-  sizeFits: (id: string, w: number, h: number) => boolean;
+  sizeTo: (id: string, r: Rect) => void;
+  sizeFits: (id: string, r: Rect) => boolean;
   sizeHeld: (id: string, held: boolean) => void;
 };
 
@@ -39,7 +38,6 @@ export const EditorCell = memo(function EditorCell({
   on,
   ghost,
   keyMove,
-  anyMoving,
   tools,
   roomW,
   roomH,
@@ -58,7 +56,6 @@ export const EditorCell = memo(function EditorCell({
   on: boolean;
   ghost: boolean;
   keyMove: boolean;
-  anyMoving: boolean;
   tools: boolean;
   roomW: number;
   roomH: number;
@@ -92,11 +89,12 @@ export const EditorCell = memo(function EditorCell({
         aria-label={`edit ${blockWord(b)}`}
         aria-haspopup="dialog"
         aria-pressed={on}
-        aria-keyshortcuts="e Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
-        onPointerDown={(e) => h.startMove(e, b.id, false)}
+        aria-keyshortcuts="e m Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowRight Alt+Shift+ArrowDown"
+        onPointerDown={(e) => h.startMove(e, b.id)}
         onContextMenu={h.contextMenu}
         onClick={(e) => h.click(e, b)}
         onKeyDown={(e) => h.keyDown(e, b, on)}
+        onBlur={() => h.gripBlur(b)}
         className={cn(
           'select-none rounded-card outline-offset-2 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
           'h-full cursor-grab active:cursor-grabbing',
@@ -114,31 +112,23 @@ export const EditorCell = memo(function EditorCell({
         </div>
       </div>
       <DropTarget id={`about-drop-${b.id}`} shown={dropOn} className="rounded-card" />
-      <Tooltip content={anyMoving ? null : 'drag to move'}>
-        <button
-          id={`about-grip-${b.id}`}
-          type="button"
-          aria-label={`move ${blockWord(b)}`}
-          aria-roledescription="drag handle"
-          aria-pressed={keyMove}
-          onPointerDown={(e) => h.startMove(e, b.id, true)}
-          onKeyDown={(e) => h.gripKey(e, b)}
-          onBlur={() => h.gripBlur(b)}
-          className={cn(
-            TOOL,
-            'absolute -left-3.5 top-2 cursor-grab touch-none active:cursor-grabbing max-md:size-7',
-            docked && 'scale-[var(--about-unzoom)]',
-            on || keyMove ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover/block:opacity-100',
-            keyMove && 'border-primaryBlue text-primaryBlue'
-          )}
-        >
-          <RiDraggable size={16} aria-hidden />
-        </button>
-      </Tooltip>
       {tools && (
         <>
           {!docked && (
-            <div role="toolbar" aria-label="block" className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap justify-end gap-1">
+            <div role="toolbar" aria-label="block" className="pointer-events-none absolute left-2 right-5 top-4 flex flex-wrap justify-end gap-1">
+              {!RETIRED_KINDS.has(b.kind) && (
+                <Tooltip content="duplicate">
+                  <button
+                    id="about-cell-duplicate"
+                    type="button"
+                    aria-label="duplicate"
+                    onClick={() => h.duplicate(b.id)}
+                    className={cn(TOOL, 'pointer-events-auto rounded-control')}
+                  >
+                    <RiFileCopyLine size={14} aria-hidden />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip content="delete">
                 <button
                   id="about-delete"
@@ -152,43 +142,23 @@ export const EditorCell = memo(function EditorCell({
               </Tooltip>
             </div>
           )}
-          {room && (
-            <>
-              <Resize
-                axis="w"
-                value={b.w}
-                max={roomW}
+          {room &&
+            EDGES.map((edge) => (
+              <Resizer
+                key={edge}
+                edge={edge}
+                rect={b}
+                cols={cols}
+                maxH={hMax(cols)}
+                rows={rowsMax(cols)}
                 pitch={h.pitch}
-                onSize={(w) => h.patch(b.id, { w })}
-                onPreview={(w) => h.sizePreview(b.id, 'w', w)}
+                fits={(r) => h.sizeFits(b.id, r)}
+                onSize={(r) => h.patch(b.id, { col: r.col, row: r.row, w: r.w, h: r.h })}
+                onPreview={(r) => h.sizeTo(b.id, r)}
                 onHeld={onHeld}
                 big={docked}
               />
-              <Resize
-                axis="h"
-                value={b.h}
-                max={roomH}
-                pitch={h.pitch}
-                onSize={(n) => h.patch(b.id, { h: n })}
-                onPreview={(n) => h.sizePreview(b.id, 'h', n)}
-                onHeld={onHeld}
-                big={docked}
-              />
-              {docked && (
-                <ResizeCorner
-                  w={b.w}
-                  h={b.h}
-                  maxW={cols - b.col + 1}
-                  maxH={hMax(cols)}
-                  pitch={h.pitch}
-                  fits={(w, n) => h.sizeFits(b.id, w, n)}
-                  onSize={(w, n) => h.patch(b.id, { w, h: n })}
-                  onPreview={(w, n) => h.sizeTo(b.id, w, n)}
-                  onHeld={onHeld}
-                />
-              )}
-            </>
-          )}
+            ))}
         </>
       )}
       {pill !== null && <SizePill w={b.w} h={b.h} on={pill} big={docked} />}
