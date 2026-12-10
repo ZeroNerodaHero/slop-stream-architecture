@@ -19,6 +19,7 @@ import {
   type AboutBlock,
   type AboutPage,
   ADD_KINDS,
+  RETIRED_KINDS,
   BLOCKS_MAX,
   type BlockKind,
   GRID_PRESETS,
@@ -402,7 +403,7 @@ export function AboutEditor({
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
-    if (!src || blocks.length >= BLOCKS_MAX) return;
+    if (!src || RETIRED_KINDS.has(src.kind) || blocks.length >= BLOCKS_MAX) return;
     const spot = freeSpot(blocks, src.w, src.h, cols, src.row);
     if (!fits(blocks, spot, cols)) return;
     const twin = { ...src, ...spot, id: newId(), items: src.items.map((i) => ({ ...i })) };
@@ -1460,7 +1461,7 @@ export function AboutEditor({
       {modalNode}
       {sheet && (
         <AboutSheet id="about-add-sheet" label="add" onClose={() => setSheet(false)}>
-          <div className="grid grid-cols-3 gap-2 pb-2">
+          <div className="grid grid-cols-5 gap-2 pb-2">
             {ADD_KINDS.map((kind) => (
               <Button
                 key={kind}

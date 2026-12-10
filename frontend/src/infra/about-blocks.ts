@@ -2,7 +2,8 @@ import type { Socials } from './socials.ts';
 
 export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
-export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading');
+export const RETIRED_KINDS: ReadonlySet<BlockKind> = new Set(['quote', 'divider']);
+export const ADD_KINDS: readonly BlockKind[] = BLOCK_KINDS.filter((k) => k !== 'heading' && !RETIRED_KINDS.has(k));
 export const PHONES = ['full', 'half', 'hide'] as const;
 export type Phone = (typeof PHONES)[number];
 export const FILLS = ['none', 'card', 'accent', 'image'] as const;
@@ -492,8 +493,6 @@ function starterParts(kind: BlockKind): Partial<AboutBlock> {
       return { items: [] };
     case 'schedule':
       return { title: "when i'm on" };
-    case 'quote':
-      return { md: 'something someone said.', sub: 'someone' };
     case 'stats':
       return { socials: true };
     default:
