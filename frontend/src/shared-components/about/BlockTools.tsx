@@ -51,6 +51,12 @@ const FALLBACK: Record<ColorKey, string> = {
 };
 const COLOR_WORD: Record<ColorKey, string> = { accent: 'accent', paint: 'fill', ink: 'text', edge: 'border', tint: 'link', from: 'from', to: 'to' };
 const LINKY: ReadonlySet<BlockKind> = new Set(['text', 'panel', 'buttons', 'schedule', 'quote']);
+const FONT_LOOK: Record<AboutBlock['font'], string> = {
+  geist: 'font-sans',
+  mono: 'font-mono',
+  serif: 'font-serif',
+  display: 'font-sans font-extrabold uppercase tracking-wide'
+};
 const MORE: ReadonlySet<BlockKind> = new Set(['clip', 'sound', 'stats']);
 
 export type Upload = (kind: FileKind, file: File, key?: string) => Promise<number | null>;
@@ -339,7 +345,7 @@ export function BlockSettings({
           id={id('font')}
           label="font"
           value={b.font}
-          options={FONTS.map((f) => ({ value: f, label: FONT_WORD[f] }))}
+          options={FONTS.map((f) => ({ value: f, label: FONT_WORD[f], className: FONT_LOOK[f] }))}
           onChange={(font) => onPatch({ font })}
           className="w-full text-sm"
         />
