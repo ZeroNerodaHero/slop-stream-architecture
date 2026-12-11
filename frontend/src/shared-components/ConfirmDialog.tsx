@@ -1,7 +1,8 @@
-import { RiLoader4Line } from '@remixicon/react';
+import { RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
@@ -9,6 +10,8 @@ import { cn } from '@/utils/cn';
 interface ConfirmDialogProps {
   id: string;
   title: string;
+  icon?: ReactNode;
+  closable?: boolean;
   message?: string;
   children?: ReactNode;
   yes: string;
@@ -34,7 +37,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   );
 }
 
-function ConfirmBox({ id, title, message, children, yes, no = 'no', stayOpen = false, busy = false, error, onYes, onNo }: ConfirmDialogProps) {
+function ConfirmBox({ id, title, icon, closable = false, message, children, yes, no = 'no', stayOpen = false, busy = false, error, onYes, onNo }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
@@ -80,14 +83,27 @@ function ConfirmBox({ id, title, message, children, yes, no = 'no', stayOpen = f
         if (saidYes.current) onYes();
         else onNo();
       }}
-      className={cn('m-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
+      className={cn(
+        'm-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60',
+        closable && 'p-5',
+        SHEET_DIALOG
+      )}
     >
       <SheetGrab onDismiss={close} />
-      <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+      <h2
+        id={`${id}-title`}
+        className={cn('border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
+      >
+        {icon}
         {title}
       </h2>
+      {closable && (
+        <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+          <RiCloseLine size={14} aria-hidden />
+        </button>
+      )}
       {message && (
-        <p id={`${id}-message`} className="mt-4 text-textSecondary">
+        <p id={`${id}-message`} className={cn('mt-4 text-textSecondary', closable && 'text-sm')}>
           {message}
         </p>
       )}
@@ -102,10 +118,21 @@ function ConfirmBox({ id, title, message, children, yes, no = 'no', stayOpen = f
           <Button id={`${id}-no`} size="sm" disabled={busy} onClick={close}>
             {no}
           </Button>
-          <Button id={`${id}-yes`} size="sm" variant="danger" className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
-            {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
-            {yes}
-          </Button>
+          {closable ? (
+            <Button id={`${id}-yes`} size="sm" variant="danger" className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+              <span className={cn(busy && 'invisible')}>{yes}</span>
+              {busy && (
+                <span className="absolute inset-0 flex items-center justify-center">
+                  <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+                </span>
+              )}
+            </Button>
+          ) : (
+            <Button id={`${id}-yes`} size="sm" variant="danger" className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+              {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
+              {yes}
+            </Button>
+          )}
         </div>
       ) : (
         <div className="mt-6 flex items-center justify-end gap-3">
