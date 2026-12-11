@@ -1,4 +1,4 @@
-import { RiCameraLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,12 +11,14 @@ import {
   shieldPasskeysAtom,
   shieldPasskeysOnAtom,
   shieldStateAtom,
+  shieldUnlockOnAtom,
   unlockSheetAtom
 } from '@/infra/atoms/shield-state';
 import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
-import { isPhone, probeDevice, sheetOptions } from '@/infra/shield/unlock-logic';
+import { isPhone, probeDevice, sheetOptions, type UnlockOption } from '@/infra/shield/unlock-logic';
+import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
-import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
@@ -44,6 +46,7 @@ function Sheet() {
   const state = useAtomValue(shieldStateAtom);
   const busy = useAtomValue(shieldBusyAtom);
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
+  const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const linkOn = useAtomValue(shieldLinkOnAtom);
   const passkeys = useAtomValue(shieldPasskeysAtom);
   const phone = useMemo(() => isPhone(probeDevice()), []);
@@ -90,7 +93,7 @@ function Sheet() {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>('[data-first]')?.focus();
+    focusOnOpen(dialog, '[data-first]');
     return () => {
       if (dialog.open) dialog.close();
     };
@@ -105,8 +108,15 @@ function Sheet() {
     if (pressedBackdrop.current && e.target === e.currentTarget) close();
   };
 
-  const options = sheetOptions({ phone, passkeysOn, passkeyShown: support === 'maybe', linkOn });
-  const none = passkeys !== null && passkeys.length === 0;
+  const options = unlockOn ? sheetOptions({ phone, passkeysOn, passkeyShown: support === 'maybe', linkOn }) : (['words'] satisfies UnlockOption[]);
+  const hasPasskey = options.includes('passkey') && passkeys !== null && passkeys.length > 0;
+  const pending = passkeysOn && unlockOn && (support === null || (support === 'maybe' && passkeys === null));
+  const view = pending ? 'pending' : hasPasskey ? 'passkey' : 'words';
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog?.open && view !== 'pending') focusOnOpen(dialog, '[data-first]');
+  }, [view]);
 
   async function tap() {
     setSaid(null);
@@ -138,13 +148,16 @@ function Sheet() {
         tried.current = null;
         closeUnlockSheet();
       }}
-      className={cn('m-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-6 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
+      className={cn('m-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
     >
       <SheetGrab onDismiss={close} />
-      <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+      <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
         <RiLockLine aria-hidden size={20} />
         {nudge ? 'skip the words next time' : 'unlock private messages'}
       </h2>
+      <button id="shield-sheet-close" type="button" aria-label="close" onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <RiCloseLine size={14} aria-hidden />
+      </button>
       {scanning ? (
         <div className="mt-4 flex flex-col gap-2">
           <Suspense fallback={null}>
@@ -182,20 +195,22 @@ function Sheet() {
           {options.map((option, i) => {
             if (option === 'passkey')
               return (
-                <Button
-                  key={option}
-                  id="shield-sheet-passkey"
-                  data-first={i === 0 || undefined}
-                  variant="primary"
-                  className="w-full max-md:min-h-12"
-                  disabled={busy || none || passkeys === null}
-                  onClick={() => void tap()}
-                >
-                  <span className="flex items-center justify-center gap-2">
-                    <RiKey2Line aria-hidden size={18} />
-                    {none ? 'no passkey yet' : 'unlock with passkey'}
-                  </span>
-                </Button>
+                view === 'passkey' && (
+                  <Button
+                    key={option}
+                    id="shield-sheet-passkey"
+                    data-first={i === 0 || undefined}
+                    variant="primary"
+                    className="w-full max-md:min-h-12"
+                    disabled={busy}
+                    onClick={() => void tap()}
+                  >
+                    <span className="flex items-center justify-center gap-2">
+                      <RiKey2Line aria-hidden size={18} />
+                      unlock with passkey
+                    </span>
+                  </Button>
+                )
               );
             if (option === 'scan')
               return (
@@ -203,7 +218,7 @@ function Sheet() {
                   <Button
                     id="shield-sheet-scan"
                     data-first={i === 0 || undefined}
-                    variant={none || !options.includes('passkey') ? 'primary' : 'secondary'}
+                    variant={view === 'passkey' ? 'secondary' : 'primary'}
                     className="w-full max-md:min-h-12"
                     aria-describedby="shield-sheet-scan-hint"
                     onClick={() => setScanning(true)}
@@ -218,19 +233,31 @@ function Sheet() {
                   </p>
                 </div>
               );
-            return words ? (
-              <WordsUnlock
-                key={option}
-                idPrefix="shield-sheet"
-                hint="enter the 12 words from your recovery kit"
-                onTry={(phrase) => {
-                  tried.current = phrase;
-                }}
-              />
-            ) : (
-              <Button key={option} id="shield-sheet-words" data-first={i === 0 || undefined} size="sm" className="self-start" onClick={() => setWords(true)}>
-                {phone ? 'enter 12 words' : 'use your recovery kit (12 words)'}
-              </Button>
+            return (
+              <div key={option} id="shield-sheet-words-slot" className="flex h-10 items-center justify-center max-md:h-11">
+                {view === 'pending' ? null : view === 'words' || words ? (
+                  <WordsUnlock
+                    idPrefix="shield-sheet"
+                    fused
+                    first={view === 'words' && options[0] === 'words'}
+                    onTry={(phrase) => {
+                      tried.current = phrase;
+                    }}
+                  />
+                ) : (
+                  <button
+                    id="shield-sheet-words"
+                    type="button"
+                    className="rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
+                    onClick={() => {
+                      setWords(true);
+                      requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-phrase')?.focus());
+                    }}
+                  >
+                    use recovery words
+                  </button>
+                )}
+              </div>
             );
           })}
           {said && (
@@ -249,18 +276,8 @@ function Sheet() {
               >
                 remove it
               </Button>
-              {!words && (
-                <Button size="sm" onClick={() => setWords(true)}>
-                  use 12 words
-                </Button>
-              )}
             </div>
           )}
-          <div className="mt-2 flex justify-end">
-            <Button id="shield-sheet-close" size="sm" onClick={close}>
-              close
-            </Button>
-          </div>
         </div>
       )}
     </dialog>
