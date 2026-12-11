@@ -1,5 +1,5 @@
-import { RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
-import { type ReactNode, useState } from 'react';
+import { RiCheckLine, RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
+import { type InputHTMLAttributes, type ReactNode, useState } from 'react';
 
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -9,8 +9,17 @@ export const SECTION_TITLE = 'text-xs font-semibold uppercase tracking-wider tex
 export const FIELDSET =
   'relative m-0 border-0 p-0 py-4 first:pt-0 last:pb-0 [&>legend+*]:clear-left [&>legend+*]:!mt-0 [&>legend]:float-left [&>legend]:w-full [&>legend]:pb-2';
 export const BUTTON = 'px-4 py-2 text-base';
-export const CHECKBOX =
+const CHECKBOX =
   'h-4 w-4 shrink-0 appearance-none border border-primaryStroke bg-background checked:border-primaryBlue checked:bg-primaryBlue disabled:opacity-40 soft:rounded-[3px] bubble:rounded-[5px]';
+
+export function Checkbox({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  return (
+    <span className={cn('relative inline-flex h-4 w-4 shrink-0', className)}>
+      <input type="checkbox" {...props} className={cn(CHECKBOX, 'peer m-0')} />
+      <RiCheckLine aria-hidden size={12} className="pointer-events-none absolute inset-0 m-auto hidden text-background peer-checked:block peer-disabled:opacity-40" />
+    </span>
+  );
+}
 
 export function SectionHead({ title, count }: { title: ReactNode; count?: ReactNode }) {
   if (count === undefined) return <h3 className={SECTION_TITLE}>{title}</h3>;
