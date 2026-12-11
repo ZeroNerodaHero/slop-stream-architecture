@@ -1,4 +1,4 @@
-import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiLockLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiFileCopyLine, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -23,6 +23,7 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -219,7 +220,10 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
   return (
     <>
       <div className={BODY}>
-        <p className="truncate text-sm text-textSecondary">write these down</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="truncate text-sm text-textSecondary">write these down</p>
+          <CopyWords id={id && 'shield-copy-words'} words={words} />
+        </div>
         <ol id={id} aria-label="your 12 words" className="mt-3 grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
           {words.map((word, i) => (
             <li key={i} className="flex h-9 min-w-0">
@@ -235,6 +239,42 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
       </div>
       {footer}
     </>
+  );
+}
+
+function CopyWords({ id, words }: { id?: string; words: string[] }) {
+  const [copied, setCopied] = useState(false);
+  const [can] = useState(() => typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    []
+  );
+  if (!can) return null;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(words.join(' '));
+    } catch {
+      return;
+    }
+    setCopied(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
+  }
+  return (
+    <Tooltip content="copy">
+      <button
+        id={id}
+        type="button"
+        aria-label="copy"
+        onClick={() => void copy()}
+        className={cn(TOOL, 'shrink-0', copied && 'text-increase hover:text-increase')}
+      >
+        {copied ? <RiCheckLine aria-hidden size={14} /> : <RiFileCopyLine aria-hidden size={14} />}
+      </button>
+    </Tooltip>
   );
 }
 

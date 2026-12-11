@@ -15,6 +15,22 @@ export const validate = (phrase: string): boolean => {
 
 export const isWord = (word: string): boolean => wordlist.includes(normalize(word));
 
+export const pastedWords = (text: string): string[] =>
+  text
+    .normalize('NFKD')
+    .toLowerCase()
+    .split(/[\s,;]+/)
+    .map((t) => t.replace(/^\d+[.):-]?/, ''))
+    .filter(Boolean);
+
+export const fillWords = (cells: readonly string[], at: number, words: readonly string[]): string[] => {
+  const out = [...cells];
+  words.slice(0, Math.max(0, out.length - at)).forEach((w, i) => {
+    out[at + i] = w;
+  });
+  return out;
+};
+
 export const suggest = (prefix: string, max = 6): string[] => {
   const p = normalize(prefix);
   if (!p) return [];
