@@ -234,24 +234,25 @@ function Sheet() {
                 </div>
               );
             return (
-              <div key={option} id="shield-sheet-words-slot" className="flex h-10 items-center justify-center max-md:h-11">
-                {view === 'pending' ? null : view === 'words' || words ? (
+              <div key={option} id="shield-sheet-words-slot" className="grid">
+                <div className="col-start-1 row-start-1 min-w-0">
                   <WordsUnlock
                     idPrefix="shield-sheet"
-                    fused
+                    hidden={view === 'pending' || (view === 'passkey' && !words)}
                     first={view === 'words' && options[0] === 'words'}
                     onTry={(phrase) => {
                       tried.current = phrase;
                     }}
                   />
-                ) : (
+                </div>
+                {view === 'passkey' && !words && (
                   <button
                     id="shield-sheet-words"
                     type="button"
-                    className="rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
+                    className="col-start-1 row-start-1 self-start justify-self-center rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
                     onClick={() => {
                       setWords(true);
-                      requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-phrase')?.focus());
+                      requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
                     }}
                   >
                     use recovery words
