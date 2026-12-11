@@ -20,7 +20,7 @@ import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { Block, CHECKBOX, Info } from '@/shared-components/user-modal/parts';
+import { Block, Checkbox, Info } from '@/shared-components/user-modal/parts';
 import { HERE } from '@/infra/here';
 
 const ROWS = [
@@ -81,7 +81,7 @@ function DebugRow({ row }: { row: (typeof ROWS)[number] }) {
         <Info tip={row.tip} />
       </span>
       <span className="flex items-center gap-1.5">
-        <input id={row.switchId} type="checkbox" checked={on} onChange={(e) => row.set(e.target.checked)} className={CHECKBOX} />
+        <Checkbox id={row.switchId} checked={on} onChange={(e) => row.set(e.target.checked)} />
         <Tooltip content={`open ${row.word}`}>
           <Button id={`${row.id}-open-settings`} size="sm" aria-label={`open ${row.word}`} onClick={open} className="h-7 w-7 p-0">
             <RiArrowRightUpLine aria-hidden size={16} />
@@ -100,7 +100,7 @@ function DirectRow() {
         <label htmlFor="restream-direct">send to destinations from this app</label>
         <Info tip="on: this app sends your stream to twitch, kick, youtube and custom rtmp itself, over your own upload. off: it goes through the nodentity relay, like the website. it falls back to the relay when this mac cannot encode it (macOS needs Safari 26 or newer)" />
       </span>
-      <input id="restream-direct" type="checkbox" checked={on} onChange={(e) => setRestreamDirect(e.target.checked)} className={CHECKBOX} />
+      <Checkbox id="restream-direct" checked={on} onChange={(e) => setRestreamDirect(e.target.checked)} />
     </div>
   );
 }
@@ -114,7 +114,7 @@ function StreamerRow() {
         <label htmlFor="streamer-mode">streamer mode</label>
         <Info tip="hide this app from screen shares and captures" />
       </span>
-      <input id="streamer-mode" type="checkbox" checked={on} onChange={(e) => void setStreamerMode(e.target.checked)} className={CHECKBOX} />
+      <Checkbox id="streamer-mode" checked={on} onChange={(e) => void setStreamerMode(e.target.checked)} />
     </div>
   );
 }

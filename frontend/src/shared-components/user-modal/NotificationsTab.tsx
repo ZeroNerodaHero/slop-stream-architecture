@@ -13,7 +13,7 @@ import {
 } from '@/infra/atoms/notification-atoms';
 import type { NotificationKind } from '@/infra/frames';
 import { Button } from '@/shared-components/Button';
-import { CHECKBOX, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { Checkbox, FIELDSET, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { SoundsSection } from '@/shared-components/user-modal/SoundsSection';
 import { cn } from '@/utils/cn';
 
@@ -89,14 +89,7 @@ export function NotificationsTab() {
                   <span className={cn('shrink-0 text-xs font-semibold uppercase tracking-wider', on ? 'text-primaryBlue' : 'text-textTertiary')}>
                     {on ? 'on' : 'off'}
                   </span>
-                  <input
-                    id={`notify-${kind}`}
-                    type="checkbox"
-                    checked={on}
-                    disabled={!loaded}
-                    onChange={(e) => void setNotifySetting(kind, e.target.checked)}
-                    className={CHECKBOX}
-                  />
+                  <Checkbox id={`notify-${kind}`} checked={on} disabled={!loaded} onChange={(e) => void setNotifySetting(kind, e.target.checked)} />
                 </label>
               </li>
             );

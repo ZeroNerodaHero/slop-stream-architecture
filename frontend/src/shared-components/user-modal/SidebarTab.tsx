@@ -4,7 +4,7 @@ import { useAtomValue } from 'jotai';
 import { type PanelSide, type SidebarList, moveSidebarList, panelSideAtom, setPanelSide, setSidebarListOn, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
-import { FIELDSET, CHECKBOX, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
+import { Checkbox, FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 const PANEL_SIDE_OPTIONS: readonly { side: PanelSide; label: string }[] = [
@@ -82,14 +82,7 @@ function SidebarLists() {
                 )}
                 title={last ? 'one list stays' : undefined}
               >
-                <input
-                  id={`sidebar-list-${list}-on`}
-                  type="checkbox"
-                  checked={on}
-                  disabled={last}
-                  onChange={(e) => setSidebarListOn(list, e.target.checked)}
-                  className={CHECKBOX}
-                />
+                <Checkbox id={`sidebar-list-${list}-on`} checked={on} disabled={last} onChange={(e) => setSidebarListOn(list, e.target.checked)} />
                 {on ? 'shown' : 'hidden'}
               </label>
             </li>

@@ -41,7 +41,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
-import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
+import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 const LinkGiver = lazy(() => import('@/shared-components/shield/LinkGiver').then((m) => ({ default: m.LinkGiver })));
@@ -296,7 +296,7 @@ function Ready({ support }: { support: PrfSupport | null }) {
           <label htmlFor="shield-previews" className="text-sm font-semibold text-textPrimary">
             link previews in private chats
           </label>
-          <input id="shield-previews" type="checkbox" checked={previews} onChange={(e) => setShieldPreviews(e.target.checked)} className={CHECKBOX} />
+          <Checkbox id="shield-previews" checked={previews} onChange={(e) => setShieldPreviews(e.target.checked)} />
         </div>
       )}
       {unlockOn && passkeysOn && <Passkeys support={support} />}
@@ -345,7 +345,7 @@ function LinkToggle() {
       <label htmlFor="shield-can-link" className="text-sm font-semibold text-textPrimary">
         this device can link phones
       </label>
-      <input id="shield-can-link" type="checkbox" checked={on} onChange={(e) => void setLinkPhones(e.target.checked)} className={CHECKBOX} />
+      <Checkbox id="shield-can-link" checked={on} onChange={(e) => void setLinkPhones(e.target.checked)} />
     </div>
   );
 }
