@@ -1,4 +1,4 @@
-import { RiCloseLine, RiLockLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -33,6 +33,7 @@ const GHOST = Array.from({ length: 12 }, () => 'word');
 const FOOTER = 'mt-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-5';
 const BODY = 'flex flex-1 flex-col justify-center';
 const STEP = 'col-start-1 row-start-1 flex min-w-0 flex-col';
+const FUSED_INPUT = INPUT.replace('rounded-control', 'rounded-r-control');
 
 export function ShieldSetupModal() {
   const setup = useAtomValue(shieldSetupAtom);
@@ -221,9 +222,13 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
         <p className="truncate text-sm text-textSecondary">write these down</p>
         <ol id={id} aria-label="your 12 words" className="mt-3 grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
           {words.map((word, i) => (
-            <li key={i} className="flex h-9 min-w-0 items-center gap-1.5 rounded-control border border-primaryStroke bg-background px-2.5">
-              <span className="w-5 shrink-0 text-right text-xs tabular-nums text-textTertiary">{i + 1}</span>
-              <span className="min-w-0 truncate font-code text-sm font-semibold">{word}</span>
+            <li key={i} className="flex h-9 min-w-0">
+              <span className="flex w-8 shrink-0 items-center justify-center rounded-l-control bg-primaryBlue font-code text-xs font-bold tabular-nums text-background">
+                {i + 1}
+              </span>
+              <span className="flex min-w-0 flex-1 items-center rounded-r-control border border-l-0 border-primaryStroke bg-background px-2.5">
+                <span className="min-w-0 truncate font-code text-sm font-semibold">{word}</span>
+              </span>
             </li>
           ))}
         </ol>
@@ -288,13 +293,23 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
 
   return (
     <form className={STEP} onSubmit={(e) => void submit(e)}>
-      <div className={BODY}>
+      <div className={cn(BODY, 'justify-start')}>
         <p id="shield-confirm-ask" className="text-sm text-textSecondary">
-          enter word #{(ask[0] ?? 0) + 1} and #{(ask[1] ?? 0) + 1}
+          from your recovery words
         </p>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 flex flex-col gap-2.5">
           {ask.map((at, i) => (
-            <div key={at} className="relative min-w-0">
+            <div key={at} className="relative flex min-w-0">
+              <span
+                aria-hidden
+                className={cn(
+                  'flex h-10 w-[52px] shrink-0 items-center justify-center rounded-l-control bg-primaryBlue font-code text-[17px] font-bold text-background transition-colors duration-200 max-md:h-11',
+                  matches[i] && 'bg-increase',
+                  bad[i] && 'bg-decrease'
+                )}
+              >
+                #{at + 1}
+              </span>
               <label htmlFor={`shield-confirm-${at + 1}`} className="sr-only">
                 word {at + 1}
               </label>
@@ -314,8 +329,16 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder="word"
-                className={cn(INPUT, bad[i] && 'border-decrease focus:border-decrease', shaking[i] && 'motion-safe:animate-shake')}
+                className={cn(
+                  FUSED_INPUT,
+                  'h-10 min-w-0 flex-1 border-l-0 pr-9 transition-colors duration-200 max-md:h-11',
+                  matches[i] && 'border-increase focus:border-increase',
+                  bad[i] && 'border-decrease focus:border-decrease',
+                  shaking[i] && 'motion-safe:animate-shake'
+                )}
               />
+              {matches[i] && <RiCheckboxCircleFill aria-hidden size={18} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-increase" />}
+              {bad[i] && <RiCloseCircleFill aria-hidden size={18} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-decrease" />}
             </div>
           ))}
         </div>
@@ -333,7 +356,15 @@ function Confirm({ n, phrase, ask, reset, onBack, onDone }: { n: number; phrase:
         </div>
         <Dots n={n} />
         <div className="justify-self-end">
-          <Button id="shield-confirm" type="submit" size="sm" variant="primary" disabled={busy || !ok}>
+          <Button
+            id="shield-confirm"
+            type="submit"
+            size="sm"
+            variant={ok ? 'success' : 'primary'}
+            disabled={busy || !ok}
+            className={cn(ok && 'flex items-center gap-1')}
+          >
+            {ok && <RiCheckLine aria-hidden size={14} />}
             done
           </Button>
         </div>
