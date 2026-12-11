@@ -1,4 +1,14 @@
-import { RiArrowRightUpLine, RiExternalLinkLine, RiEyeOffLine, RiProfileLine, RiRobot2Line, RiShieldCheckLine } from '@remixicon/react';
+import {
+  RiArrowRightUpLine,
+  RiCheckLine,
+  RiDoorOpenLine,
+  RiExternalLinkLine,
+  RiEyeOffLine,
+  RiLinkM,
+  RiProfileLine,
+  RiRobot2Line,
+  RiShieldCheckLine
+} from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import type { ReactNode } from 'react';
 
@@ -24,7 +34,7 @@ import {
 import { setShowWelcomes, showWelcomesAtom } from '@/infra/atoms/welcome-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar';
-import { CHECKBOX, FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
+import { FIELDSET, OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 const CHAT_SIDE_OPTIONS: readonly { side: ChatSide; label: string }[] = [
@@ -345,20 +355,40 @@ export function ChatTab() {
       </fieldset>
 
       <fieldset className={FIELDSET}>
-        <legend className={SECTION_TITLE}>embeds</legend>
-        <div className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary">
-          <input id="show-embeds" type="checkbox" checked={showEmbeds} onChange={(e) => setShowEmbeds(e.target.checked)} className={CHECKBOX} />
-          <label htmlFor="show-embeds">show embeds</label>
-        </div>
-      </fieldset>
-
-      <fieldset className={FIELDSET}>
-        <legend className={SECTION_TITLE}>welcome</legend>
-        <div className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary">
-          <input id="show-welcomes" type="checkbox" checked={showWelcomes} onChange={(e) => setShowWelcomes(e.target.checked)} className={CHECKBOX} />
-          <label htmlFor="show-welcomes">show welcome messages</label>
+        <legend className={SECTION_TITLE}>show in chat</legend>
+        <div role="presentation" className="mt-2 grid grid-cols-2 gap-2 sm:gap-4">
+          <ShowTile id="show-embeds" label="embeds" icon={<RiLinkM aria-hidden size={20} />} on={showEmbeds} onChange={setShowEmbeds} />
+          <ShowTile id="show-welcomes" label="welcomes" icon={<RiDoorOpenLine aria-hidden size={20} />} on={showWelcomes} onChange={setShowWelcomes} />
         </div>
       </fieldset>
     </div>
+  );
+}
+
+function ShowTile({ id, label, icon, on, onChange }: { id: string; label: string; icon: ReactNode; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className={cn(
+        'flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-card border px-3.5 text-left text-sm font-semibold transition-[border-color,color,transform] duration-100 focus-visible:border-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100',
+        on ? 'border-primaryBlue bg-primaryBlue/5 text-primaryBlue' : 'border-primaryStroke bg-background text-textSecondary hover:border-secondaryStroke'
+      )}
+    >
+      <span className="flex shrink-0">{icon}</span>
+      <span className="min-w-0 truncate">{label}</span>
+      <span
+        aria-hidden
+        className={cn(
+          'ml-auto flex h-4 w-4 shrink-0 items-center justify-center border soft:rounded-[3px] bubble:rounded-[5px]',
+          on ? 'border-primaryBlue bg-primaryBlue text-background' : 'border-secondaryStroke bg-background text-transparent'
+        )}
+      >
+        <RiCheckLine size={12} />
+      </span>
+    </button>
   );
 }
