@@ -17,6 +17,7 @@ interface ConfirmDialogProps {
   yes: string;
   no?: string;
   stayOpen?: boolean;
+  alone?: boolean;
   busy?: boolean;
   error?: string;
   onYes: () => void;
@@ -37,7 +38,22 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   );
 }
 
-function ConfirmBox({ id, title, icon, closable = false, message, children, yes, no = 'no', stayOpen = false, busy = false, error, onYes, onNo }: ConfirmDialogProps) {
+function ConfirmBox({
+  id,
+  title,
+  icon,
+  closable = false,
+  message,
+  children,
+  yes,
+  no = 'no',
+  stayOpen = false,
+  alone = false,
+  busy = false,
+  error,
+  onYes,
+  onNo
+}: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
@@ -46,7 +62,7 @@ function ConfirmBox({ id, title, icon, closable = false, message, children, yes,
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-no`)?.focus();
+    dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`)?.focus();
     return () => {
       if (!dialog.open) return;
       dialog.close();
@@ -113,7 +129,13 @@ function ConfirmBox({ id, title, icon, closable = false, message, children, yes,
           {error}
         </p>
       )}
-      {stayOpen ? (
+      {alone ? (
+        <div className="mt-6 flex items-center justify-end">
+          <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>
+            {yes}
+          </Button>
+        </div>
+      ) : stayOpen ? (
         <div className="mt-6 flex items-center justify-end gap-3">
           <Button id={`${id}-no`} size="sm" disabled={busy} onClick={close}>
             {no}

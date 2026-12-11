@@ -1,0 +1,35 @@
+---
+description: Once a component has rendered, nothing is added inline that shifts the layout; notices go in a modal or a fixed reserved slot
+alwaysApply: true
+---
+
+# Nothing shifts after it renders
+
+Billy's rule: once a component is on screen, an action never adds text or controls inline that push anything else around. That covers status, error, notice and helper lines, "copied" and "saved", and any "sure?" confirm.
+
+- A notice or error after an action opens a modal: the `ConfirmDialog` shell with `closable`, a short title, at most one line, and `alone` with a single "ok" when there is nothing to choose. On phones it is a bottom sheet.
+- Or it swaps in place inside space that is already there at a fixed size from the first render: a button label that flips to a check icon at the same width, a fixed-height slot, a badge that changes colour.
+- A wrong input shows `aria-invalid`, `border-decrease` and the shake, with no text under it.
+- A confirm opens a modal (`ConfirmDialog` with `closable stayOpen busy`). Row buttons never swap to "sure?" + "keep" in place.
+- Nothing ever pushes the chat or DM composer up.
+- Content shown from the first render, a load state that replaces the whole area, and absolutely positioned overlays are fine.
+
+Bad, a line that appears under the button after a click:
+
+```tsx
+<Button onClick={add}>add a passkey</Button>
+{failed && <p className="text-xs text-decrease">passkeys don't work in this browser</p>}
+```
+
+Good, the action opens a modal:
+
+```tsx
+<Button onClick={add}>add a passkey</Button>
+{failed && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setFailed(false)} />}
+```
+
+Good, a swap inside reserved space:
+
+```tsx
+<Button className="w-20" onClick={copy}>{copied ? <RiCheckLine aria-hidden size={14} /> : 'copy'}</Button>
+```

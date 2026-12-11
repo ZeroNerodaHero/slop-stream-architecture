@@ -37,6 +37,7 @@ import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
+import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -102,9 +103,11 @@ export function ShieldSettingsSection() {
 function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState<PasskeyUnlock | null>(null);
+  const [nope, setNope] = useState(false);
   async function turnOn() {
     const result = await addShieldPasskey(phrase);
     if (result === 'ok') onDone();
+    else if (result === 'unsupported') setNope(true);
     else setSaid(result);
   }
   const words = passkeyWords(said);
@@ -119,6 +122,7 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
       <Button id="shield-offer-later" size="sm" onClick={onDone}>
         not now
       </Button>
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </>
   );
 }
@@ -257,6 +261,7 @@ function Nudge({ support }: { support: PrfSupport | null }) {
   const [linked, setLinked] = useState(false);
   const [gone, setGone] = useState(() => !nudgeDue());
   const [said, setSaid] = useState<PasskeyUnlock | null>(null);
+  const [nope, setNope] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -278,7 +283,8 @@ function Nudge({ support }: { support: PrfSupport | null }) {
           disabled={busy}
           onClick={() =>
             void addShieldPasskey().then((result) => {
-              setSaid(result);
+              if (result === 'unsupported') setNope(true);
+              else setSaid(result);
               if (result === 'ok') setGone(true);
             })
           }
@@ -297,6 +303,7 @@ function Nudge({ support }: { support: PrfSupport | null }) {
         </Button>
       </div>
       <Status id="shield-nudge-status" text={passkeyWords(said)} quiet />
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </div>
   );
 }
@@ -307,13 +314,14 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
   const passkeys = useAtomValue(shieldPasskeysAtom);
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState<PasskeyUnlock | null>(null);
+  const [nope, setNope] = useState(false);
   const list = passkeys ?? [];
 
   return (
     <div id="shield-passkeys" className="flex flex-col gap-1.5 py-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <span className="text-sm font-semibold text-textPrimary">passkeys</span>
-        {support === 'maybe' ? (
+        {support !== null && (
           <Button
             id="shield-passkey-add"
             size="sm"
@@ -321,13 +329,16 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
             disabled={busy}
             onClick={() => {
               setSaid(null);
-              void addShieldPasskey().then((result) => setSaid(result === 'none' ? 'unsupported' : result));
+              if (support === 'no') setNope(true);
+              else
+                void addShieldPasskey().then((result) => {
+                  if (result === 'none' || result === 'unsupported') setNope(true);
+                  else setSaid(result);
+                });
             }}
           >
             add a passkey
           </Button>
-        ) : (
-          support === 'no' && <span className="text-xs text-textTertiary">{PASSKEY_WORDS.unsupported}</span>
         )}
       </div>
       {list.length === 0 && passkeys !== null && <p className="text-sm text-textTertiary">no passkeys yet</p>}
@@ -339,6 +350,7 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
         </ul>
       )}
       <Status id="shield-passkey-status" text={said === 'none' ? 'unlock again first' : passkeyWords(said)} quiet />
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </div>
   );
 }
