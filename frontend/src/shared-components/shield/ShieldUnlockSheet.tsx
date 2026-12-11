@@ -217,29 +217,8 @@ function Sheet() {
         </div>
       ) : (
         <div className="mt-4 flex flex-col gap-2">
-          {options.map((option, i) => {
-            if (option === 'passkey') return null;
-            if (option === 'scan')
-              return (
-                <div key={option} className="flex flex-col gap-1">
-                  <Button
-                    id="shield-sheet-scan"
-                    data-first={i === 0 || undefined}
-                    variant={view === 'passkey' ? 'secondary' : 'primary'}
-                    className="w-full max-md:min-h-12"
-                    aria-describedby="shield-sheet-scan-hint"
-                    onClick={() => setScanning(true)}
-                  >
-                    <span className="flex items-center justify-center gap-2">
-                      <RiCameraLine aria-hidden size={18} />
-                      scan qr code
-                    </span>
-                  </Button>
-                  <p id="shield-sheet-scan-hint" className="text-xs text-textTertiary">
-                    on your computer: settings, link a phone
-                  </p>
-                </div>
-              );
+          {options.map((option) => {
+            if (option !== 'words') return null;
             const centered = view === 'passkey' && !words;
             const passkey = (
               <Button
@@ -256,6 +235,20 @@ function Sheet() {
                 </span>
               </Button>
             );
+            const scan = options.includes('scan') && (
+              <Button
+                id="shield-sheet-scan"
+                data-first={options[0] === 'scan' || undefined}
+                variant={view === 'passkey' ? 'secondary' : 'primary'}
+                className="w-full max-md:min-h-12"
+                onClick={() => setScanning(true)}
+              >
+                <span className="flex items-center justify-center gap-2">
+                  <RiCameraLine aria-hidden size={18} />
+                  scan qr code
+                </span>
+              </Button>
+            );
             return (
               <div key={option} id="shield-sheet-words-slot" className="grid">
                 <div
@@ -264,6 +257,7 @@ function Sheet() {
                   aria-hidden={centered || undefined}
                 >
                   {view === 'passkey' && (words ? passkey : <div className="h-[50px]" />)}
+                  {scan && (centered ? <div className="h-[50px]" /> : scan)}
                   <WordsUnlock
                     idPrefix="shield-sheet"
                     hidden={view === 'pending' || centered}
@@ -277,7 +271,10 @@ function Sheet() {
                   <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center">
                     <UnlockHero />
                     <div className="flex w-full flex-col items-center gap-1">
-                      {passkey}
+                      <div className="flex w-full flex-col gap-2">
+                        {passkey}
+                        {scan}
+                      </div>
                       <button
                         id="shield-sheet-words"
                         type="button"

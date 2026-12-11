@@ -23,7 +23,7 @@ export const KEYS_CHANGED = 'keys changed. tap send again';
 
 export const isNotice = (x: unknown): x is DmNotice => x === 'shield_on' || x === 'shield_off' || x === 'shield_nudge';
 
-export const OPTIN_SUBTEXT = 'only you two can read this';
+export const OPTIN_SUBTEXT = 'private dms';
 export const OPTIN_ON_WORDS = 'shield on · encrypted from here';
 
 export type OptinMode = 'none' | 'legacy' | 'request' | 'pending-mine' | 'pending-theirs' | 'on';

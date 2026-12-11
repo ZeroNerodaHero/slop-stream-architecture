@@ -114,7 +114,7 @@ export function ShieldOptinScreen({ name }: { name: string }) {
       onYes={footer.onYes}
       onNo={close}
     >
-      <div id="shield-optin-body" data-mode={mode} className="flex items-center gap-3">
+      <div id="shield-optin-body" data-mode={mode} className="flex max-w-full items-center gap-3 self-center">
         <span aria-hidden className={cn('flex h-10 w-10 shrink-0 items-center justify-center', on ? 'text-increase' : 'text-primaryBlue')}>
           {on ? <RiShieldCheckFill size={40} /> : <RiShieldKeyholeFill size={40} />}
         </span>
