@@ -20,7 +20,7 @@ import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-at
 import {
   loadShieldPasskeys,
   openShieldSetup,
-  openUnlockSheet,
+  openWordsSheet,
   shieldConfigAtom,
   shieldLinkOnAtom,
   shieldMeAtom,
@@ -35,7 +35,6 @@ import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } fr
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
-import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -81,8 +80,10 @@ export function ShieldSettingsSection() {
     <Block
       id="shield-settings"
       title="private messages"
-      inline={state === 'off' || (state === 'locked' && unlockOn)}
-      tip={unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'}
+      inline={state === 'off' || state === 'unsupported' || state === 'locked' || offering}
+      tip={
+        offering ? 'unlock with face id or fingerprint next time' : unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'
+      }
     >
       {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
       {state === 'off' && (
@@ -90,12 +91,7 @@ export function ShieldSettingsSection() {
           set up
         </Button>
       )}
-      {state === 'locked' &&
-        (unlockOn ? (
-          <LockedSheet onReset={reset} />
-        ) : (
-          <WordsUnlock idPrefix="shield" hint="enter your 12 words to read" lost={{ label: 'lost my words', onReset: reset }} />
-        ))}
+      {state === 'locked' && <Locked onReset={reset} lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} />}
       {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
       {state === 'ready' && !offering && <Ready onReset={reset} support={support} />}
     </Block>
@@ -110,29 +106,27 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
     if (result === 'ok') onDone();
     else setSaid(result);
   }
+  const words = passkeyWords(said);
   return (
-    <div className="flex flex-col gap-2">
-      <p id="shield-offer" className="text-sm text-textSecondary">
-        unlock with face id or fingerprint next time
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        <Button id="shield-offer-on" size="sm" variant="primary" disabled={busy} onClick={() => void turnOn()}>
-          turn on passkey unlock
-        </Button>
-        <Button id="shield-offer-later" size="sm" onClick={onDone}>
-          not now
-        </Button>
-      </div>
-      <Status id="shield-offer-status" text={passkeyWords(said)} quiet />
-    </div>
+    <>
+      <span id="shield-offer-status" role="status" className={cn('text-xs text-textTertiary', !words && 'sr-only')}>
+        {words}
+      </span>
+      <Button id="shield-offer-on" size="sm" variant="primary" disabled={busy} onClick={() => void turnOn()}>
+        turn on passkey unlock
+      </Button>
+      <Button id="shield-offer-later" size="sm" onClick={onDone}>
+        not now
+      </Button>
+    </>
   );
 }
 
-function LockedSheet({ onReset }: { onReset: () => void }) {
+function Locked({ onReset, lost }: { onReset: () => void; lost: string }) {
   const [sure, setSure] = useState(false);
   return (
-    <div className="flex flex-wrap justify-end gap-1.5">
-      <Button id="shield-open-unlock" size="sm" variant="primary" onClick={openUnlockSheet}>
+    <>
+      <Button id="shield-open-unlock" size="sm" variant="primary" onClick={openWordsSheet}>
         unlock
       </Button>
       {sure ? (
@@ -146,10 +140,10 @@ function LockedSheet({ onReset }: { onReset: () => void }) {
         </>
       ) : (
         <Button id="shield-lost" size="sm" variant="outline-danger" onClick={() => setSure(true)}>
-          lost my recovery kit
+          {lost}
         </Button>
       )}
-    </div>
+    </>
   );
 }
 

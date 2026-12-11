@@ -58,6 +58,10 @@ export const openUnlockSheet = () => {
   if (store.get(shieldUnlockOnAtom) && store.get(shieldStateAtom) === 'locked') store.set(unlockSheetAtom, true);
 };
 
+export const openWordsSheet = () => {
+  if (store.get(shieldStateAtom) === 'locked') store.set(unlockSheetAtom, true);
+};
+
 export const closeUnlockSheet = () => store.set(unlockSheetAtom, false);
 
 export const shieldSetupAtom = atom<{ reset: boolean } | null>(null);
