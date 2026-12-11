@@ -1,3 +1,4 @@
+import { RiKey2Line, RiLockLine, RiRestartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 
@@ -34,6 +35,7 @@ import type { ShieldPasskey } from '@/infra/api';
 import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } from '@/infra/shield/passkey';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { Block, CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -73,7 +75,6 @@ export function ShieldSettingsSection() {
 
   if (state === 'hidden') return null;
 
-  const reset = () => openShieldSetup(true);
   const offering = offer !== null && state === 'ready' && unlockOn && passkeysOn && support === 'maybe';
 
   return (
@@ -91,9 +92,9 @@ export function ShieldSettingsSection() {
           set up
         </Button>
       )}
-      {state === 'locked' && <Locked onReset={reset} lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} />}
+      {state === 'locked' && <Locked lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} short={unlockOn ? 'lost my kit' : 'lost words'} />}
       {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
-      {state === 'ready' && !offering && <Ready onReset={reset} support={support} />}
+      {state === 'ready' && !offering && <Ready support={support} />}
     </Block>
   );
 }
@@ -122,32 +123,51 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
   );
 }
 
-function Locked({ onReset, lost }: { onReset: () => void; lost: string }) {
-  const [sure, setSure] = useState(false);
+const loadSetup = () => import('@/shared-components/shield/ShieldSetupModal');
+
+function ResetDialog({ onClose }: { onClose: () => void }) {
+  const shieldBusy = useAtomValue(shieldBusyAtom);
+  const [loading, setLoading] = useState(false);
+  async function reset() {
+    setLoading(true);
+    await loadSetup().catch(() => null);
+    openShieldSetup(true);
+    onClose();
+  }
+  return (
+    <ConfirmDialog
+      id="shield-reset"
+      title="reset private messages"
+      icon={<RiRestartLine aria-hidden size={20} />}
+      closable
+      message="old messages stay locked forever"
+      yes="reset"
+      no="keep"
+      stayOpen
+      busy={loading || shieldBusy}
+      onYes={() => void reset()}
+      onNo={onClose}
+    />
+  );
+}
+
+function Locked({ lost, short }: { lost: string; short: string }) {
+  const [asking, setAsking] = useState(false);
   return (
     <>
       <Button id="shield-open-unlock" size="sm" variant="primary" onClick={openWordsSheet}>
         unlock
       </Button>
-      {sure ? (
-        <>
-          <Button id="shield-reset" size="sm" variant="danger" onClick={onReset}>
-            sure? old messages stay locked
-          </Button>
-          <Button size="sm" onClick={() => setSure(false)}>
-            keep
-          </Button>
-        </>
-      ) : (
-        <Button id="shield-lost" size="sm" variant="outline-danger" onClick={() => setSure(true)}>
-          {lost}
-        </Button>
-      )}
+      <Button id="shield-lost" size="sm" variant="outline-danger" aria-label={lost} onClick={() => setAsking(true)}>
+        <span className="max-md:hidden">{lost}</span>
+        <span className="md:hidden">{short}</span>
+      </Button>
+      {asking && <ResetDialog onClose={() => setAsking(false)} />}
     </>
   );
 }
 
-function Ready({ onReset, support }: { onReset: () => void; support: PrfSupport | null }) {
+function Ready({ support }: { support: PrfSupport | null }) {
   const busy = useAtomValue(shieldBusyAtom);
   const error = useAtomValue(shieldErrorAtom);
   const storage = useAtomValue(shieldStorageAtom);
@@ -190,36 +210,30 @@ function Ready({ onReset, support }: { onReset: () => void; support: PrfSupport 
       <div className={ROW}>
         <span className="text-sm font-semibold text-textPrimary">{unlockOn ? 'recovery kit' : 'your 12 words'}</span>
         <span className="flex flex-wrap gap-1.5">
-          {sure === 'off' ? (
-            <>
-              <Button id="shield-off-sure" size="sm" variant="danger" disabled={busy} onClick={() => void turnOffShield().then(() => setSure(null))}>
-                sure? turn off
-              </Button>
-              <Button size="sm" onClick={() => setSure(null)}>
-                keep
-              </Button>
-            </>
-          ) : sure === 'new' ? (
-            <>
-              <Button id="shield-new-sure" size="sm" variant="danger" onClick={onReset}>
-                sure? old messages stay locked
-              </Button>
-              <Button size="sm" onClick={() => setSure(null)}>
-                keep
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure('new')}>
-                {unlockOn ? 'make a new kit' : 'new words'}
-              </Button>
-              <Button id="shield-off" size="sm" variant="outline-danger" onClick={() => setSure('off')}>
-                turn off
-              </Button>
-            </>
-          )}
+          <Button id="shield-new" size="sm" variant="outline" onClick={() => setSure('new')}>
+            {unlockOn ? 'make a new kit' : 'new words'}
+          </Button>
+          <Button id="shield-off" size="sm" variant="outline-danger" onClick={() => setSure('off')}>
+            turn off
+          </Button>
         </span>
       </div>
+      {sure === 'new' && <ResetDialog onClose={() => setSure(null)} />}
+      {sure === 'off' && (
+        <ConfirmDialog
+          id="shield-off-confirm"
+          title="turn off private messages"
+          icon={<RiLockLine aria-hidden size={20} />}
+          closable
+          message="old messages stay locked forever"
+          yes="turn off"
+          no="keep"
+          stayOpen
+          busy={busy}
+          onYes={() => void turnOffShield().then(() => setSure(null))}
+          onNo={() => setSure(null)}
+        />
+      )}
       <Status id="shield-status" text={error} quiet />
     </div>
   );
@@ -383,23 +397,19 @@ function PasskeyRow({ passkey, last }: { passkey: ShieldPasskey; last: boolean }
         </div>
       )}
       {mode === 'remove' && (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-xs text-textSecondary">{last ? "you'll still have this device and your kit" : 'also delete it in your password manager'}</p>
-          <div className="flex flex-wrap gap-1.5">
-            <Button
-              id={`shield-passkey-remove-${id}`}
-              size="sm"
-              variant="danger"
-              disabled={busy}
-              onClick={() => void removeShieldPasskey(passkey.cred_hash).then((done) => done || setMode('view'))}
-            >
-              sure? remove
-            </Button>
-            <Button size="sm" onClick={() => setMode('view')}>
-              keep
-            </Button>
-          </div>
-        </div>
+        <ConfirmDialog
+          id={`shield-passkey-remove-${id}`}
+          title="remove passkey"
+          icon={<RiKey2Line aria-hidden size={20} />}
+          closable
+          message={last ? "you'll still have this device and your kit" : 'also delete it in your password manager'}
+          yes="remove"
+          no="keep"
+          stayOpen
+          busy={busy}
+          onYes={() => void removeShieldPasskey(passkey.cred_hash).then(() => setMode('view'))}
+          onNo={() => setMode('view')}
+        />
       )}
     </li>
   );
