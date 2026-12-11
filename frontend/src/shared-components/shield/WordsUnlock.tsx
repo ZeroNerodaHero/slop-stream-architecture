@@ -12,16 +12,15 @@ import { cn } from '@/utils/cn';
 
 const CELL = cn(
   INPUT.replace('rounded-control', 'rounded-r-control'),
-  'h-9 min-w-0 flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 max-md:min-h-9'
+  'h-9 min-w-0 flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
 );
-const BADGE =
-  'flex w-8 shrink-0 items-center justify-center rounded-l-control bg-primaryBlue font-code text-xs font-bold tabular-nums text-background transition-colors duration-200';
+const BADGE = 'flex w-8 shrink-0 items-center justify-center rounded-l-control font-code text-xs font-bold tabular-nums transition-colors duration-200';
+const BADGE_TONE = { empty: 'bg-backgroundTertiary text-textTertiary', filled: 'bg-primaryBlue text-background', bad: 'bg-decrease text-background' } as const;
 const SQUARE = 'flex h-10 shrink-0 items-center justify-center px-0 max-md:h-11';
 const EMPTY = Array.from({ length: WORDS }, () => '');
 
 interface WordsUnlockProps {
   idPrefix: string;
-  hint?: string;
   first?: boolean;
   hidden?: boolean;
   onTry?: (phrase: string) => void;
@@ -31,7 +30,7 @@ interface WordsUnlockProps {
 
 const canRead = () => typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
 
-export function WordsUnlock({ idPrefix, hint, first, hidden, onTry, onWords, action = 'unlock' }: WordsUnlockProps) {
+export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 'unlock' }: WordsUnlockProps) {
   const busy = useAtomValue(shieldBusyAtom);
   const [cells, setCells] = useState<string[]>(EMPTY);
   const [bad, setBad] = useState<boolean[]>(() => EMPTY.map(() => false));
@@ -133,7 +132,7 @@ export function WordsUnlock({ idPrefix, hint, first, hidden, onTry, onWords, act
       >
         {cells.map((value, i) => (
           <li key={i} className="flex h-9 min-w-0">
-            <span aria-hidden className={cn(BADGE, bad[i] && 'bg-decrease')}>
+            <span aria-hidden className={cn(BADGE, BADGE_TONE[bad[i] ? 'bad' : value.trim() ? 'filled' : 'empty'])}>
               {i + 1}
             </span>
             <label htmlFor={`${idPrefix}-word-${i + 1}`} className="sr-only">
@@ -148,7 +147,6 @@ export function WordsUnlock({ idPrefix, hint, first, hidden, onTry, onWords, act
               onKeyDown={(e) => onKey(i, e)}
               onBlur={() => onBlur(i)}
               aria-invalid={bad[i] || wrong || undefined}
-              aria-describedby={hint ? `${idPrefix}-phrase-hint` : undefined}
               autoComplete="off"
               autoCapitalize="none"
               autoCorrect="off"
@@ -161,11 +159,6 @@ export function WordsUnlock({ idPrefix, hint, first, hidden, onTry, onWords, act
         ))}
       </ol>
       <div className="flex items-center justify-end gap-1.5">
-        {hint && (
-          <p id={`${idPrefix}-phrase-hint`} className="mr-auto min-w-0 text-xs text-textTertiary">
-            {hint}
-          </p>
-        )}
         {paste && (
           <Tooltip content="paste">
             <Button id={`${idPrefix}-paste`} size="sm" aria-label="paste" className={cn(SQUARE, 'w-10 max-md:w-11')} onClick={() => void fromClipboard()}>

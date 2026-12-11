@@ -339,7 +339,7 @@ export function LinkGiver() {
                   use passkey
                 </Button>
               )}
-              <WordsUnlock idPrefix="shield-link" hint="enter the 12 words from your recovery kit" action="give keys" onWords={fromWords} />
+              <WordsUnlock idPrefix="shield-link" action="give keys" onWords={fromWords} />
               <Status id="shield-link-status" text={said} quiet />
             </div>
           )}
