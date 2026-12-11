@@ -78,7 +78,12 @@ export function ShieldSettingsSection() {
   const offering = offer !== null && state === 'ready' && unlockOn && passkeysOn && support === 'maybe';
 
   return (
-    <Block id="shield-settings" title="private messages" tip={unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'}>
+    <Block
+      id="shield-settings"
+      title="private messages"
+      inline={state === 'off' || (state === 'locked' && unlockOn)}
+      tip={unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'}
+    >
       {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
       {state === 'off' && (
         <Button id="shield-setup" size="sm" variant="primary" onClick={() => openShieldSetup()}>
@@ -126,7 +131,7 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
 function LockedSheet({ onReset }: { onReset: () => void }) {
   const [sure, setSure] = useState(false);
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap justify-end gap-1.5">
       <Button id="shield-open-unlock" size="sm" variant="primary" onClick={openUnlockSheet}>
         unlock
       </Button>
