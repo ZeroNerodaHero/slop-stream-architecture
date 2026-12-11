@@ -29,6 +29,7 @@ export interface Dm {
   presence: Presence;
   unread: number;
   last?: DmLine;
+  shieldOn?: boolean;
 }
 
 export type Person = Omit<Dm, 'unread'>;
@@ -67,6 +68,7 @@ export const shieldMediaAtom = atom((get) => get(shieldDmsAtom) && !!get(shieldC
 const RESEND = 'attach that again';
 
 export const dmsAtom = atom<Dm[]>([]);
+export const shieldedDmsAtom = atom((get) => get(dmsAtom).filter((d) => d.shieldOn));
 export const dmActiveAtom = atom<string | null>(null);
 export const dmOpenAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
@@ -197,7 +199,7 @@ export async function loadDms(): Promise<void> {
   const have = store.get(dmsAtom);
   const fresh: Dm[] = list.map((t) => {
     const here = have.find((d) => d.name === t.name);
-    return { id: t.id, name: t.name, avatar: t.avatar, verified: t.verified, bio: t.bio, presence: t.presence, unread: Math.max(t.unread, here?.unread ?? 0), last: t.last ? lineOf(t.last) : undefined };
+    return { id: t.id, name: t.name, avatar: t.avatar, verified: t.verified, bio: t.bio, presence: t.presence, unread: Math.max(t.unread, here?.unread ?? 0), last: t.last ? lineOf(t.last) : undefined, shieldOn: t.shield_on };
   });
   const names = new Set(fresh.map((d) => d.name));
   store.set(dmsAtom, [...fresh, ...have.filter((d) => !names.has(d.name))]);
@@ -239,6 +241,10 @@ export function patchShield(name: string, patch: Partial<DmShield>) {
   const next: DmShield = { ...(now ?? { on: false, by: null, at: null }), ...patch };
   if (next.on && next.pending) next.pending = null;
   patchThread(name, { shield: next });
+  if (patch.on !== undefined) {
+    const dms = store.get(dmsAtom);
+    if (dms.some((d) => d.name === name && !!d.shieldOn !== patch.on)) store.set(dmsAtom, dms.map((d) => (d.name === name ? { ...d, shieldOn: patch.on } : d)));
+  }
 }
 
 type RawLine = Omit<DmLine, 'images' | 'call' | 'embed' | 'kind' | 'mascot' | 'sealed' | 'notice' | 'lock'> & {
@@ -423,6 +429,14 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   } catch (err) {
     refused(messageOf(err));
     return 'failed';
+  }
+}
+
+export async function turnOffChatShield(name: string): Promise<string | null> {
+  try {
+    return await (await sealer()).shieldOff(name);
+  } catch (err) {
+    return messageOf(err);
   }
 }
 

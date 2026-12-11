@@ -17,12 +17,14 @@ import {
   shieldStorageAtom,
   turnOffShield
 } from '@/infra/atoms/shield-atoms';
+import { loadDms, shieldedDmsAtom, turnOffChatShield } from '@/infra/atoms/dm-atoms';
 import { setShieldPreviews, shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import {
   loadShieldPasskeys,
   openShieldSetup,
   openWordsSheet,
   shieldConfigAtom,
+  shieldDmsAtom,
   shieldLinkOnAtom,
   shieldMeAtom,
   shieldOfferAtom,
@@ -36,6 +38,7 @@ import { dismissNudge, nudgeDue, PASSKEY_WORDS, type PrfSupport, prfSupport } fr
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
+import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
@@ -66,6 +69,7 @@ export function ShieldSettingsSection() {
   const passkeysOn = useAtomValue(shieldPasskeysOnAtom);
   const offer = useAtomValue(shieldOfferAtom);
   const support = usePrfSupport(passkeysOn);
+  const dmsOn = useAtomValue(shieldDmsAtom);
 
   useEffect(() => {
     void loadShield();
@@ -80,24 +84,115 @@ export function ShieldSettingsSection() {
   const offering = offer !== null && state === 'ready' && unlockOn && passkeysOn && support === 'maybe';
 
   return (
-    <Block
-      id="shield-settings"
-      title="private messages"
-      inline={state === 'off' || state === 'unsupported' || state === 'locked' || offering}
-      tip={
-        offering ? 'unlock with face id or fingerprint next time' : unlockOn ? 'unlock with a passkey, recovery kit as backup' : 'your 12 words unlock private messages'
-      }
-    >
-      {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
-      {state === 'off' && (
-        <Button id="shield-setup" size="sm" variant="primary" onClick={() => openShieldSetup()}>
-          set up
+    <>
+      <Block
+        id="shield-settings"
+        title="private messages"
+        inline={state === 'off' || state === 'unsupported' || state === 'locked' || offering}
+        tip={
+          offering
+            ? 'unlock with face id or fingerprint next time'
+            : unlockOn
+              ? 'unlock with a passkey, recovery kit as backup'
+              : 'your 12 words unlock private messages'
+        }
+      >
+        {state === 'unsupported' && <p className="text-sm text-textSecondary">this browser can&apos;t do private messages</p>}
+        {state === 'off' && (
+          <Button id="shield-setup" size="sm" variant="primary" onClick={() => openShieldSetup()}>
+            set up
+          </Button>
+        )}
+        {state === 'locked' && <Locked lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} short={unlockOn ? 'lost my kit' : 'lost words'} />}
+        {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
+        {state === 'ready' && !offering && <Ready support={support} />}
+      </Block>
+      {state === 'ready' && dmsOn && <ShieldedChats />}
+    </>
+  );
+}
+
+function ShieldedChats() {
+  const chats = useAtomValue(shieldedDmsAtom);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    void loadDms();
+  }, []);
+
+  return (
+    <Block id="shield-chats" title="shielded chats" count={chats.length > 0 ? chats.length : undefined} inline>
+      {chats.length > 0 ? (
+        <Button id="shield-chats-view" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          view
         </Button>
+      ) : (
+        <span id="shield-chats-none" className="text-sm text-textTertiary">
+          none
+        </span>
       )}
-      {state === 'locked' && <Locked lost={unlockOn ? 'lost my recovery kit' : 'lost my words'} short={unlockOn ? 'lost my kit' : 'lost words'} />}
-      {offering && <Offer phrase={offer} onDone={() => store.set(shieldOfferAtom, null)} />}
-      {state === 'ready' && !offering && <Ready support={support} />}
+      {open && chats.length > 0 && <ShieldedChatsDialog onClose={() => setOpen(false)} />}
     </Block>
+  );
+}
+
+function ShieldedChatsDialog({ onClose }: { onClose: () => void }) {
+  const chats = useAtomValue(shieldedDmsAtom);
+  const [sure, setSure] = useState<string | null>(null);
+  return (
+    <ConfirmDialog id="shield-chats-list" title="shielded chats" closable stayOpen yes="done" yesVariant="secondary" no={null} onYes={onClose} onNo={onClose}>
+      <ul id="shield-chats-rows" className="flex max-h-[min(360px,50vh)] flex-col overflow-y-auto">
+        {chats.map((d) => (
+          <li key={d.name} id={`shield-chat-${d.name}`} className="flex items-center justify-between gap-3 py-1.5">
+            <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-textPrimary">
+              <Face name={d.name} version={d.avatar} className="h-6 w-6 shrink-0 text-xs" />
+              <span className="truncate">{d.name}</span>
+            </span>
+            <Button id={`shield-chat-off-${d.name}`} size="sm" variant="outline-danger" className="shrink-0" onClick={() => setSure(d.name)}>
+              turn off
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {sure !== null && (
+        <TurnOffChat
+          name={sure}
+          onDone={(off) => {
+            setSure(null);
+            if (off && chats.length <= 1) onClose();
+          }}
+        />
+      )}
+    </ConfirmDialog>
+  );
+}
+
+const TURN_OFF_LINE = "new messages won't be encrypted";
+
+function TurnOffChat({ name, onDone }: { name: string; onDone: (off: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function turnOff() {
+    setBusy(true);
+    const failed = await turnOffChatShield(name);
+    setBusy(false);
+    if (failed) setError(failed);
+    else onDone(true);
+  }
+  return (
+    <ConfirmDialog
+      id="shield-chat-off-confirm"
+      title="turn off shield?"
+      icon={<RiLockLine aria-hidden size={20} />}
+      closable
+      message={error ?? TURN_OFF_LINE}
+      yes="turn off"
+      no="keep"
+      stayOpen
+      busy={busy}
+      onYes={() => void turnOff()}
+      onNo={() => onDone(false)}
+    />
   );
 }
 
