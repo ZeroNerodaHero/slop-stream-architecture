@@ -20,6 +20,7 @@ import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
@@ -56,6 +57,7 @@ function Sheet() {
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<{ result: PasskeyUnlock; cred: string | null } | null>(null);
   const [nudge, setNudge] = useState<'ask' | 'busy' | PasskeyUnlock | null>(null);
+  const [nope, setNope] = useState(false);
   const tried = useRef<string | null>(null);
   const nudgeWanted = useRef(false);
 
@@ -121,7 +123,8 @@ function Sheet() {
   async function tap() {
     setSaid(null);
     const out = await unlockPasskey();
-    setSaid(out.result === 'ok' || out.result === 'cancelled' ? null : out);
+    if (out.result === 'unsupported') setNope(true);
+    setSaid(out.result === 'ok' || out.result === 'cancelled' || out.result === 'unsupported' ? null : out);
   }
 
   async function turnOn() {
@@ -129,7 +132,10 @@ function Sheet() {
     const result = await addShieldPasskey(tried.current ?? undefined);
     tried.current = null;
     if (result === 'ok') closeUnlockSheet();
-    else setNudge(result === 'cancelled' ? 'ask' : result);
+    else if (result === 'unsupported') {
+      setNope(true);
+      setNudge('ask');
+    } else setNudge(result === 'cancelled' ? 'ask' : result);
   }
 
   const stuck = said && (said.result === 'stale' || said.result === 'gcm') && said.cred;
@@ -281,6 +287,7 @@ function Sheet() {
           )}
         </div>
       )}
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </dialog>
   );
 }

@@ -30,6 +30,7 @@ import { newPasswordProblem } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -54,6 +55,7 @@ function LoggedOut() {
 function PasskeyLogoutWarning({ kind }: { kind: 'last' | 'note' }) {
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState('');
+  const [nope, setNope] = useState(false);
   const out = () => {
     store.set(logoutWarningAtom, false);
     void logout().then(() => identityChanged('login'));
@@ -64,7 +66,8 @@ function PasskeyLogoutWarning({ kind }: { kind: 'last' | 'note' }) {
         store.set(logoutWarningAtom, false);
         return;
       }
-      setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
+      if (result === 'unsupported') setNope(true);
+      else setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
     });
   return (
     <div id="sec-last-device" data-kind={kind} className="mb-2 flex flex-col gap-1.5">
@@ -85,6 +88,7 @@ function PasskeyLogoutWarning({ kind }: { kind: 'last' | 'note' }) {
         )}
       </div>
       <Status id="sec-passkey-status" text={said} quiet />
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </div>
   );
 }
