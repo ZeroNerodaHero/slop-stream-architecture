@@ -114,12 +114,12 @@ export function ShieldOptinScreen({ name }: { name: string }) {
       onYes={footer.onYes}
       onNo={close}
     >
-      <div id="shield-optin-body" data-mode={mode} className="flex items-center gap-3">
+      <div id="shield-optin-body" data-mode={mode} className="flex max-w-full flex-col items-center gap-3">
         <span aria-hidden className={cn('flex h-10 w-10 shrink-0 items-center justify-center', on ? 'text-increase' : 'text-primaryBlue')}>
           {on ? <RiShieldCheckFill size={40} /> : <RiShieldKeyholeFill size={40} />}
         </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <span id="shield-optin-peer" className="flex min-w-0 items-center gap-2 text-sm font-semibold text-textPrimary">
+        <div className="flex min-w-0 max-w-full flex-col items-center gap-1">
+          <span id="shield-optin-peer" className="flex min-w-0 max-w-full items-center gap-2 text-sm font-semibold text-textPrimary">
             <Face name={name} version={person?.avatar ?? null} className="h-6 w-6 shrink-0 text-xs" />
             <span className="truncate">{name}</span>
           </span>

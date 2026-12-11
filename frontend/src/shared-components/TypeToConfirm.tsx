@@ -148,11 +148,11 @@ function TypeBox({ id, title, message, yes, onYes, onNo }: TypeToConfirmProps) {
       <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
         {title}
       </h2>
-      <p id={`${id}-message`} className="mt-4 text-textSecondary">
+      <p id={`${id}-message`} className="mt-5 text-center text-textSecondary">
         {message}
       </p>
       <form onSubmit={onSubmit} className="mt-4">
-        <label htmlFor={`${id}-input`} className="block text-sm text-textSecondary">
+        <label htmlFor={`${id}-input`} className="block text-center text-sm text-textSecondary">
           type{' '}
           <span
             id={`${id}-phrase`}

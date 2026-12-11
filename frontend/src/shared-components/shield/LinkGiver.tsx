@@ -268,13 +268,13 @@ export function LinkGiver() {
       </Button>
       {phase !== 'idle' && phase !== 'making' && (
         <LinkDialog id="shield-link-dialog" title={sure ? `link a phone to @${name}` : 'link a phone'} busy={phase === 'giving'} onClose={dismiss}>
-          <div id="shield-link" data-phase={phase} className="flex flex-col gap-3">
+          <div id="shield-link" data-phase={phase} className="flex flex-col items-center gap-3 self-stretch">
             {phase === 'show' && at && (
               <>
                 <p className="text-sm font-semibold text-textPrimary">scan with your phone</p>
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-col items-center gap-3">
                   <QrCode text={qrUrl(window.location.origin, at.linkId, at.qs)} />
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col items-center gap-1">
                     <span className="text-xs text-textTertiary">or type this code</span>
                     <span id="shield-link-code" className="select-all font-mono text-xl font-semibold tracking-widest">
                       {formatCode(at.handle, at.ts)}
@@ -284,7 +284,7 @@ export function LinkGiver() {
                     </span>
                   </div>
                 </div>
-                <div className="flex justify-end">
+                <div className="flex justify-end self-stretch">
                   <Button id="shield-link-cancel" size="sm" onClick={() => void cancel()}>
                     cancel
                   </Button>
@@ -295,7 +295,7 @@ export function LinkGiver() {
               <>
                 <p className="text-sm text-textSecondary">check your phone shows the same</p>
                 <LinkSas id="shield-link-sas" sas={joined.keys.sas} />
-                <div id="shield-link-peer" className="flex flex-col gap-0.5 text-sm">
+                <div id="shield-link-peer" className="flex flex-col items-center gap-0.5 text-sm">
                   <span className="font-semibold text-textPrimary">
                     {joined.peer.device ?? 'unknown device'} · {joined.peer.place ?? 'unknown place'}
                   </span>
@@ -306,7 +306,7 @@ export function LinkGiver() {
                     </span>
                   )}
                 </div>
-                <div className="flex flex-col gap-0.5 text-sm text-textSecondary">
+                <div className="flex flex-col items-center gap-0.5 text-sm text-textSecondary">
                   <span>
                     this phone reads <strong className="text-textPrimary">all</strong> your private messages
                   </span>
@@ -321,7 +321,7 @@ export function LinkGiver() {
                         the codes match
                       </label>
                     )}
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap justify-center gap-1.5">
                       <Button id="shield-link-give" variant="primary" className="max-md:min-h-12" disabled={!canGive} onClick={() => void give()}>
                         codes match, give keys
                       </Button>
@@ -332,11 +332,11 @@ export function LinkGiver() {
                   </>
                 )}
                 {phase === 'seed' && (
-                  <div className="relative flex flex-col gap-2">
+                  <div className="relative flex flex-col gap-2 self-stretch [&>form]:text-left">
                     <p className="text-sm font-semibold text-textPrimary">unlock to give keys</p>
                     {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
                     {passkeysOn && (passkeys?.length ?? 0) > 0 && (
-                      <Button id="shield-link-passkey" size="sm" variant="primary" className="self-start" disabled={busy} onClick={() => void fromPasskey()}>
+                      <Button id="shield-link-passkey" size="sm" variant="primary" className="self-center" disabled={busy} onClick={() => void fromPasskey()}>
                         use passkey
                       </Button>
                     )}
@@ -352,7 +352,7 @@ export function LinkGiver() {
               </>
             )}
             {phase === 'done' && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col items-center gap-3">
                 <p id="shield-link-done" role="status" className="text-sm font-semibold text-increase">
                   phone linked ✓
                 </p>
@@ -362,7 +362,7 @@ export function LinkGiver() {
               </div>
             )}
             {phase === 'stopped' && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col items-center gap-3">
                 <p id="shield-link-stopped" role="status" className="text-sm font-semibold text-textPrimary">
                   {LINK_STOP_WORDS[why]}
                 </p>

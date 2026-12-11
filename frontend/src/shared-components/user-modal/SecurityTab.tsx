@@ -31,6 +31,7 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
@@ -84,7 +85,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
         title={words.title}
         icon={<RiLogoutBoxRLine aria-hidden size={20} />}
         closable
-        message={words.message}
+        message={words.add ? undefined : words.message}
         yes={words.yes}
         no="keep"
         stayOpen
@@ -94,9 +95,15 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
         onNo={keep}
       >
         {words.add && (
-          <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} className="self-start" onClick={add}>
-            {words.add}
-          </Button>
+          <>
+            <FaceIdHero />
+            <p id="sec-last-device-message" className="text-sm text-textSecondary">
+              {words.message}
+            </p>
+            <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
+              {words.add}
+            </Button>
+          </>
         )}
       </ConfirmDialog>
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}

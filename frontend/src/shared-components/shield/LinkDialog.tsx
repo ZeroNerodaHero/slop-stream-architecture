@@ -3,7 +3,7 @@ import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent
 import { createPortal } from 'react-dom';
 
 import { TOOL } from '@/shared-components/about/BlockTools';
-import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { focusOnOpen, MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
 
 interface LinkDialogProps {
@@ -81,7 +81,9 @@ function LinkBox({ id, title, busy = false, onClose, children }: LinkDialogProps
       <button id={`${id}-close`} type="button" aria-label="close" disabled={busy} onClick={close} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
         <RiCloseLine size={14} aria-hidden />
       </button>
-      <div className="mt-4">{children}</div>
+      <div data-modal-body="" className={cn('mt-5', MODAL_BODY)}>
+        {children}
+      </div>
     </dialog>
   );
 }

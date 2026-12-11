@@ -14,7 +14,7 @@ export function KeeperPicker({ id, members, picked, onPick }: { id: string; memb
   const shown = findMembers(members, query);
   const full = picked.length >= MAX_KEEPERS;
   return (
-    <div id={id} className="flex flex-col gap-2 text-sm">
+    <div id={id} className="flex flex-col gap-2 self-stretch text-left text-sm">
       <div className="flex items-center gap-2">
         <SearchInput
           id={`${id}-search`}

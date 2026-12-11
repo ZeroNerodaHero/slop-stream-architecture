@@ -143,17 +143,20 @@ function LeaveBox({ href, from = 'this link goes to another site.', onClose }: L
       <h2 id="leave-site-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight [overflow-wrap:anywhere]">
         you are leaving this site for {site}
       </h2>
-      <p id="leave-site-message" className="mt-4 text-textSecondary">
+      <p id="leave-site-message" className="mt-5 text-center text-textSecondary">
         {from}
       </p>
-      <p id="leave-site-href" className="mt-3 rounded-control border border-primaryStroke bg-background px-3 py-2 text-sm text-textSecondary [overflow-wrap:anywhere]">
+      <p
+        id="leave-site-href"
+        className="mt-3 rounded-control border border-primaryStroke bg-background px-3 py-2 text-center text-sm text-textSecondary [overflow-wrap:anywhere]"
+      >
         {href}
       </p>
-      <label htmlFor="leave-site-dont-ask" className="mt-4 flex cursor-pointer items-start gap-2 text-sm text-textSecondary">
+      <label htmlFor="leave-site-dont-ask" className="mt-4 flex cursor-pointer items-start justify-center gap-2 text-sm text-textSecondary">
         <input id="leave-site-dont-ask" type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} className={`${CHECKBOX} mt-0.5`} />
         <span>don&rsquo;t ask again</span>
       </label>
-      <div className="mt-6 flex items-center justify-end gap-3">
+      <div className="mt-5 flex items-center justify-end gap-3">
         <button id="leave-site-stay" type="button" className="text-base font-semibold text-textTertiary" onClick={close}>
           stay
         </button>

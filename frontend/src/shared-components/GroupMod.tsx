@@ -199,7 +199,7 @@ function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDo
       onNo={onDone}
     >
       {ask.kind === 'timeout' && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 self-stretch text-left">
           <span id="mod-timeout-for" className="text-xs font-semibold text-textSecondary">
             for
           </span>

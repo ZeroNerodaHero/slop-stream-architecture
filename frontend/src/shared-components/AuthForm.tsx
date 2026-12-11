@@ -163,11 +163,13 @@ export function AuthForm({ onDone }: AuthFormProps) {
             </button>
           )}
         </div>
-        <ul id="auth-password-rules" aria-live="polite" className={cn('flex flex-col gap-0.5', !checks && 'invisible')}>
-          <Rule ok={!!checks?.length}>8–128 characters</Rule>
-          <Rule ok={!!checks?.number}>a number</Rule>
-          <Rule ok={!!checks?.symbol}>a symbol</Rule>
-        </ul>
+        {checks && (
+          <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
+            <Rule ok={checks.length}>8–128 characters</Rule>
+            <Rule ok={checks.number}>a number</Rule>
+            <Rule ok={checks.symbol}>a symbol</Rule>
+          </ul>
+        )}
       </div>
       {error && <NoticeDialog id="auth-error" title={intent === 'signup' ? 'not signed up' : 'not logged in'} message={error} onClose={clearAuthError} />}
 
