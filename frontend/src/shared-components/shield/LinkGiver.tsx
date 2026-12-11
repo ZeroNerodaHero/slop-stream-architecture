@@ -27,6 +27,7 @@ import { ephemeral } from '@/infra/shield/primitives';
 import { qrBytes, qrPath } from '@/infra/shield/qr';
 import { Button } from '@/shared-components/Button';
 import { LinkSas } from '@/shared-components/shield/LinkSas';
+import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { CHECKBOX, Status } from '@/shared-components/user-modal/parts';
 
@@ -74,6 +75,7 @@ export function LinkGiver() {
   const [held, setHeld] = useState(false);
   const [ticked, setTicked] = useState(false);
   const [said, setSaid] = useState('');
+  const [nope, setNope] = useState(false);
   const [link, setLinkState] = useState<Live | null>(null);
   const live = useRef<Live | null>(null);
   const revealing = useRef(false);
@@ -218,7 +220,8 @@ export function LinkGiver() {
   async function fromPasskey() {
     setSaid('');
     const got = await seedFromPasskey();
-    if (typeof got === 'string') setSaid(PASSKEY_WORDS[got]);
+    if (got === 'unsupported') setNope(true);
+    else if (typeof got === 'string') setSaid(PASSKEY_WORDS[got]);
     else await seal(got);
   }
 
@@ -330,6 +333,7 @@ export function LinkGiver() {
           {phase === 'seed' && (
             <div className="flex flex-col gap-2">
               <p className="text-sm font-semibold text-textPrimary">unlock to give keys</p>
+              {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
               {passkeysOn && (passkeys?.length ?? 0) > 0 && (
                 <Button id="shield-link-passkey" size="sm" variant="primary" className="self-start" disabled={busy} onClick={() => void fromPasskey()}>
                   use passkey

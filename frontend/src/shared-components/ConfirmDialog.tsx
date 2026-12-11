@@ -19,6 +19,7 @@ interface ConfirmDialogProps {
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
   stayOpen?: boolean;
+  alone?: boolean;
   busy?: boolean;
   error?: string;
   onYes: () => void;
@@ -51,6 +52,7 @@ function ConfirmBox({
   yesVariant = 'danger',
   onNoClick,
   stayOpen = false,
+  alone = false,
   busy = false,
   error,
   onYes,
@@ -64,7 +66,7 @@ function ConfirmBox({
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-no`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
+    (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
     return () => {
       if (!dialog.open) return;
       dialog.close();
@@ -131,7 +133,13 @@ function ConfirmBox({
           {error}
         </p>
       )}
-      {stayOpen ? (
+      {alone ? (
+        <div className="mt-6 flex items-center justify-end">
+          <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>
+            {yes}
+          </Button>
+        </div>
+      ) : stayOpen ? (
         <div className="mt-6 flex items-center justify-end gap-3">
           {no !== null && (
             <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>

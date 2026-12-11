@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiFingerprintLine, RiKey2Line, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,10 +20,30 @@ import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
+
+const CORNER = 'absolute size-5 border-current';
+const CORNERS = [
+  'left-0 top-0 rounded-tl-[min(var(--r-control),10px)] border-l-[3px] border-t-[3px]',
+  'right-0 top-0 rounded-tr-[min(var(--r-control),10px)] border-r-[3px] border-t-[3px]',
+  'bottom-0 right-0 rounded-br-[min(var(--r-control),10px)] border-b-[3px] border-r-[3px]',
+  'bottom-0 left-0 rounded-bl-[min(var(--r-control),10px)] border-b-[3px] border-l-[3px]'
+];
+
+function UnlockHero() {
+  return (
+    <span aria-hidden className="relative flex size-[72px] shrink-0 items-center justify-center text-primaryBlue">
+      {CORNERS.map((corner) => (
+        <span key={corner} className={cn(CORNER, corner)} />
+      ))}
+      <RiFingerprintLine size={40} />
+    </span>
+  );
+}
 
 export function ShieldUnlockSheet() {
   const open = useAtomValue(unlockSheetAtom);
@@ -56,6 +76,7 @@ function Sheet() {
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<{ result: PasskeyUnlock; cred: string | null } | null>(null);
   const [nudge, setNudge] = useState<'ask' | 'busy' | PasskeyUnlock | null>(null);
+  const [nope, setNope] = useState(false);
   const tried = useRef<string | null>(null);
   const nudgeWanted = useRef(false);
 
@@ -121,7 +142,8 @@ function Sheet() {
   async function tap() {
     setSaid(null);
     const out = await unlockPasskey();
-    setSaid(out.result === 'ok' || out.result === 'cancelled' ? null : out);
+    if (out.result === 'unsupported') setNope(true);
+    setSaid(out.result === 'ok' || out.result === 'cancelled' || out.result === 'unsupported' ? null : out);
   }
 
   async function turnOn() {
@@ -129,7 +151,10 @@ function Sheet() {
     const result = await addShieldPasskey(tried.current ?? undefined);
     tried.current = null;
     if (result === 'ok') closeUnlockSheet();
-    else setNudge(result === 'cancelled' ? 'ask' : result);
+    else if (result === 'unsupported') {
+      setNope(true);
+      setNudge('ask');
+    } else setNudge(result === 'cancelled' ? 'ask' : result);
   }
 
   const stuck = said && (said.result === 'stale' || said.result === 'gcm') && said.cred;
@@ -193,25 +218,7 @@ function Sheet() {
       ) : (
         <div className="mt-4 flex flex-col gap-2">
           {options.map((option, i) => {
-            if (option === 'passkey')
-              return (
-                view === 'passkey' && (
-                  <Button
-                    key={option}
-                    id="shield-sheet-passkey"
-                    data-first={i === 0 || undefined}
-                    variant="primary"
-                    className="w-full max-md:min-h-12"
-                    disabled={busy}
-                    onClick={() => void tap()}
-                  >
-                    <span className="flex items-center justify-center gap-2">
-                      <RiKey2Line aria-hidden size={18} />
-                      unlock with passkey
-                    </span>
-                  </Button>
-                )
-              );
+            if (option === 'passkey') return null;
             if (option === 'scan')
               return (
                 <div key={option} className="flex flex-col gap-1">
@@ -233,30 +240,57 @@ function Sheet() {
                   </p>
                 </div>
               );
+            const centered = view === 'passkey' && !words;
+            const passkey = (
+              <Button
+                id="shield-sheet-passkey"
+                data-first={options[0] === 'passkey' || undefined}
+                variant="primary"
+                className="w-full max-md:min-h-12"
+                disabled={busy}
+                onClick={() => void tap()}
+              >
+                <span className="flex items-center justify-center gap-2">
+                  <RiKey2Line aria-hidden size={18} />
+                  unlock with passkey
+                </span>
+              </Button>
+            );
             return (
               <div key={option} id="shield-sheet-words-slot" className="grid">
-                <div className="col-start-1 row-start-1 min-w-0">
+                <div
+                  className={cn('col-start-1 row-start-1 flex min-w-0 flex-col gap-2', centered && 'invisible')}
+                  inert={centered || undefined}
+                  aria-hidden={centered || undefined}
+                >
+                  {view === 'passkey' && (words ? passkey : <div className="h-[50px]" />)}
                   <WordsUnlock
                     idPrefix="shield-sheet"
-                    hidden={view === 'pending' || (view === 'passkey' && !words)}
+                    hidden={view === 'pending' || centered}
                     first={view === 'words' && options[0] === 'words'}
                     onTry={(phrase) => {
                       tried.current = phrase;
                     }}
                   />
                 </div>
-                {view === 'passkey' && !words && (
-                  <button
-                    id="shield-sheet-words"
-                    type="button"
-                    className="col-start-1 row-start-1 self-start justify-self-center rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
-                    onClick={() => {
-                      setWords(true);
-                      requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
-                    }}
-                  >
-                    use recovery words
-                  </button>
+                {centered && (
+                  <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center">
+                    <UnlockHero />
+                    <div className="flex w-full flex-col items-center gap-1">
+                      {passkey}
+                      <button
+                        id="shield-sheet-words"
+                        type="button"
+                        className="rounded-control px-2 py-1 text-sm text-textSecondary underline-offset-2 hover:text-textPrimary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:min-h-11"
+                        onClick={() => {
+                          setWords(true);
+                          requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('#shield-sheet-word-1')?.focus());
+                        }}
+                      >
+                        use recovery words
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             );
@@ -281,6 +315,7 @@ function Sheet() {
           )}
         </div>
       )}
+      {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </dialog>
   );
 }
