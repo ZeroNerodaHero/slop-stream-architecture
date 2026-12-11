@@ -5,6 +5,7 @@ mod mic;
 mod pcm;
 mod restream;
 mod rtmp;
+mod streamer;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,6 +22,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init());
     builder
         .plugin(tauri_plugin_process::init())
+        .plugin(streamer::plugin())
         .manage(audio::DesktopAudio::default())
         .manage(mic::Mic::default())
         .manage(capture::Captures::default())
@@ -42,9 +44,12 @@ pub fn run() {
             restream::restream_direct_status,
             restream::restream_direct_stop,
             login::open_login,
-            login::take_desktop_auth
+            login::take_desktop_auth,
+            streamer::get_streamer_mode,
+            streamer::set_streamer_mode
         ])
         .setup(|app| {
+            streamer::install(app.handle());
             #[cfg(desktop)]
             {
                 app.handle()
