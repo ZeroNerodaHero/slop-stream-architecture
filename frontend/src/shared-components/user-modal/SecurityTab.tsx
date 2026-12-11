@@ -179,7 +179,7 @@ function LoggedIn({ me }: { me: string }) {
 
       <ShieldSettingsSection />
 
-      <Block title="sessions">
+      <Block title="sessions" inline={!warn}>
         {warn && passkeysOn && <PasskeyLogoutWarning kind={warnKind} />}
         {warn && !passkeysOn && (
           <div id="sec-last-device" className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -200,10 +200,11 @@ function LoggedIn({ me }: { me: string }) {
             </Button>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
+        <div className={cn(PILL, 'w-fit max-w-full')}>
+          <button
             id="sec-logout"
-            size="sm"
+            type="button"
+            className={cn(SESSION_SEG, 'text-textPrimary hover:bg-backgroundTertiary')}
             onClick={() => {
               void logoutCheck().then((w) => {
                 if (w === 'last' || w === 'note') {
@@ -217,27 +218,27 @@ function LoggedIn({ me }: { me: string }) {
             }}
           >
             log out
-          </Button>
+          </button>
           {sure ? (
             <>
-              <Button
+              <button
                 id="sec-logout-all"
-                size="sm"
-                variant="danger"
+                type="button"
+                className={cn(SESSION_SEG, 'border-decrease bg-decrease text-white hover:opacity-90')}
                 onClick={() => {
                   void logoutAll().then(() => identityChanged('login'));
                 }}
               >
                 sure? every device
-              </Button>
-              <Button size="sm" onClick={() => setSure(false)}>
+              </button>
+              <button type="button" className={cn(SESSION_SEG, 'text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary')} onClick={() => setSure(false)}>
                 keep
-              </Button>
+              </button>
             </>
           ) : (
-            <Button id="sec-logout-all" size="sm" variant="outline-danger" onClick={() => setSure(true)}>
+            <button id="sec-logout-all" type="button" className={cn(SESSION_SEG, 'text-decrease hover:bg-decrease/10')} onClick={() => setSure(true)}>
               log out all
-            </Button>
+            </button>
           )}
         </div>
       </Block>
@@ -248,6 +249,7 @@ function LoggedIn({ me }: { me: string }) {
 const PILL = 'flex min-w-0 items-stretch overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary text-sm font-semibold max-md:min-h-11';
 const SEGMENT = 'flex shrink-0 items-center whitespace-nowrap border-l border-primaryStroke px-3 transition-colors duration-100';
 const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue';
+const SESSION_SEG = cn(SEGMENT, FOCUS, 'py-1.5 first:border-l-0 max-md:px-2.5 active:scale-[0.97] motion-reduce:active:scale-100');
 const CHIP =
   'flex min-w-0 items-center gap-2 rounded-control border border-primaryStroke bg-backgroundSecondary py-1.5 pl-1.5 pr-3 text-sm font-semibold leading-5 text-textPrimary max-md:min-h-11';
 const UNLINK = 'text-textSecondary hover:border-decrease hover:bg-decrease/10 hover:text-decrease';
@@ -268,7 +270,12 @@ function PasswordHint({ id, text, bad }: { id: string; text: string; bad: boolea
 
   return (
     <Tooltip content={cut ? text : null} className="max-w-72 whitespace-normal">
-      <p ref={line} id={id} tabIndex={cut ? 0 : undefined} className={cn('ml-auto min-w-0 truncate rounded-control text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}>
+      <p
+        ref={line}
+        id={id}
+        tabIndex={cut ? 0 : undefined}
+        className={cn('ml-auto min-w-0 truncate rounded-control text-xs', bad ? 'text-decrease' : 'text-textTertiary', FOCUS)}
+      >
         {text}
       </p>
     </Tooltip>
