@@ -1,36 +1,17 @@
-import './shield-optin.css';
-
 import { RiShieldCheckFill, RiShieldKeyholeFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { acceptShield, askShield, closeShieldScreen, dmsAtom, dmThreadsAtom, dropShieldAsk, openShieldScreenAfterUnlock } from '@/infra/atoms/dm-atoms';
 import { openShieldSetup, openUnlockSheet, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { OPTIN_SUBTEXT, type OptinMode, optinMode } from '@/infra/shield/dm-logic';
-import { Button } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
-import { useSheetBack } from '@/shared-components/MobileSheet';
-import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
 const ON_MOMENT_MS = 1600;
-
-export function ShieldOptinScreen({ name }: { name: string }) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    setHost(anchor.current?.ownerDocument.body ?? null);
-  }, []);
-  return (
-    <>
-      <span ref={anchor} hidden />
-      {host && createPortal(<Screen name={name} />, host)}
-    </>
-  );
-}
 
 function titleOf(mode: OptinMode, name: string): string {
   if (mode === 'on') return 'shield on';
@@ -39,9 +20,9 @@ function titleOf(mode: OptinMode, name: string): string {
   return 'shield this chat';
 }
 
-function Screen({ name }: { name: string }) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const pressedBackdrop = useRef(false);
+type Footer = { yes: string; yesVariant: 'primary' | 'secondary'; onYes: () => void; no: string | null; onNoClick?: () => void };
+
+export function ShieldOptinScreen({ name }: { name: string }) {
   const me = useAtomValue(meAtom);
   const optin = useAtomValue(shieldOptinAtom);
   const state = useAtomValue(shieldStateAtom);
@@ -52,40 +33,20 @@ function Screen({ name }: { name: string }) {
   const opened = useRef(mode);
   const locking = useRef(false);
   const person = useAtomValue(dmsAtom).find((d) => d.name === name);
-
-  useStackedWindow(dialogRef, 'shield-optin');
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>('[data-first]')?.focus();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
+  const close = closeShieldScreen;
 
   useEffect(() => {
     if (mode === 'on' && locking.current) {
-      const t = window.setTimeout(() => dialogRef.current?.close(), ON_MOMENT_MS);
+      const t = window.setTimeout(close, ON_MOMENT_MS);
       return () => window.clearTimeout(t);
     }
-    if (mode === 'none' || mode === 'legacy' || (mode === 'on' && !locking.current)) dialogRef.current?.close();
-    if (mode === 'request' && (opened.current === 'pending-theirs' || opened.current === 'pending-mine') && !busy) dialogRef.current?.close();
+    if (mode === 'none' || mode === 'legacy' || (mode === 'on' && !locking.current)) close();
+    if (mode === 'request' && (opened.current === 'pending-theirs' || opened.current === 'pending-mine') && !busy) close();
   }, [mode, busy]);
 
   useEffect(() => {
     if (mode === 'pending-mine' || mode === 'pending-theirs') opened.current = mode;
   }, [mode]);
-
-  const close = () => dialogRef.current?.close();
-  useSheetBack(close);
-  const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
-    pressedBackdrop.current = e.target === e.currentTarget;
-  };
-  const onClick = (e: MouseEvent<HTMLDialogElement>) => {
-    if (pressedBackdrop.current && e.target === e.currentTarget && !locking.current) close();
-  };
 
   async function run(job: () => Promise<boolean>) {
     setBusy(true);
@@ -111,156 +72,62 @@ function Screen({ name }: { name: string }) {
     setBusy(false);
   }
 
+  const decline = () => void run(() => dropShieldAsk(name, 'decline'));
   const needsSetup = state === 'off';
   const needsUnlock = state === 'locked';
-  const title = titleOf(mode, name);
   const on = mode === 'on';
 
-  let actions: ReactNode = null;
-  if (mode === 'request' && needsSetup) {
-    actions = (
-      <>
-        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSetup}>
-          set up
-        </Button>
-        <Button id="shield-optin-close" className="w-full max-md:min-h-12" onClick={close}>
-          not now
-        </Button>
-      </>
-    );
-  } else if (mode === 'request') {
-    actions = (
-      <>
-        <Button
-          id="shield-optin-ask"
-          data-first
-          variant="primary"
-          className="w-full max-md:min-h-12"
-          disabled={busy}
-          aria-busy={busy || undefined}
-          onClick={() => void run(() => askShield(name))}
-        >
-          turn on
-        </Button>
-        <Button id="shield-optin-close" className="w-full max-md:min-h-12" disabled={busy} onClick={close}>
-          not now
-        </Button>
-      </>
-    );
-  } else if (mode === 'pending-mine') {
-    actions = (
-      <>
-        <Button
-          id="shield-optin-cancel"
-          data-first
-          className="w-full max-md:min-h-12"
-          disabled={busy}
-          aria-busy={busy || undefined}
-          onClick={() => void run(() => dropShieldAsk(name, 'cancel'))}
-        >
-          cancel request
-        </Button>
-        <Button id="shield-optin-close" className="w-full max-md:min-h-12" onClick={close}>
-          close
-        </Button>
-      </>
-    );
-  } else if (mode === 'pending-theirs' && needsSetup) {
-    actions = (
-      <>
-        <Button id="shield-optin-setup" data-first variant="primary" className="w-full max-md:min-h-12" onClick={toSetup}>
-          set up
-        </Button>
-        <Button id="shield-optin-decline" className="w-full max-md:min-h-12" disabled={busy} onClick={() => void run(() => dropShieldAsk(name, 'decline'))}>
-          decline
-        </Button>
-      </>
-    );
-  } else if (mode === 'pending-theirs' && needsUnlock) {
-    actions = (
-      <>
-        <Button
-          id="shield-optin-unlock"
-          data-first
-          variant="primary"
-          className="w-full max-md:min-h-12"
-          onClick={() => {
-            if (!unlockOn) {
-              toSettings();
-              return;
-            }
-            openShieldScreenAfterUnlock(name);
-            close();
-            openUnlockSheet();
-          }}
-        >
-          unlock to accept
-        </Button>
-        <Button id="shield-optin-decline" className="w-full max-md:min-h-12" disabled={busy} onClick={() => void run(() => dropShieldAsk(name, 'decline'))}>
-          decline
-        </Button>
-      </>
-    );
-  } else if (mode === 'pending-theirs') {
-    actions = (
-      <>
-        <Button
-          id="shield-optin-accept"
-          data-first
-          variant="primary"
-          className="w-full max-md:min-h-12"
-          disabled={busy || state !== 'ready'}
-          aria-busy={busy || undefined}
-          onClick={() => void accept()}
-        >
-          accept
-        </Button>
-        <Button id="shield-optin-decline" className="w-full max-md:min-h-12" disabled={busy} onClick={() => void run(() => dropShieldAsk(name, 'decline'))}>
-          decline
-        </Button>
-      </>
-    );
-  }
+  let footer: Footer = { yes: 'done', yesVariant: 'primary', onYes: close, no: null };
+  if (mode === 'request' && needsSetup) footer = { yes: 'set up', yesVariant: 'primary', onYes: toSetup, no: 'not now' };
+  else if (mode === 'request') footer = { yes: 'turn on', yesVariant: 'primary', onYes: () => void run(() => askShield(name)), no: 'not now' };
+  else if (mode === 'pending-mine') footer = { yes: 'cancel request', yesVariant: 'secondary', onYes: () => void run(() => dropShieldAsk(name, 'cancel')), no: 'close' };
+  else if (mode === 'pending-theirs' && needsSetup) footer = { yes: 'set up', yesVariant: 'primary', onYes: toSetup, no: 'decline', onNoClick: decline };
+  else if (mode === 'pending-theirs' && needsUnlock)
+    footer = {
+      yes: 'unlock to accept',
+      yesVariant: 'primary',
+      onYes: () => {
+        if (!unlockOn) {
+          toSettings();
+          return;
+        }
+        openShieldScreenAfterUnlock(name);
+        close();
+        openUnlockSheet();
+      },
+      no: 'decline',
+      onNoClick: decline
+    };
+  else if (mode === 'pending-theirs') footer = { yes: 'accept', yesVariant: 'primary', onYes: () => void accept(), no: 'decline', onNoClick: decline };
 
   return (
-    <dialog
-      ref={dialogRef}
+    <ConfirmDialog
       id="shield-optin-screen"
-      data-mode={mode}
-      aria-labelledby="shield-optin-title"
-      aria-describedby="shield-optin-sub"
-      onPointerDown={onPointerDown}
-      onClick={onClick}
-      onCancel={(event) => {
-        if (locking.current) event.preventDefault();
-      }}
-      onClose={(event) => {
-        event.stopPropagation();
-        closeShieldScreen();
-      }}
-      className="shield-optin"
+      title={titleOf(mode, name)}
+      closable
+      stayOpen
+      busy={busy}
+      yes={footer.yes}
+      yesVariant={footer.yesVariant}
+      no={footer.no}
+      onNoClick={footer.onNoClick}
+      onYes={footer.onYes}
+      onNo={close}
     >
-      <div className="shield-optin-glow" aria-hidden />
-      <div className="shield-optin-body">
-        <div className="shield-optin-top">
-          <div className={cn('shield-optin-mark', on && 'shield-optin-mark-on')} aria-hidden>
-            {on ? <RiShieldCheckFill size={88} /> : <RiShieldKeyholeFill size={88} />}
-          </div>
-          <h2 id="shield-optin-title" className="shield-optin-title">
-            {title}
-          </h2>
-          <span className="shield-optin-peer">
-            <Face name={name} version={person?.avatar ?? null} className="h-6 w-6 text-xs" />
+      <div id="shield-optin-body" data-mode={mode} className="flex items-center gap-3">
+        <span aria-hidden className={cn('flex h-10 w-10 shrink-0 items-center justify-center', on ? 'text-increase' : 'text-primaryBlue')}>
+          {on ? <RiShieldCheckFill size={40} /> : <RiShieldKeyholeFill size={40} />}
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span id="shield-optin-peer" className="flex min-w-0 items-center gap-2 text-sm font-semibold text-textPrimary">
+            <Face name={name} version={person?.avatar ?? null} className="h-6 w-6 shrink-0 text-xs" />
             <span className="truncate">{name}</span>
           </span>
-          <p id="shield-optin-sub" className="shield-optin-sub">
+          <p id="shield-optin-sub" className="text-sm text-textSecondary">
             {OPTIN_SUBTEXT}
           </p>
         </div>
-        <div className="shield-optin-actions">
-          {actions}
-        </div>
       </div>
-    </dialog>
+    </ConfirmDialog>
   );
 }

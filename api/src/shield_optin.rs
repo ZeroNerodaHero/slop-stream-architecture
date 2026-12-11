@@ -275,7 +275,7 @@ mod tests {
     mod db {
         use super::*;
         use crate::auth::tests::{row, test_db};
-        use crate::dms::{set_shield, thread, BeforeQuery, ShieldBody};
+        use crate::dms::{set_shield, shield_off, thread, BeforeQuery, ShieldBody, ShieldOffBody};
         use axum::extract::Query;
         use axum::Json;
         use ed25519_dalek::SigningKey;
@@ -501,6 +501,42 @@ mod tests {
             let b_on: ShieldBody = serde_json::from_value(json!({ "on": true, "sealed": env(&a, &b) })).unwrap();
             let (status, _) = set_shield(State(off.clone()), Name(b.who.name.clone()), Me(Some(a.who.clone())), Ok(Json(b_on))).await.unwrap();
             assert_eq!(status, StatusCode::OK, "and on alone");
+            assert_eq!(shield_row(&s, &a, &b).await, Some(true));
+            gone(&s, &[&a, &b]).await;
+        }
+
+        async fn off_of(s: &AppState, from: &Person, to: &Person) -> (StatusCode, Value) {
+            let b: ShieldOffBody = serde_json::from_value(json!({ "sealed": env(from, to) })).unwrap();
+            match shield_off(State(s.clone()), Name(to.who.name.clone()), Me(Some(from.who.clone())), Ok(Json(b))).await {
+                Ok((status, Json(v))) => (status, v),
+                Err(e) => (e.status(), json!({ "error": e.message() })),
+            }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn shield_optin_settings_turns_one_chat_off_once() {
+            let s = crate::test_state(test_db().await, config(&ALL, "")).await;
+            let a = person(&s, "j", true).await;
+            let b = person(&s, "k", true).await;
+            befriend(&s, &a, &b).await;
+            body(ask_of(&s, &a, &b).await).await;
+            assert_eq!(flip(&s, &b, &a, true).await.0, StatusCode::OK);
+            assert_eq!(shield_row(&s, &a, &b).await, Some(true));
+
+            let (status, said) = off_of(&s, &a, &b).await;
+            assert_eq!((status, said["on"].clone(), said["by"].clone()), (StatusCode::OK, json!(false), json!(a.who.name)));
+            assert_eq!(shield_row(&s, &a, &b).await, Some(false));
+            assert_eq!(notices(&s, &a, &b, "shield_off").await, 1);
+            let seen = shield_seen(&s, &b, &a).await;
+            assert_eq!((seen["on"].clone(), seen["pending"].clone()), (json!(false), Value::Null));
+
+            let (status, said) = off_of(&s, &b, &a).await;
+            assert_eq!((status, said["on"].clone()), (StatusCode::OK, json!(false)), "already off is the same answer");
+            assert_eq!(notices(&s, &a, &b, "shield_off").await, 1, "and no second notice");
+
+            body(ask_of(&s, &b, &a).await).await;
+            assert_eq!(flip(&s, &a, &b, true).await.0, StatusCode::OK, "it can be asked for again");
             assert_eq!(shield_row(&s, &a, &b).await, Some(true));
             gone(&s, &[&a, &b]).await;
         }

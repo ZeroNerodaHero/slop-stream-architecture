@@ -1038,6 +1038,8 @@ export const api = {
     request<DmLine & { to: string }>('POST', `/api/dm/${encodeURIComponent(name)}`, { kind: 'sealed', sealed, blobs }, { report: false }),
   setDmShield: (name: string, on: boolean, sealed: DmWire) =>
     request<DmShield & { id: number }>('PUT', `/api/dm/${encodeURIComponent(name)}/shield`, { on, sealed }, { report: false }),
+  offDmShield: (name: string, sealed: DmWire) =>
+    request<DmShield & { id: number | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/off`, { sealed }, { report: false }),
   askDmShield: (name: string) => request<{ pending: DmShieldPending | null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/request`, undefined, { report: false }),
   cancelDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/cancel`, undefined, { report: false }),
   declineDmShield: (name: string) => request<{ pending: null }>('POST', `/api/dm/${encodeURIComponent(name)}/shield/decline`, undefined, { report: false }),

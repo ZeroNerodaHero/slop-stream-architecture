@@ -15,7 +15,9 @@ interface ConfirmDialogProps {
   message?: string;
   children?: ReactNode;
   yes: string;
-  no?: string;
+  no?: string | null;
+  yesVariant?: 'danger' | 'primary' | 'secondary';
+  onNoClick?: () => void;
   stayOpen?: boolean;
   alone?: boolean;
   busy?: boolean;
@@ -47,6 +49,8 @@ function ConfirmBox({
   children,
   yes,
   no = 'no',
+  yesVariant = 'danger',
+  onNoClick,
   stayOpen = false,
   alone = false,
   busy = false,
@@ -62,7 +66,7 @@ function ConfirmBox({
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`)?.focus();
+    (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
     return () => {
       if (!dialog.open) return;
       dialog.close();
@@ -137,11 +141,13 @@ function ConfirmBox({
         </div>
       ) : stayOpen ? (
         <div className="mt-6 flex items-center justify-end gap-3">
-          <Button id={`${id}-no`} size="sm" disabled={busy} onClick={close}>
-            {no}
-          </Button>
+          {no !== null && (
+            <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
+              {no}
+            </Button>
+          )}
           {closable ? (
-            <Button id={`${id}-yes`} size="sm" variant="danger" className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
               <span className={cn(busy && 'invisible')}>{yes}</span>
               {busy && (
                 <span className="absolute inset-0 flex items-center justify-center">
@@ -150,7 +156,7 @@ function ConfirmBox({
               )}
             </Button>
           ) : (
-            <Button id={`${id}-yes`} size="sm" variant="danger" className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
               {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
               {yes}
             </Button>
