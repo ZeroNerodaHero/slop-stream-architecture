@@ -17,6 +17,7 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
 import { MenuButton } from '@/shared-components/MenuButton';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import type { CardAction } from '@/shared-components/peek';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -445,13 +446,9 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
                 <RiAddLine aria-hidden size={14} />
               </MenuButton>
             )}
-            {roleError && (
-              <p id="member-info-roles-error" role="status" className="w-full text-xs text-decrease">
-                {roleError}
-              </p>
-            )}
           </div>
         )}
+        <TextNotice id="member-info-roles-error" text={roleError} onClose={() => setRoleError('')} />
         {can.any && (
           <div id="member-info-actions" className="flex flex-wrap gap-1.5">
             {seat && can.voice && (
@@ -494,13 +491,12 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
             <LogLine key={`${line.channel}/${line.id}`} line={line} />
           ))}
           {lines.length === 0 && next !== undefined && !busy && <li className="p-4 text-sm text-textTertiary">no messages</li>}
-          {error && (
-            <li role="status" className="p-4 text-sm text-decrease">
-              {error}
+          <li ref={end} aria-hidden className="h-px shrink-0" />
+          {(busy || error) && (
+            <li id="member-info-lines-status" role="status" className={cn('p-4 text-sm', busy ? 'text-textTertiary' : 'text-decrease')}>
+              {busy ? 'loading…' : error}
             </li>
           )}
-          <li ref={end} aria-hidden className="h-px shrink-0" />
-          {busy && <li className="p-4 text-sm text-textTertiary">loading…</li>}
         </ol>
       )}
     </dialog>,

@@ -168,11 +168,9 @@ export function ChatOverlaySettings({ source }: { source: Source }) {
           />
         </div>
       )}
-      {(data || picks.length === 0) && (
-        <p id="chat-privacy" className="text-xs text-textTertiary">
-          {chatNote(picks, data)}
-        </p>
-      )}
+      <p id="chat-privacy" className="min-h-8 text-xs text-textTertiary">
+        {(data || picks.length === 0) && chatNote(picks, data)}
+      </p>
     </div>
   );
 }

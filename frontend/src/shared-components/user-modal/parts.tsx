@@ -2,6 +2,7 @@ import { RiEyeLine, RiEyeOffLine, RiInformationLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
 import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -151,9 +152,21 @@ export function PasswordInput({
 }
 
 export function Status({ id, text, quiet }: { id: string; text: string; quiet?: boolean }) {
+  const [closed, setClosed] = useState('');
+  if (!text && closed) setClosed('');
+  if (quiet) {
+    return (
+      <>
+        <p id={id} aria-live="polite" className="sr-only">
+          {text}
+        </p>
+        {text && text !== closed && <TextNotice id={`${id}-dialog`} text={text} onClose={() => setClosed(text)} />}
+      </>
+    );
+  }
   const bad = /^not |^wrong|^too /.test(text);
   return (
-    <p id={id} aria-live="polite" className={cn('text-sm', !quiet && 'min-h-[1.5em]', quiet && text && 'mt-1', bad ? 'text-decrease' : 'text-textSecondary')}>
+    <p id={id} aria-live="polite" className={cn('min-h-[1.5em] text-sm', bad ? 'text-decrease' : 'text-textSecondary')}>
       {text}
     </p>
   );

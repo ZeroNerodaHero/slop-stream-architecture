@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
 
@@ -57,6 +58,8 @@ function ConfirmBox({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
+  const [closedError, setClosedError] = useState('');
+  if (!error && closedError) setClosedError('');
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -124,11 +127,10 @@ function ConfirmBox({
         </p>
       )}
       {children && <div className="mt-4 flex flex-col gap-3">{children}</div>}
-      {error && (
-        <p id={`${id}-error`} role="alert" className="mt-4 text-sm text-decrease">
-          {error}
-        </p>
-      )}
+      <p id={`${id}-error`} role="alert" className="sr-only">
+        {error}
+      </p>
+      {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
       {alone ? (
         <div className="mt-6 flex items-center justify-end">
           <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>

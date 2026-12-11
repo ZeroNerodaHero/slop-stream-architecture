@@ -14,6 +14,7 @@ import { type ChangeEvent, type KeyboardEvent, type ReactNode, useRef, useState 
 import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, RETIRED_KINDS, type FileKind, WANTS, cleanLink, fileSrc, isVideo } from '@/infra/about-blocks';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
 import { uploadBusy, type UploadState } from '@/infra/upload';
@@ -272,6 +273,7 @@ export function BlockSettings({
   onRemove: () => void;
 }) {
   const [busy, setBusy] = useState('');
+  const [failed, setFailed] = useState('');
   const [color, setColor] = useState<Chip | null>(null);
   const wants = WANTS[b.kind];
 
@@ -295,7 +297,8 @@ export function BlockSettings({
       if (saved !== null) done(saved);
       setBusy('');
     } catch (err: unknown) {
-      setBusy(err instanceof Error ? err.message : 'could not upload');
+      setBusy('');
+      setFailed(err instanceof Error ? err.message : 'could not upload');
     }
   };
   const status = busy && (
@@ -410,6 +413,7 @@ export function BlockSettings({
         </section>
       )}
       {status}
+      <TextNotice id={id('upload-failed')} text={failed} onClose={() => setFailed('')} />
       {b.kind === 'image' && (
         <div className={SECTION}>
           <Button id="about-change-image" size="sm" className="w-full gap-1.5" onClick={onPicture}>

@@ -39,10 +39,10 @@ import {
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { SCREEN_SUPPORTED, setVoiceVideo, voiceLocalVideoAtom, voicePicturesAtom, voiceVideoErrorAtom } from '@/infra/atoms/voice-video';
 import { useIsMobile } from '@/infra/mobile';
-import { callHere, callWaitWord, failedHere, micControlOf, serverMutedIn, watchingTiles } from '@/infra/voice-call';
+import { callHere, callWaitWord, micControlOf, serverMutedIn, watchingTiles } from '@/infra/voice-call';
 import { voiceAvatar } from '@/infra/voice-facts';
 import { uidOfSeat } from '@/infra/voice-heard';
-import { seatMuted, voiceFailWords } from '@/infra/voice-mic';
+import { seatMuted } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { ChatNotice } from '@/shared-components/ChatNotice';
 import { Face } from '@/shared-components/Face';
@@ -121,15 +121,11 @@ function JoinCard({ room, channel, className }: { room: GroupRoom; channel: stri
         ) : (
           <p className="text-sm text-textTertiary">nobody is in here yet.</p>
         )}
-        {elsewhere && <p className="text-xs text-textTertiary">you are in {call.server === room.name ? call.channel : 'another server'}: joining moves you here.</p>}
-        <Button id="voice-room-join" variant="primary" className="max-md:min-h-11" onClick={join}>
-          {me ? 'join voice' : 'log in to join voice'}
-        </Button>
-        {failedHere(call, room.name, channel) && (
-          <p id="voice-room-error" role="status" className="text-xs text-textTertiary">
-            {voiceFailWords(call.error)}
-          </p>
-        )}
+        <Tooltip content={elsewhere ? `moves you from ${call.server === room.name ? call.channel : 'another server'}` : null}>
+          <Button id="voice-room-join" variant="primary" className="max-md:min-h-11" onClick={join}>
+            {me ? 'join voice' : 'log in to join voice'}
+          </Button>
+        </Tooltip>
       </div>
       <VoiceNotice server={room.name} className="absolute inset-x-0 bottom-0" />
     </section>
@@ -271,13 +267,15 @@ function Call({ room, channel, className }: { room: GroupRoom; channel: string; 
         )}
       </div>
       {videoError && (
-        <p
-          id="voice-room-video-error"
-          role="status"
-          className="shrink-0 px-3 pb-1 text-center text-xs text-textTertiary max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
-        >
-          {videoError}
-        </p>
+        <div className="relative shrink-0">
+          <p
+            id="voice-room-video-error"
+            role="status"
+            className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-1 text-center text-xs text-textTertiary max-md:fixed max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
+          >
+            {videoError}
+          </p>
+        </div>
       )}
       {mobile && wait && !videoError && (
         <p
