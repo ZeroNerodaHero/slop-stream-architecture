@@ -42,7 +42,31 @@ export function Info({ tip }: { tip: string }) {
   );
 }
 
-export function Block({ id, title, tip, note, children }: { id?: string; title: string; tip?: string; note?: ReactNode; children: ReactNode }) {
+export function Block({
+  id,
+  title,
+  tip,
+  note,
+  inline,
+  children
+}: {
+  id?: string;
+  title: string;
+  tip?: string;
+  note?: ReactNode;
+  inline?: boolean;
+  children: ReactNode;
+}) {
+  if (inline)
+    return (
+      <section id={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 max-md:gap-x-3">
+        <div className="flex min-h-[34px] items-center gap-1.5 max-md:min-h-11">
+          <h3 className={SECTION_TITLE}>{title}</h3>
+          {tip && <Info tip={tip} />}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1.5">{children}</div>
+      </section>
+    );
   return (
     <section id={id} className="py-4 first:pt-0 last:pb-0">
       <div className={cn('mb-2 flex', note ? 'items-baseline gap-2' : 'items-center gap-1.5')}>
