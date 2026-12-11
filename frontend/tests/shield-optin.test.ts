@@ -40,6 +40,7 @@ test('the shield on line reads as encrypted from here only with opt-in on', () =
   assert.equal(noticeWords('shield_nudge', 'bob', 'alice', true), 'bob wants to chat privately');
 });
 
-test("the screen's subtext is Billy's words, verbatim", () => {
-  assert.equal(OPTIN_SUBTEXT, 'by turning this on, you are encrypting this conversation. you need to authenticate on other devices to read this conversation');
+test('the shield prompt says it in one short line', () => {
+  assert.equal(OPTIN_SUBTEXT, 'only you two can read this');
+  assert.ok(OPTIN_SUBTEXT.split(/\s+/).length <= 8);
 });

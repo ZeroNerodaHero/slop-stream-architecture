@@ -15,7 +15,9 @@ interface ConfirmDialogProps {
   message?: string;
   children?: ReactNode;
   yes: string;
-  no?: string;
+  no?: string | null;
+  yesVariant?: 'danger' | 'primary' | 'secondary';
+  onNoClick?: () => void;
   stayOpen?: boolean;
   busy?: boolean;
   error?: string;
@@ -37,7 +39,23 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   );
 }
 
-function ConfirmBox({ id, title, icon, closable = false, message, children, yes, no = 'no', stayOpen = false, busy = false, error, onYes, onNo }: ConfirmDialogProps) {
+function ConfirmBox({
+  id,
+  title,
+  icon,
+  closable = false,
+  message,
+  children,
+  yes,
+  no = 'no',
+  yesVariant = 'danger',
+  onNoClick,
+  stayOpen = false,
+  busy = false,
+  error,
+  onYes,
+  onNo
+}: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
@@ -46,7 +64,7 @@ function ConfirmBox({ id, title, icon, closable = false, message, children, yes,
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-no`)?.focus();
+    (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-no`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
     return () => {
       if (!dialog.open) return;
       dialog.close();
@@ -115,11 +133,13 @@ function ConfirmBox({ id, title, icon, closable = false, message, children, yes,
       )}
       {stayOpen ? (
         <div className="mt-6 flex items-center justify-end gap-3">
-          <Button id={`${id}-no`} size="sm" disabled={busy} onClick={close}>
-            {no}
-          </Button>
+          {no !== null && (
+            <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
+              {no}
+            </Button>
+          )}
           {closable ? (
-            <Button id={`${id}-yes`} size="sm" variant="danger" className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
               <span className={cn(busy && 'invisible')}>{yes}</span>
               {busy && (
                 <span className="absolute inset-0 flex items-center justify-center">
@@ -128,7 +148,7 @@ function ConfirmBox({ id, title, icon, closable = false, message, children, yes,
               )}
             </Button>
           ) : (
-            <Button id={`${id}-yes`} size="sm" variant="danger" className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
               {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
               {yes}
             </Button>

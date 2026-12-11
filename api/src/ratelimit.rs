@@ -470,6 +470,7 @@ mod tests {
         assert_eq!(api_rule(&post, "/api/dm/{name}/shield/request"), WRITE);
         assert_eq!(api_rule(&post, "/api/dm/{name}/shield/cancel"), WRITE);
         assert_eq!(api_rule(&post, "/api/dm/{name}/shield/decline"), WRITE);
+        assert_eq!(api_rule(&post, "/api/dm/{name}/shield/off"), WRITE);
         assert_eq!(api_rule(&post, "/api/dm/{name}/delete-plaintext"), WRITE);
         assert_eq!(api_rule(&get, "/api/groups/{group}/shield"), READ);
         assert_eq!(api_rule(&get, "/api/groups/{group}/shield/keys"), READ);

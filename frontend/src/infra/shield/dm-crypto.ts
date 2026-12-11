@@ -129,6 +129,34 @@ export async function toggleShield(name: string, on: boolean): Promise<'ok' | 'n
   }
 }
 
+async function peerKeyFor(name: string): Promise<PublicKey | 'changed' | null> {
+  const known = peerKeyOf(name);
+  if (known) return known;
+  const them = (await api.dmThread(name)).keys?.them;
+  const key = them ? fromWire(them) : null;
+  if (!key || key.userId !== them?.user_id) return null;
+  return (await pinPeer(key)).pin === 'changed' ? 'changed' : key;
+}
+
+export async function shieldOff(name: string): Promise<string | null> {
+  const signer = shieldSigner();
+  if (!signer) return UNLOCK_FIRST;
+  try {
+    const them = await peerKeyFor(name);
+    if (!them) return NO_PEER_KEY;
+    if (them === 'changed') return 'keys changed. check the safety code';
+    const { wire } = await sealDm(signer, them, controlInner('off'));
+    const answer = await api.offDmShield(name, wire);
+    patchShield(name, { on: answer.on, by: answer.by, at: answer.at });
+    if (answer.id !== null) await remember(name, answer.id, answer.at ?? Date.now(), wire.mid, null);
+    return null;
+  } catch (err) {
+    const changed = err instanceof ApiError ? keysChangedOf(err.data) : null;
+    if (changed) await takeKeys(name, changed);
+    return changed ? 'keys changed. try again' : messageOf(err);
+  }
+}
+
 export async function verifyPeer(name: string, sure: boolean): Promise<void> {
   const them = store.get(dmThreadsAtom)[name]?.keys?.them;
   if (!them) return;

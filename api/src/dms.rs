@@ -1092,6 +1092,34 @@ pub(crate) async fn set_shield(State(s): State<AppState>, Name(name): Name, Me(m
     Ok((StatusCode::OK, Json(json!({ "on": body.on, "by": me.name, "at": at, "id": id }))))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ShieldOffBody {
+    sealed: Value,
+}
+
+pub(crate) async fn shield_off(State(s): State<AppState>, Name(name): Name, Me(me): Me, body: Result<Json<ShieldOffBody>, JsonRejection>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let me = shield::gate(&s, me, s.shield.dms)?;
+    let Json(body) = body?;
+    let other = friend_of(&s, &me, name).await?;
+    crate::auth::limit(&s, &format!("rl:dmshield:{}", me.id), HOUR_SECS, DMSHIELD_PER_HOUR, "too many shield changes").await?;
+    let (on, by, at) = shield_of(&s.db, me.id, other.id).await?;
+    if !on {
+        return Ok((StatusCode::OK, Json(json!({ "on": false, "by": by, "at": at, "id": null }))));
+    }
+    let (Some(mine), Some(theirs)) = (shield::current_key(&s.db, me.id).await?, shield::current_key(&s.db, other.id).await?) else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "set up private messaging first"));
+    };
+    let Some(mid) = checked_env(&body.sealed, me.id, other.id, &mine, &theirs)? else {
+        return shield::keys_changed(&s.db, me.id, other.id).await;
+    };
+    let (id, at) = flip(&s.db, me.id, other.id, false, &body.sealed, &mid).await?;
+    mark_read(&s.db, me.id, other.id, id).await?;
+    let mut r = s.redis.clone();
+    presence::publish_dm_sealed(&mut r, &me.name, &other.name, id, at, &me.id.to_string(), Some(&body.sealed), Some("shield_off")).await;
+    log::info!("{}: shield off with {} from settings", me.name, other.name);
+    Ok((StatusCode::OK, Json(json!({ "on": false, "by": me.name, "at": at, "id": id }))))
+}
+
 async fn flip(db: &PgPool, me: Uuid, other: Uuid, on: bool, env: &Value, mid: &[u8]) -> Result<(i64, i64), ApiError> {
     let notice = if on { "shield_on" } else { "shield_off" };
     let mut tx = db.begin().await?;
@@ -1158,6 +1186,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/dm/{name}/search", get(search))
         .route("/api/dm/{name}/shield", put(set_shield))
         .route("/api/dm/{name}/shield/nudge", post(nudge))
+        .route("/api/dm/{name}/shield/off", post(shield_off))
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ export function Block({
   tip,
   note,
   inline,
+  count,
   children
 }: {
   id?: string;
@@ -55,6 +56,7 @@ export function Block({
   tip?: string;
   note?: ReactNode;
   inline?: boolean;
+  count?: ReactNode;
   children: ReactNode;
 }) {
   if (inline)
@@ -62,6 +64,7 @@ export function Block({
       <section id={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 max-md:gap-x-3">
         <div className="flex min-h-[34px] items-center gap-1.5 max-md:min-h-11">
           <h3 className={SECTION_TITLE}>{title}</h3>
+          {count !== undefined && <span className={cn(SECTION_TITLE, 'tabular-nums')}>{count}</span>}
           {tip && <Info tip={tip} />}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">{children}</div>
