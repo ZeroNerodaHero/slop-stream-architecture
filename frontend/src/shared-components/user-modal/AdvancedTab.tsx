@@ -15,6 +15,7 @@ import {
   timingsEnabledAtom
 } from '@/infra/atoms/settings-atoms';
 import { PERF_MODES } from '@/infra/debug-flag';
+import { setStreamerMode, streamerModeAtom } from '@/infra/desktop/streamer-mode';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { Segmented } from '@/shared-components/Segmented';
@@ -104,12 +105,27 @@ function DirectRow() {
   );
 }
 
+function StreamerRow() {
+  const on = useAtomValue(streamerModeAtom);
+  if (on === null) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
+      <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
+        <label htmlFor="streamer-mode">streamer mode</label>
+        <Info tip="hide this app from screen shares and captures" />
+      </span>
+      <input id="streamer-mode" type="checkbox" checked={on} onChange={(e) => void setStreamerMode(e.target.checked)} className={CHECKBOX} />
+    </div>
+  );
+}
+
 export function AdvancedTab() {
   return (
     <div className="divide-y divide-primaryStroke">
       {inTauri() && (
         <Block id="advanced-streaming" title="streaming">
           <DirectRow />
+          <StreamerRow />
         </Block>
       )}
       <Block title="debug">

@@ -7,5 +7,5 @@
     "urls": ["https://nodentity.xyz/*", "https://nodentity.xyz"]
   },
   "platforms": ["macOS", "windows", "linux"],
-  "permissions": ["core:default", "updater:default", "process:allow-restart", "native-capture", "desktop-login"]
+  "permissions": ["core:default", "updater:default", "process:allow-restart", "native-capture", "desktop-login", "streamer-mode"]
 }
