@@ -1,4 +1,4 @@
-import { RiDeleteBinLine, RiLockLine, RiLockUnlockLine } from '@remixicon/react';
+import { RiDeleteBinLine, RiLockFill, RiLockLine, RiLockUnlockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, Suspense, useState } from 'react';
 
@@ -63,13 +63,13 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
     openShieldScreen(name);
   }
 
-  const label = mode === 'on' ? 'shield on' : mode === 'pending-mine' ? `waiting for ${name}` : mode === 'pending-theirs' ? `${name} wants shield` : 'turn on shield';
+  const label = mode === 'on' ? 'private dm on' : mode === 'request' ? 'private dm off' : 'private dm pending';
   return (
     <>
       {mode === 'on' ? (
         <Tooltip content={label}>
           <span id="friend-chat-shield" role="img" aria-label={label} data-optin={mode} className={cn(className, 'text-increase')}>
-            <RiLockLine aria-hidden size={size} />
+            <RiLockFill aria-hidden size={size} />
           </span>
         </Tooltip>
       ) : (
@@ -81,15 +81,21 @@ function OptinToggle({ name, className, size, mode }: { name: string; className:
             aria-haspopup="dialog"
             data-optin={mode}
             onClick={press}
-            className={cn(
-              className,
-              mode === 'pending-mine' ? 'text-caution' : mode === 'pending-theirs' ? 'text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
-            )}
+            className={cn(className, mode === 'request' ? 'text-textTertiary hover:text-textPrimary' : 'relative text-textSecondary hover:text-textPrimary')}
           >
-            {mode === 'request' ? (
-              <RiLockUnlockLine aria-hidden size={size} />
-            ) : (
-              <RiLockLine aria-hidden size={size} className={mode === 'pending-mine' ? 'motion-safe:animate-pulse' : undefined} />
+            <RiLockUnlockLine aria-hidden size={size} />
+            {mode !== 'request' && (
+              <span
+                aria-hidden
+                data-dot={mode}
+                className={cn(
+                  'pointer-events-none absolute h-2.5 w-2.5 border-2 border-backgroundSecondary soft:rounded-[3px] bubble:rounded-avatar',
+                  size > 16 ? 'right-2.5 top-2.5' : 'right-px top-px',
+                  mode === 'pending-theirs'
+                    ? 'bg-caution'
+                    : 'bg-backgroundSecondary after:absolute after:inset-0 after:rounded-[inherit] after:border-[1.5px] after:border-caution'
+                )}
+              />
             )}
           </button>
         </Tooltip>
@@ -170,7 +176,7 @@ function AskCard({ name, mine }: { name: string; mine: boolean }) {
     <div id="friend-chat-shield-ask" data-mine={mine || undefined} className="absolute inset-x-0 top-0 bg-backgroundSecondary">
       <div className="flex h-8 items-center gap-2 border-b border-primaryBlue/20 bg-primaryBlue/[0.09] px-3 text-xs text-textPrimary">
         <RiLockLine aria-hidden size={14} className={cn('shrink-0', mine ? 'text-caution' : 'text-primaryBlue')} />
-        <span className="min-w-0 flex-1 truncate">{mine ? `waiting for ${name}` : `${name} wants shield`}</span>
+        <span className="min-w-0 flex-1 truncate">private dm pending</span>
         {mine ? (
           <Button
             id="friend-chat-shield-cancel"

@@ -1221,7 +1221,7 @@ export function FriendChat() {
         {...drop.handlers}
       >
         <header
-          {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), title: 'drag to move' })}
+          {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), 'aria-label': 'drag to move' })}
           className={cn(
             'flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent',
             GRIP,
