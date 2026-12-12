@@ -47,7 +47,7 @@ import { LevelMeter } from '@/shared-components/LevelMeter';
 import { Select } from '@/shared-components/Select';
 import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { Block, CHECKBOX, Info, Status } from '@/shared-components/user-modal/parts';
+import { Block, Checkbox, Info, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 import { HERE } from '@/infra/here';
 
@@ -232,7 +232,7 @@ function Toggle({ id, label, tip, checked, onChange }: { id: string; label: stri
         <label htmlFor={id}>{label}</label>
         {tip && <Info tip={tip} />}
       </span>
-      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className={CHECKBOX} />
+      <Checkbox id={id} checked={checked} onChange={(e) => onChange(e.target.checked)} />
     </div>
   );
 }
