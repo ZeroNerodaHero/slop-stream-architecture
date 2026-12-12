@@ -6,8 +6,10 @@ import type { OAuthProvider } from '@/infra/api';
 import { loadOAuthProviders, oauthProvidersAtom, oauthStartUrl } from '@/infra/atoms/auth-atoms';
 import { cancelDesktopLogin, desktopLoginAtom, startDesktopLogin } from '@/infra/desktop/login';
 import { rememberReturn } from '@/infra/oauth';
+import { store } from '@/infra/store';
 import { inTauri } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { cn } from '@/utils/cn';
 
 export const PROVIDER_COLOR: Partial<Record<OAuthProvider, { brand: string; hover: string; text: string; on?: string }>> = {
@@ -55,25 +57,34 @@ function RowFace({ provider }: { provider: OAuthProvider }) {
   );
 }
 
-function DesktopWait() {
-  const { waiting, error } = useAtomValue(desktopLoginAtom);
-  if (waiting === null && !error) return null;
+function Or() {
   return (
-    <div className="flex flex-wrap items-center gap-3" aria-live="polite">
-      {waiting !== null && (
+    <>
+      <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+      or
+      <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
+    </>
+  );
+}
+
+function DesktopSlot() {
+  const { waiting, error } = useAtomValue(desktopLoginAtom);
+  return (
+    <div id="oauth-or" className="flex h-8 items-center gap-3 text-sm text-textTertiary max-md:h-11" aria-live="polite">
+      {waiting !== null ? (
         <>
-          <p id="oauth-desktop-wait" className="text-sm text-textSecondary">
+          <p id="oauth-desktop-wait" className="min-w-0 flex-1 text-textSecondary">
             finish in your browser
           </p>
           <Button id="oauth-desktop-cancel" size="sm" onClick={cancelDesktopLogin}>
             cancel
           </Button>
         </>
+      ) : (
+        <Or />
       )}
       {error && (
-        <p id="oauth-desktop-error" className="text-sm text-decrease">
-          {error}
-        </p>
+        <NoticeDialog id="oauth-desktop-error" title="not logged in" message={error} onClose={() => store.set(desktopLoginAtom, { waiting: null, error: '' })} />
       )}
     </div>
   );
@@ -102,12 +113,13 @@ export function OAuthButtons() {
           )
         )}
       </div>
-      {DESKTOP && <DesktopWait />}
-      <div id="oauth-or" className="flex items-center gap-3 text-sm text-textTertiary">
-        <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
-        or
-        <span aria-hidden className="h-px flex-1 bg-primaryStroke" />
-      </div>
+      {DESKTOP ? (
+        <DesktopSlot />
+      ) : (
+        <div id="oauth-or" className="flex items-center gap-3 text-sm text-textTertiary">
+          <Or />
+        </div>
+      )}
     </div>
   );
 }

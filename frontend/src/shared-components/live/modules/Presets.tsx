@@ -1,5 +1,5 @@
 import { RiAddLine, RiCloseLine, RiFileCopyLine, RiPencilLine, RiSaveLine, RiStarLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useState } from 'react';
 
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
@@ -19,6 +19,7 @@ import { Face } from '@/shared-components/Face';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { RailSection } from '@/shared-components/live/RailSection';
 import { NameEdit } from '@/shared-components/live/SourceSettings';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -105,7 +106,7 @@ function HeaderButtons({ onNew }: { onNew: (id: PresetId) => void }) {
 export function PresetsModule({ strip = false }: { strip?: boolean }) {
   const current = useAtomValue(livePresetAtom);
   const { list } = useAtomValue(livePresetsAtom);
-  const notice = useAtomValue(presetNoticeAtom);
+  const [notice, setNotice] = useAtom(presetNoticeAtom);
   const [renaming, setRenaming] = useState<PresetId | null>(null);
   const reorder = useReorder({
     keys: list.map((p) => p.id),
@@ -227,11 +228,7 @@ export function PresetsModule({ strip = false }: { strip?: boolean }) {
         </ul>
         {reorder.status}
       </div>
-      {notice && (
-        <p id="live-preset-notice" role="status" className="m-0 text-[11px] leading-tight text-textTertiary">
-          {notice}
-        </p>
-      )}
+      <TextNotice id="live-preset-notice" text={notice} onClose={() => setNotice('')} />
     </RailSection>
   );
 }

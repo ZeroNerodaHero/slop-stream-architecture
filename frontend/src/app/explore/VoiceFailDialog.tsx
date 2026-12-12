@@ -77,13 +77,13 @@ function FailBox({ error, ended, onClose, onRetry }: VoiceFailDialogProps) {
       <h2 id="voice-fail-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
         {failTitle(ended)}
       </h2>
-      <p id="voice-fail-reason" className="mt-4 text-sm text-textPrimary">
+      <p id="voice-fail-reason" className="mt-5 text-center text-sm text-textPrimary">
         {voiceFailWords(error)}
       </p>
-      <p id="voice-fail-raw" className="mt-2 break-words font-mono text-xs text-textTertiary">
+      <p id="voice-fail-raw" className="mt-2 break-words text-center font-mono text-xs text-textTertiary">
         {error}
       </p>
-      <div className="mt-6 flex items-center justify-end gap-3">
+      <div className="mt-5 flex items-center justify-end gap-3">
         <Button id="voice-fail-close" variant="secondary" className="px-4 py-2 max-md:flex-1" onClick={close}>
           close
         </Button>

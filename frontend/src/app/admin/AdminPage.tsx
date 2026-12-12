@@ -4,6 +4,7 @@ import { type FormEvent, useState } from 'react';
 import { type ClientError, type Health, api, messageOf, statusOf } from '@/infra/api';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { cn } from '@/utils/cn';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -115,7 +116,12 @@ function Row({ e, now }: { e: ClientError; now: number }) {
         <span className="w-[72px] shrink-0 text-sm text-textTertiary" title={when.toLocaleString()}>
           {ago(e.at, now)}
         </span>
-        <span className={cn('rounded-control border px-2 py-0.5 text-xs font-medium uppercase tracking-wide', KIND_TONE[e.kind] ?? 'border-secondaryStroke text-textSecondary')}>
+        <span
+          className={cn(
+            'rounded-control border px-2 py-0.5 text-xs font-medium uppercase tracking-wide',
+            KIND_TONE[e.kind] ?? 'border-secondaryStroke text-textSecondary'
+          )}
+        >
           {e.kind}
         </span>
         <span className="font-mono text-sm text-textSecondary">{e.page}</span>
@@ -193,11 +199,7 @@ function SiteJannies() {
           add
         </Button>
       </form>
-      {status && (
-        <p aria-live="polite" className="mb-2 text-sm text-textSecondary">
-          {status}
-        </p>
-      )}
+      {status && <NoticeDialog id="admin-janny-error" title="did not work" message={status} onClose={() => setStatus('')} />}
       {list.isError ? (
         <p className="text-sm text-decrease">{messageOf(list.error)}</p>
       ) : list.data && list.data.length === 0 ? (

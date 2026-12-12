@@ -1,5 +1,5 @@
 import { RiCloseLine, RiImageLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useRef } from 'react';
 
 import { api } from '@/infra/api';
@@ -19,6 +19,7 @@ import { uploadBusy } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { RailSection } from '@/shared-components/live/RailSection';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
@@ -28,7 +29,7 @@ const MOST = 6;
 export function ThumbnailsBody() {
   const name = useAtomValue(streamNameAtom);
   const thumbs = useAtomValue(streamThumbsAtom);
-  const thumbStatus = useAtomValue(thumbStatusAtom);
+  const [thumbStatus, setThumbStatus] = useAtom(thumbStatusAtom);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const full = thumbs.length >= MOST;
   const saving = useAtomValue(thumbBusyAtom);
@@ -36,7 +37,7 @@ export function ThumbnailsBody() {
   const uploaded = useAtomValue(thumbUploadedAtom);
   const pending = uploadBusy(upload) && (uploaded === null || !thumbs.includes(uploaded));
   return (
-    <div id="thumbs" className="flex flex-col gap-2">
+    <div id="thumbs" className="relative flex flex-col gap-2">
       {thumbs.length > 0 || pending ? (
         <ul className="m-0 grid list-none grid-cols-3 gap-1.5 p-0">
           {thumbs.map((id) => (
@@ -101,20 +102,23 @@ export function ThumbnailsBody() {
             if (file) void addStreamThumb(file);
           }}
         />
-        <Button
-          id="thumb-add"
-          size="sm"
-          variant="outline"
-          className="h-7 min-w-0 flex-1 whitespace-nowrap px-2 py-0 text-xs max-md:min-h-11"
-          disabled={full || saving}
-          onClick={() => fileRef.current?.click()}
-        >
-          {thumbs.length > 0 ? 'add another' : 'add a thumbnail'}
-        </Button>
+        <Tooltip content={full ? `${MOST} pictures at most` : null}>
+          <Button
+            id="thumb-add"
+            size="sm"
+            variant="outline"
+            className="h-7 min-w-0 flex-1 whitespace-nowrap px-2 py-0 text-xs max-md:min-h-11"
+            disabled={full || saving}
+            onClick={() => fileRef.current?.click()}
+          >
+            {thumbs.length > 0 ? 'add another' : 'add a thumbnail'}
+          </Button>
+        </Tooltip>
       </div>
-      <span id="thumbstatus" className="min-w-0 truncate text-xs text-textSecondary empty:-mt-2" aria-live="polite">
+      <span id="thumbstatus" className="sr-only" aria-live="polite">
         {thumbStatus}
       </span>
+      <TextNotice id="thumbstatus-dialog" text={thumbStatus} onClose={() => setThumbStatus('')} />
     </div>
   );
 }
@@ -126,7 +130,13 @@ export function ThumbnailModule({ strip = false }: { strip?: boolean }) {
     return (
       <div className="flex flex-col items-center border-b border-primaryStroke pb-2">
         <Tooltip content="thumbnail">
-          <button id="live-thumb-mini" type="button" aria-label="open the thumbnail" onClick={() => openRailAt('thumbnail')} className={cn(FOLD_BUTTON, 'h-6 w-8 overflow-hidden p-0')}>
+          <button
+            id="live-thumb-mini"
+            type="button"
+            aria-label="open the thumbnail"
+            onClick={() => openRailAt('thumbnail')}
+            className={cn(FOLD_BUTTON, 'h-6 w-8 overflow-hidden p-0')}
+          >
             {first !== undefined ? (
               <img src={api.streamThumbUrl(name, first)} alt="" draggable={false} className="h-full w-full object-cover" />
             ) : (

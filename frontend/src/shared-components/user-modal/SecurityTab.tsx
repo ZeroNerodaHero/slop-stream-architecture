@@ -1,4 +1,4 @@
-import { RiKickLine, RiLinkM, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
+import { RiKickLine, RiLinkM, RiLinkUnlinkM, RiLogoutBoxRLine, type RemixiconComponentType, RiTwitchLine, RiYoutubeLine } from '@remixicon/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -28,8 +28,10 @@ import { store } from '@/infra/store';
 import { providerLabel, rememberReturn } from '@/infra/oauth';
 import { newPasswordProblem } from '@/infra/password';
 import { Button, buttonClassName } from '@/shared-components/Button';
+import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
+import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
@@ -52,44 +54,64 @@ function LoggedOut() {
   );
 }
 
-function PasskeyLogoutWarning({ kind }: { kind: 'last' | 'note' }) {
+const LOGOUT_WARNING = {
+  last: { title: 'last unlocked device', message: 'no passkey yet', yes: 'log out anyway', add: 'add passkey' },
+  note: { title: 'log out', message: "you'll unlock with another device or your kit", yes: 'log out', add: 'add passkey first' },
+  words: { title: 'last device', message: "you'll need your 12 words", yes: 'log out anyway', add: '' }
+};
+
+function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
   const busy = useAtomValue(shieldBusyAtom);
   const [said, setSaid] = useState('');
   const [nope, setNope] = useState(false);
+  const words = LOGOUT_WARNING[kind];
+  const keep = () => store.set(logoutWarningAtom, false);
   const out = () => {
-    store.set(logoutWarningAtom, false);
+    keep();
     void logout().then(() => identityChanged('login'));
   };
-  const add = () =>
+  const add = () => {
+    setSaid('');
     void addShieldPasskey().then((result) => {
-      if (result === 'ok') {
-        store.set(logoutWarningAtom, false);
-        return;
-      }
+      if (result === 'ok') return keep();
       if (result === 'unsupported') setNope(true);
       else setSaid(result === 'none' ? '' : PASSKEY_WORDS[result]);
     });
+  };
   return (
-    <div id="sec-last-device" data-kind={kind} className="mb-2 flex flex-col gap-1.5">
-      <p className={cn('text-sm font-semibold', kind === 'last' ? 'text-decrease' : 'text-textSecondary')}>
-        {kind === 'last' ? 'last unlocked device, and no passkey' : "you'll unlock with another device or your kit"}
-      </p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
-          {kind === 'last' ? 'add passkey' : 'add passkey first'}
-        </Button>
-        <Button id="sec-logout-anyway" size="sm" variant={kind === 'last' ? 'danger' : 'secondary'} onClick={out}>
-          {kind === 'last' ? 'log out anyway' : 'log out'}
-        </Button>
-        {kind === 'last' && (
-          <Button size="sm" onClick={() => store.set(logoutWarningAtom, false)}>
-            keep
-          </Button>
+    <>
+      <ConfirmDialog
+        id="sec-last-device"
+        title={words.title}
+        icon={<RiLogoutBoxRLine aria-hidden size={20} />}
+        closable
+        message={words.add ? undefined : words.message}
+        yes={words.yes}
+        no="keep"
+        stayOpen
+        busy={busy}
+        error={said}
+        footerStart={
+          words.add && (
+            <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
+              {words.add}
+            </Button>
+          )
+        }
+        onYes={out}
+        onNo={keep}
+      >
+        {words.add && (
+          <>
+            <FaceIdHero />
+            <p id="sec-last-device-message" className="text-sm text-textSecondary">
+              {words.message}
+            </p>
+          </>
         )}
-      </div>
-      <Status id="sec-passkey-status" text={said} quiet />
+      </ConfirmDialog>
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
-    </div>
+    </>
   );
 }
 
@@ -183,27 +205,8 @@ function LoggedIn({ me }: { me: string }) {
 
       <ShieldSettingsSection />
 
-      <Block title="sessions" inline={!warn}>
-        {warn && passkeysOn && <PasskeyLogoutWarning kind={warnKind} />}
-        {warn && !passkeysOn && (
-          <div id="sec-last-device" className="mb-2 flex flex-wrap items-center gap-1.5">
-            <p className="text-sm font-semibold text-decrease">last device. you'll need your 12 words</p>
-            <Button
-              id="sec-logout-anyway"
-              size="sm"
-              variant="danger"
-              onClick={() => {
-                store.set(logoutWarningAtom, false);
-                void logout().then(() => identityChanged('login'));
-              }}
-            >
-              log out anyway
-            </Button>
-            <Button size="sm" onClick={() => store.set(logoutWarningAtom, false)}>
-              keep
-            </Button>
-          </div>
-        )}
+      <Block title="sessions" inline>
+        {warn && <LogoutWarning kind={passkeysOn ? warnKind : 'words'} />}
         <div className={cn(PILL, 'w-fit max-w-full')}>
           <button
             id="sec-logout"
@@ -329,7 +332,6 @@ function LinkedLogins() {
     try {
       await api.oauthUnlink(p);
       setLinked(await api.oauthIdentities());
-      setStatus(`${providerLabel(p)} unlinked`);
     } catch (err) {
       setStatus(`not unlinked: ${messageOf(err)}`);
     } finally {
@@ -374,15 +376,6 @@ function LinkedLogins() {
                           </Button>
                         </span>
                       </Tooltip>
-                    ) : sure === p ? (
-                      <>
-                        <Button id={`sec-unlink-${p}`} size="sm" variant="danger" disabled={busy} className="shrink-0" onClick={() => void unlink(p)}>
-                          sure? unlink
-                        </Button>
-                        <Button size="sm" className="shrink-0" onClick={() => setSure(null)}>
-                          keep
-                        </Button>
-                      </>
                     ) : (
                       <Button id={`sec-unlink-${p}`} size="sm" className={`shrink-0 ${UNLINK}`} onClick={() => setSure(p)}>
                         unlink
@@ -411,6 +404,20 @@ function LinkedLogins() {
         </ul>
         <p className="sr-only">{OAUTH_MARK_WORDS}</p>
       </div>
+      {sure && (
+        <ConfirmDialog
+          id="sec-unlink-confirm"
+          title={`unlink ${providerLabel(sure)}`}
+          icon={<RiLinkUnlinkM aria-hidden size={20} />}
+          closable
+          yes="unlink"
+          no="keep"
+          stayOpen
+          busy={busy}
+          onYes={() => void unlink(sure)}
+          onNo={() => setSure(null)}
+        />
+      )}
       <Status id="sec-linked-status" text={status} quiet />
     </Block>
   );
@@ -437,13 +444,13 @@ function StreamDestinations() {
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState<string | null>(null);
   if (!data?.destinations.length) return null;
+  const asked = data.destinations.find((d) => d.id === sure);
 
-  async function disconnect(id: string, name: string) {
+  async function disconnect(id: string) {
     setBusy(true);
     setStatus('');
     try {
       await api.removeDestination(id);
-      setStatus(`${name} disconnected: slop no longer holds its keys`);
       await client.invalidateQueries({ queryKey: DESTINATIONS_KEY });
     } catch (err) {
       setStatus(`not disconnected: ${messageOf(err)}`);
@@ -469,40 +476,33 @@ function StreamDestinations() {
                 <span className="flex min-w-0 items-center py-1.5 pl-3 pr-3 text-textPrimary">
                   <span className="min-w-0 max-w-[180px] truncate">{name}</span>
                 </span>
-                {sure === d.id ? (
-                  <>
-                    <button
-                      id={`sec-disconnect-${d.platform}`}
-                      type="button"
-                      disabled={busy}
-                      className={`${SEGMENT} ${FOCUS} border-decrease bg-decrease text-white hover:opacity-90 disabled:opacity-50`}
-                      onClick={() => void disconnect(d.id, name)}
-                    >
-                      sure? disconnect
-                    </button>
-                    <button
-                      type="button"
-                      className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary`}
-                      onClick={() => setSure(null)}
-                    >
-                      keep
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    id={`sec-disconnect-${d.platform}`}
-                    type="button"
-                    className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-decrease/10 hover:text-decrease`}
-                    onClick={() => setSure(d.id)}
-                  >
-                    disconnect
-                  </button>
-                )}
+                <button
+                  id={`sec-disconnect-${d.platform}`}
+                  type="button"
+                  className={`${SEGMENT} ${FOCUS} text-textSecondary hover:bg-decrease/10 hover:text-decrease`}
+                  onClick={() => setSure(d.id)}
+                >
+                  disconnect
+                </button>
               </span>
             </li>
           );
         })}
       </ul>
+      {asked && (
+        <ConfirmDialog
+          id="sec-disconnect-confirm"
+          title={`disconnect ${asked.name || DESTINATION_WORDS[asked.platform]}`}
+          icon={<RiLinkUnlinkM aria-hidden size={20} />}
+          closable
+          yes="disconnect"
+          no="keep"
+          stayOpen
+          busy={busy}
+          onYes={() => void disconnect(asked.id)}
+          onNo={() => setSure(null)}
+        />
+      )}
       <Status id="sec-destinations-status" text={status} quiet />
     </Block>
   );

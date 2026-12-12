@@ -10,6 +10,7 @@ import { usePeopleSearch } from '@/infra/people-search';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { Who } from '@/shared-components/PersonRow';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { SearchInput } from '@/shared-components/SearchInput';
@@ -250,7 +251,16 @@ interface HeldRow {
 
 function heldRows(bans: StreamBans | undefined, now: number): HeldRow[] {
   if (!bans) return [];
-  const banned: HeldRow[] = bans.bans.map((b) => ({ lift: 'ban', kind: b.kind ?? 'ban', name: b.name, guest: b.guest, by: b.by, at: b.at, reason: b.reason, left: b.ends ? Math.max(0, secsLeft(b.ends, now)) : null }));
+  const banned: HeldRow[] = bans.bans.map((b) => ({
+    lift: 'ban',
+    kind: b.kind ?? 'ban',
+    name: b.name,
+    guest: b.guest,
+    by: b.by,
+    at: b.at,
+    reason: b.reason,
+    left: b.ends ? Math.max(0, secsLeft(b.ends, now)) : null
+  }));
   return banned.sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
 }
 
@@ -296,7 +306,10 @@ function FilterChip({ word, picked, onPick, className, children }: { word: strin
 
 function Empty({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <p id={id} className="flex items-center justify-center gap-2 rounded-control border border-dashed border-primaryStroke px-3 py-6 bubble:rounded-card text-sm text-textSecondary">
+    <p
+      id={id}
+      className="flex items-center justify-center gap-2 rounded-control border border-dashed border-primaryStroke px-3 py-6 bubble:rounded-card text-sm text-textSecondary"
+    >
       <RiIndeterminateCircleLine aria-hidden size={16} className="shrink-0 text-textTertiary" />
       {children}
     </p>
@@ -305,7 +318,10 @@ function Empty({ id, children }: { id: string; children: ReactNode }) {
 
 function Card({ id, title, tip, count, children }: { id?: string; title: string; tip?: string; count?: number; children: ReactNode }) {
   return (
-    <section id={id} className="flex h-full min-w-0 flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent md:p-4 md:bubble:bg-background">
+    <section
+      id={id}
+      className="flex h-full min-w-0 flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent md:p-4 md:bubble:bg-background"
+    >
       <div className="flex items-center gap-1.5">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-textSecondary">{title}</h3>
         {tip && <Info tip={tip} />}
@@ -350,15 +366,21 @@ function ChatModeSection({ name, busy, run }: { name: string; busy: boolean; run
   const pick = (next: ChatMode) => {
     if (busy || next === value) return;
     setPicked(next);
-    const label = MODE_OPTIONS.find((o) => o.value === next)?.label ?? next;
-    void run(() => api.setChatMode(name, next), `chat is ${label} now`).then(() => setPicked(null));
+    void run(() => api.setChatMode(name, next)).then(() => setPicked(null));
   };
   return (
     <Card id="mod-chat-mode" title="chat mode">
       {mode.isError ? (
         <p className="text-sm text-decrease">{messageOf(mode.error)}</p>
       ) : (
-        <Segmented id="mod-chat-mode-pick" label="who may talk" options={MODE_OPTIONS} value={value} onChange={pick} className="self-start max-md:h-auto max-md:w-full max-md:leading-tight max-md:[&>button]:py-1" />
+        <Segmented
+          id="mod-chat-mode-pick"
+          label="who may talk"
+          options={MODE_OPTIONS}
+          value={value}
+          onChange={pick}
+          className="self-start max-md:h-auto max-md:w-full max-md:leading-tight max-md:[&>button]:py-1"
+        />
       )}
     </Card>
   );
@@ -382,8 +404,7 @@ function standing(rows: ModLogRow[], banned: Set<string>, timedOut: Set<string>,
   const newest = new Map<string, ModLogRow>();
   for (const row of rows) {
     const who = row.guest ?? row.target;
-    const still =
-      (row.action === 'ban' && banned.has(who)) || (row.action === 'timeout' && timedOut.has(who)) || (row.action === 'janny' && jannies.has(row.target));
+    const still = (row.action === 'ban' && banned.has(who)) || (row.action === 'timeout' && timedOut.has(who)) || (row.action === 'janny' && jannies.has(row.target));
     if (!still) continue;
     const key = `${row.action}:${who}`;
     const had = newest.get(key);
@@ -417,7 +438,7 @@ function Detail({ text }: { text: string }) {
   );
 }
 
-type Run = (what: () => Promise<unknown>, done?: string) => Promise<void>;
+type Run = (what: () => Promise<unknown>) => Promise<void>;
 
 function ListsCard({
   name,
@@ -452,10 +473,19 @@ function ListsCard({
   const words = Object.keys(LIST_TIPS) as List[];
 
   return (
-    <section id="mod-lists-card" className="relative flex h-full min-w-0 flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent md:p-4 md:bubble:bg-background">
+    <section
+      id="mod-lists-card"
+      className="relative flex h-full min-w-0 flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent md:p-4 md:bubble:bg-background"
+    >
       <h3 className="sr-only">jannies, bans and timeouts</h3>
       <div className="shrink-0 overflow-x-auto">
-        <div id="mod-lists-tabs" role="tablist" aria-label="show" onKeyDown={roveTabs} className="flex w-max min-w-full gap-1 border-b border-primaryStroke bubble:border-transparent">
+        <div
+          id="mod-lists-tabs"
+          role="tablist"
+          aria-label="show"
+          onKeyDown={roveTabs}
+          className="flex w-max min-w-full gap-1 border-b border-primaryStroke bubble:border-transparent"
+        >
           {words.map((word) => {
             const on = list === word;
             const Icon = LIST_ICONS[word];
@@ -491,7 +521,7 @@ function ListsCard({
       </div>
 
       <div id={`mod-lists-panel-${list}`} role="tabpanel" aria-labelledby={`mod-lists-tab-${list}`} className="flex min-h-0 flex-1 flex-col gap-3">
-        {list === 'jannies' && <JannySearch skip={skip} busy={busy} onPick={(who) => run(() => api.addStreamJanny(name, who), `${who} is a janny now`)} />}
+        {list === 'jannies' && <JannySearch skip={skip} busy={busy} onPick={(who) => run(() => api.addStreamJanny(name, who))} />}
         {list === 'timeouts' && (
           <SearchInput
             id="mod-timeouts-search"
@@ -521,13 +551,7 @@ function ListsCard({
                       <span className={ROW_NAME}>{j.name}</span>
                       <span className={ROW_WHAT}>added {ago(j.added_at)}</span>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline-danger"
-                      disabled={busy}
-                      onClick={() => void run(() => api.removeStreamJanny(name, j.name), `${j.name} is not a janny any more`)}
-                      className="shrink-0"
-                    >
+                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => api.removeStreamJanny(name, j.name))} className="shrink-0">
                       remove
                     </Button>
                   </li>
@@ -596,16 +620,28 @@ function ListsCard({
                       </span>
                     </div>
                     <Tooltip content="15 minutes less">
-                      <Button size="sm" aria-label={`take 15 minutes off ${t.name}'s timeout`} disabled={busy} onClick={() => void adjust(t, -STEP_SECS)} className={STEP_BUTTON}>
+                      <Button
+                        size="sm"
+                        aria-label={`take 15 minutes off ${t.name}'s timeout`}
+                        disabled={busy}
+                        onClick={() => void adjust(t, -STEP_SECS)}
+                        className={STEP_BUTTON}
+                      >
                         <RiSubtractLine aria-hidden size={14} />
                       </Button>
                     </Tooltip>
                     <Tooltip content="15 minutes more">
-                      <Button size="sm" aria-label={`add 15 minutes to ${t.name}'s timeout`} disabled={busy} onClick={() => void adjust(t, STEP_SECS)} className={STEP_BUTTON}>
+                      <Button
+                        size="sm"
+                        aria-label={`add 15 minutes to ${t.name}'s timeout`}
+                        disabled={busy}
+                        onClick={() => void adjust(t, STEP_SECS)}
+                        className={STEP_BUTTON}
+                      >
                         <RiAddLine aria-hidden size={14} />
                       </Button>
                     </Tooltip>
-                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => clearOf(name, t), `${t.name}'s timeout is over`)} className="shrink-0">
+                    <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => void run(() => clearOf(name, t))} className="shrink-0">
                       clear
                     </Button>
                   </li>
@@ -623,7 +659,7 @@ function ListsCard({
           onYes={() => {
             const row = asking;
             setAsking(null);
-            void run(() => liftOf(name, row), row.lift === 'ban' ? `${row.name}'s ban is lifted` : `${row.name}'s timeout is over`);
+            void run(() => liftOf(name, row));
           }}
           onNo={() => setAsking(null)}
         />
@@ -641,7 +677,11 @@ export function ModTab({ name }: { name: string }) {
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
 
-  const listed = [...(jannies.data ?? []).map((j) => j.name), ...(bans.data?.bans ?? []).flatMap((b) => (b.guest ? [] : [b.name])), ...(bans.data?.timeouts ?? []).flatMap((t) => (t.guest ? [] : [t.name]))];
+  const listed = [
+    ...(jannies.data ?? []).map((j) => j.name),
+    ...(bans.data?.bans ?? []).flatMap((b) => (b.guest ? [] : [b.name])),
+    ...(bans.data?.timeouts ?? []).flatMap((t) => (t.guest ? [] : [t.name]))
+  ];
   const faces = useFaces([...new Set(listed)]);
   const live =
     filter === 'active'
@@ -654,12 +694,11 @@ export function ModTab({ name }: { name: string }) {
       : null;
   const rows = (log.data ?? []).filter((row) => (live ? live.has(row) : shows(filter, row.action)));
 
-  const run = async (what: () => Promise<unknown>, done = '') => {
+  const run = async (what: () => Promise<unknown>) => {
     setBusy(true);
     setStatus('');
     try {
       await what();
-      setStatus(done);
     } catch (err) {
       setStatus(messageOf(err));
     } finally {
@@ -676,7 +715,7 @@ export function ModTab({ name }: { name: string }) {
   );
 
   return (
-    <div id="mod-tab" className="flex flex-col gap-4">
+    <div id="mod-tab" className="relative flex flex-col gap-4">
       <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2">
         <WelcomeSection />
 
@@ -685,11 +724,10 @@ export function ModTab({ name }: { name: string }) {
 
       <ChatModeSection name={name} busy={busy} run={run} />
 
-      {status && (
-        <p id="mod-status" aria-live="polite" className="text-sm text-textSecondary">
-          {status}
-        </p>
-      )}
+      <p id="mod-status" aria-live="polite" className="sr-only">
+        {status}
+      </p>
+      {status && <NoticeDialog id="mod-status-dialog" title="not done" message={status} onClose={() => setStatus('')} />}
 
       <Card id="mod-log-card" title="mod log" count={log.data ? rows.length : undefined}>
         <div id="mod-log-filters" role="group" aria-label="show" className="flex flex-wrap gap-2">
@@ -741,7 +779,11 @@ export function ModTab({ name }: { name: string }) {
             </table>
             <ul id="mod-log-rows" aria-label="mod log" className="md:hidden">
               {rows.map((row, i) => (
-                <li key={`${row.at}-${i}`} data-action={row.action} className="flex flex-col gap-0.5 border-b border-primaryStroke px-3 py-2 text-sm last:border-b-0 bubble:border-transparent">
+                <li
+                  key={`${row.at}-${i}`}
+                  data-action={row.action}
+                  className="flex flex-col gap-0.5 border-b border-primaryStroke px-3 py-2 text-sm last:border-b-0 bubble:border-transparent"
+                >
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 truncate font-semibold">{row.actor}</span>
                     <Chip action={row.action} />

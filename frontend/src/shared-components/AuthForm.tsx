@@ -12,6 +12,7 @@ import { Button } from '@/shared-components/Button';
 import { OAuthButtons } from '@/shared-components/OAuthButtons';
 import { useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { BUTTON } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -148,7 +149,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
             maxLength={128}
             required
             aria-invalid={(password && unmet) || error ? true : undefined}
-            aria-describedby={cn(checks && 'auth-password-rules', error && 'auth-error') || undefined}
+            aria-describedby={checks ? 'auth-password-rules' : undefined}
             className={cn(INPUT, FIELD, 'pr-16', error && 'border-decrease focus:border-decrease')}
           />
           {password && (
@@ -162,11 +163,6 @@ export function AuthForm({ onDone }: AuthFormProps) {
             </button>
           )}
         </div>
-        {error && (
-          <p id="auth-error" role="alert" className="text-sm text-decrease">
-            {error}
-          </p>
-        )}
         {checks && (
           <ul id="auth-password-rules" aria-live="polite" className="flex flex-col gap-0.5">
             <Rule ok={checks.length}>8–128 characters</Rule>
@@ -175,6 +171,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
           </ul>
         )}
       </div>
+      {error && <NoticeDialog id="auth-error" title={intent === 'signup' ? 'not signed up' : 'not logged in'} message={error} onClose={clearAuthError} />}
 
       <div className="flex flex-col">
         {human.widget}

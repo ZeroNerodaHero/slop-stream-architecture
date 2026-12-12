@@ -1,0 +1,33 @@
+---
+description: Modal body content is centered horizontally and vertically; the title and footer keep their alignment
+alwaysApply: true
+---
+
+# Modal bodies are centered
+
+Billy's rule: the content between a modal's title and its footer sits in the middle of the body, horizontally and vertically, on desktop and in the phone bottom sheet.
+
+- `ConfirmDialog` (and so `NoticeDialog`, `PasskeyUnsupported` and every confirm) already does this: its body uses `MODAL_BODY` from `shared-components/MobileSheet.tsx`, with equal space above and below. Put content in `children` or `message` and don't fight it.
+- A modal with its own `<dialog>` shell wraps its body in `MODAL_BODY` (see `shield/LinkDialog.tsx`) or centers its text, icons, codes and body buttons itself.
+- The title stays left with its accent bar, and the footer buttons stay where they are.
+- Text inputs, forms and lists still span the full width as a centered block, and their insides keep their own layout (`MODAL_BODY` stretches `input`, `textarea`, `form`, `fieldset`, `label`, `ul`, `ol` and `table`).
+- Don't defeat it with `self-start`, `justify-between` rows or `items-start` on body content. Stack the icon, the line and the button in a column instead.
+- Tool windows (settings, the media viewer, crop, block and model editors, profile cards) are not message modals, and this rule doesn't apply to them.
+
+Bad, content hugging the left edge:
+
+```tsx
+<ConfirmDialog id="x" title="last unlocked device" message="no passkey yet" yes="log out anyway" no="keep" stayOpen onYes={out} onNo={keep}>
+  <Button className="self-start" onClick={add}>add passkey</Button>
+</ConfirmDialog>
+```
+
+Good, a centered stack:
+
+```tsx
+<ConfirmDialog id="x" title="last unlocked device" yes="log out anyway" no="keep" stayOpen onYes={out} onNo={keep}>
+  <FaceIdHero />
+  <p className="text-sm text-textSecondary">no passkey yet</p>
+  <Button onClick={add}>add passkey</Button>
+</ConfirmDialog>
+```

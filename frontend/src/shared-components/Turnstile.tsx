@@ -5,6 +5,7 @@ import { api } from '@/infra/api';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { store } from '@/infra/store';
 import { schemeOf } from '@/infra/theme';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 
 interface TurnstileConfig {
   enabled: boolean;
@@ -134,12 +135,10 @@ export function Turnstile({ id, onToken, resetKey }: TurnstileProps) {
 
   if (!siteKey) return null;
   return (
-    <div className={asking || failed ? 'flex flex-col gap-1 pb-3' : 'flex flex-col'}>
+    <div className={asking ? 'flex flex-col gap-1 pb-3' : 'flex flex-col'}>
       <div id={id} ref={boxRef} className="w-full" />
       {failed && (
-        <p role="alert" className="text-sm text-decrease">
-          the human check did not load. reload the page, or let challenges.cloudflare.com through.
-        </p>
+        <NoticeDialog id={`${id}-failed`} title="human check did not load" message="reload, or allow challenges.cloudflare.com" onClose={() => setFailed(false)} />
       )}
     </div>
   );

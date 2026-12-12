@@ -9,6 +9,7 @@ import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { cn } from '@/utils/cn';
@@ -156,16 +157,11 @@ export function EmotesSection({ server }: { server: string }) {
           if (file) void pick(file);
         }}
       />
-      <p id="emote-error" aria-live="polite" className={cn('text-sm text-decrease', (hasAdd || !error) && 'sr-only')}>
+      <p id="emote-error" aria-live="polite" className="sr-only">
         {error}
       </p>
-      <ul
-        ref={gridRef}
-        id="emote-grid"
-        aria-label="emotes"
-        aria-busy={emotes === null || uploading}
-        className="grid w-full grid-cols-5 gap-2.5"
-      >
+      {!hasAdd && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
+      <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
@@ -245,7 +241,12 @@ export function EmotesSection({ server }: { server: string }) {
         })}
       </ul>
       {selected && manage && (
-        <div ref={pickedRef} id="emote-picked" data-emote={selected.name} className="flex w-full flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2">
+        <div
+          ref={pickedRef}
+          id="emote-picked"
+          data-emote={selected.name}
+          className="flex w-full flex-wrap items-center gap-3 rounded-card border border-primaryStroke px-3 py-2"
+        >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center">
             <img src={emoteSrc(selected.id)} alt="" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
           </span>

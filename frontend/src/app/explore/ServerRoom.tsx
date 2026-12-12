@@ -7,6 +7,7 @@ import {
   RiCloseLine,
   RiDeleteBinLine,
   RiEmotionLine,
+  RiErrorWarningLine,
   RiEyeOffLine,
   RiForbidLine,
   RiGlobalLine,
@@ -148,6 +149,7 @@ import { BAR_BUTTON, when } from '@/shared-components/ChatLine';
 import { ChatImages, ChatPanel } from '@/shared-components/ChatPanel';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { MediaGallery } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
@@ -184,16 +186,18 @@ const ABOUT_CAP = 200;
 
 const ROOM_GRID = 'grid max-md:snap-start lg:snap-start items-start gap-2 py-[7px] -mb-10 max-md:mb-0 max-md:gap-0 max-md:py-0';
 const roomColumns = (membersOpen: boolean) =>
-  membersOpen ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]' : 'lg:grid-cols-[176px_minmax(0,1fr)_56px] xl:grid-cols-[220px_minmax(0,1fr)_56px]';
+  membersOpen
+    ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
+    : 'lg:grid-cols-[176px_minmax(0,1fr)_56px] xl:grid-cols-[220px_minmax(0,1fr)_56px]';
 const ROOM_CHAT_CONTAINER = '[container-type:inline-size]';
-const pinsWidth = (membersOpen: boolean) =>
-  cn('w-[max(20rem,80cqw)] max-w-[calc(100vw-2rem)]', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100cqw_-_168px)))]');
+const pinsWidth = (membersOpen: boolean) => cn('w-[max(20rem,80cqw)] max-w-[calc(100vw-2rem)]', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100cqw_-_168px)))]');
 const ROOM_HEIGHT =
   'h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] max-md:h-[calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px))] min-h-[420px] max-md:min-h-[min(320px,calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px)))]';
 const ROOM_CHAT_MOBILE =
   'max-md:min-h-0 max-md:border-0 max-md:bg-background max-md:[--chat-fade:var(--background)] max-md:[&>header]:px-3 max-md:[&_#chat-lines]:px-3 max-md:[&>footer]:px-3 max-md:[&>footer]:pb-[max(0.5rem,calc(env(safe-area-inset-bottom)-var(--kbh,0px)))] max-md:[&>footer]:pt-2 max-md:[&>footer]:touch-none max-md:[&>footer_textarea]:touch-pan-y max-md:[&>footer_[data-composer]]:touch-pan-y';
 const STACKED_SNAP = 'md:max-lg:snap-start md:max-lg:snap-always md:max-lg:scroll-mt-[7px]';
-const ROSTER_HEIGHT = 'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
+const ROSTER_HEIGHT =
+  'max-h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] lg:min-h-[420px]';
 
 const TOP_VIEW = 'snap-start scroll-mt-6';
 
@@ -697,7 +701,10 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
           id="group-pins"
           role="region"
           aria-label="pinned messages"
-          className={cn('absolute right-0 top-full z-30 mt-1 flex max-h-96 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm', pinsWidth(membersOpen))}
+          className={cn(
+            'absolute right-0 top-full z-30 mt-1 flex max-h-96 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm',
+            pinsWidth(membersOpen)
+          )}
         >
           <div className="flex items-center justify-between gap-2 border-b border-primaryStroke px-3 py-1.5">
             <span className="font-semibold">pinned messages</span>
@@ -900,11 +907,20 @@ function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }
             </div>
           ))}
         </div>
-        <div className={cn('flex flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent', ROOM_HEIGHT, STACKED_SNAP)}>
+        <div
+          className={cn('flex flex-col gap-3 rounded-panel border border-primaryStroke bg-backgroundSecondary p-3 bubble:border-transparent', ROOM_HEIGHT, STACKED_SNAP)}
+        >
           <ChatSkeleton />
           <Bone className="h-10 shrink-0" />
         </div>
-        <div className={cn('flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 bubble:border-transparent', ROSTER_HEIGHT, STACKED_SNAP, !membersOpen && 'lg:hidden')}>
+        <div
+          className={cn(
+            'flex flex-col gap-2 rounded-panel border border-primaryStroke bg-backgroundSecondary p-2 bubble:border-transparent',
+            ROSTER_HEIGHT,
+            STACKED_SNAP,
+            !membersOpen && 'lg:hidden'
+          )}
+        >
           <div className="flex shrink-0 gap-1">
             <Bone className="h-8 min-w-0 flex-1" />
             <Bone className="hidden h-8 w-8 shrink-0 lg:block" />
@@ -922,7 +938,12 @@ function RoomSkeleton({ gridRef }: { gridRef: RefObject<HTMLDivElement | null> }
           </div>
         </div>
         {!membersOpen && (
-          <div className={cn('hidden w-14 flex-col items-center rounded-panel border border-primaryStroke bg-backgroundSecondary pt-1.5 bubble:border-transparent lg:flex', ROSTER_HEIGHT)}>
+          <div
+            className={cn(
+              'hidden w-14 flex-col items-center rounded-panel border border-primaryStroke bg-backgroundSecondary pt-1.5 bubble:border-transparent lg:flex',
+              ROSTER_HEIGHT
+            )}
+          >
             <Bone className="h-[calc(2rem+2px)] w-[calc(2rem+2px)] shrink-0 rounded-control" />
             <div className="my-1 h-4" />
             <div className="flex flex-col gap-1">
@@ -968,7 +989,9 @@ export function ServerPage({ server }: { server: string }) {
   usePinnedPage(mobile);
   const [drawer, setDrawer] = useState(false);
   const voiceView = useVoiceView(room);
-  useTabTitle(ok && !gone ? groupTabTitle(roomHere?.tab_title, groupTitle({ name: server, title: roomHere?.title }), voiceView.view ?? channel, voiceView.view !== null) : null);
+  useTabTitle(
+    ok && !gone ? groupTabTitle(roomHere?.tab_title, groupTitle({ name: server, title: roomHere?.title }), voiceView.view ?? channel, voiceView.view !== null) : null
+  );
   const openVoice = (name: string) => {
     voiceView.open(name);
     setDrawer(false);
@@ -1000,8 +1023,7 @@ export function ServerPage({ server }: { server: string }) {
       next.set('voice', voice);
       setSearch(next, { replace: true });
     }
-    if (renamed.from === channel && params.channel !== undefined)
-      navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
+    if (renamed.from === channel && params.channel !== undefined) navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
     else store.set(channelRenamedAtom, null);
   }, [renamed, channel]);
 
@@ -1041,7 +1063,8 @@ export function ServerPage({ server }: { server: string }) {
 
   if (askedManage !== manageTaken && (roomHere || !askedManage)) {
     setManageTaken(askedManage);
-    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper)) setManaging(true);
+    if (askedManage && roomHere && (roomHere.owner || POWERS.some((item) => roomHere.perms[item.key]) || managesChannels(roomHere) || roomHere.shield?.keeper))
+      setManaging(true);
   }
 
   useEffect(() => {
@@ -1155,8 +1178,7 @@ export function ServerPage({ server }: { server: string }) {
   const liveWords = live.length === 1 ? '1 streaming now' : `${live.length} streaming now`;
   const pinnedHere = new Set(room.pins?.[channel] ?? []);
   const cluster = [mine && me ? 'favorite' : null, canManage ? 'manage' : null, mine ? 'leave' : null].filter((item) => item !== null);
-  const drawerIcon = (item: string) =>
-    mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
+  const drawerIcon = (item: string) => mobile && cn(DRAWER_ICON, cluster[0] === item && 'before:-left-2.5', cluster[cluster.length - 1] === item && 'before:-right-2.5');
   const iconSize = mobile ? 18 : 16;
 
   const groupHead = (
@@ -1208,13 +1230,23 @@ export function ServerPage({ server }: { server: string }) {
               </span>
             )}
             <Tooltip content={membersWords}>
-              <span id="group-members-count" role="img" aria-label={membersWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
+              <span
+                id="group-members-count"
+                role="img"
+                aria-label={membersWords}
+                className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}
+              >
                 {room.members}
                 <RiGroupLine aria-hidden size={16} />
               </span>
             </Tooltip>
             <Tooltip content={liveWords}>
-              <span id="group-live-count" role="img" aria-label={liveWords} className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}>
+              <span
+                id="group-live-count"
+                role="img"
+                aria-label={liveWords}
+                className={cn('flex items-center gap-1 text-sm font-normal text-textTertiary', mobile && 'shrink-0')}
+              >
                 {live.length}
                 <RiLiveLine aria-hidden size={16} />
               </span>
@@ -1288,18 +1320,12 @@ export function ServerPage({ server }: { server: string }) {
           {room.about}
         </p>
       )}
-      {actionError && <p className={cn('text-sm text-decrease', mobile ? 'px-4' : 'mb-4')}>{actionError}</p>}
+      <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
       {mine && leaving && (
         <ConfirmDialog
           id="room-leave-confirm"
           title={`leave ${words.title}?`}
-          message={
-            lastMember
-              ? "you're the last one, so it's deleted."
-              : room.public === false
-                ? "it's private. rejoining needs its link."
-                : 'you can rejoin later.'
-          }
+          message={lastMember ? "you're the last one, so it's deleted." : room.public === false ? "it's private. rejoining needs its link." : 'you can rejoin later.'}
           no="keep"
           yes={lastMember ? 'leave and delete' : 'leave'}
           stayOpen
@@ -1426,7 +1452,9 @@ export function ServerPage({ server }: { server: string }) {
                       onChannel={(to) => navigate(to === home ? groupPath(server) : groupPath(server, to))}
                       headerEnd={mobile ? undefined : <ChannelPins server={server} channel={channel} room={room} />}
                       lineMark={(line) => (pinnedHere.has(line.id) ? <PinMark /> : null)}
-                      lineActions={room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined}
+                      lineActions={
+                        room.perms.channels ? (line) => <PinAction server={server} channel={channel} line={line} pinned={pinnedHere.has(line.id)} /> : undefined
+                      }
                       lineMenu={(line) => lineModItems(room, me, line.channel ?? channel, line)}
                       embedMod={(line) => lineModItems(room, me, line.channel ?? channel, line).some((item) => item.key === 'delete')}
                       className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
@@ -1575,25 +1603,26 @@ function ChannelList({
           );
         })}
       </ul>
-      {canAdd && full && (
-        <p id="group-channels-full" className={cn('text-xs text-textTertiary', boxed ? 'px-2 py-1' : 'mt-3')}>
-          {CHANNEL_CAP} text channels is the cap. delete one to add another.
-        </p>
-      )}
-      {canAdd && !full && (
-        <button
-          id="group-channel-add"
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => setAdding(true)}
-          className={cn(
-            'flex w-full items-center gap-1 rounded-control px-2 text-left text-textTertiary hover:bg-primaryStroke/20 hover:text-textPrimary max-md:min-h-11',
-            boxed ? row : 'mt-0.5 py-1'
-          )}
-        >
-          <RiAddLine aria-hidden size={14} />
-          add channel
-        </button>
+      {canAdd && (
+        <Tooltip content={full ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
+          <button
+            id="group-channel-add"
+            type="button"
+            aria-haspopup={full ? undefined : 'dialog'}
+            aria-disabled={full || undefined}
+            onClick={() => {
+              if (!full) setAdding(true);
+            }}
+            className={cn(
+              'flex w-full items-center gap-1 rounded-control px-2 text-left text-textTertiary max-md:min-h-11',
+              full ? 'cursor-not-allowed opacity-50' : 'hover:bg-primaryStroke/20 hover:text-textPrimary',
+              boxed ? row : 'mt-0.5 py-1'
+            )}
+          >
+            <RiAddLine aria-hidden size={14} />
+            add channel
+          </button>
+        </Tooltip>
       )}
       {adding && <ChannelDialog server={server} channels={channels} onClose={() => setAdding(false)} />}
       {editing && <ChannelDialog server={server} channels={channels} editing={editing} onClose={() => setEditing(null)} />}
@@ -1737,11 +1766,7 @@ function ChannelDialog({
             className={INPUT}
           />
         </Field>
-        {status && (
-          <p id={`${id}-status`} className="text-sm text-decrease">
-            {status}
-          </p>
-        )}
+        <TextNotice id={`${id}-status`} text={status} onClose={() => setStatus('')} />
         <div className="flex items-center justify-end gap-3">
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
             cancel
@@ -2111,7 +2136,11 @@ function MembersStrip({ room, showRef, onShow, fill = false }: { room: GroupRoom
     <aside
       id="group-members-strip"
       aria-label="members"
-      className={cn('hidden w-14 flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary bubble:border-transparent lg:flex', ROSTER_HEIGHT, fill && ROSTER_FILL)}
+      className={cn(
+        'hidden w-14 flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary bubble:border-transparent lg:flex',
+        ROSTER_HEIGHT,
+        fill && ROSTER_FILL
+      )}
     >
       <div className="flex shrink-0 justify-center pt-1.5">
         <Tooltip content="show members" at="left">
@@ -2563,7 +2592,11 @@ function PicturesSection({ server, room, draft, pictures }: ManageProps & { draf
       )}
       <div id="manage-share" className="flex flex-col gap-2 max-md:basis-full">
         <h3 className={SECTION_TITLE}>share</h3>
-        <GroupShareCopy id="group-share-copy" url={groupShareUrl(window.location.origin, groupSlug(server))} className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full">
+        <GroupShareCopy
+          id="group-share-copy"
+          url={groupShareUrl(window.location.origin, groupSlug(server))}
+          className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full"
+        >
           <GroupSharePreview
             id="group-share-preview"
             slug={server}
@@ -2589,7 +2622,14 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
   return (
     <Section id="manage-color" title="color">
       <div className="flex items-center gap-3">
-        <GroupMark id="manage-color-mark" name={server} color={color} icon={room.icon} ink={ink} className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg" />
+        <GroupMark
+          id="manage-color-mark"
+          name={server}
+          color={color}
+          icon={room.icon}
+          ink={ink}
+          className="h-12 w-12 shrink-0 rounded-avatar border border-primaryStroke text-lg"
+        />
         <Badge group={{ name: server, badge: room.badge, color, text_color: ink }} preview size="md" />
       </div>
       <form
@@ -3300,14 +3340,21 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                       selected.current = e.currentTarget;
                       e.currentTarget.select();
                     }}
-                    className={cn(INPUT, isVoice(item) ? 'pl-8' : 'pl-7')}
+                    className={cn(INPUT, isVoice(item) ? 'pl-8' : 'pl-7', fault && 'border-decrease pr-8 focus:border-decrease motion-safe:animate-shake')}
                   />
+                  {fault && (
+                    <>
+                      <span id="channel-name-fault" className="sr-only">
+                        {fault}
+                      </span>
+                      <Tooltip content={fault}>
+                        <span className="absolute right-2.5 top-1/2 flex -translate-y-1/2 text-decrease">
+                          <RiErrorWarningLine size={15} aria-hidden />
+                        </span>
+                      </Tooltip>
+                    </>
+                  )}
                 </div>
-                {fault && (
-                  <p id="channel-name-fault" className="text-xs text-decrease">
-                    {fault}
-                  </p>
-                )}
               </div>
               {orders && (
                 <div className="flex flex-col gap-1">
@@ -3452,17 +3499,23 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           </ul>
           {textReorder.status}
         </div>
-        {orders &&
-          (textFull ? (
-            <p id="manage-channels-full" className="text-textTertiary">
-              {CHANNEL_CAP} text channels is the cap. delete one to add another.
-            </p>
-          ) : (
-            <Button id="manage-channel-add" size="sm" className="w-full gap-1.5 py-2 text-primaryBlue" disabled={adding} onClick={() => void add('text')}>
+        {orders && (
+          <Tooltip content={textFull ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
+            <Button
+              id="manage-channel-add"
+              size="sm"
+              aria-disabled={textFull || undefined}
+              className={cn('w-full gap-1.5 py-2 text-primaryBlue', textFull && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
+              disabled={adding}
+              onClick={() => {
+                if (!textFull) void add('text');
+              }}
+            >
               <RiAddLine aria-hidden size={16} />
               add channel
             </Button>
-          ))}
+          </Tooltip>
+        )}
       </Section>
       <Section title="voice channels" count={`${voiceNames.length} / ${VOICE_CHANNEL_CAP}`}>
         <div className="relative">
