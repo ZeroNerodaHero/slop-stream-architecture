@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "streamer-mode"
+description = "Read and set streamer mode, which hides the app windows from screen shares and captures"
+commands.allow = [
+  "get_streamer_mode",
+  "set_streamer_mode"
+]

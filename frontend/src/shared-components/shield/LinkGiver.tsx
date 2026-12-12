@@ -30,7 +30,7 @@ import { LinkDialog } from '@/shared-components/shield/LinkDialog';
 import { LinkSas } from '@/shared-components/shield/LinkSas';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
-import { CHECKBOX, Status } from '@/shared-components/user-modal/parts';
+import { Checkbox, Status } from '@/shared-components/user-modal/parts';
 
 const HOLD_MS = 3000;
 
@@ -317,7 +317,7 @@ export function LinkGiver() {
                   <>
                     {joined.via === 2 && (
                       <label htmlFor="shield-link-match" className="relative flex items-center gap-2 text-sm font-semibold text-textPrimary">
-                        <input id="shield-link-match" type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} className={CHECKBOX} />
+                        <Checkbox id="shield-link-match" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
                         the codes match
                       </label>
                     )}

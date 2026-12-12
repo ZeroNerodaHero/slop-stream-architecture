@@ -9,7 +9,7 @@ import { Button } from '@/shared-components/Button';
 import { EquesLine } from '@/shared-components/ChatPanel';
 import { INPUT } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { CHECKBOX, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
+import { Checkbox, SECTION_TITLE, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 export function WelcomeEditor({ id, previewClassName }: { id: string; previewClassName?: string }) {
@@ -26,13 +26,11 @@ export function WelcomeEditor({ id, previewClassName }: { id: string; previewCla
     <>
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={`${id}-on`} className="flex items-center gap-2 py-1.5 text-sm font-semibold text-textPrimary max-md:min-h-11">
-          <input
+          <Checkbox
             id={`${id}-on`}
-            type="checkbox"
             checked={on}
             disabled={!canEdit}
             onChange={(e) => void saveMyWelcome(e.target.checked, welcome?.message ?? DEFAULT_WELCOME)}
-            className={CHECKBOX}
           />
           eques welcome
         </label>

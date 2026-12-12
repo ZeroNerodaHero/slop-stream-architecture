@@ -6,7 +6,7 @@ import { linkWarningAtom, setLinkWarning } from '@/infra/atoms/settings-atoms';
 import { store } from '@/infra/store';
 import { buttonClassName } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { CHECKBOX } from '@/shared-components/user-modal/parts';
+import { Checkbox } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
 export const EXTERNAL_REL = 'noopener noreferrer nofollow';
@@ -153,7 +153,7 @@ function LeaveBox({ href, from = 'this link goes to another site.', onClose }: L
         {href}
       </p>
       <label htmlFor="leave-site-dont-ask" className="mt-4 flex cursor-pointer items-start justify-center gap-2 text-sm text-textSecondary">
-        <input id="leave-site-dont-ask" type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} className={`${CHECKBOX} mt-0.5`} />
+        <Checkbox id="leave-site-dont-ask" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} className="mt-0.5" />
         <span>don&rsquo;t ask again</span>
       </label>
       <div className="mt-5 flex items-center justify-end gap-3">
