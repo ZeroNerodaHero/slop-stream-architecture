@@ -1,4 +1,4 @@
-import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiFileCopyLine, RiLockLine } from '@remixicon/react';
+import { RiCheckboxCircleFill, RiCheckLine, RiCloseCircleFill, RiCloseLine, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import {
   type FormEvent,
@@ -23,7 +23,6 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 type Step = { kind: 'intro' } | { kind: 'words'; phrase: string } | { kind: 'confirm'; phrase: string; ask: number[] };
@@ -112,7 +111,7 @@ function SetupDialog({ reset }: { reset: boolean }) {
         closeShieldSetup();
       }}
       className={cn(
-        'm-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/30',
+        'm-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/30',
         SHEET_DIALOG
       )}
     >
@@ -220,18 +219,18 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
   return (
     <>
       <div className={BODY}>
-        <div className="flex items-center justify-between gap-2">
-          <p className="truncate text-sm text-textSecondary">write these down</p>
-          <CopyWords id={id && 'shield-copy-words'} words={words} />
-        </div>
-        <ol id={id} aria-label="your 12 words" className="mt-3 grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
+        <ol
+          id={id}
+          aria-label="your 12 words"
+          className="grid grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] gap-2 font-code text-sm"
+        >
           {words.map((word, i) => (
             <li key={i} className="flex h-9 min-w-0">
-              <span className="flex w-8 shrink-0 items-center justify-center rounded-l-control bg-primaryBlue font-code text-xs font-bold tabular-nums text-background">
+              <span className="flex w-7 shrink-0 items-center justify-center rounded-l-control bg-primaryBlue font-code text-xs font-bold tabular-nums text-background">
                 {i + 1}
               </span>
-              <span className="flex min-w-0 flex-1 items-center rounded-r-control border border-l-0 border-primaryStroke bg-background px-2.5">
-                <span className="min-w-0 truncate font-code text-sm font-semibold">{word}</span>
+              <span className="flex min-w-[calc(8ch_+_1.25rem_+_1px)] flex-1 items-center rounded-r-control border border-l-0 border-primaryStroke bg-background px-2.5">
+                <span className="whitespace-nowrap font-code text-sm font-semibold">{word}</span>
               </span>
             </li>
           ))}
@@ -239,42 +238,6 @@ function Words({ id, words, footer }: { id?: string; words: string[]; footer: Re
       </div>
       {footer}
     </>
-  );
-}
-
-function CopyWords({ id, words }: { id?: string; words: string[] }) {
-  const [copied, setCopied] = useState(false);
-  const [can] = useState(() => typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function');
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    []
-  );
-  if (!can) return null;
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(words.join(' '));
-    } catch {
-      return;
-    }
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  }
-  return (
-    <Tooltip content="copy">
-      <button
-        id={id}
-        type="button"
-        aria-label="copy"
-        onClick={() => void copy()}
-        className={cn(TOOL, 'shrink-0', copied && 'text-increase hover:text-increase')}
-      >
-        {copied ? <RiCheckLine aria-hidden size={14} /> : <RiFileCopyLine aria-hidden size={14} />}
-      </button>
-    </Tooltip>
   );
 }
 

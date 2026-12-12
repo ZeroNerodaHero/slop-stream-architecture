@@ -12,9 +12,9 @@ import { cn } from '@/utils/cn';
 
 const CELL = cn(
   INPUT.replace('rounded-control', 'rounded-r-control'),
-  'h-9 min-w-0 flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
+  'h-9 min-w-[calc(8ch_+_1.25rem_+_1px)] flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
 );
-const BADGE = 'flex w-8 shrink-0 items-center justify-center rounded-l-control font-code text-xs font-bold tabular-nums transition-colors duration-200';
+const BADGE = 'flex w-7 shrink-0 items-center justify-center rounded-l-control font-code text-xs font-bold tabular-nums transition-colors duration-200';
 const BADGE_TONE = { empty: 'bg-backgroundTertiary text-textTertiary', filled: 'bg-primaryBlue text-background', bad: 'bg-decrease text-background' } as const;
 const SQUARE = 'flex h-10 shrink-0 items-center justify-center px-0 max-md:h-11';
 const EMPTY = Array.from({ length: WORDS }, () => '');
@@ -128,7 +128,10 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
         id={`${idPrefix}-word-grid`}
         aria-label="your 12 words"
         onAnimationEnd={() => setShaking(false)}
-        className={cn('grid grid-cols-2 gap-2 min-[400px]:grid-cols-3', shaking && 'motion-safe:animate-shake')}
+        className={cn(
+          'grid grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] gap-2 font-code text-sm',
+          shaking && 'motion-safe:animate-shake'
+        )}
       >
         {cells.map((value, i) => (
           <li key={i} className="flex h-9 min-w-0">
