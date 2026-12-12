@@ -91,6 +91,13 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
         stayOpen
         busy={busy}
         error={said}
+        footerStart={
+          words.add && (
+            <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
+              {words.add}
+            </Button>
+          )
+        }
         onYes={out}
         onNo={keep}
       >
@@ -100,9 +107,6 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
             <p id="sec-last-device-message" className="text-sm text-textSecondary">
               {words.message}
             </p>
-            <Button id="sec-add-passkey" size="sm" variant="outline" disabled={busy} onClick={add}>
-              {words.add}
-            </Button>
           </>
         )}
       </ConfirmDialog>

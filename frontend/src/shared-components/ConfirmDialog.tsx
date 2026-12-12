@@ -17,6 +17,7 @@ interface ConfirmDialogProps {
   closable?: boolean;
   message?: string;
   children?: ReactNode;
+  footerStart?: ReactNode;
   yes: string;
   no?: string | null;
   yesVariant?: 'danger' | 'primary' | 'secondary';
@@ -50,6 +51,7 @@ function ConfirmBox({
   closable = false,
   message,
   children,
+  footerStart,
   yes,
   no = 'no',
   yesVariant = 'danger',
@@ -148,27 +150,30 @@ function ConfirmBox({
           </Button>
         </div>
       ) : stayOpen ? (
-        <div className={cn(FOOT, 'gap-3', (message || children) && 'mt-5')}>
-          {no !== null && (
-            <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
-              {no}
-            </Button>
-          )}
-          {closable ? (
-            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
-              <span className={cn(busy && 'invisible')}>{yes}</span>
-              {busy && (
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
-                </span>
-              )}
-            </Button>
-          ) : (
-            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
-              {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
-              {yes}
-            </Button>
-          )}
+        <div className={cn(FOOT, 'gap-3', footerStart && 'flex-wrap justify-between', (message || children) && 'mt-5')}>
+          {footerStart}
+          <span className="ml-auto flex items-center gap-3">
+            {no !== null && (
+              <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
+                {no}
+              </Button>
+            )}
+            {closable ? (
+              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+                <span className={cn(busy && 'invisible')}>{yes}</span>
+                {busy && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+                  </span>
+                )}
+              </Button>
+            ) : (
+              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+                {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
+                {yes}
+              </Button>
+            )}
+          </span>
         </div>
       ) : (
         <div className={cn(FOOT, 'gap-3', (message || children) && 'mt-5')}>

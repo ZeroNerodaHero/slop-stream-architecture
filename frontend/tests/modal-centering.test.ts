@@ -32,3 +32,13 @@ test('link a phone body content is not pinned left', () => {
   assert.doesNotMatch(giver, /self-start/);
   assert.doesNotMatch(giver, /flex-wrap items-center justify-between/);
 });
+
+test('add passkey sits at the footer start of the last unlocked device modal', () => {
+  const dialog = src('ConfirmDialog.tsx');
+  assert.match(dialog, /footerStart\?: ReactNode/);
+  assert.match(dialog, /footerStart && 'flex-wrap justify-between'/);
+  const sec = src('user-modal/SecurityTab.tsx');
+  const warn = sec.slice(sec.indexOf('function LogoutWarning'), sec.indexOf('function LoggedIn'));
+  assert.match(warn, /footerStart=\{\s*words\.add && \(\s*<Button id="sec-add-passkey" size="sm" variant="outline"/);
+  assert.equal(warn.match(/sec-add-passkey/g)?.length, 1);
+});
