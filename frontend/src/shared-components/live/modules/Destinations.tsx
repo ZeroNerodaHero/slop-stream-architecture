@@ -34,6 +34,7 @@ import { INPUT } from '@/shared-components/input';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { FOLD_BUTTON } from '@/shared-components/live/Dock';
 import { RailSection } from '@/shared-components/live/RailSection';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -80,9 +81,11 @@ function readBack(): string {
   q.delete('destination_error');
   const rest = q.toString();
   history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
-  back = wordsOf({ ok, error: bad });
+  back = bad ?? '';
   return back;
 }
+
+const connected = (words: string) => ROWS.some((r) => words === wordsOf({ ok: r, error: null }));
 
 export function liveOf(d: Destination, direct: Record<string, RelayStatus>): RelayStatus | undefined {
   const mine = direct[d.id];
@@ -125,7 +128,6 @@ function ChatToggle({ data, onStatus }: { data: Destinations; onStatus: (words: 
     setBusy(true);
     try {
       await api.setExternalChat(on ? 'studio' : 'everyone');
-      onStatus(on ? CHAT_WORDS.off : CHAT_WORDS.on);
       await client.invalidateQueries({ queryKey: KEY });
       await client.invalidateQueries({ queryKey: ['chat-sources'] });
     } catch (e) {
@@ -290,7 +292,6 @@ function Connected({ d, hidden, blocked, onStatus }: { d: Destination; hidden: b
     setBusy(true);
     try {
       await api.setDestinationEnabled(d.id, enabled);
-      onStatus(enabled ? `${name} on: it gets the stream` : `${name} off: it sits this one out`);
       await client.invalidateQueries({ queryKey: KEY });
     } catch (e) {
       onStatus(e instanceof Error ? e.message : 'could not switch it');
@@ -363,7 +364,6 @@ function CustomForm({ onDone, onStatus }: { onDone: () => void; onStatus: (words
       await api.addCustomDestination(url.trim(), key.trim());
       setUrl('');
       setKey('');
-      onStatus('custom rtmp added');
       await client.invalidateQueries({ queryKey: KEY });
       onDone();
     } catch (err) {
@@ -445,8 +445,9 @@ function DestinationsBody({ reveal, status, onStatus: setStatus }: { reveal: boo
   const block = restreamBlock(!!data.relay, !!data.direct, inTauri(), directOn);
   const showing = reveal && hidden.length > 0;
   const rows = ROWS.filter((r) => showing || !hidden.includes(r));
+  const said = relayWords || block || '';
   return (
-    <div className="flex flex-col gap-2">
+    <div className="relative flex flex-col gap-2">
       {rows.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {rows.map((r) => {
@@ -460,18 +461,20 @@ function DestinationsBody({ reveal, status, onStatus: setStatus }: { reveal: boo
           })}
         </ul>
       )}
-      <span id="destination-status" className="min-w-0 break-words text-xs text-textSecondary empty:-mt-2" aria-live="polite">
+      <span id="destination-status" className="sr-only" aria-live="polite">
         {status}
       </span>
-      {block && data.destinations.length > 0 && (
-        <span id="destination-blocked" className="min-w-0 break-words text-xs text-decrease" aria-live="polite">
-          {block}
-        </span>
-      )}
-      {relayWords && (
-        <span id="destination-relay" className="min-w-0 break-words text-xs text-textTertiary" aria-live="polite">
-          {relayWords}
-        </span>
+      <TextNotice id="destination-status-dialog" text={status} onClose={() => setStatus('')} />
+      {data.destinations.length > 0 && (
+        <Tooltip content={said || null}>
+          <span
+            id={relayWords ? 'destination-relay' : block ? 'destination-blocked' : undefined}
+            className={cn('line-clamp-2 h-8 min-w-0 break-words text-xs', relayWords ? 'text-textTertiary' : 'text-decrease')}
+            aria-live="polite"
+          >
+            {said}
+          </span>
+        </Tooltip>
       )}
     </div>
   );
@@ -486,7 +489,7 @@ export function DestinationsModule({ strip = false }: { strip?: boolean }) {
     listenForConnect();
     return store.sub(connectWordsAtom, () => {
       const handed = store.get(connectWordsAtom);
-      if (handed) setStatus(handed.words);
+      if (handed && !connected(handed.words)) setStatus(handed.words);
     });
   }, []);
   if (!data) return null;

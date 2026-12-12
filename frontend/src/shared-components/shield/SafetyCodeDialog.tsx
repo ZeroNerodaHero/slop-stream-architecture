@@ -89,7 +89,7 @@ function CodeBox({ name, them, verified, onVerify, onClose }: SafetyCodeDialogPr
         safety code with {name}
       </h2>
       {code ? (
-        <div className="mt-4 flex flex-col gap-3">
+        <div className="mt-5 flex flex-col items-center gap-3 text-center">
           {drawn ? (
             <svg
               id="safety-code-qr"
@@ -118,9 +118,9 @@ function CodeBox({ name, them, verified, onVerify, onClose }: SafetyCodeDialogPr
           <p className="text-sm text-textSecondary">same code on both screens means safe</p>
         </div>
       ) : (
-        <p className="mt-4 text-sm text-textSecondary">unlock private messages first</p>
+        <p className="mt-5 text-center text-sm text-textSecondary">unlock private messages first</p>
       )}
-      <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
         {code && (
           <Button id="safety-code-view" size="sm" aria-pressed={qr} onClick={() => setQr((q) => !q)}>
             {qr ? 'show emoji' : 'show qr'}

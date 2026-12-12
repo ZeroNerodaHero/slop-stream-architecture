@@ -1,5 +1,5 @@
 import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiGroupLine, RiUserAddLine, RiUserFollowLine, RiUserHeartLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -29,6 +29,7 @@ import { Face } from '@/shared-components/Face';
 import { FollowButton } from '@/shared-components/FollowButton';
 import { FACE_COLUMN_W, FollowingSkeleton, INSET, MIN_GAP, RAIL_FACE, TOP_EXTRA_PX } from '@/shared-components/FriendsSkeleton';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { Who } from '@/shared-components/PersonRow';
@@ -651,7 +652,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
   const shares = useAtomValue(sidebarSharesAtom);
   const folds = useAtomValue(sidebarFoldsAtom);
   const query = useAtomValue(searchQueryAtom);
-  const note = useAtomValue(followNoteAtom);
+  const [note, setNote] = useAtom(followNoteAtom);
   const textSize = useAtomValue(textSizeAtom);
   const stack = useRef<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(0);
@@ -761,11 +762,7 @@ export function Friends({ open, side, onPick }: FriendsProps) {
           <Lists side={side} open={open} onPick={onPick} stack={blocks} rows={rows} face={sizes.face} spacing={spacing} shares={shares} folds={folds} />
         )}
       </div>
-      {open && note && (
-        <p id="friends-note" aria-live="polite" className="border-t border-primaryStroke px-3 py-1.5 text-sm text-decrease">
-          {note}
-        </p>
-      )}
+      <TextNotice id="friends-note" text={note} onClose={() => setNote('')} />
     </div>
   );
 }

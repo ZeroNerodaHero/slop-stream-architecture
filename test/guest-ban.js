@@ -211,10 +211,9 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     return `lifted "${label.replace(/\s+/g, ' ')}", the line arrived`;
   });
 
-  const setMode = async (mode, words) => {
+  const setMode = async (mode) => {
     await s.click('#tab-mod');
     await s.click(`#mod-chat-mode-pick-${mode}`);
-    await s.waitForFunction((w) => (document.querySelector('#mod-status')?.textContent || '').includes(w), words, { timeout: 10000 });
     await s.waitForSelector(`#mod-chat-mode-pick-${mode}[aria-checked="true"]`, { timeout: 10000 });
   };
   const blocked = async (page, words) => {
@@ -242,7 +241,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
     );
 
   await step('accounts only: the guest\'s composer is blocked live, a send is refused', async () => {
-    await setMode('accounts', 'accounts only');
+    await setMode('accounts');
     await snap({ streamer: s }, 'mode-accounts-set');
     const words = await blocked(g, 'log in to chat');
     const raw = await rawSay(g, `${first}r`, 'sneaking in');
@@ -254,7 +253,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
   const fan = await fresh();
   const fanName = `gbf${TAG}`;
   await step('followers only: a logged-in stranger is blocked until they follow', async () => {
-    await setMode('followers', 'followers only');
+    await setMode('followers');
     await snap({ streamer: s }, 'mode-followers-set');
     const res = await fan.request.post(`${BASE}/api/signup`, { data: { name: fanName, password: PW } });
     if (res.status() !== 201) throw new Error(`signup ${res.status()}`);
@@ -272,7 +271,7 @@ const guestIdOf = async (page) => ((await page.evaluate(() => localStorage.getIt
   });
 
   await step('back to everyone: the guest can post again', async () => {
-    await setMode('everyone', 'everyone');
+    await setMode('everyone');
     await unblocked(g);
     await g.evaluate((n) => localStorage.setItem('nick', JSON.stringify(n)), `${first}d`);
     await g.reload({ waitUntil: 'domcontentloaded' });

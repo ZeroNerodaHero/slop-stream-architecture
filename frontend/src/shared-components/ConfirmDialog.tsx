@@ -4,8 +4,11 @@ import { createPortal } from 'react-dom';
 
 import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
-import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { TextNotice } from '@/shared-components/NoticeDialog';
+import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { cn } from '@/utils/cn';
+
+const FOOT = 'mt-6 flex items-center justify-end';
 
 interface ConfirmDialogProps {
   id: string;
@@ -14,6 +17,7 @@ interface ConfirmDialogProps {
   closable?: boolean;
   message?: string;
   children?: ReactNode;
+  footerStart?: ReactNode;
   yes: string;
   no?: string | null;
   yesVariant?: 'danger' | 'primary' | 'secondary';
@@ -47,6 +51,7 @@ function ConfirmBox({
   closable = false,
   message,
   children,
+  footerStart,
   yes,
   no = 'no',
   yesVariant = 'danger',
@@ -61,6 +66,8 @@ function ConfirmBox({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const saidYes = useRef(false);
   const pressedBackdrop = useRef(false);
+  const [closedError, setClosedError] = useState('');
+  if (!error && closedError) setClosedError('');
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -122,48 +129,54 @@ function ConfirmBox({
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}
-      {message && (
-        <p id={`${id}-message`} className={cn('mt-4 text-textSecondary', closable && 'text-sm')}>
-          {message}
-        </p>
+      {(message || children) && (
+        <div data-modal-body="" className={cn('mt-5', MODAL_BODY)}>
+          {message && (
+            <p id={`${id}-message`} className={cn('text-textSecondary', closable && 'text-sm')}>
+              {message}
+            </p>
+          )}
+          {children}
+        </div>
       )}
-      {children && <div className="mt-4 flex flex-col gap-3">{children}</div>}
-      {error && (
-        <p id={`${id}-error`} role="alert" className="mt-4 text-sm text-decrease">
-          {error}
-        </p>
-      )}
+      <p id={`${id}-error`} role="alert" className="sr-only">
+        {error}
+      </p>
+      {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
       {alone ? (
-        <div className="mt-6 flex items-center justify-end">
+        <div className={cn(FOOT, (message || children) && 'mt-5')}>
           <Button id={`${id}-ok`} size="sm" variant="primary" onClick={close}>
             {yes}
           </Button>
         </div>
       ) : stayOpen ? (
-        <div className="mt-6 flex items-center justify-end gap-3">
-          {no !== null && (
-            <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
-              {no}
-            </Button>
-          )}
-          {closable ? (
-            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
-              <span className={cn(busy && 'invisible')}>{yes}</span>
-              {busy && (
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
-                </span>
-              )}
-            </Button>
-          ) : (
-            <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
-              {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
-              {yes}
-            </Button>
-          )}
+        <div className={cn(FOOT, 'gap-3', footerStart && 'flex-wrap justify-between', (message || children) && 'mt-5')}>
+          {footerStart}
+          <span className="ml-auto flex items-center gap-3">
+            {no !== null && (
+              <Button id={`${id}-no`} size="sm" disabled={busy} onClick={onNoClick ?? close}>
+                {no}
+              </Button>
+            )}
+            {closable ? (
+              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="relative" disabled={busy} aria-busy={busy} onClick={onYes}>
+                <span className={cn(busy && 'invisible')}>{yes}</span>
+                {busy && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />
+                  </span>
+                )}
+              </Button>
+            ) : (
+              <Button id={`${id}-yes`} size="sm" variant={yesVariant} className="gap-1.5" disabled={busy} aria-busy={busy} onClick={onYes}>
+                {busy && <RiLoader4Line aria-hidden size={14} className="motion-safe:animate-spin" />}
+                {yes}
+              </Button>
+            )}
+          </span>
         </div>
       ) : (
-        <div className="mt-6 flex items-center justify-end gap-3">
+        <div className={cn(FOOT, 'gap-3', (message || children) && 'mt-5')}>
           <button id={`${id}-no`} type="button" className="text-base font-semibold text-textTertiary" onClick={close}>
             {no}
           </button>

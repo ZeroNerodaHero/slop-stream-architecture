@@ -294,10 +294,10 @@ const shown = (page, box = '#socials') =>
     const drawn = await shown(o);
     expect(drawn[2].href === 'https://github.com/you' && drawn[2].text === 'the code', `the strip's third link before the save: ${JSON.stringify(drawn[2])}`);
     const status = ((await o.textContent('#socials-status')) || '').trim();
-    expect(/changed/.test(status), `the status before the save reads "${status}"`);
+    expect(status === '', `the status before the save reads "${status}"`);
     expect((await socialsOf(ME)).links.length === 2, 'the api has the third link before the save');
     await o.click('#socials-save');
-    await o.waitForFunction(() => document.querySelector('#socials-status')?.textContent === 'saved', null, { timeout: 10000 });
+    for (let i = 0; i < 40 && (await socialsOf(ME)).links.length !== 3; i++) await o.waitForTimeout(250);
     expect((await o.inputValue('#socials-url-2')) === 'https://github.com/you', `the url box reads "${await o.inputValue('#socials-url-2')}"`);
     const back = await socialsOf(ME);
     expect(back.layout === 'grid' && back.size === 'large', `the api says ${back.layout}/${back.size}`);
