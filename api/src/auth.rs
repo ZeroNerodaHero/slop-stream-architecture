@@ -29,9 +29,9 @@ const RENAME_DAYS: i64 = 30;
 const HOLD_DAYS: i64 = 30;
 const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_CHARS: usize = 128;
-const LOGIN_PER_NAME: i64 = 10;
-const LOGIN_PER_IP: i64 = 100;
-const LOGIN_WINDOW_SECS: i64 = 15 * 60;
+pub(crate) const LOGIN_PER_NAME: i64 = 10;
+pub(crate) const LOGIN_PER_IP: i64 = 100;
+pub(crate) const LOGIN_WINDOW_SECS: i64 = 15 * 60;
 const SIGNUP_PER_IP: i64 = 20;
 const SIGNUP_WINDOW_SECS: i64 = 3600;
 const HASH_SLOTS: usize = 4;
@@ -390,7 +390,7 @@ fn not_logged_in() -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "not logged in")
 }
 
-fn too_many() -> ApiError {
+pub(crate) fn too_many() -> ApiError {
     ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too many tries. wait 15 minutes")
 }
 
@@ -402,7 +402,7 @@ fn wrong_password() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "wrong password")
 }
 
-fn login_key(ip: &str, name: &str) -> String {
+pub(crate) fn login_key(ip: &str, name: &str) -> String {
     format!("rl:login:name:{ip}:{name}")
 }
 
@@ -413,7 +413,7 @@ fn from_here(headers: &HeaderMap) -> bool {
     }
 }
 
-fn with_cookie(status: StatusCode, cookie: String, body: Value) -> Response {
+pub(crate) fn with_cookie(status: StatusCode, cookie: String, body: Value) -> Response {
     (status, [(header::SET_COOKIE, cookie)], Json(body)).into_response()
 }
 

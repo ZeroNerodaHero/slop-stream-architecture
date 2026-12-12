@@ -4,7 +4,7 @@ import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
-import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
@@ -97,6 +97,7 @@ function showHold() {
   if (!chat) return;
   const kind = holdOf();
   if (store.get(chat.sealHoldAtom)?.kind !== (kind ?? undefined)) store.set(chat.sealHoldAtom, sealHoldOf(kind));
+  if (kind === 'unlock' && current) askUnlockOnOpen(`group:${current}`);
 }
 
 function watchStuck(shield: GroupShield | null | undefined) {
@@ -215,6 +216,7 @@ function leave() {
   chat.seal = null;
   store.set(chat.sealedAtom, false);
   store.set(chat.sealHoldAtom, null);
+  forgetUnlockAsk(`group:${group}`);
   current = null;
   store.set(groupKeysAtom, null);
   void cryptoLoad?.then((m) => m.close());

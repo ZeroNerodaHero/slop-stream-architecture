@@ -31,6 +31,7 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { DESTINATION_WORDS, DESTINATIONS_KEY, useDestinations } from '@/shared-components/live/modules/Destinations';
 import { ProviderIcon, providerBrandStyle } from '@/shared-components/OAuthButtons';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
+import { LoginPasskeys } from '@/shared-components/user-modal/LoginPasskeys';
 import { ShieldSettingsSection } from '@/shared-components/shield/ShieldSettingsSection';
 import { OAUTH_MARK_WORDS, OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -176,6 +177,8 @@ function LoggedIn({ me }: { me: string }) {
           <Status id="sec-status" text={status} quiet />
         </form>
       </Block>
+
+      <LoginPasskeys />
 
       <LinkedLogins />
 

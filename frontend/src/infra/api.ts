@@ -780,7 +780,12 @@ export interface RelayGrant {
 
 export const destinationStartUrl = (platform: Exclude<DestinationPlatform, 'custom'>) => `/api/auth/${platform}/start`;
 
-export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; link?: boolean; optin?: boolean };
+export type ShieldFlags = { keys: boolean; dms: boolean; media: boolean; groups: boolean; unfurl: boolean; passkeys?: boolean; passkey_login?: boolean; link?: boolean; optin?: boolean };
+export type LoginPasskey = { cred_hash: string; cred_id: string; label: string; created_at: number; last_used_at: number | null };
+export type LoginPasskeyBegin = { challenge: string; rp_id: string; timeout_ms: number };
+export type LoginPasskeyRegister = LoginPasskeyBegin & { user_id: string; exclude: string[] };
+export type LoginPasskeyAssertion = { cred_id: string; client_data: string; auth_data: string; signature: string; user_handle: string };
+export type LoginPasskeyBody = { cred_id: string; client_data: string; attestation_object: string; label: string };
 export type ShieldConfig = { enabled: ShieldFlags; allowed: boolean; rp_id?: string; moderation_keys: { mkid: string; ed25519: string }[]; limits: Record<string, number> };
 export type ShieldPasskey = {
   cred_hash: string;
@@ -831,6 +836,12 @@ export const api = {
     request<{ passkey: ShieldPasskey }>('PATCH', `/api/shield/passkeys/${encodeURIComponent(cred)}`, { label }, { report: false }),
   usedShieldPasskey: (cred: string) => request<null>('POST', `/api/shield/passkeys/${encodeURIComponent(cred)}/used`, undefined, { report: false }),
   removeShieldPasskey: (cred: string) => request<null>('DELETE', `/api/shield/passkeys/${encodeURIComponent(cred)}`, undefined, { report: false }),
+  passkeyLoginBegin: () => request<LoginPasskeyBegin>('POST', '/api/login/passkey/begin', undefined, { report: false }),
+  passkeyLogin: (body: LoginPasskeyAssertion) => request<{ id: string; name: string }>('POST', '/api/login/passkey', body, { report: false }),
+  loginPasskeys: () => request<{ passkeys: LoginPasskey[] }>('GET', '/api/passkeys', undefined, { report: false }),
+  beginLoginPasskey: () => request<LoginPasskeyRegister>('POST', '/api/passkeys/begin', undefined, { report: false }),
+  addLoginPasskey: (body: LoginPasskeyBody) => request<{ passkey: LoginPasskey }>('POST', '/api/passkeys', body, { report: false }),
+  removeLoginPasskey: (cred: string) => request<null>('DELETE', `/api/passkeys/${encodeURIComponent(cred)}`, undefined, { report: false }),
   makeShieldLink: () => request<ShieldLinkMade>('POST', '/api/shield/links', {}, { report: false }),
   commitShieldLink: (id: string, commit: string) => request<null>('POST', `/api/shield/links/${encodeURIComponent(id)}/commit`, { commit }, { report: false }),
   joinShieldLink: (body: ShieldLinkJoin) => request<ShieldLinkJoined>('POST', '/api/shield/links/join', body, { report: false }),
