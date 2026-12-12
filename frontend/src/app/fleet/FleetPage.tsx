@@ -22,6 +22,7 @@ import {
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
+import { NoticeDialog } from '@/shared-components/NoticeDialog';
 import { cn } from '@/utils/cn';
 
 const FleetTerminal = lazy(() => import('@/app/fleet/FleetTerminal').then((m) => ({ default: m.FleetTerminal })));
@@ -110,11 +111,7 @@ function Login({ onIn }: { onIn: (me: FleetMe) => void }) {
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
         />
-        {error && (
-          <p id="fleet-login-error" role="alert" className="text-decrease">
-            {error}
-          </p>
-        )}
+        {error && <NoticeDialog id="fleet-login-error" title="not logged in" message={error} onClose={() => setError('')} />}
         <Button variant="primary" type="submit" disabled={busy || !name || !password || code.length !== 6}>
           log in
         </Button>
@@ -231,7 +228,7 @@ function Containers({ machine, onShell }: { machine: string; onShell: (c: FleetC
           })}
         </tbody>
       </table>
-      {error && !pending && <p className="px-3 py-2 text-decrease">{error}</p>}
+      {error && !pending && <NoticeDialog id="fleet-action-error" title="not started" message={error} onClose={() => setError('')} />}
       {pending && (
         <ConfirmDialog
           id="fleet-confirm"

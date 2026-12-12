@@ -17,6 +17,7 @@ import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
 import { GROUP_SQUARE_BOX, GroupSquare } from '@/shared-components/GroupSquare';
 import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
 import { SearchInput } from '@/shared-components/SearchInput';
@@ -114,33 +115,18 @@ export function ExplorePage() {
   };
   const createButton = (id: string, label: string, name: string, variant: 'primary' | 'secondary') =>
     create && (
-      <Button
-        id={id}
-        size="sm"
-        variant={variant}
-        className="gap-1.5"
-        onClick={create === 'make' ? () => setMaking(name) : () => openAuthDialog('login')}
-      >
+      <Button id={id} size="sm" variant={variant} className="gap-1.5" onClick={create === 'make' ? () => setMaking(name) : () => openAuthDialog('login')}>
         <RiAddLine aria-hidden size={16} />
         {create === 'make' ? label : 'log in to create'}
       </Button>
     );
 
   return (
-    <PageFrame
-      wide
-      section="offline"
-      titleId="groups-title"
-      title="groups"
-    >
+    <PageFrame wide section="offline" titleId="groups-title" title="groups">
       <HoverPreviews names={namesKey} playing="" />
       {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} streams={liveOf(featured, live)} />}
-      {joinError && (
-        <p id="groups-join-error" role="alert" className="mb-4 text-sm text-decrease">
-          {joinError}
-        </p>
-      )}
+      <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />
       <div className="mb-8 flex flex-wrap items-center gap-2">
         <SearchInput
           id="groups-search"

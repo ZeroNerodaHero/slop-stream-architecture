@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiFingerprintLine, RiKey2Line, RiLockLine } from '@remixicon/react';
+import { RiCameraLine, RiCloseLine, RiKey2Line, RiLockLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { lazy, type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,30 +20,12 @@ import { TOOL } from '@/shared-components/about/BlockTools';
 import { Button } from '@/shared-components/Button';
 import { focusOnOpen, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
 const LinkReceiver = lazy(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
-
-const CORNER = 'absolute size-5 border-current';
-const CORNERS = [
-  'left-0 top-0 rounded-tl-[min(var(--r-control),10px)] border-l-[3px] border-t-[3px]',
-  'right-0 top-0 rounded-tr-[min(var(--r-control),10px)] border-r-[3px] border-t-[3px]',
-  'bottom-0 right-0 rounded-br-[min(var(--r-control),10px)] border-b-[3px] border-r-[3px]',
-  'bottom-0 left-0 rounded-bl-[min(var(--r-control),10px)] border-b-[3px] border-l-[3px]'
-];
-
-function UnlockHero() {
-  return (
-    <span aria-hidden className="relative flex size-[72px] shrink-0 items-center justify-center text-primaryBlue">
-      {CORNERS.map((corner) => (
-        <span key={corner} className={cn(CORNER, corner)} />
-      ))}
-      <RiFingerprintLine size={40} />
-    </span>
-  );
-}
 
 export function ShieldUnlockSheet() {
   const open = useAtomValue(unlockSheetAtom);
@@ -173,7 +155,7 @@ function Sheet() {
         tried.current = null;
         closeUnlockSheet();
       }}
-      className={cn('m-auto w-[min(420px,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
+      className={cn('m-auto w-[min(27rem,calc(100vw-3rem))] md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60', SHEET_DIALOG)}
     >
       <SheetGrab onDismiss={close} />
       <h2 id="shield-unlock-title" className="flex items-center gap-2 border-l-4 border-primaryBlue pl-3 pr-10 text-xl font-semibold leading-tight">
@@ -189,7 +171,7 @@ function Sheet() {
             <LinkReceiver entry={null} onDone={closeUnlockSheet} />
           </Suspense>
           {state !== 'ready' && (
-            <Button id="shield-sheet-back" size="sm" className="self-start" onClick={() => setScanning(false)}>
+            <Button id="shield-sheet-back" size="sm" className="self-center" onClick={() => setScanning(false)}>
               back
             </Button>
           )}
@@ -210,36 +192,15 @@ function Sheet() {
             not now
           </Button>
           {nudge !== 'ask' && nudge !== 'busy' && (
-            <p id="shield-nudge-status" role="status" className="text-sm text-textSecondary">
+            <p id="shield-nudge-status" role="status" className="text-center text-sm text-textSecondary">
               {PASSKEY_WORDS[nudge === 'ok' ? 'cancelled' : nudge]}
             </p>
           )}
         </div>
       ) : (
         <div className="mt-4 flex flex-col gap-2">
-          {options.map((option, i) => {
-            if (option === 'passkey') return null;
-            if (option === 'scan')
-              return (
-                <div key={option} className="flex flex-col gap-1">
-                  <Button
-                    id="shield-sheet-scan"
-                    data-first={i === 0 || undefined}
-                    variant={view === 'passkey' ? 'secondary' : 'primary'}
-                    className="w-full max-md:min-h-12"
-                    aria-describedby="shield-sheet-scan-hint"
-                    onClick={() => setScanning(true)}
-                  >
-                    <span className="flex items-center justify-center gap-2">
-                      <RiCameraLine aria-hidden size={18} />
-                      scan qr code
-                    </span>
-                  </Button>
-                  <p id="shield-sheet-scan-hint" className="text-xs text-textTertiary">
-                    on your computer: settings, link a phone
-                  </p>
-                </div>
-              );
+          {options.map((option) => {
+            if (option !== 'words') return null;
             const centered = view === 'passkey' && !words;
             const passkey = (
               <Button
@@ -256,6 +217,20 @@ function Sheet() {
                 </span>
               </Button>
             );
+            const scan = options.includes('scan') && (
+              <Button
+                id="shield-sheet-scan"
+                data-first={options[0] === 'scan' || undefined}
+                variant={view === 'passkey' ? 'secondary' : 'primary'}
+                className="w-full max-md:min-h-12"
+                onClick={() => setScanning(true)}
+              >
+                <span className="flex items-center justify-center gap-2">
+                  <RiCameraLine aria-hidden size={18} />
+                  scan qr code
+                </span>
+              </Button>
+            );
             return (
               <div key={option} id="shield-sheet-words-slot" className="grid">
                 <div
@@ -264,6 +239,7 @@ function Sheet() {
                   aria-hidden={centered || undefined}
                 >
                   {view === 'passkey' && (words ? passkey : <div className="h-[50px]" />)}
+                  {scan && (centered ? <div className="h-[50px]" /> : scan)}
                   <WordsUnlock
                     idPrefix="shield-sheet"
                     hidden={view === 'pending' || centered}
@@ -275,9 +251,12 @@ function Sheet() {
                 </div>
                 {centered && (
                   <div className="col-start-1 row-start-1 flex min-w-0 flex-col items-center gap-4 self-center">
-                    <UnlockHero />
+                    <FaceIdHero />
                     <div className="flex w-full flex-col items-center gap-1">
-                      {passkey}
+                      <div className="flex w-full flex-col gap-2">
+                        {passkey}
+                        {scan}
+                      </div>
                       <button
                         id="shield-sheet-words"
                         type="button"

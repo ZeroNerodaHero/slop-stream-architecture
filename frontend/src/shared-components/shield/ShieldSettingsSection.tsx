@@ -45,6 +45,7 @@ import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { Face } from '@/shared-components/Face';
 import { INPUT } from '@/shared-components/input';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PasskeyNotice } from '@/shared-components/shield/PasskeyNotice';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { Block, Checkbox, Status } from '@/shared-components/user-modal/parts';
@@ -206,6 +207,7 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
   const [said, setSaid] = useState<PasskeyUnlock | null>(null);
   const [nope, setNope] = useState(false);
   async function turnOn() {
+    setSaid(null);
     const result = await addShieldPasskey(phrase);
     if (result === 'ok') onDone();
     else if (result === 'unsupported') setNope(true);
@@ -214,12 +216,12 @@ function Offer({ phrase, onDone }: { phrase: string; onDone: () => void }) {
   const words = passkeyWords(said);
   return (
     <>
-      <span id="shield-offer-status" role="status" className={cn('text-xs text-textTertiary', !words && 'sr-only')}>
-        {words}
+      <span className="relative flex">
+        <Status id="shield-offer-status" text={words} quiet />
+        <Button id="shield-offer-on" size="sm" variant="primary" disabled={busy} onClick={() => void turnOn()}>
+          turn on passkey unlock
+        </Button>
       </span>
-      <Button id="shield-offer-on" size="sm" variant="primary" disabled={busy} onClick={() => void turnOn()}>
-        turn on passkey unlock
-      </Button>
       <Button id="shield-offer-later" size="sm" onClick={onDone}>
         not now
       </Button>
@@ -285,7 +287,7 @@ function Ready({ support }: { support: PrfSupport | null }) {
   const [sure, setSure] = useState<'off' | 'new' | null>(null);
 
   return (
-    <div className="flex flex-col">
+    <div className="relative flex flex-col">
       {unlockOn && passkeysOn && <Nudge support={support} />}
       <div className={ROW}>
         <p id="shield-on" className="flex flex-wrap items-baseline gap-1.5 text-sm font-semibold">
@@ -339,7 +341,10 @@ function Ready({ support }: { support: PrfSupport | null }) {
           onNo={() => setSure(null)}
         />
       )}
-      <Status id="shield-status" text={error} quiet />
+      <p id="shield-status" aria-live="polite" className="sr-only">
+        {error}
+      </p>
+      {error && <TextNotice id="shield-status-dialog" text={error} onClose={() => store.set(shieldErrorAtom, '')} />}
     </div>
   );
 }
@@ -374,7 +379,7 @@ function Nudge({ support }: { support: PrfSupport | null }) {
 
   if (gone || support !== 'maybe' || passkeys === null || passkeys.length > 0 || !linked) return null;
   return (
-    <div id="shield-nudge" className="mb-2 flex flex-col gap-2 rounded-card border border-primaryStroke bg-backgroundTertiary/40 p-3">
+    <div id="shield-nudge" className="relative mb-2 flex flex-col gap-2 rounded-card border border-primaryStroke bg-backgroundTertiary/40 p-3">
       <p className="text-sm font-semibold text-textPrimary">skip the words next time</p>
       <div className="flex flex-wrap gap-1.5">
         <Button
@@ -382,13 +387,14 @@ function Nudge({ support }: { support: PrfSupport | null }) {
           size="sm"
           variant="primary"
           disabled={busy}
-          onClick={() =>
+          onClick={() => {
+            setSaid(null);
             void addShieldPasskey().then((result) => {
               if (result === 'unsupported') setNope(true);
               else setSaid(result);
               if (result === 'ok') setGone(true);
-            })
-          }
+            });
+          }}
         >
           turn on passkey unlock
         </Button>
@@ -427,30 +433,28 @@ function Passkeys({ support }: { support: PrfSupport | null }) {
   const loginOf = (p: ShieldPasskey): boolean | null => (loginOn && logins ? logins.some((l) => l.cred_hash === p.cred_hash) : null);
 
   return (
-    <div id="shield-passkeys" className="flex flex-col gap-1.5 py-1.5">
+    <div id="shield-passkeys" className="relative flex flex-col gap-1.5 py-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <span className="text-sm font-semibold text-textPrimary">passkeys</span>
-        {support !== null && (
-          <Button
-            id="shield-passkey-add"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setSaid(null);
-              if (support === 'no') setNope(true);
-              else
-                void addShieldPasskey().then((result) => {
-                  if (result === 'none' || result === 'unsupported') setNope(true);
-                  else setSaid(result);
-                });
-            }}
-          >
-            add a passkey
-          </Button>
-        )}
+        <Button
+          id="shield-passkey-add"
+          size="sm"
+          variant="outline"
+          disabled={busy || support === null}
+          onClick={() => {
+            setSaid(null);
+            if (support === 'no') setNope(true);
+            else
+              void addShieldPasskey().then((result) => {
+                if (result === 'none' || result === 'unsupported') setNope(true);
+                else setSaid(result);
+              });
+          }}
+        >
+          add a passkey
+        </Button>
       </div>
-      {list.length === 0 && passkeys !== null && <p className="text-sm text-textTertiary">no passkeys yet</p>}
+      {list.length === 0 && <p className={cn('text-sm text-textTertiary', passkeys === null && 'invisible')}>no passkeys yet</p>}
       {list.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {list.map((p) => (

@@ -9,6 +9,7 @@ import { groupPath } from '@/infra/group-slugs';
 import { groupApi, type InvitePreview } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 
 export function JoinPage() {
@@ -18,7 +19,7 @@ export function JoinPage() {
   const [got, setGot] = useState<{ code: string; preview: InvitePreview | null; error: string } | null>(null);
   const [joinError, setError] = useState('');
   const preview = got?.code === code ? got.preview : null;
-  const error = joinError || (got?.code === code ? got.error : '');
+  const error = got?.code === code ? got.error : '';
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -61,6 +62,7 @@ export function JoinPage() {
           {error}
         </p>
       )}
+      <TextNotice id="join-error-dialog" text={joinError} onClose={() => setError('')} />
       {preview && (
         <div id="join-preview" className="flex max-w-md items-center gap-4 rounded-card border border-primaryStroke p-4">
           <GroupMark name={preview.group} color="#5865f2" icon={preview.icon} className="h-14 w-14 shrink-0 rounded-control text-xl" />

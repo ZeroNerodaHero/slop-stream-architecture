@@ -87,10 +87,10 @@ export function ModelControls({ onChange }: { onChange: () => void }) {
         )}
         <Tooltip
           content={
-            sentence && (
+            (sentence || (rig && faceless)) && (
               <>
                 {sentence}
-                {face === 'on' && rig && !faceless && <span className="block font-normal text-textSecondary">{rigWords(rig)}</span>}
+                {rig && (faceless || face === 'on') && <span className={cn('block', sentence && 'font-normal text-textSecondary')}>{rigWords(rig)}</span>}
               </>
             )
           }
@@ -127,7 +127,7 @@ export function ModelControls({ onChange }: { onChange: () => void }) {
         </>
       )}
       {rig && (
-        <p id="model-rig" data-kind={rig.kind} data-parts={rig.parts.join(' ')} className={faceless ? 'text-xs text-textTertiary' : 'sr-only'}>
+        <p id="model-rig" data-kind={rig.kind} data-parts={rig.parts.join(' ')} className="sr-only">
           {rigWords(rig)}
         </p>
       )}

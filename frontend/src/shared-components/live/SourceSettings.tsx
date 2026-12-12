@@ -1,5 +1,5 @@
 import { RiPencilLine, RiPlayFill, RiStopFill, RiVidiconLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -46,6 +46,7 @@ import { Rigging } from '@/shared-components/live/Rigging';
 import { Segmented } from '@/shared-components/Segmented';
 import { TextSettings } from '@/shared-components/live/TextSettings';
 import { ChatOverlaySettings } from '@/shared-components/live/ChatOverlaySettings';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -340,9 +341,11 @@ function VisualSettings({ source, place, head, onModel }: { source: Source; plac
   );
 }
 
-function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead | null }) {
+function SoundSettings({ sound, head, place }: { sound: SoundSource; head: SourceHead | null; place: Place }) {
   const playing = useAtomValue(soundPlayingAtom)[sound.id] ?? false;
-  const status = useAtomValue(soundStatusAtom);
+  const [status, setStatus] = useAtom(soundStatusAtom);
+  const panels = useAtomValue(livePanelsAtom);
+  const listGone = place !== 'phone' && panels.hidden.includes('sources');
   const percent = Math.round(sound.volume * 100);
   return (
     <div id="source-detail" data-source={sound.id} data-input="sound" className="flex min-w-0 flex-col gap-2 px-3 py-2.5">
@@ -378,11 +381,7 @@ function SoundSettings({ sound, head }: { sound: SoundSource; head: SourceHead |
         format={() => `${percent}%`}
         onChange={(volume) => setSoundVolume(sound.id, volume)}
       />
-      {status && (
-        <p id="sound-status" className="text-xs text-decrease" aria-live="polite">
-          {status}
-        </p>
-      )}
+      {listGone && <TextNotice id="sound-status-dialog" text={status} onClose={() => setStatus('')} />}
     </div>
   );
 }
@@ -391,7 +390,7 @@ export function SourceSettings({ place, inline = false, onModel }: { place: Plac
   const picked = usePicked(place);
   const head = useSourceHead(place);
   const shown = inline || place === 'phone' ? head : null;
-  if (picked?.sound) return <SoundSettings key={picked.sound.id} sound={picked.sound} head={shown} />;
+  if (picked?.sound) return <SoundSettings key={picked.sound.id} sound={picked.sound} head={shown} place={place} />;
   if (!picked)
     return (
       <p id="source-none" className="px-3 py-2.5 text-xs text-textTertiary">

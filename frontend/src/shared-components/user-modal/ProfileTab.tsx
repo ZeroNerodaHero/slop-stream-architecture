@@ -276,7 +276,12 @@ export function ProfileTab() {
               /watch/{name}
             </Link>
           )}
-          <Status id="profile-avatar-status" text={avatarStatus || (canEdit ? '' : whyNot)} quiet />
+          {!canEdit && (
+            <p id="profile-why-not" className="truncate text-sm text-textSecondary">
+              {whyNot}
+            </p>
+          )}
+          <Status id="profile-avatar-status" text={avatarStatus} quiet />
         </div>
         {me && !oauthVerified && !!oauthProviders?.length && (
           <div className="flex flex-wrap gap-1.5">
@@ -305,7 +310,7 @@ export function ProfileTab() {
             ))}
           </div>
         </fieldset>
-        <Status id="presence-note" text={presenceNote || (canEdit ? '' : whyNot)} quiet />
+        <Status id="presence-note" text={presenceNote} quiet />
       </Block>
 
       {me ? (
@@ -338,7 +343,7 @@ export function ProfileTab() {
             </Button>
           </div>
           <p id="profile-name-hint" className="mt-1 text-xs text-textTertiary">
-            a-z 0-9 _ - · 24 max{nick && name !== nick ? ` · saved as ${name}` : ''}
+            a-z 0-9 _ - · 24 max
           </p>
         </Block>
       )}
@@ -370,7 +375,7 @@ export function ProfileTab() {
             save
           </Button>
         </div>
-        <Status id="profile-bio-status" text={bioStatus || (canEdit ? '' : whyNot)} quiet />
+        <Status id="profile-bio-status" text={bioStatus} quiet />
       </Block>
     </div>
   );

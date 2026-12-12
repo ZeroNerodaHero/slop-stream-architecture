@@ -13,7 +13,7 @@ import {
   RiUserVoiceLine,
   RiVidiconLine
 } from '@remixicon/react';
-import { type Atom, useAtomValue } from 'jotai';
+import { type Atom, useAtom, useAtomValue } from 'jotai';
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -70,6 +70,7 @@ import { Face } from '@/shared-components/Face';
 import { ICON_BUTTON } from '@/shared-components/live/Collapsible';
 import { DockPanel } from '@/shared-components/live/Dock';
 import { NameEdit, SourceSettings, useSourceFacts } from '@/shared-components/live/SourceSettings';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { DragHandle, type DragHandleProps, useReorder } from '@/shared-components/Reorderable';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -556,14 +557,14 @@ function AssetUpload() {
 function SourcesBody({ onModel, place, inline }: { onModel: () => void; place: Place; inline: boolean }) {
   const sources = useAtomValue(sourcesAtom);
   const sounds = useAtomValue(soundsAtom);
-  const status = useAtomValue(sourceStatusAtom);
-  const soundStatus = useAtomValue(soundStatusAtom);
+  const [status, setStatus] = useAtom(sourceStatusAtom);
+  const [soundStatus, setSoundStatus] = useAtom(soundStatusAtom);
   const phase = useAtomValue(publishPhaseAtom);
   const modelLoading = useAtomValue(modelLoadingAtom);
   const cameraRefused = phase === 'camera-blocked' || phase === 'no-camera';
   const micRefused = phase === 'mic-blocked' || phase === 'no-mic';
   return (
-    <div id="sources" className="min-w-0">
+    <div id="sources" className="relative min-w-0">
       {sources.length === 0 && (
         <div className="px-3 py-3 text-sm text-textTertiary">
           <p>{modelLoading ? "your model appears once it's on" : micRefused ? "the mic appears once it's on" : "the camera appears once it's on"}</p>
@@ -582,11 +583,10 @@ function SourcesBody({ onModel, place, inline }: { onModel: () => void; place: P
       {(sources.length > 0 || sounds.length > 0) && <SourceList sources={sources} sounds={sounds} />}
       <AssetUpload />
       <AddMenu onModel={onModel} />
-      {(status || soundStatus) && (
-        <p id="source-status" className="px-3 pb-2 text-xs text-textSecondary" aria-live="polite">
-          {status || soundStatus}
-        </p>
-      )}
+      <p id="source-status" className="sr-only" aria-live="polite">
+        {status || soundStatus}
+      </p>
+      <TextNotice id="source-status-dialog" text={status || soundStatus} onClose={() => (status ? setStatus('') : setSoundStatus(''))} />
       {inline && (
         <div id="source-inline" className="border-t border-primaryStroke">
           <SourceSettings place={place} inline onModel={onModel} />

@@ -226,8 +226,9 @@ export function LinkReceiver({ entry, onDone }: LinkReceiverProps) {
               autoCapitalize="characters"
               spellCheck={false}
               placeholder="code"
-              aria-describedby="shield-receive-code-hint"
-              className={cn(INPUT, 'min-w-0 flex-1 basis-40 font-mono uppercase tracking-widest')}
+              aria-describedby="shield-receive-code-hint shield-receive-status"
+              aria-invalid={!!said}
+              className={cn(INPUT, 'min-w-0 flex-1 basis-40 font-mono uppercase tracking-widest', said && 'border-decrease')}
             />
             <Button id="shield-receive-go" type="submit" size="sm" variant="primary" disabled={!typed.trim()}>
               link
@@ -246,7 +247,7 @@ export function LinkReceiver({ entry, onDone }: LinkReceiverProps) {
               </Button>
             )}
           </div>
-          <Status id="shield-receive-status" text={said} quiet />
+          <Status id="shield-receive-status" text={said} />
         </form>
       )}
       {(phase === 'joining' || phase === 'waiting') && (
@@ -258,11 +259,9 @@ export function LinkReceiver({ entry, onDone }: LinkReceiverProps) {
         <>
           <p className="text-sm font-semibold text-textPrimary">make sure this matches your other screen</p>
           <LinkSas id="shield-receive-sas" sas={keys.sas} />
-          {phase === 'opening' && (
-            <p role="status" className="text-sm text-textSecondary">
-              unlocking…
-            </p>
-          )}
+          <p role="status" className="min-h-[1.5em] text-sm text-textSecondary">
+            {phase === 'opening' ? 'unlocking…' : ''}
+          </p>
         </>
       )}
       {(phase === 'waiting' || phase === 'confirm') && (

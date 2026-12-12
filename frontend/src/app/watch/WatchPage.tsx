@@ -566,8 +566,6 @@ export function WatchPage() {
         </Button>
       </Tooltip>
     );
-  const notLive = NOT_LIVE_WORDS[presence];
-  const offlineWords = phase === 'waiting' && !expecting && notLive && <p className="mb-4 text-sm text-textSecondary">{notLive}</p>;
 
   if (mobile) {
     const tabs: readonly PhoneTab[] = !name ? [] : phase === 'bad-name' ? ['chat'] : phoneTabs;
@@ -582,7 +580,6 @@ export function WatchPage() {
       ) : t === 'about' ? (
         <>
           <div className="[&>div]:mt-0">{status}</div>
-          {offlineWords}
           <AboutBar.Provider value={slots}>
             <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} onPending={setAboutPending} />
           </AboutBar.Provider>
@@ -763,12 +760,9 @@ export function WatchPage() {
             {deskTab !== 'chat' && (
               <div id={`panel-${deskTab}`} role="tabpanel" aria-labelledby={`tab-${deskTab}`} className={cn('pt-4', theater && 'bubble:pt-px')}>
                 {deskTab === 'about' ? (
-                  <>
-                    {offlineWords}
-                    <AboutBar.Provider value={slots}>
-                      <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} onPending={setAboutPending} />
-                    </AboutBar.Provider>
-                  </>
+                  <AboutBar.Provider value={slots}>
+                    <About key={name} name={name} edit={mine} editing={mine && aboutEditing} onEditing={setAboutEditing} onPending={setAboutPending} />
+                  </AboutBar.Provider>
                 ) : deskTab === 'calendar' ? (
                   <Calendar name={name} />
                 ) : deskTab === 'mod' ? (

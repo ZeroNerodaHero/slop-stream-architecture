@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCameraOffLine, RiStopFill } from '@remixicon/react';
+import { RiCameraLine, RiCameraOffLine, RiErrorWarningLine, RiStopFill } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent as KeyEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -112,7 +112,7 @@ export function VoiceTab() {
       <div className="grid grid-cols-1 divide-y divide-primaryStroke py-4 first:pt-0 last:pb-0 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
         <div className="min-w-0 pb-4 sm:pb-0 sm:pr-4">
           <Block title="input" tip="the mic a voice call talks with">
-            <div className="flex flex-col gap-3">
+            <div className="relative flex flex-col gap-3">
               {!devices.micNamed && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <Button id="voice-allow-mic" size="sm" variant="outline" onClick={allow}>
@@ -225,12 +225,39 @@ function InputMeter() {
   );
 }
 
-function Toggle({ id, label, tip, checked, onChange }: { id: string; label: string; tip?: string; checked: boolean; onChange: (on: boolean) => void }) {
+function Toggle({
+  id,
+  label,
+  tip,
+  warn,
+  checked,
+  onChange
+}: {
+  id: string;
+  label: string;
+  tip?: string;
+  warn?: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
   return (
     <div className="flex items-center justify-between gap-4 py-1.5">
       <span className="flex items-center gap-2 text-sm font-semibold text-textPrimary">
         <label htmlFor={id}>{label}</label>
         {tip && <Info tip={tip} />}
+        {warn && (
+          <Tooltip content={warn}>
+            <span
+              id={`${id}-warn`}
+              role="img"
+              aria-label={warn}
+              tabIndex={0}
+              className="inline-flex rounded-control text-decrease focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+            >
+              <RiErrorWarningLine aria-hidden size={14} />
+            </span>
+          </Tooltip>
+        )}
       </span>
       <Checkbox id={id} checked={checked} onChange={(e) => onChange(e.target.checked)} />
     </div>
@@ -248,22 +275,12 @@ function InputProcessing() {
         <Toggle
           id="voice-isolation"
           label="voice isolation"
+          warn={isolation && failed ? 'failed, using built-in suppression' : undefined}
           checked={isolation}
           onChange={setVoiceIsolation}
         />
-        {isolation && failed && <Status id="voice-isolation-note" text="voice isolation failed, using built-in suppression" quiet />}
-        <Toggle
-          id="voice-echo"
-          label="echo cancellation"
-          checked={echo}
-          onChange={setVoiceEchoCancellation}
-        />
-        <Toggle
-          id="voice-auto-gain"
-          label="auto gain"
-          checked={autoGain}
-          onChange={setVoiceAutoGain}
-        />
+        <Toggle id="voice-echo" label="echo cancellation" checked={echo} onChange={setVoiceEchoCancellation} />
+        <Toggle id="voice-auto-gain" label="auto gain" checked={autoGain} onChange={setVoiceAutoGain} />
       </div>
     </Block>
   );
@@ -429,7 +446,7 @@ function CameraPreview({ deviceId, children }: { deviceId: string; children: Rea
   }, [on, deviceId]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="relative flex flex-col gap-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
         <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-card border border-primaryStroke bg-background sm:w-64">
           {on ? (
@@ -471,7 +488,7 @@ function CameraPreview({ deviceId, children }: { deviceId: string; children: Rea
         </div>
         {children}
       </div>
-      {note && <Status id="voice-camera-note" text={note} quiet />}
+      <Status id="voice-camera-note" text={note} quiet />
     </div>
   );
 }

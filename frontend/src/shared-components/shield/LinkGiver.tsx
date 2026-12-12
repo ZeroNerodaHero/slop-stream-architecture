@@ -26,6 +26,7 @@ import { PASSKEY_WORDS } from '@/infra/shield/passkey';
 import { ephemeral } from '@/infra/shield/primitives';
 import { qrBytes, qrPath } from '@/infra/shield/qr';
 import { Button } from '@/shared-components/Button';
+import { LinkDialog } from '@/shared-components/shield/LinkDialog';
 import { LinkSas } from '@/shared-components/shield/LinkSas';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
@@ -252,128 +253,131 @@ export function LinkGiver() {
   const left = at ? secondsLeft(at.expiresMs, now) : 0;
   const ago = joined?.peer.at ? Math.max(0, Math.round((now - joined.peer.at) / 1000)) : null;
   const canGive = held && (joined?.via !== 2 || ticked) && !busy;
+  const sure = (phase === 'confirm' || phase === 'seed' || phase === 'giving') && joined;
 
-  if (phase === 'idle' || phase === 'making')
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
-        <span className="text-sm font-semibold text-textPrimary">phones</span>
-        <Button id="shield-link-start" size="sm" variant="outline" disabled={phase === 'making'} onClick={() => void start()}>
-          link a phone
-        </Button>
-      </div>
-    );
+  const dismiss = () => {
+    if (phase === 'done' || phase === 'stopped') setPhase('idle');
+    else void cancel();
+  };
 
   return (
-    <div id="shield-link" data-phase={phase} className="my-1.5 flex flex-col gap-3 rounded-card border border-primaryStroke p-3">
-      {phase === 'show' && at && (
-        <>
-          <p className="text-sm font-semibold text-textPrimary">scan with your phone</p>
-          <div className="flex flex-wrap items-center gap-4">
-            <QrCode text={qrUrl(window.location.origin, at.linkId, at.qs)} />
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-textTertiary">or type this code</span>
-              <span id="shield-link-code" className="select-all font-mono text-xl font-semibold tracking-widest">
-                {formatCode(at.handle, at.ts)}
-              </span>
-              <span id="shield-link-clock" aria-label="time left" className="font-mono text-sm text-textSecondary">
-                {clock(left)}
-              </span>
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <Button id="shield-link-cancel" size="sm" onClick={() => void cancel()}>
-              cancel
-            </Button>
-          </div>
-        </>
-      )}
-      {(phase === 'confirm' || phase === 'seed' || phase === 'giving') && joined && (
-        <>
-          <p id="shield-link-title" className="text-sm font-semibold text-textPrimary">
-            link a phone to @{name}
-          </p>
-          <p className="text-sm text-textSecondary">check your phone shows the same</p>
-          <LinkSas id="shield-link-sas" sas={joined.keys.sas} />
-          <div id="shield-link-peer" className="flex flex-col gap-0.5 text-sm">
-            <span className="font-semibold text-textPrimary">
-              {joined.peer.device ?? 'unknown device'} · {joined.peer.place ?? 'unknown place'}
-            </span>
-            {ago !== null && <span className="text-xs text-textTertiary">requested {ago}s ago</span>}
-            {joined.peer.abroad && (
-              <span id="shield-link-abroad" className="text-sm font-semibold text-caution">
-                this phone looks like it&apos;s in another country
-              </span>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-1.5">
+      <span className="text-sm font-semibold text-textPrimary">phones</span>
+      <Button id="shield-link-start" size="sm" variant="outline" disabled={phase !== 'idle'} onClick={() => void start()}>
+        link a phone
+      </Button>
+      {phase !== 'idle' && phase !== 'making' && (
+        <LinkDialog id="shield-link-dialog" title={sure ? `link a phone to @${name}` : 'link a phone'} busy={phase === 'giving'} onClose={dismiss}>
+          <div id="shield-link" data-phase={phase} className="flex flex-col items-center gap-3 self-stretch">
+            {phase === 'show' && at && (
+              <>
+                <p className="text-sm font-semibold text-textPrimary">scan with your phone</p>
+                <div className="flex flex-col items-center gap-3">
+                  <QrCode text={qrUrl(window.location.origin, at.linkId, at.qs)} />
+                  <div className="flex flex-col items-center gap-1">
+                    <span className="text-xs text-textTertiary">or type this code</span>
+                    <span id="shield-link-code" className="select-all font-mono text-xl font-semibold tracking-widest">
+                      {formatCode(at.handle, at.ts)}
+                    </span>
+                    <span id="shield-link-clock" aria-label="time left" className="font-mono text-sm text-textSecondary">
+                      {clock(left)}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex justify-end self-stretch">
+                  <Button id="shield-link-cancel" size="sm" onClick={() => void cancel()}>
+                    cancel
+                  </Button>
+                </div>
+              </>
             )}
-          </div>
-          <div className="flex flex-col gap-0.5 text-sm text-textSecondary">
-            <span>
-              this phone reads <strong className="text-textPrimary">all</strong> your private messages
-            </span>
-            <span>only continue if you hold it</span>
-            <span>nodentity will never ask you this</span>
-          </div>
-          {phase === 'confirm' && (
-            <>
-              {joined.via === 2 && (
-                <label htmlFor="shield-link-match" className="relative flex items-center gap-2 text-sm font-semibold text-textPrimary">
-                  <Checkbox id="shield-link-match" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-                  the codes match
-                </label>
-              )}
-              <div className="flex flex-wrap gap-1.5">
-                <Button id="shield-link-give" variant="primary" className="max-md:min-h-12" disabled={!canGive} onClick={() => void give()}>
-                  codes match, give keys
-                </Button>
-                <Button id="shield-link-mismatch" size="sm" variant="outline-danger" onClick={() => void mismatch()}>
-                  they don&apos;t match
+            {sure && (
+              <>
+                <p className="text-sm text-textSecondary">check your phone shows the same</p>
+                <LinkSas id="shield-link-sas" sas={joined.keys.sas} />
+                <div id="shield-link-peer" className="flex flex-col items-center gap-0.5 text-sm">
+                  <span className="font-semibold text-textPrimary">
+                    {joined.peer.device ?? 'unknown device'} · {joined.peer.place ?? 'unknown place'}
+                  </span>
+                  {ago !== null && <span className="text-xs text-textTertiary">requested {ago}s ago</span>}
+                  {joined.peer.abroad && (
+                    <span id="shield-link-abroad" className="text-sm font-semibold text-caution">
+                      this phone looks like it&apos;s in another country
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col items-center gap-0.5 text-sm text-textSecondary">
+                  <span>
+                    this phone reads <strong className="text-textPrimary">all</strong> your private messages
+                  </span>
+                  <span>only continue if you hold it</span>
+                  <span>nodentity will never ask you this</span>
+                </div>
+                {phase === 'confirm' && (
+                  <>
+                    {joined.via === 2 && (
+                      <label htmlFor="shield-link-match" className="relative flex items-center gap-2 text-sm font-semibold text-textPrimary">
+                        <Checkbox id="shield-link-match" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+                        the codes match
+                      </label>
+                    )}
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      <Button id="shield-link-give" variant="primary" className="max-md:min-h-12" disabled={!canGive} onClick={() => void give()}>
+                        codes match, give keys
+                      </Button>
+                      <Button id="shield-link-mismatch" size="sm" variant="outline-danger" onClick={() => void mismatch()}>
+                        they don&apos;t match
+                      </Button>
+                    </div>
+                  </>
+                )}
+                {phase === 'seed' && (
+                  <div className="relative flex flex-col gap-2 self-stretch [&>form]:text-left">
+                    <p className="text-sm font-semibold text-textPrimary">unlock to give keys</p>
+                    {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
+                    {passkeysOn && (passkeys?.length ?? 0) > 0 && (
+                      <Button id="shield-link-passkey" size="sm" variant="primary" className="self-center" disabled={busy} onClick={() => void fromPasskey()}>
+                        use passkey
+                      </Button>
+                    )}
+                    <WordsUnlock idPrefix="shield-link" action="give keys" onWords={fromWords} />
+                    <Status id="shield-link-status" text={said} quiet />
+                  </div>
+                )}
+                {phase === 'giving' && (
+                  <p id="shield-link-giving" role="status" className="text-sm text-textSecondary">
+                    giving keys…
+                  </p>
+                )}
+              </>
+            )}
+            {phase === 'done' && (
+              <div className="flex flex-col items-center gap-3">
+                <p id="shield-link-done" role="status" className="text-sm font-semibold text-increase">
+                  phone linked ✓
+                </p>
+                <Button size="sm" onClick={() => setPhase('idle')}>
+                  done
                 </Button>
               </div>
-            </>
-          )}
-          {phase === 'seed' && (
-            <div className="flex flex-col gap-2">
-              <p className="text-sm font-semibold text-textPrimary">unlock to give keys</p>
-              {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
-              {passkeysOn && (passkeys?.length ?? 0) > 0 && (
-                <Button id="shield-link-passkey" size="sm" variant="primary" className="self-start" disabled={busy} onClick={() => void fromPasskey()}>
-                  use passkey
-                </Button>
-              )}
-              <WordsUnlock idPrefix="shield-link" action="give keys" onWords={fromWords} />
-              <Status id="shield-link-status" text={said} quiet />
-            </div>
-          )}
-          {phase === 'giving' && (
-            <p id="shield-link-giving" role="status" className="text-sm text-textSecondary">
-              giving keys…
-            </p>
-          )}
-        </>
-      )}
-      {phase === 'done' && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p id="shield-link-done" role="status" className="text-sm font-semibold text-increase">
-            phone linked ✓
-          </p>
-          <Button size="sm" onClick={() => setPhase('idle')}>
-            done
-          </Button>
-        </div>
-      )}
-      {phase === 'stopped' && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p id="shield-link-stopped" role="status" className="text-sm font-semibold text-textPrimary">
-            {LINK_STOP_WORDS[why]}
-          </p>
-          <span className="flex gap-1.5">
-            <Button id="shield-link-again" size="sm" variant="outline" onClick={() => void start()}>
-              try again
-            </Button>
-            <Button size="sm" onClick={() => setPhase('idle')}>
-              close
-            </Button>
-          </span>
-        </div>
+            )}
+            {phase === 'stopped' && (
+              <div className="flex flex-col items-center gap-3">
+                <p id="shield-link-stopped" role="status" className="text-sm font-semibold text-textPrimary">
+                  {LINK_STOP_WORDS[why]}
+                </p>
+                <span className="flex gap-1.5">
+                  <Button id="shield-link-again" size="sm" variant="outline" onClick={() => void start()}>
+                    try again
+                  </Button>
+                  <Button size="sm" onClick={() => setPhase('idle')}>
+                    close
+                  </Button>
+                </span>
+              </div>
+            )}
+          </div>
+        </LinkDialog>
       )}
     </div>
   );

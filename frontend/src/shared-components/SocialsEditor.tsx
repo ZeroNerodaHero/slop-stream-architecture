@@ -9,7 +9,6 @@ import {
   loadMyProfile,
   moveSocial,
   profileSocialsAtom,
-  profileSocialsDirtyAtom,
   profileSocialsStatusAtom,
   removeSocial,
   saveMySocials,
@@ -156,7 +155,6 @@ interface SocialsEditorProps {
 export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
   const draft = useAtomValue(profileSocialsAtom);
   const status = useAtomValue(profileSocialsStatusAtom);
-  const dirty = useAtomValue(profileSocialsDirtyAtom);
   const [focusRow, setFocusRow] = useState(-1);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
   const full = draft.links.length >= MAX_SOCIALS;
@@ -172,7 +170,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
   });
 
   return (
-    <div id="socials-editor" className="rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
+    <div id="socials-editor" className="relative rounded-card border border-primaryStroke bg-backgroundSecondary p-4">
       <fieldset disabled={!canEdit} className="m-0 border-0 p-0 disabled:opacity-60">
         <legend className={SECTION_TITLE}>your links</legend>
         <p className="mt-1 text-textSecondary">
@@ -219,11 +217,7 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
                 );
               })}
             </div>
-            <p className="text-sm text-textTertiary">
-              {full
-                ? `${MAX_SOCIALS} at most. remove one first.`
-                : `${draft.links.length} of ${MAX_SOCIALS}`}
-            </p>
+            <p className="text-sm text-textTertiary">{full ? `${MAX_SOCIALS} at most. remove one first.` : `${draft.links.length} of ${MAX_SOCIALS}`}</p>
           </div>
 
           <fieldset className="m-0 border-0 p-0">
@@ -278,8 +272,9 @@ export function SocialsEditor({ canEdit, whyNot, onDone }: SocialsEditorProps) {
         <Button id="socials-done" size="sm" onClick={onDone}>
           done
         </Button>
-        <Status id="socials-status" text={status || (canEdit ? (dirty ? 'changed. save to keep it.' : '') : whyNot)} />
+        {!canEdit && <Status id="socials-why-not" text={whyNot} />}
       </div>
+      <Status id="socials-status" text={status} quiet />
     </div>
   );
 }
