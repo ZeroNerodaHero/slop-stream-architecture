@@ -117,7 +117,7 @@ import { SealedMark, UnsealedMark } from '@/shared-components/shield/SealedMark'
 import { SealedMedia } from '@/shared-components/shield/SealedMedia';
 import { SealedPlaceholder } from '@/shared-components/shield/SealedPlaceholder';
 import { SealedRaw } from '@/shared-components/shield/SealedRaw';
-import { ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
+import { ShieldAsk, ShieldBar, ShieldToggle } from '@/shared-components/shield/ShieldToggle';
 
 const NO_IDS: ReadonlySet<number> = new Set();
 
@@ -1221,7 +1221,7 @@ export function FriendChat() {
         {...drop.handlers}
       >
         <header
-          {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), title: 'drag to move' })}
+          {...(mobile ? sheet.grip : { onPointerDown: (e: ReactPointerEvent) => press(e, 'move'), 'aria-label': 'drag to move' })}
           className={cn(
             'flex cursor-move items-center gap-2 border-b border-primaryStroke px-3 py-2 bubble:border-transparent',
             GRIP,
@@ -1427,6 +1427,7 @@ export function FriendChat() {
                   ))}
                 </SearchResults>
               )}
+              <ShieldAsk name={name} />
             </div>
             <form
               ref={form}

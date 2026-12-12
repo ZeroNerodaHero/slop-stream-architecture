@@ -41,6 +41,6 @@ test('the shield on line reads as encrypted from here only with opt-in on', () =
 });
 
 test('the shield prompt says it in one short line', () => {
-  assert.equal(OPTIN_SUBTEXT, 'only you two can read this');
+  assert.equal(OPTIN_SUBTEXT, 'private dms');
   assert.ok(OPTIN_SUBTEXT.split(/\s+/).length <= 8);
 });
