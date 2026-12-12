@@ -92,6 +92,72 @@ export function login(name: string, password: string, turnstileToken?: string): 
   return attempt(() => api.login(name.trim().toLowerCase(), password, turnstileToken));
 }
 
+export const passkeySignInAtom = atom(false);
+
+let passkeySignInAsked: Promise<void> | null = null;
+
+const passkeysWork = () =>
+  typeof window !== 'undefined' && window.isSecureContext && typeof window.PublicKeyCredential !== 'undefined' && !!navigator.credentials && !('__TAURI_INTERNALS__' in window);
+
+export function loadPasskeySignIn(): Promise<void> {
+  if (!passkeysWork()) return Promise.resolve();
+  passkeySignInAsked ??= api
+    .shieldConfig()
+    .then((c) => store.set(passkeySignInAtom, c.enabled.passkey_login === true))
+    .catch(() => {
+      passkeySignInAsked = null;
+    });
+  return passkeySignInAsked;
+}
+
+export type PasskeySignIn ={ result: 'ok' | 'cancelled' } | { result: 'failed'; word: string };
+
+const loadPasskeyLogin = () => Promise.all([import('@/infra/shield/passkey-login'), import('@/infra/shield/passkey')]);
+
+export const preloadPasskeyLogin = () => {
+  void loadPasskeyLogin().catch(() => undefined);
+};
+
+const unlockLater = async (credHash: Uint8Array, prfOut: Uint8Array) => {
+  try {
+    const { unlockAfterLogin } = await import('@/infra/atoms/shield-atoms');
+    await unlockAfterLogin(credHash, prfOut);
+  } catch {
+  } finally {
+    prfOut.fill(0);
+  }
+};
+
+export async function loginWithPasskey(): Promise<PasskeySignIn> {
+  store.set(authBusyAtom, true);
+  let prfOut: Uint8Array | null = null;
+  try {
+    const [login, passkey] = await loadPasskeyLogin();
+    const begin = await api.passkeyLoginBegin();
+    const cred = (await navigator.credentials.get({
+      publicKey: login.loginGetOptions({ rpId: begin.rp_id, challenge: login.b64u.decode(begin.challenge), timeout: begin.timeout_ms })
+    })) as PublicKeyCredential | null;
+    if (!cred) return { result: 'cancelled' };
+    prfOut = login.loginPrf(cred);
+    const r = await api.passkeyLogin(login.assertionBody(cred));
+    store.set(meAtom, r.name);
+    store.set(myIdAtom, r.id);
+    void fillMeInfo();
+    if (prfOut) {
+      void unlockLater(passkey.credHashOf(new Uint8Array(cred.rawId)), prfOut);
+      prfOut = null;
+    }
+    return { result: 'ok' };
+  } catch (err) {
+    const name = err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException) ? (err as Error).name : '';
+    if (name === 'NotAllowedError' || name === 'AbortError') return { result: 'cancelled' };
+    return { result: 'failed', word: err instanceof ApiError ? messageOf(err) : 'use your password instead' };
+  } finally {
+    prfOut?.fill(0);
+    store.set(authBusyAtom, false);
+  }
+}
+
 export function signup(name: string, password: string, turnstileToken?: string): Promise<boolean> {
   return attempt(() => api.signup(name.trim().toLowerCase(), password, turnstileToken));
 }

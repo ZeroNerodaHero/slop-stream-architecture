@@ -27,6 +27,15 @@ export const sheetOptions = (s: SheetInput): UnlockOption[] => {
   return out;
 };
 
+export type AutoOpenInput = { state: string; id: string | null; opened: string | null; unlockOn: boolean; path: string | undefined; passkeyLogin: boolean };
+
+export const autoOpenSheet = (o: AutoOpenInput): o is AutoOpenInput & { id: string } =>
+  o.state === 'locked' && !!o.id && o.opened !== o.id && o.unlockOn && o.path !== '/link' && !o.passkeyLogin;
+
+export type AskInput = { passkeyLogin: boolean; unlockOn: boolean; state: string; chat: string | null; asked: string | null };
+
+export const askOnOpen = (o: AskInput): o is AskInput & { chat: string } => o.passkeyLogin && o.unlockOn && o.state === 'locked' && !!o.chat && o.chat !== o.asked;
+
 export type LogoutWarning = 'none' | 'toast' | 'note' | 'last';
 
 export const logoutWarningFrom = (o: { ready: boolean; passkeysOn: boolean; passkeys: number; logins: number }): LogoutWarning => {

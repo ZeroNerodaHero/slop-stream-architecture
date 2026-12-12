@@ -243,12 +243,15 @@ async fn remove(State(s): State<AppState>, Me(me): Me, Path(cred): Path<String>)
     let me = allowed(&s, me)?;
     let hash = cred_param(&cred)?;
     crate::auth::limit(&s, &format!("rl:shieldpk:{}", me.id), DAY_SECS, CHANGES_PER_DAY, "too many passkey changes today").await?;
+    let mut tx = s.db.begin().await?;
     let label: Option<String> = sqlx::query_scalar("DELETE FROM shield_passkeys WHERE cred_hash = $1 AND user_id = $2 RETURNING label")
         .bind(&hash[..])
         .bind(me.id)
-        .fetch_optional(&s.db)
+        .fetch_optional(&mut *tx)
         .await?;
     let label = label.ok_or_else(gone)?;
+    crate::passkey_login::drop_logins(&mut tx, me.id, &[hash.to_vec()]).await?;
+    tx.commit().await?;
     tell(&s, &me, "removed", &label, &hash).await;
     Ok(bare(StatusCode::NO_CONTENT))
 }

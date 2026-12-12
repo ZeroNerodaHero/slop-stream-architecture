@@ -226,7 +226,7 @@ const failureOf = (err: unknown): PasskeyFailure => {
   return 'unsupported';
 };
 
-const asPasskeyError = (err: unknown): PasskeyError => {
+export const asPasskeyError = (err: unknown): PasskeyError => {
   const why = failureOf(err);
   const name = err instanceof Error ? err.name : '';
   if (isTauri() && (name === 'NotSupportedError' || name === 'SecurityError')) keep(BROKEN_KEY, '1');

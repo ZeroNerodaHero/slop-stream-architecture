@@ -1,9 +1,9 @@
 import { atom } from 'jotai';
 
-import { api, type ShieldConfig, type ShieldMe, type ShieldPasskey } from '@/infra/api';
+import { api, type LoginPasskey, type ShieldConfig, type ShieldMe, type ShieldPasskey } from '@/infra/api';
 import { myIdAtom } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
-import { type LogoutWarning, logoutWarningFrom } from '@/infra/shield/unlock-logic';
+import { askOnOpen, autoOpenSheet, type LogoutWarning, logoutWarningFrom } from '@/infra/shield/unlock-logic';
 import { store } from '@/infra/store';
 
 export type ShieldState = 'hidden' | 'unsupported' | 'off' | 'locked' | 'ready';
@@ -29,8 +29,33 @@ export const shieldLinkOnAtom = atom((get) => {
   return !!config?.enabled.keys && !!config.enabled.link && !!config.allowed;
 });
 export const shieldUnlockOnAtom = atom((get) => get(shieldPasskeysOnAtom) || get(shieldLinkOnAtom));
+export const passkeyLoginOnAtom = atom((get) => {
+  const config = get(shieldConfigAtom);
+  return !!config?.enabled.passkey_login && !!config.allowed;
+});
 
 export const shieldPasskeysAtom = atom<ShieldPasskey[] | null>(null);
+export const loginPasskeysAtom = atom<LoginPasskey[] | null>(null);
+
+let loginsAsked: Promise<LoginPasskey[] | null> | null = null;
+
+export function loadLoginPasskeys(): Promise<LoginPasskey[] | null> {
+  if (!store.get(passkeyLoginOnAtom)) {
+    store.set(loginPasskeysAtom, null);
+    return Promise.resolve(null);
+  }
+  loginsAsked ??= api
+    .loginPasskeys()
+    .then((r) => {
+      store.set(loginPasskeysAtom, r.passkeys);
+      return r.passkeys;
+    })
+    .catch(() => store.get(loginPasskeysAtom))
+    .finally(() => {
+      loginsAsked = null;
+    });
+  return loginsAsked;
+}
 export const unlockSheetAtom = atom(false);
 export const logoutToastAtom = atom('');
 
@@ -91,37 +116,76 @@ const markAutoOpened = (id: string | null) => {
 };
 
 store.sub(shieldStateAtom, () => {
-  const id = store.get(myIdAtom);
-  if (store.get(shieldStateAtom) !== 'locked') {
-    if (store.get(shieldStateAtom) !== 'ready') closeUnlockSheet();
+  const state = store.get(shieldStateAtom);
+  if (state !== 'locked') {
+    if (state !== 'ready') closeUnlockSheet();
     return;
   }
-  if (!id || autoOpened() === id || !store.get(shieldUnlockOnAtom) || globalThis.location?.pathname === '/link') return;
-  markAutoOpened(id);
+  const auto = {
+    state,
+    id: store.get(myIdAtom),
+    opened: autoOpened(),
+    unlockOn: store.get(shieldUnlockOnAtom),
+    path: globalThis.location?.pathname,
+    passkeyLogin: store.get(passkeyLoginOnAtom)
+  };
+  if (!autoOpenSheet(auto)) return;
+  markAutoOpened(auto.id);
   openUnlockSheet();
 });
 
+let askedFor: string | null = null;
+
+export const askUnlockOnOpen = (chat: string | null) => {
+  const ask = {
+    passkeyLogin: store.get(passkeyLoginOnAtom),
+    unlockOn: store.get(shieldUnlockOnAtom),
+    state: store.get(shieldStateAtom),
+    chat,
+    asked: askedFor
+  };
+  if (!askOnOpen(ask)) return;
+  askedFor = ask.chat;
+  openUnlockSheet();
+};
+
+export const forgetUnlockAsk = (chat: string) => {
+  if (askedFor === chat) askedFor = null;
+};
+
+export const promptUnlock = () => {
+  if (store.get(passkeyLoginOnAtom)) openUnlockSheet();
+};
+
 onEvents((event) => {
-  if (event.type === 'shield_unlock' && event.what === 'passkeys') void loadShieldPasskeys();
+  if (event.type !== 'shield_unlock' || event.what !== 'passkeys') return;
+  void loadShieldPasskeys();
+  void loadLoginPasskeys();
 });
 
 let bootedFor: string | null | undefined;
+let booting: Promise<void> = Promise.resolve();
+
+export const shieldBooted = (): Promise<void> => booting;
 
 function boot() {
   const id = store.get(myIdAtom);
   if (id === bootedFor) return;
   const was = bootedFor;
   bootedFor = id;
+  askedFor = null;
   store.set(shieldPasskeysAtom, null);
+  store.set(loginPasskeysAtom, null);
   store.set(shieldOfferAtom, null);
   closeShieldSetup();
   if (!id) {
     if (was) markAutoOpened(null);
     store.set(unlockSheetAtom, false);
     store.set(shieldStateAtom, 'hidden');
+    booting = Promise.resolve();
     return;
   }
-  void api
+  booting = api
     .shieldConfig()
     .catch(() => null)
     .then(async (config) => {

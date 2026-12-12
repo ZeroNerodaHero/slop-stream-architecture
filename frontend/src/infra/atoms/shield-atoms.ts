@@ -1,21 +1,37 @@
 import { atom } from 'jotai';
 
-import { api, ApiError, type ShieldConfig, type ShieldMe } from '@/infra/api';
+import { api, ApiError, type ShieldConfig, type ShieldMe, type ShieldPasskey, type ShieldPasskeyBody } from '@/infra/api';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
-import { b64u } from '@/infra/shield/codec';
+import { b64u, type Bytes, random } from '@/infra/shield/codec';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { deriveFromSeed, seedOf } from '@/infra/shield/keys';
 import { canLinkPhones, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
-import { addPasskey, forgetPasskey, type PasskeyFailure, PasskeyError, unlockWithPasskey } from '@/infra/shield/passkey';
+import {
+  aaguidOf,
+  addPasskey,
+  asPasskeyError,
+  credHashOf,
+  forgetPasskey,
+  type PasskeyFailure,
+  PasskeyError,
+  passkeyLabel,
+  unlockWithPasskey,
+  wrapSeed
+} from '@/infra/shield/passkey';
+import { LOGIN_PRF_SALT, loginCreateOptions, loginPrf, loginPrfCheckOptions, prfResultsOf, registerBody, seedFromLogin } from '@/infra/shield/passkey-login';
 import { normalize, validate } from '@/infra/shield/phrase';
 import type { Signer } from '@/infra/shield/primitives';
 import { receiveSeed } from '@/infra/shield/link';
 import { type SeedDeps, type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
 import {
   loadShieldPasskeys,
+  loginPasskeysAtom,
+  passkeyLoginOnAtom,
+  shieldBooted,
   shieldConfigAtom,
   shieldMeAtom,
   shieldPasskeysAtom,
+  shieldPasskeysOnAtom,
   type ShieldState,
   shieldStateAtom
 } from '@/infra/atoms/shield-state';
@@ -175,7 +191,147 @@ export const unlockPasskey = async (): Promise<PasskeyTry> => {
   }
 };
 
+const PASSKEY_TRANSPORTS = ['internal', 'hybrid', 'usb', 'nfc', 'ble', 'smart-card'];
+
+const kidOfSeed = (seed: Uint8Array, myId: string): string => {
+  const derived = deriveFromSeed(seed, myId);
+  derived.xsk.fill(0);
+  derived.edSeed.fill(0);
+  derived.cacheKey.fill(0);
+  return b64u.encode(derived.kid);
+};
+
+export type LoginAdd = PasskeyUnlock | 'login-only';
+
+const shieldRowFor = async (cred: PublicKeyCredential, o: { seed: Uint8Array; myId: string; kid: string; rpId: string; label: string }): Promise<ShieldPasskeyBody | null> => {
+  const response = cred.response as AuthenticatorAttestationResponse;
+  const credId = new Uint8Array(cred.rawId) as Bytes;
+  const credIdText = b64u.encode(credId);
+  const transports = (typeof response.getTransports === 'function' ? response.getTransports() : []).filter((t) => PASSKEY_TRANSPORTS.includes(t)).slice(0, 6);
+  const made = prfResultsOf(cred);
+  if (made.enabled !== true && made.results?.first === undefined) return null;
+  let prfOut: Bytes | null = null;
+  try {
+    prfOut =
+      made.results?.first !== undefined
+        ? loginPrf(cred)
+        : loginPrf(
+            (await navigator.credentials.get({ publicKey: loginPrfCheckOptions({ rpId: o.rpId, challenge: random(32), credId: credIdText, transports }) })) as PublicKeyCredential
+          );
+    if (!prfOut) return null;
+    const wrapped = await wrapSeed(o.seed, prfOut, { prfSalt: LOGIN_PRF_SALT, accountId: o.myId, credHash: credHashOf(credId), kid: b64u.decode(o.kid) });
+    if (!wrapped.back) return null;
+    const aaguid = aaguidOf(typeof response.getAuthenticatorData === 'function' ? response.getAuthenticatorData() : null);
+    return {
+      cred_id: credIdText,
+      prf_salt: b64u.encode(LOGIN_PRF_SALT),
+      kid: o.kid,
+      iv: b64u.encode(wrapped.iv),
+      ct: b64u.encode(wrapped.ct),
+      label: o.label,
+      ...(aaguid && !aaguid.every((x) => x === 0) ? { aaguid: b64u.encode(aaguid) } : {}),
+      transports
+    };
+  } catch {
+    return null;
+  } finally {
+    prfOut?.fill(0);
+  }
+};
+
+export const addLoginPasskey = async (o: { phrase?: string; replacing?: ShieldPasskey; any?: boolean } = {}): Promise<LoginAdd> => {
+  const myId = store.get(myIdAtom);
+  const me = store.get(meAtom);
+  if (!myId || !me || !store.get(passkeyLoginOnAtom)) return 'unsupported';
+  const kid = store.get(shieldMeAtom)?.key?.kid ?? null;
+  const shieldOn = store.get(shieldPasskeysOnAtom) && store.get(shieldStateAtom) === 'ready' && !!kid;
+  if (o.replacing && !shieldOn) return 'unsupported';
+  store.set(shieldBusyAtom, true);
+  store.set(shieldErrorAtom, '');
+  let seed: Uint8Array | null = null;
+  try {
+    if (shieldOn && kid) {
+      seed = o.phrase && validate(o.phrase) ? seedOf(normalize(o.phrase)) : await seedFromLink(await loadSelf().catch(() => undefined));
+      if (seed && kidOfSeed(seed, myId) !== kid) {
+        seed.fill(0);
+        seed = null;
+        if (!o.any) return 'stale';
+      }
+      if (!seed && !o.any) return 'none';
+    }
+    const begin = await api.beginLoginPasskey();
+    const shieldRows = shieldOn ? ((await loadShieldPasskeys()) ?? []) : [];
+    const exclude = [...begin.exclude, ...shieldRows.filter((p) => p.cred_hash !== o.replacing?.cred_hash).map((p) => p.cred_id)];
+    const cred = (await navigator.credentials.create({
+      publicKey: loginCreateOptions({ rpId: begin.rp_id, userId: b64u.decode(begin.user_id), name: me, challenge: b64u.decode(begin.challenge), exclude, timeout: begin.timeout_ms })
+    })) as PublicKeyCredential | null;
+    if (!cred) return 'cancelled';
+    const response = cred.response as AuthenticatorAttestationResponse;
+    const label = passkeyLabel(aaguidOf(typeof response.getAuthenticatorData === 'function' ? response.getAuthenticatorData() : null), typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    const { passkey } = await api.addLoginPasskey(registerBody(cred, label));
+    store.set(loginPasskeysAtom, [...(store.get(loginPasskeysAtom) ?? []).filter((p) => p.cred_hash !== passkey.cred_hash), passkey]);
+    if (!seed || !kid) return 'login-only';
+    const body = await shieldRowFor(cred, { seed, myId, kid, rpId: begin.rp_id, label });
+    if (!body) return 'login-only';
+    const added = await api.addShieldPasskey(body).catch(() => null);
+    if (!added) return 'login-only';
+    store.set(shieldPasskeysAtom, [...(store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== added.passkey.cred_hash), added.passkey]);
+    if (o.phrase) await storeLink(seed).catch(() => undefined);
+    const old = o.replacing;
+    if (old) {
+      await api.removeShieldPasskey(old.cred_hash).catch(() => undefined);
+      store.set(shieldPasskeysAtom, (store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== old.cred_hash));
+      forgetPasskey(begin.rp_id, old.cred_id);
+    }
+    return 'ok';
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) return 'already';
+    if (err instanceof ApiError) {
+      await failed(err);
+      return 'unsupported';
+    }
+    return asPasskeyError(err).why;
+  } finally {
+    seed?.fill(0);
+    store.set(shieldBusyAtom, false);
+  }
+};
+
+export const upgradeForLogin = (row: ShieldPasskey) => addLoginPasskey({ replacing: row });
+
+export const removeLoginPasskey = (cred: string) =>
+  busy(async () => {
+    const row = (store.get(loginPasskeysAtom) ?? []).find((p) => p.cred_hash === cred);
+    await api.removeLoginPasskey(cred);
+    store.set(loginPasskeysAtom, (store.get(loginPasskeysAtom) ?? []).filter((p) => p.cred_hash !== cred));
+    store.set(shieldPasskeysAtom, (store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== cred));
+    const rpId = store.get(shieldConfigAtom)?.rp_id;
+    if (row && rpId) forgetPasskey(rpId, row.cred_id);
+    return true;
+  });
+
+export const unlockAfterLogin = async (credHash: Uint8Array, prfOut: Uint8Array): Promise<boolean> => {
+  await shieldBooted();
+  const myId = store.get(myIdAtom);
+  const kid = store.get(shieldMeAtom)?.key?.kid ?? null;
+  if (!myId || !kid || store.get(shieldStateAtom) !== 'locked' || !store.get(shieldPasskeysOnAtom)) return false;
+  const got = await seedFromLogin({ passkeys: (await loadShieldPasskeys()) ?? [], credHash, prfOut, accountId: myId, kid });
+  if (!got) return false;
+  try {
+    if (store.get(shieldStateAtom) !== 'locked') return false;
+    if ((await useSeed(got.seed, kid)) !== 'ok') return false;
+    void api.usedShieldPasskey(got.row.cred_hash).catch(() => undefined);
+    return true;
+  } finally {
+    got.seed.fill(0);
+  }
+};
+
 export const addShieldPasskey = async (phrase?: string): Promise<PasskeyUnlock> => {
+  if (store.get(passkeyLoginOnAtom)) {
+    const result = await addLoginPasskey({ phrase });
+    return result === 'login-only' ? 'no-prf' : result;
+  }
   const myId = store.get(myIdAtom);
   const me = store.get(meAtom);
   const config = store.get(shieldConfigAtom);
@@ -217,6 +373,7 @@ export const removeShieldPasskey = (cred: string) =>
     const row = (store.get(shieldPasskeysAtom) ?? []).find((p) => p.cred_hash === cred);
     await api.removeShieldPasskey(cred);
     store.set(shieldPasskeysAtom, (store.get(shieldPasskeysAtom) ?? []).filter((p) => p.cred_hash !== cred));
+    if (store.get(loginPasskeysAtom)) store.set(loginPasskeysAtom, (store.get(loginPasskeysAtom) ?? []).filter((p) => p.cred_hash !== cred));
     const rpId = store.get(shieldConfigAtom)?.rp_id;
     if (row && rpId) forgetPasskey(rpId, row.cred_id);
     return true;

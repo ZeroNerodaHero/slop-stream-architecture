@@ -10,6 +10,7 @@ import { identityChanged } from '@/infra/atoms/profile-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button } from '@/shared-components/Button';
 import { OAuthButtons } from '@/shared-components/OAuthButtons';
+import { PasskeySignIn } from '@/shared-components/PasskeySignIn';
 import { useTurnstile } from '@/shared-components/Turnstile';
 import { INPUT } from '@/shared-components/input';
 import { NoticeDialog } from '@/shared-components/NoticeDialog';
@@ -186,6 +187,12 @@ export function AuthForm({ onDone }: AuthFormProps) {
           {submitLabel(intent)}
         </Button>
       </div>
+      <PasskeySignIn
+        onDone={() => {
+          identityChanged('login');
+          onDone();
+        }}
+      />
     </form>
   );
 }

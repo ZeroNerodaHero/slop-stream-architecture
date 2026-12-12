@@ -67,6 +67,7 @@ pub(crate) struct Config {
     pub(crate) groups: bool,
     pub(crate) unfurl: bool,
     pub(crate) passkeys: bool,
+    pub(crate) passkey_login: bool,
     pub(crate) link: bool,
     pub(crate) optin: bool,
     pub(crate) rp_id: String,
@@ -84,13 +85,14 @@ impl Config {
     pub(crate) fn from_env() -> Self {
         let config = Self::from_vars(|k| std::env::var(k).ok());
         log::info!(
-            "shield: keys {} dms {} media {} groups {} unfurl {} passkeys {} link {} optin {} allowlist {}",
+            "shield: keys {} dms {} media {} groups {} unfurl {} passkeys {} passkey_login {} link {} optin {} allowlist {}",
             config.keys,
             config.dms,
             config.media,
             config.groups,
             config.unfurl,
             config.passkeys,
+            config.passkey_login,
             config.link,
             config.optin,
             if config.allow.is_empty() { "off".to_string() } else { format!("{} name(s)", config.allow.len()) }
@@ -117,6 +119,7 @@ impl Config {
             groups: on(var("SHIELD_GROUPS")),
             unfurl: on(var("SHIELD_UNFURL")),
             passkeys: on(var("SHIELD_PASSKEYS")),
+            passkey_login: on(var("SHIELD_PASSKEY_LOGIN")),
             link: on(var("SHIELD_LINK")),
             optin: on(var("SHIELD_OPTIN")),
             rp_id: var("SHIELD_RP_ID").map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_RP_ID.to_string()),
@@ -514,7 +517,7 @@ async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
 
 fn config_body(c: &Config, allowed: bool) -> Value {
     json!({
-        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl, "passkeys": c.passkeys, "link": c.link, "optin": c.optin },
+        "enabled": { "keys": c.keys, "dms": c.dms, "media": c.media, "groups": c.groups, "unfurl": c.unfurl, "passkeys": c.passkeys, "passkey_login": c.passkey_login, "link": c.link, "optin": c.optin },
         "allowed": allowed,
         "rp_id": c.rp_id,
         "moderation_keys": c.signer.iter().map(|k| json!({ "mkid": B64U.encode(k.mkid()), "ed25519": B64U.encode(k.pk()) })).collect::<Vec<_>>(),
@@ -587,12 +590,13 @@ pub(crate) async fn put_keys(State(s): State<AppState>, Me(me): Me, body: Result
         .bind(key.created_ms)
         .execute(&mut *tx)
         .await?;
-    let stale = sqlx::query("DELETE FROM shield_passkeys WHERE user_id = $1 AND kid <> $2")
+    let dropped: Vec<Vec<u8>> = sqlx::query_scalar("DELETE FROM shield_passkeys WHERE user_id = $1 AND kid <> $2 RETURNING cred_hash")
         .bind(me.id)
         .bind(&key.kid[..])
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        .fetch_all(&mut *tx)
+        .await?;
+    crate::passkey_login::drop_logins(&mut tx, me.id, &dropped).await?;
+    let stale = dropped.len();
     tx.commit().await?;
     if stale > 0 {
         log::info!("{}: shield passkeys dropped on key change ({stale})", me.name);
@@ -621,7 +625,9 @@ pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result
     .execute(&mut *tx)
     .await?;
     let gone = sqlx::query("DELETE FROM shield_keys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
-    let passkeys = sqlx::query("DELETE FROM shield_passkeys WHERE user_id = $1").bind(me.id).execute(&mut *tx).await?.rows_affected();
+    let dropped: Vec<Vec<u8>> = sqlx::query_scalar("DELETE FROM shield_passkeys WHERE user_id = $1 RETURNING cred_hash").bind(me.id).fetch_all(&mut *tx).await?;
+    crate::passkey_login::drop_logins(&mut tx, me.id, &dropped).await?;
+    let passkeys = dropped.len();
     let threads: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT s.id, s.name FROM dm_shield d JOIN streamers s ON s.id = CASE WHEN d.a = $1 THEN d.b ELSE d.a END
          WHERE (d.a = $1 OR d.b = $1) AND d.enabled
@@ -746,13 +752,16 @@ mod tests {
     #[test]
     fn every_flag_is_off_unless_set() {
         let c = Config::from_vars(vars(&[]));
-        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl && !c.passkeys && !c.link && !c.optin);
+        assert!(!c.keys && !c.dms && !c.media && !c.groups && !c.unfurl && !c.passkeys && !c.passkey_login && !c.link && !c.optin);
         assert_eq!(c.group_max, 500);
         assert_eq!(c.rp_id, "nodentity.xyz");
         let c = Config::from_vars(vars(&[("SHIELD_PASSKEYS", "1"), ("SHIELD_LINK", "on"), ("SHIELD_RP_ID", " LocalHost ")]));
-        assert!(c.passkeys && c.link && !c.keys);
+        assert!(c.passkeys && c.link && !c.keys && !c.passkey_login);
         assert_eq!(c.rp_id, "localhost");
         assert!(c.allows("anyone"));
+        let c = Config::from_vars(vars(&[("SHIELD_PASSKEY_LOGIN", "1")]));
+        assert!(c.passkey_login && !c.passkeys && !c.keys);
+        assert_eq!(config_body(&c, false)["enabled"]["passkey_login"], json!(true));
     }
 
     #[test]
@@ -776,7 +785,7 @@ mod tests {
         let c = Config::from_vars(vars(&[]));
         assert!(c.signer.is_none() && !c.token_key);
         let main = json!({
-            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false, "passkeys": false, "link": false, "optin": false },
+            "enabled": { "keys": false, "dms": false, "media": false, "groups": false, "unfurl": false, "passkeys": false, "passkey_login": false, "link": false, "optin": false },
             "allowed": true,
             "rp_id": "nodentity.xyz",
             "moderation_keys": [],
@@ -794,7 +803,7 @@ mod tests {
         });
         assert_eq!(config_body(&c, true).to_string(), main.to_string());
         let me = Account { id: Uuid::nil(), name: "billy".into() };
-        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl, c.keys && c.passkeys, c.keys && c.link, c.keys && c.dms && c.optin] {
+        for flag in [c.keys, c.dms, c.media, c.groups, c.unfurl, c.keys && c.passkeys, c.passkey_login, c.keys && c.link, c.keys && c.dms && c.optin] {
             assert_eq!(gate_with(&c, Some(me.clone()), flag).unwrap_err().status(), StatusCode::NOT_FOUND);
             assert_eq!(gate_with(&c, None, flag).unwrap_err().status(), StatusCode::NOT_FOUND);
         }

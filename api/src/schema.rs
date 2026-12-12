@@ -53,6 +53,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0047-shield-passkeys", include_str!("../migrations/0047-shield-passkeys.sql")),
     ("0048-shield-optin", include_str!("../migrations/0048-shield-optin.sql")),
     ("0049-deploy-log", include_str!("../migrations/0049-deploy-log.sql")),
+    ("0050-passkey-logins", include_str!("../migrations/0050-passkey-logins.sql")),
 ];
 
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {

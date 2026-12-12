@@ -64,6 +64,7 @@ import { followingAtom, friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { myAvatarVersionAtom } from '@/infra/atoms/profile-atoms';
 import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/infra/atoms/settings-atoms';
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
+import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
@@ -833,6 +834,7 @@ export function FriendChat() {
   const [nudged, setNudged] = useState<Record<string, boolean>>({});
   const form = useRef<HTMLFormElement | null>(null);
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
+  useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = sendingFor !== null && sendingFor === name;
   const replyTo = (name && replies[name]) || null;
   const latest = useRef({ drafts, replies });
